@@ -510,6 +510,18 @@ impl Action {
 /// (`ROAD-144`): each half keeps room for both its noses and a stretch of median.
 pub(crate) const MEDIAN_GAP_MIN_END_M: f32 = 30.0;
 
+/// Whether a median gap may open on `record` (`ROAD-144`): a two-way surface car road with a
+/// median and no pocket or ring. `O(1)`.
+pub(crate) fn takes_median_gap(record: &Edge) -> bool {
+    record.class == EdgeClass::Standard
+        && record.primary_type == TransitType::Road
+        && record.fwd_lanes > 0
+        && record.bkw_lanes > 0
+        && record.median.is_some()
+        && record.pocket.is_none()
+        && record.roundabout.is_none()
+}
+
 impl SimCore {
     /// Opens a median gap (`ROAD-144`) on edge `edge` at `station` metres along its centreline:
     /// one road edit, with the zebra split's undo record and local repairs. The new node's id, or
@@ -529,14 +541,7 @@ impl SimCore {
             .get_edge(edge)
             .filter(|record| !record.deleted)
             .ok_or_else(|| refusal("median_gap_not_divided"))?;
-        if record.class != EdgeClass::Standard
-            || record.primary_type != TransitType::Road
-            || record.fwd_lanes == 0
-            || record.bkw_lanes == 0
-            || record.median.is_none()
-            || record.pocket.is_some()
-            || record.roundabout.is_some()
-        {
+        if !takes_median_gap(record) {
             return Err(refusal("median_gap_not_divided"));
         }
         let length = self.region_graph.calculate_length(centreline(record));

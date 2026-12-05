@@ -229,6 +229,26 @@ impl ZoningSystem {
         })
     }
 
+    /// Whether [`Self::restore_cell_gesture`] would restore `edit` now: its cells still hold its
+    /// paint, and land getting paint back is free. `O(changed cells)`, changes nothing.
+    pub(crate) fn can_restore_cell_gesture(
+        &self,
+        edit: &CellZoningEdit,
+        blocked: impl Fn(&[DVec2; 4]) -> bool,
+    ) -> bool {
+        let paint = &edit.paint;
+        paint.previous.iter().all(|&(key, profile)| {
+            self.validate_profile_id(profile).is_ok()
+                && (self.cells.profile(key) == Some(paint.profile)
+                    || (paint.profile == 0 && profile != 0 && self.cells.profile(key).is_none()))
+                && self.cells.frame(key.grid).is_some_and(|frame| {
+                    let corners = frame.corners(key.x, key.y);
+                    profile == 0
+                        || (!overlaps_parcels(&self.parcels, &corners) && !blocked(&corners))
+                })
+        })
+    }
+
     /// Restores a completed gesture. Unchanged lots recover their identities; after growth or
     /// other lot changes, restore only paint and use the current building/redevelopment state.
     /// The inverse is atomic and stays local even after demand growth or unrelated edits.
@@ -238,16 +258,7 @@ impl ZoningSystem {
         blocked: impl Fn(&[DVec2; 4]) -> bool,
     ) -> Option<Vec<ParcelId>> {
         let paint = &edit.paint;
-        if !paint.previous.iter().all(|&(key, profile)| {
-            self.validate_profile_id(profile).is_ok()
-                && (self.cells.profile(key) == Some(paint.profile)
-                    || (paint.profile == 0 && profile != 0 && self.cells.profile(key).is_none()))
-                && self.cells.frame(key.grid).is_some_and(|frame| {
-                    let corners = frame.corners(key.x, key.y);
-                    profile == 0
-                        || (!overlaps_parcels(&self.parcels, &corners) && !blocked(&corners))
-                })
-        }) {
+        if !self.can_restore_cell_gesture(edit, blocked) {
             return None;
         }
         if self.undo_cell_paint(edit) {

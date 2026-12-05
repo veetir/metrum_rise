@@ -10,6 +10,7 @@ use crate::nodes::sim::core::road_commit::RoadCommitRequest;
 use crate::nodes::sim::zebra::MEDIAN_GAP_MIN_END_M;
 use crate::simulation::network::graph::{MedianStyle, RoadMedian};
 use crate::simulation::network::types::VehicleFrontageAccess;
+use crate::simulation::zoning::ZoneType;
 
 const GRASS: RoadMedian = RoadMedian {
     style: MedianStyle::KerbedGrass,
@@ -206,4 +207,66 @@ fn a_painted_median_is_not_driven_over_but_opens_at_a_gap() {
         .count();
     assert_eq!(u_turns, 2);
     assert_ne!(products(&mut core), before, "the hatching opens");
+}
+
+// Paints `zone` with a brush along the road's north side from x = -40 to 40; the painted cells.
+fn paint_north_side(core: &mut SimCore, zone: ZoneType) -> usize {
+    use crate::simulation::zoning::cells::CellSelectionShape;
+    let profile = core
+        .zoning
+        .profiles
+        .default_runtime_id_for_zone_type(zone)
+        .expect("a default profile");
+    let path: Vec<_> = (-40..=40)
+        .step_by(8)
+        .map(|x| glam::DVec2::new(f64::from(x), -20.0))
+        .collect();
+    let brush = CellSelectionShape::Brush { radius_m: 10.0 };
+    let preview = core.preview_cell_selection_internal(brush, &path);
+    assert!(!preview.selection.cells.is_empty(), "cells along the road");
+    assert!(core.apply_cell_selection_internal(&preview, profile));
+    core.zoning.cells.saved_cells().len()
+}
+
+fn gaps(core: &SimCore) -> Vec<u32> {
+    (0..core.region_graph.node_count() as u32)
+        .filter(|&node| core.region_graph.is_median_gap(node))
+        .collect()
+}
+
+#[test]
+fn industrial_paint_opens_a_gap_and_undo_takes_both_back() {
+    let (mut core, _) = divided_road(Some(GRASS));
+    let before = graph_hash(&core);
+    let undo_depth = core.undo_stack.len();
+    assert!(paint_north_side(&mut core, ZoneType::Industrial) > 0);
+    let opened = gaps(&core);
+    assert_eq!(
+        opened.len(),
+        1,
+        "the middle 80 m is over 100 m from both ends"
+    );
+    let x = core.region_graph.node(opened[0]).pos.x;
+    assert!((40.0..=55.0).contains(&x), "a little past the paint: {x}");
+    paint_north_side(&mut core, ZoneType::Commercial);
+    assert_eq!(gaps(&core), opened, "the gap serves the repaint too");
+    assert!(core.undo_action_internal());
+
+    assert!(core.undo_action_internal());
+    assert_eq!(graph_hash(&core), before, "one undo removes the gap");
+    assert_eq!(core.zoning.cells.saved_cells(), [], "and the paint");
+    assert_eq!(core.undo_stack.len(), undo_depth);
+}
+
+#[test]
+fn residential_paint_or_an_undivided_road_opens_no_gap() {
+    let (mut core, _) = divided_road(Some(GRASS));
+    let before = graph_hash(&core);
+    assert!(paint_north_side(&mut core, ZoneType::Residential) > 0);
+    assert_eq!(graph_hash(&core), before);
+
+    let (mut plain, _) = divided_road(None);
+    let before = graph_hash(&plain);
+    assert!(paint_north_side(&mut plain, ZoneType::Commercial) > 0);
+    assert_eq!(graph_hash(&plain), before);
 }

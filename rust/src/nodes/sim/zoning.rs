@@ -207,7 +207,18 @@ impl SimCore {
         // Pending spawns resolve their current parcel/profile/site when dequeued. Removed
         // empty lots never reuse their ids, so editing needs no scan of the city's queue.
         self.allocator.dirty = true;
+        // Industrial and commercial paint along a divided road opens the median gaps its sites
+        // need, in the paint's undo group (`ROAD-144`).
+        let frontages = self.median_gap_frontages(&edit);
+        if frontages.is_empty() {
+            self.push_cell_zoning_undo(edit);
+            return true;
+        }
+        let group = self.next_undo_group();
+        self.undo_batch_group = Some(group);
         self.push_cell_zoning_undo(edit);
+        self.open_median_gaps(frontages);
+        self.undo_batch_group = None;
         true
     }
 
@@ -229,6 +240,19 @@ impl SimCore {
         }
         self.allocator.dirty = true;
         true
+    }
+
+    /// Whether [`Self::restore_cell_gesture_internal`] would restore `edit` now; prepares the
+    /// site query index and changes nothing else.
+    pub(crate) fn can_restore_cell_gesture(&mut self, edit: &CellZoningEdit) -> bool {
+        self.adopt_pending_cell_lots();
+        self.prepare_cell_site_queries();
+        let allocator = &self.allocator;
+        let roads = &self.transit_network.roadbed;
+        let cell_m = self.config.zone_cell_m;
+        self.zoning.can_restore_cell_gesture(edit, |corners| {
+            cell_site_blocked(allocator, roads, cell_m, corners)
+        })
     }
 
     /// Whether a road undo can give back the paint its stroke erased (`ZONE-09`, D5): the cells'

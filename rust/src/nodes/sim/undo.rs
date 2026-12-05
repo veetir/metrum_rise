@@ -637,6 +637,40 @@ impl SimCore {
             }
             return restored;
         }
+        // A paint stroke with the median gaps it opened (`ROAD-144`): every check first, then the
+        // gaps newest first (their records hold the paint their splits re-derived), the paint last.
+        let paint = records.iter().position(|record| {
+            matches!(
+                record.runtime,
+                Some(SimulationRuntimeSnapshot::CellZoningEdit(_))
+            )
+        });
+        if let Some(index) = paint {
+            let mut records = records;
+            let paint = records.remove(index);
+            let Some(SimulationRuntimeSnapshot::CellZoningEdit(edit)) = &paint.runtime else {
+                unreachable!("found above");
+            };
+            let restorable = self.can_restore_cell_gesture(edit)
+                && records
+                    .iter()
+                    .all(|record| self.can_restore_undo_record(record));
+            if !restorable {
+                records.insert(index, paint);
+                self.undo_stack.extend(records);
+                return false;
+            }
+            let mut group_synced = false;
+            for (index, record) in records.into_iter().enumerate().rev() {
+                group_synced |= self.restore_undo_record(record, index == 0, group_synced);
+            }
+            if !self.restore_cell_gesture_internal(edit) {
+                // The check above passed and the gaps' restores give the paint back as it was.
+                debug_assert!(false, "a checked paint undo refused after its gaps");
+                crate::debug_log!("road", "median gap undo: the paint refused after its gaps");
+            }
+            return true;
+        }
         // Every record's checks before anything is restored: a group restores whole or not at
         // all. A batch's strokes place no site, building or door, so no record's check depends
         // on another's restore.

@@ -12071,6 +12071,21 @@ the U-turn there. The lane builder gives it one connector each way, from the inn
 or -1, beside the median) into the innermost lane back; through lanes join directly as at any
 pass-through node. Tests: `core/tests/road_median_gaps.rs`.
 
+**Opened by zoning (round 1b).** Industrial or commercial paint along a divided road opens the gaps
+its sites need (`nodes/sim/median_gaps.rs`). Each painted frontage cell's centre is projected onto
+its road piece. A frontage is served when a place to turn back (a junction, a dead end or a gap)
+lies within `MEDIAN_GAP_REACH_M` (100 m) along the road, walking on through degree-two nodes.
+`plan_median_gaps` covers the unserved frontages from the start of the piece: the frontages one
+reach on from the first share one gap, `MEDIAN_GAP_PAST_M` (15 m) past the last of them, kept
+`MEDIAN_GAP_MIN_END_M` from both ends. Pieces are handled one after another, so a gap on one piece
+serves its neighbours, and a repaint next to a gap opens none. Residential paint, erasing and
+undivided roads open none; erasing leaves the gaps. A gap the road refuses goes to the `road` debug
+channel and the paint keeps.
+
+The gaps join the paint's undo group, so one undo takes both back. `undo_action_in_pool` checks the
+paint (`can_restore_cell_gesture`) and the gaps' records first. It then restores the gaps newest
+first, since their records hold the paint their splits re-derived, and the paint last.
+
 #### Drawing a median (round R3b2)
 
 A stroke carries the road tool's median as it carries the tunnel intent:
