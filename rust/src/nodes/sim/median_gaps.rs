@@ -141,6 +141,38 @@ impl SimCore {
         stations
     }
 
+    /// Opens the median gaps a player-placed site at `building_idx` needs on a divided road it
+    /// fronts, in one undo group of their own: a placement has no undo record, so an undo right
+    /// after takes back only the gaps. The gaps opened. `O(road points)` plus the gaps' commits.
+    pub(crate) fn open_median_gaps_for_site(&mut self, building_idx: usize) -> usize {
+        let Some(building) = self.allocator.buildings.get(building_idx) else {
+            return 0;
+        };
+        let edge = building.edge_idx;
+        let Some(record) = self
+            .region_graph
+            .get_edge(edge)
+            .filter(|record| !record.deleted && takes_median_gap(record))
+        else {
+            return 0;
+        };
+        let line = centreline(record);
+        let length = self.region_graph.calculate_length(line);
+        let centre = Vector2::new(building.center_x, building.center_y);
+        let station = BuildingAllocator::project_point_to_polyline_s(line, centre);
+        let half = 0.5 * f32::from(building.width_cells) * self.config.zone_cell_m;
+        let stations = vec![
+            (station - half).max(0.0),
+            station,
+            (station + half).min(length),
+        ];
+        let group = self.next_undo_group();
+        self.undo_batch_group = Some(group);
+        let opened = self.open_median_gaps(BTreeMap::from([(edge, stations)]));
+        self.undo_batch_group = None;
+        opened
+    }
+
     /// Opens the gaps [`plan_median_gaps`] places for `frontages`, piece by piece, so each piece
     /// sees the gaps its neighbours opened. Within the caller's undo group. A gap the road refuses
     /// goes to the debug log; the paint keeps. The gaps opened.

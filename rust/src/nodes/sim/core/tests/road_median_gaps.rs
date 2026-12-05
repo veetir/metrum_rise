@@ -270,3 +270,36 @@ fn residential_paint_or_an_undivided_road_opens_no_gap() {
     assert!(paint_north_side(&mut plain, ZoneType::Commercial) > 0);
     assert_eq!(graph_hash(&plain), before);
 }
+
+#[test]
+fn a_placed_farm_opens_a_gap_that_undo_alone_takes_back() {
+    let (mut core, _) = divided_road(Some(GRASS));
+    let id = register_test_asset(&mut core.allocator, "gap_farm", ZoneType::Industrial);
+    let mut manifest = core.allocator.registry.get(&id).unwrap().manifest.clone();
+    let building = manifest.building.as_mut().unwrap();
+    building.placement_mode = PlacementMode::Explicit;
+    building.economy_profile = Some("grain_farm_basic".into());
+    building.field = Some(crate::assets::asset::BuildingFieldData {
+        resource: "grain".into(),
+        area_mode: "player_polygon".into(),
+    });
+    core.allocator
+        .registry
+        .register("test", manifest, String::new());
+    let before = graph_hash(&core);
+    let site = core
+        .place_industry_building_internal(&id, 0.0, -20.0)
+        .expect("the site places");
+    let opened = gaps(&core);
+    assert_eq!(opened.len(), 1, "a site mid-road gets one gap");
+    assert!(
+        core.region_graph.node(opened[0]).pos.x > 0.0,
+        "past the site"
+    );
+    assert!(core.undo_action_internal());
+    assert_eq!(graph_hash(&core), before, "undo takes back the gap");
+    assert!(
+        core.allocator.buildings.get(site).is_some(),
+        "the site stays"
+    );
+}

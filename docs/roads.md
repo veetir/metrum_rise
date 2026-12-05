@@ -12086,6 +12086,12 @@ The gaps join the paint's undo group, so one undo takes both back. `undo_action_
 paint (`can_restore_cell_gesture`) and the gaps' records first. It then restores the gaps newest
 first, since their records hold the paint their splits re-derived, and the paint last.
 
+**Opened by player-placed sites.** A service or industry site the player places on a divided road
+opens gaps the same way (`open_median_gaps_for_site`, called from `finish_explicit_placement`). The
+frontage stations are the lot's two ends and its centre on the road it fronts. A placement has no
+undo record (decision D-undo), but the gaps do, in one group of their own. So an undo right after a
+placement takes back only its gaps, and the site stays.
+
 #### Drawing a median (round R3b2)
 
 A stroke carries the road tool's median as it carries the tunnel intent:

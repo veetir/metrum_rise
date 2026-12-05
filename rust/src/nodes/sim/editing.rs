@@ -2242,6 +2242,8 @@ impl SimCore {
         }
         self.rebuild_building_entrances_internal();
         self.publish_pending_building_site_changes();
+        // A site on a divided road gets the median gaps its traffic needs (`ROAD-144`).
+        self.open_median_gaps_for_site(building_idx);
     }
 
     // Takes the zoned land a field or an extraction area of `owner` covers (`ZONE-11`), `take`
