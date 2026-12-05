@@ -1843,10 +1843,11 @@ mod tests {
     use crate::simulation::network::types::NodeType;
     use godot::prelude::Vector3;
 
-    // `ROAD-80`: a raised median leaves a building's cars only its own carriageway's lane; a
-    // painted one keeps both; the edge's stored policy is untouched.
+    // `ROAD-80`: a raised median leaves a building's cars only its own carriageway's lane, and
+    // since `ROAD-144` a painted one too (it may not be driven over); the edge's stored policy is
+    // untouched.
     #[test]
-    fn raised_medians_restrict_real_frontage_lanes_and_paint_preserves_both_sides() {
+    fn medians_restrict_real_frontage_lanes() {
         let mut graph = RegionGraph::new();
         let start = graph.add_node(Vector3::ZERO, NodeType::Junction);
         let end = graph.add_node(Vector3::new(100.0, 0.0, 0.0), NodeType::Junction);
@@ -1889,13 +1890,16 @@ mod tests {
                     &graph,
                     &lanes,
                 );
-                if style == MedianStyle::Painted {
-                    assert_ne!(entrance.car_lane_fwd, INVALID_LANE_ID);
-                    assert_ne!(entrance.car_lane_bkw, INVALID_LANE_ID);
-                } else {
-                    assert_eq!(entrance.car_lane_fwd == INVALID_LANE_ID, side == 1);
-                    assert_eq!(entrance.car_lane_bkw == INVALID_LANE_ID, side == -1);
-                }
+                assert_eq!(
+                    entrance.car_lane_fwd == INVALID_LANE_ID,
+                    side == 1,
+                    "{style:?}"
+                );
+                assert_eq!(
+                    entrance.car_lane_bkw == INVALID_LANE_ID,
+                    side == -1,
+                    "{style:?}"
+                );
             }
         }
         assert_eq!(

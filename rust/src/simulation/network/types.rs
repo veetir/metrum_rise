@@ -60,14 +60,23 @@ pub enum NodeType {
     /// edit; every rule that reads it also checks that the node has exactly two live arms
     /// (`RegionGraph::is_lane_transition`), so a stale type is inert.
     LaneTransition,
+    /// The hidden degree-two node of a gap in a road's median (`ROAD-144`): the median noses out
+    /// on both sides, no crossing is laid there, and a car on the innermost lane may U-turn.
+    /// Every rule that reads it also checks that the node joins exactly two live car roads that
+    /// carry a median (`RegionGraph::is_median_gap`), so a stale type is inert.
+    MedianGap,
 }
 
 impl NodeType {
     /// Whether the junction profile solve lays a plane at a node of this type and pins its
-    /// arms to it: a junction, and a lane transition (`ROAD-95`), whose two arms of different
-    /// profiles meet in a laid-out node piece as a plain lane-count change does.
+    /// arms to it: a junction, a lane transition (`ROAD-95`), whose two arms of different
+    /// profiles meet in a laid-out node piece as a plain lane-count change does, and a median
+    /// gap (`ROAD-144`), a pass-through node like a zebra's.
     pub(crate) fn solves_junction_profile(self) -> bool {
-        matches!(self, Self::Junction | Self::LaneTransition)
+        matches!(
+            self,
+            Self::Junction | Self::LaneTransition | Self::MedianGap
+        )
     }
 }
 

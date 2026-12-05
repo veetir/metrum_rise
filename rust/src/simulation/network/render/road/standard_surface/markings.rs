@@ -31,8 +31,8 @@ use crate::simulation::network::lanes::{
     APPROACH_SOLID_LENGTH_M, approach_arrow_masks, approach_needs_lane_choice,
 };
 use crate::simulation::network::roadbed::{
-    BandKind, EdgeEnd, LEFT_POCKET_TAPER_M, NOSE_CLEARANCE_M, PocketNarrowing, RoadSection,
-    RoadbedSystem, painted_median_continues,
+    BandKind, EdgeEnd, LEFT_POCKET_TAPER_M, MEDIAN_GAP_SETBACK_M, NOSE_CLEARANCE_M,
+    PocketNarrowing, RoadSection, RoadbedSystem, painted_median_continues,
 };
 use crate::simulation::network::roundabouts::enters_ring;
 use crate::simulation::network::types::TransitType;
@@ -133,9 +133,10 @@ pub(in crate::simulation::network::render::road) fn emit_compiled_lane_markings(
             continue;
         }
         if edge.median.is_some_and(|median| median.style == MedianStyle::Painted) {
-            let through = [edge.start_node, edge.end_node]
-                .map(|node| painted_median_continues(graph, graph.get_valid_node(node)));
-            emit_painted_median(mesh, edge, sections, marking_s_range, through);
+            let ends = [edge.start_node, edge.end_node].map(|node| graph.get_valid_node(node));
+            let through = ends.map(|node| painted_median_continues(graph, node));
+            let gaps = ends.map(|node| graph.is_median_gap(node));
+            emit_painted_median(mesh, edge, sections, marking_s_range, through, gaps);
         }
 
         let Some(line) = FinnishLaneLine::for_edge(edge) else {
@@ -239,8 +240,9 @@ pub(in crate::simulation::network::render::road) fn emit_compiled_lane_markings(
 // `lane_group_offset` +- half the median's width and 45 degree diagonals between them. An end
 // where the median runs on through its node (`through`) has no nose; at every other end the
 // lines meet on the centre line `NOSE_CLEARANCE_M` inside the range, a raised median's nose tip
-// (the range already starts past a crossing strip the span holds), and open in a straight
-// chevron to the full width `PAINTED_NOSE_LENGTH_M` further on. Chevrons that would overlap
+// (the range already starts past a crossing strip the span holds), `MEDIAN_GAP_SETBACK_M` further
+// at a median gap (`gaps`, `ROAD-144`), and open in a straight chevron to the full width
+// `PAINTED_NOSE_LENGTH_M` further on. Chevrons that would overlap
 // leave the span unpainted. O(sections + length / HATCH_SPACING_M), allocation-free.
 fn emit_painted_median(
     mesh: &mut NetworkMeshData,
@@ -248,11 +250,13 @@ fn emit_painted_median(
     sections: &[RoadSection],
     (range_start, range_end): (f32, f32),
     through: [bool; 2],
+    gaps: [bool; 2],
 ) {
     let (centre, half) = (edge.lane_group_offset(), edge.median_half_width());
+    let clearance = gaps.map(|gap| NOSE_CLEARANCE_M + if gap { MEDIAN_GAP_SETBACK_M } else { 0.0 });
     let tips = [
-        (!through[0]).then_some(range_start + NOSE_CLEARANCE_M),
-        (!through[1]).then_some(range_end - NOSE_CLEARANCE_M),
+        (!through[0]).then_some(range_start + clearance[0]),
+        (!through[1]).then_some(range_end - clearance[1]),
     ];
     let (low, high) = (tips[0].unwrap_or(range_start), tips[1].unwrap_or(range_end));
     if let [Some(start), Some(end)] = tips

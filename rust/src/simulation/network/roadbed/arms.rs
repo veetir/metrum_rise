@@ -827,9 +827,11 @@ pub(crate) fn painted_median_continues(graph: &RegionGraph, node: u32) -> bool {
 }
 
 fn median_runs_through(graph: &RegionGraph, node: u32, raised: bool) -> bool {
-    pass_through_crossings(graph, node).is_some_and(|[(a, a_crosses), (b, b_crosses)]| {
-        !a_crosses && !b_crosses && median_lines_up(graph, [a, b], raised)
-    })
+    // A median gap opens the median (`ROAD-144`).
+    !graph.is_median_gap(node)
+        && pass_through_crossings(graph, node).is_some_and(|[(a, a_crosses), (b, b_crosses)]| {
+            !a_crosses && !b_crosses && median_lines_up(graph, [a, b], raised)
+        })
 }
 
 /// Whether a raised median runs on through the node piece of lane transition `node` without a
@@ -935,7 +937,8 @@ fn degree_two_crossings(
     arms: [(ArmKey, RoadVec2); 2],
     span_owned: bool,
 ) -> DegreeTwoCrossings {
-    if graph.is_lane_transition(node) {
+    // A median gap lays no crossing (`ROAD-144`): it is a U-turn place, not a zebra.
+    if graph.is_lane_transition(node) || graph.is_median_gap(node) {
         return DegreeTwoCrossings {
             crosses: [false; 2],
             fallback: None,

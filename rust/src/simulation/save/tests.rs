@@ -2495,7 +2495,7 @@ fn pockets_round_trip_through_the_edge_table() {
         "UPDATE network_edges SET pocket_end = 3 WHERE edge_id = 1",
         "UPDATE network_edges SET fwd_lanes = 1 WHERE edge_id = 1",
         "UPDATE network_edges SET class = 1 WHERE edge_id = 1",
-        "UPDATE network_nodes SET node_type = 7 WHERE node_id = 1",
+        "UPDATE network_nodes SET node_type = 8 WHERE node_id = 1",
     ] {
         let conn = save(&graph);
         conn.execute_batch(bad).unwrap();

@@ -28,6 +28,10 @@ const NOSE_MIN_SEGMENTS: u32 = 4;
 /// From a span's mouth, or from the far edge of the crossing strip the span holds there, to a
 /// median nose's tip (`ROAD-80`).
 pub(crate) const NOSE_CLEARANCE_M: f32 = 1.0;
+/// How much further back a median nose stands at a median gap (`ROAD-144`), beyond
+/// [`NOSE_CLEARANCE_M`]: the opening, two pass-through mouths and both clearances, is about 12 m,
+/// room for a car's U-turn through it.
+pub(crate) const MEDIAN_GAP_SETBACK_M: f32 = 4.0;
 // Station and direction tolerance of the section model.
 const SAMPLE_EPSILON_M: f32 = 0.001;
 // Two incident directions at least this opposed form a pass-through node.
@@ -271,11 +275,15 @@ impl<'a> SpanModel<'a> {
                 narrowing,
             })
         });
+        let gaps = [(start_kind, EdgeEnd::Start), (end_kind, EdgeEnd::End)].map(|(kind, end)| {
+            kind == Some(NodeKind::PassThrough) && graph.is_median_gap(node_at(graph, edge, end))
+        });
         let body = median_body(
             edge,
             (start_mouth_m, end_mouth_m),
             crossings_m,
             through,
+            gaps,
             taper,
         );
         // A node piece's mouth fixes the frame at that end.
@@ -713,7 +721,8 @@ fn nose_segments(radius_m: f32) -> u32 {
 // no nose: the shared row there is a full-width body row. Every other end noses out in a
 // semicircle of radius `r`, half the median's width: its tip lies `NOSE_CLEARANCE_M` beyond the
 // mouth, or beyond the far edge of the crossing strip the span holds there (`crossings_m`), and
-// the median reaches its width `r` further on. Two noses that would overlap leave the span
+// `MEDIAN_GAP_SETBACK_M` further at a median gap (`gaps`, `ROAD-144`), and the median reaches its
+// width `r` further on. Two noses that would overlap leave the span
 // undivided; a single nose ends before the through end, which `arms::MEDIAN_THROUGH_MIN_EDGE_M`
 // keeps at least `r` away. `O(B)`.
 fn median_body(
@@ -721,15 +730,19 @@ fn median_body(
     (start_mouth_m, end_mouth_m): (f32, f32),
     crossings_m: [Option<f32>; 2],
     through: [bool; 2],
+    gaps: [bool; 2],
     taper: Option<MedianTaper>,
 ) -> Option<MedianBody> {
     let median = edge.median.filter(|median| median.is_raised())?;
     let radius_m = 0.5 * median.width_m;
-    let clearance_m =
-        |crossing: Option<f32>| NOSE_CLEARANCE_M + crossing.map_or(0.0, |_| CROSSWALK_DEPTH_M as f32);
+    let clearance_m = |end: usize| {
+        NOSE_CLEARANCE_M
+            + crossings_m[end].map_or(0.0, |_| CROSSWALK_DEPTH_M as f32)
+            + if gaps[end] { MEDIAN_GAP_SETBACK_M } else { 0.0 }
+    };
     let tips_m = [
-        (!through[0]).then(|| start_mouth_m + clearance_m(crossings_m[0])),
-        (!through[1]).then(|| end_mouth_m - clearance_m(crossings_m[1])),
+        (!through[0]).then(|| start_mouth_m + clearance_m(0)),
+        (!through[1]).then(|| end_mouth_m - clearance_m(1)),
     ];
     let noses = match tips_m {
         [Some(start_m), Some(end_m)] => {

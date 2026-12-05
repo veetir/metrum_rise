@@ -12044,6 +12044,33 @@ logs in `$ARTIFACTS`):
   1.742 (R3a measured the full entrance rebuild path at about 12 ms at 100k); local products
   identical per tier.
 
+#### Median gaps (`ROAD-144`)
+
+A median, raised or painted, keeps a building's cars on their own carriageway
+(`Edge::effective_vehicle_frontage_access`; a painted median may not be driven over either, as
+a Finnish hatched area may not). A car crosses it at a junction or at a median gap. Mid-block,
+a car still crosses at most one lane to a far-side kerb (`PARK-32`'s `MAX_CROSSED_LANES`), so a
+gap does not add left turns into driveways across two lanes: it adds a U-turn.
+
+**Model.** A gap is a hidden degree-two node of type `NodeType::MedianGap` (save value 7; the
+format is unchanged, older saves load). `RegionGraph::is_median_gap` holds where the node joins
+exactly two live car roads that both carry a median; every rule reads it, so a stale type is
+inert, as a lane transition's is. `SimCore::add_median_gap(edge, station)` opens one through
+the zebra tool's mid-road split (`zebra.rs`, `Action::Gap`) with no crossing: one road edit with
+the zebra's undo record, lane, entrance, frontage and routing repairs. It refuses
+`median_gap_not_divided` off a two-way surface car road with a median and no pocket or ring, and
+`median_gap_near_junction` within `MEDIAN_GAP_MIN_END_M` (30 m) of either end of the road piece.
+
+**Roadbed and paint.** The median does not run through a gap (`median_runs_through`), and the
+node lays no default crossing (`degree_two_crossings`). Each side's nose stands
+`MEDIAN_GAP_SETBACK_M` (4 m) further back than at an ordinary end, so the opening is about 12 m;
+a painted median's chevrons stop at the same stations.
+
+**Lanes and routing.** `RegionGraph::open_node_allows_u_turn` holds at a gap, so the router allows
+the U-turn there. The lane builder gives it one connector each way, from the innermost lane (0
+or -1, beside the median) into the innermost lane back; through lanes join directly as at any
+pass-through node. Tests: `core/tests/road_median_gaps.rs`.
+
 #### Drawing a median (round R3b2)
 
 A stroke carries the road tool's median as it carries the tunnel intent:

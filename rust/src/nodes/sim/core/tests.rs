@@ -17,6 +17,7 @@ pub(super) mod fields;
 pub(super) mod graded_stage;
 mod parking;
 mod road_edit_order;
+mod road_median_gaps;
 mod road_families;
 mod road_grade_separation;
 mod road_mesh_seams;

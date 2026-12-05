@@ -685,10 +685,12 @@ impl Edge {
         self.median.map_or(0.0, |median| median.width_m * 0.5)
     }
 
-    /// The frontage access buildings along the edge get: a raised median keeps cars on their
-    /// own carriageway, whatever the stored policy (which survives the median's removal).
+    /// The frontage access buildings along the edge get: a median, raised or painted
+    /// (`ROAD-144`: a painted median may not be driven over either), keeps cars on their own
+    /// carriageway, whatever the stored policy (which survives the median's removal). Cars cross
+    /// it only at a median gap's U-turn or a junction.
     pub fn effective_vehicle_frontage_access(&self) -> VehicleFrontageAccess {
-        if self.median.is_some_and(RoadMedian::is_raised) {
+        if self.median.is_some() {
             VehicleFrontageAccess::SameSideOnly
         } else {
             self.vehicle_frontage_access
@@ -860,6 +862,26 @@ impl RegionGraph {
             && self.live_node_connection_count(node) == 2
     }
 
+    /// Whether `node` is a median gap (`ROAD-144`): typed [`NodeType::MedianGap`] and joining
+    /// exactly two live car roads that both carry a median. Every rule that treats the node
+    /// specially reads this, so the type is inert once a third arm, a removal or a cross-section
+    /// edit changes that. `O(degree)`.
+    pub(crate) fn is_median_gap(&self, node: u32) -> bool {
+        let node = self.get_valid_node(node);
+        if self.node(node).node_type != NodeType::MedianGap {
+            return false;
+        }
+        let mut arms = self
+            .node_adjacency(node)
+            .iter()
+            .map(|&id| self.edge(id))
+            .filter(|edge| !edge.deleted);
+        let divided = |edge: Option<&Edge>| {
+            edge.is_some_and(|edge| edge.median.is_some() && edge.primary_type == TransitType::Road)
+        };
+        divided(arms.next()) && divided(arms.next()) && arms.next().is_none()
+    }
+
     /// Resets each of `nodes` that is typed [`NodeType::LaneTransition`] but no longer joins two
     /// live edges to [`NodeType::Junction`] (`ROAD-95`): a bulldozed pocket pair leaves a road
     /// end, not a hidden node. Not a border role, so the role revision is kept. `O(sum of
@@ -1012,11 +1034,12 @@ mod tests {
             edge.effective_vehicle_frontage_access(),
             VehicleFrontageAccess::SameSideOnly
         );
+        // A painted median may not be driven over either (`ROAD-144`).
         edge.median = RoadMedian::from_tool(1, 1.0).unwrap();
         assert_eq!(edge.median_half_width(), 0.5);
         assert_eq!(
             edge.effective_vehicle_frontage_access(),
-            edge.vehicle_frontage_access
+            VehicleFrontageAccess::SameSideOnly
         );
     }
 

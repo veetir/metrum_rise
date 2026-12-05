@@ -166,7 +166,11 @@ pub(crate) fn build_vehicle_connections_at_node(
     let node_has_any_vehicle_conn = node_whitelists_vehicle_turns(graph, node_id);
     let node_allows_direct_pass_through = vehicle_deg == 2 && !node_has_any_vehicle_conn;
     // Dead ends allow the U-turn at an open node; the router reads the same edge-level rule.
+    // At a median gap (`ROAD-144`) only the innermost lane turns, into the innermost lane back
+    // (lane 0 and -1 lie beside the median).
     let allows_u_turn = graph.open_node_allows_u_turn(node_id as u32);
+    let gap = graph.is_median_gap(node_id as u32);
+    let u_turn_lanes = |from: i8, to: i8| !gap || (matches!(from, 0 | -1) && matches!(to, 0 | -1));
 
     for &(in_edge_id, in_lane_idx, in_lane_id, in_end) in &inbound {
         // Global whitelist mode: if the node has ANY user vehicle connection (lane_idx ≠ ±100),
@@ -199,7 +203,9 @@ pub(crate) fn build_vehicle_connections_at_node(
 
         for &(out_edge_id, out_lane_idx, out_lid, out_end) in &outbound {
             let allowed = match &defaults {
-                Some(_) if out_edge_id == in_edge_id => allows_u_turn,
+                Some(_) if out_edge_id == in_edge_id => {
+                    allows_u_turn && u_turn_lanes(in_lane_idx, out_lane_idx)
+                }
                 Some(defaults) => defaults.allows(graph, in_lane_idx, out_edge_id, out_lane_idx),
                 None => explicit.is_some_and(|rules| rules.contains(&(out_edge_id, out_lane_idx))),
             };

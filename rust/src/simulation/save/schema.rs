@@ -864,6 +864,7 @@ pub fn node_type_to_i64(value: NodeType) -> i64 {
         NodeType::Transfer => 4,
         NodeType::Border => 5,
         NodeType::LaneTransition => 6,
+        NodeType::MedianGap => 7,
     }
 }
 
@@ -876,6 +877,7 @@ pub fn node_type_from_i64(value: i64) -> Result<NodeType, SaveLoadError> {
         4 => Ok(NodeType::Transfer),
         5 => Ok(NodeType::Border),
         6 => Ok(NodeType::LaneTransition),
+        7 => Ok(NodeType::MedianGap),
         _ => Err(SaveLoadError::custom(format!(
             "unknown NodeType value {}",
             value

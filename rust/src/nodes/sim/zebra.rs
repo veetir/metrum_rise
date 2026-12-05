@@ -31,6 +31,13 @@ enum Action {
         segment: usize,
         cut: Vector3,
     },
+    // A median gap's split (`ROAD-144`): the zebra's split with no crossing, at a
+    // [`NodeType::MedianGap`] node.
+    Gap {
+        edge: usize,
+        segment: usize,
+        cut: Vector3,
+    },
     Override {
         node: u32,
         edge: usize,
@@ -357,6 +364,7 @@ impl<L: RoadLandSource> RoadEditSite<'_, L> {
         let mut refused = None;
         let target = match action {
             Action::Split { .. } => Some((self.graph.node_count() as u32, self.graph.edge_count())),
+            Action::Gap { .. } => None,
             Action::Override {
                 node,
                 edge,
@@ -411,15 +419,24 @@ impl<L: RoadLandSource> RoadEditSite<'_, L> {
                 let edit = join_zebra_pair(self.graph, [first, second], node);
                 (HashSet::from([first, second]), Some(edit))
             }
-            Action::Split { edge, segment, cut } => {
+            Action::Split { edge, segment, cut } | Action::Gap { edge, segment, cut } => {
+                let gap = matches!(action, Action::Gap { .. });
                 let end_clip = self.graph.edge(edge).end_clip;
-                let node = self.graph.add_node(cut, NodeType::Junction);
+                let kind = if gap {
+                    NodeType::MedianGap
+                } else {
+                    NodeType::Junction
+                };
+                let node = self.graph.add_node(cut, kind);
                 let split = split_edge_graph(self.graph, edge, segment, node, None)
-                    .ok_or_else(|| refusal("zebra_near_junction"))?;
+                    .ok_or_else(|| refusal(action.near_junction()))?;
                 let second = split.new_edge_id;
                 self.graph.edge_mut(second).end_clip = end_clip;
-                self.graph.set_crosswalk_override(node, edge, false);
-                let mut changed = self.apply_crosswalk_toggle(node, second, true);
+                let mut changed = HashSet::new();
+                if !gap {
+                    self.graph.set_crosswalk_override(node, edge, false);
+                    changed = self.apply_crosswalk_toggle(node, second, true);
+                }
                 changed.extend([edge, second]);
                 let edit = PocketApplied {
                     first: edge,
@@ -439,18 +456,26 @@ impl Action {
     // The split's own guard ([`split_clear_of_ends`]), checked before the graph changes.
     fn split_refusal(self, graph: &RegionGraph) -> Result<(), RoadRejection> {
         match self {
-            Self::Split { edge, cut, .. }
+            Self::Split { edge, cut, .. } | Self::Gap { edge, cut, .. }
                 if !split_clear_of_ends(&graph.edge(edge).geometry, cut) =>
             {
-                Err(refusal("zebra_near_junction"))
+                Err(refusal(self.near_junction()))
             }
             _ => Ok(()),
         }
     }
 
+    // The refusal of a split too near the road's end.
+    fn near_junction(self) -> &'static str {
+        match self {
+            Self::Gap { .. } => "median_gap_near_junction",
+            _ => "zebra_near_junction",
+        }
+    }
+
     fn scope(self, graph: &RegionGraph) -> (HashSet<usize>, HashSet<u32>) {
         match self {
-            Self::Split { edge, .. } => {
+            Self::Split { edge, .. } | Self::Gap { edge, .. } => {
                 let source = graph.edge(edge);
                 (
                     HashSet::from([edge]),
@@ -481,7 +506,50 @@ impl Action {
     }
 }
 
+/// The least distance along its road from a median gap to either end of the road piece it splits
+/// (`ROAD-144`): each half keeps room for both its noses and a stretch of median.
+pub(crate) const MEDIAN_GAP_MIN_END_M: f32 = 30.0;
+
 impl SimCore {
+    /// Opens a median gap (`ROAD-144`) on edge `edge` at `station` metres along its centreline:
+    /// one road edit, with the zebra split's undo record and local repairs. The new node's id, or
+    /// the refusal: `median_gap_not_divided` off a two-way surface car road with a median and no
+    /// pocket or ring, `median_gap_near_junction` within [`MEDIAN_GAP_MIN_END_M`] of either end.
+    /// `O(edge points)` plus the zebra commit's local repairs.
+    pub(crate) fn add_median_gap(
+        &mut self,
+        edge: usize,
+        station: f32,
+    ) -> Result<u32, RoadRejection> {
+        self.adopt_pending_cell_lots();
+        self.allocator
+            .prepare_building_site_query_index(self.config.zone_cell_m);
+        let record = self
+            .region_graph
+            .get_edge(edge)
+            .filter(|record| !record.deleted)
+            .ok_or_else(|| refusal("median_gap_not_divided"))?;
+        if record.class != EdgeClass::Standard
+            || record.primary_type != TransitType::Road
+            || record.fwd_lanes == 0
+            || record.bkw_lanes == 0
+            || record.median.is_none()
+            || record.pocket.is_some()
+            || record.roundabout.is_some()
+        {
+            return Err(refusal("median_gap_not_divided"));
+        }
+        let length = self.region_graph.calculate_length(centreline(record));
+        if !(MEDIAN_GAP_MIN_END_M..=length - MEDIAN_GAP_MIN_END_M).contains(&station) {
+            return Err(refusal("median_gap_near_junction"));
+        }
+        let (_, segment, cut) =
+            crossing_cut(record, station).ok_or_else(|| refusal("median_gap_near_junction"))?;
+        let node = self.region_graph.node_count() as u32;
+        self.commit_zebra(Action::Gap { edge, segment, cut }, false)?;
+        Ok(node)
+    }
+
     /// Applies the click as one road edit, or returns the same refusal as a hover on this graph.
     pub(crate) fn edit_zebra(&mut self, point: Vector3) -> Result<(), RoadRejection> {
         self.adopt_pending_cell_lots();
@@ -499,7 +567,7 @@ impl SimCore {
     fn commit_zebra(&mut self, action: Action, removing: bool) -> Result<(), RoadRejection> {
         let mut site = self.road_edit_site();
         let (TriedGraphEdit { checkpoint, take }, kerbs) = site.try_zebra(action)?;
-        if !removing && kerbs.is_none() {
+        if !removing && !matches!(action, Action::Gap { .. }) && kerbs.is_none() {
             return Err(refusal("crosswalk_arm_not_eligible"));
         }
         let (mut edges, nodes) = action.scope(site.graph);

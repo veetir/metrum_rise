@@ -32,7 +32,7 @@ pub(crate) use arms::{
     road_end_neighbours, road_ends_among,
 };
 pub(crate) use layout::{CROSSWALK_DEPTH_M, SIDEWALK_CORNER_RADIUS_M};
-pub(crate) use span::NOSE_CLEARANCE_M;
+pub(crate) use span::{MEDIAN_GAP_SETBACK_M, NOSE_CLEARANCE_M};
 pub(crate) use geometry::CoverageTriangle;
 #[cfg(test)]
 pub(crate) use geometry::{RoadSurfaceTriangleQueryIndex, triangulate_constrained_rings_xz};
