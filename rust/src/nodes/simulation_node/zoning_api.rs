@@ -432,10 +432,16 @@ impl SimulationNode {
         if asset_id.is_empty() {
             return GString::from("no service building selected");
         }
-        let result = {
+        let (result, opened_gaps) = {
             let mut core = self.lock_core();
-            core.place_service_building_internal(&asset_id, world_x, world_z)
+            let nodes = core.region_graph.node_count();
+            let result = core.place_service_building_internal(&asset_id, world_x, world_z);
+            // A site on a divided road may open median gaps (`ROAD-144`).
+            (result, core.region_graph.node_count() != nodes)
         };
+        if opened_gaps {
+            self.publish_roads_changed_by_site_edit();
+        }
         match result {
             Ok(_) => {
                 self.refresh_snapshot_from_core();
@@ -478,10 +484,16 @@ impl SimulationNode {
             dict.set("building_id", -1_i64);
             return dict;
         }
-        let result = {
+        let (result, opened_gaps) = {
             let mut core = self.lock_core();
-            core.place_industry_building_internal(&asset_id, world_x, world_z)
+            let nodes = core.region_graph.node_count();
+            let result = core.place_industry_building_internal(&asset_id, world_x, world_z);
+            // A site on a divided road may open median gaps (`ROAD-144`).
+            (result, core.region_graph.node_count() != nodes)
         };
+        if opened_gaps {
+            self.publish_roads_changed_by_site_edit();
+        }
         match result {
             Ok(building_id) => {
                 {

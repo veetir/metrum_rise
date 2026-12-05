@@ -313,16 +313,25 @@ impl SimulationNode {
         let Some(preview) = decode_preview(cells.as_slice(), dependencies.as_slice()) else {
             return false;
         };
-        let (applied, publication) = {
+        let (applied, publication, opened_gaps) = {
             let mut core = self.lock_core();
+            let nodes = core.region_graph.node_count();
             let applied = core.apply_cell_selection_internal(&preview, profile);
+            // Paint that opened median gaps changed the roads (`ROAD-144`); they publish below.
+            let opened_gaps = core.region_graph.node_count() != nodes;
             // The road tool's preview tests its pieces against the painted cells it publishes
             // (`ROAD-68` open question 25); unchanged roads publish in `O(1)`.
             (
                 applied,
-                applied.then(|| core.publish_road_tool_view()).flatten(),
+                (applied && !opened_gaps)
+                    .then(|| core.publish_road_tool_view())
+                    .flatten(),
+                opened_gaps,
             )
         };
+        if opened_gaps {
+            self.publish_roads_changed_by_site_edit();
+        }
         if let Some(publication) = publication {
             self.road_tool.publish(publication);
         }

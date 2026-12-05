@@ -26,8 +26,8 @@ pub(crate) const POCKET_MEDIAN_STUB_M: f32 = 0.3;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum MedianStyle {
-    /// Flush asphalt between the lane groups, marked with hatching; frontage turns may cross
-    /// it. It adds no band to the roadbed.
+    /// Flush asphalt between the lane groups, marked with hatching; like a raised median it is
+    /// crossed only at junctions and median gaps (`ROAD-144`). It adds no band to the roadbed.
     Painted = 1,
     /// A raised grass strip between kerbs.
     KerbedGrass = 2,

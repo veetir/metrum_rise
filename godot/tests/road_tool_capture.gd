@@ -39,6 +39,8 @@
 ## the overlapped stretch outlined).
 ## `METRUM_ROAD_TOOL_CAPTURE_SET=crossings` writes five ROAD-143 stills of a straight road
 ## crossing a C twice and of a many-point stroke crossing itself, with their four-way junctions.
+## `METRUM_ROAD_TOOL_CAPTURE_SET=median_gaps` writes ROAD-144's: a 2 + 2 road with a grass median
+## and one with a painted median, industrial paint along each opening a median gap.
 extends SceneTree
 
 const RoadToolScript := preload("res://scripts/tools/road_tool.gd")
@@ -96,9 +98,11 @@ func _run() -> void:
 	_tool.active = true
 	_tool.begin_preview_measurement()
 	var capture_set := OS.get_environment("METRUM_ROAD_TOOL_CAPTURE_SET")
-	if capture_set in ["snapping", "scurve_freeform", "restyle", "batch_ghost", "scurve_steps", "continuous_chains", "ui1", "joins", "crossings"]:
+	if capture_set in ["snapping", "scurve_freeform", "restyle", "batch_ghost", "scurve_steps", "continuous_chains", "ui1", "joins", "crossings", "median_gaps"]:
 		if capture_set == "crossings":
 			await _capture_crossings()
+		elif capture_set == "median_gaps":
+			await _capture_median_gaps()
 		elif capture_set == "joins":
 			await _capture_joins()
 		elif capture_set == "snapping":
@@ -708,6 +712,49 @@ func _capture_crossings() -> void:
 		_camera.look_at(views[name][1])
 		await _capture(name)
 		# Resume outside the render signal before asking the renderer for another view.
+		await process_frame
+
+# ROAD-144: industrial paint along a divided road opens a median gap a little past the paint.
+func _capture_median_gaps() -> void:
+	_tool.active = false
+	var industrial := -1
+	for profile: Dictionary in _simulation.get_zone_profiles():
+		if profile.get("zone_type", "") == "industrial":
+			industrial = int(profile["runtime_id"])
+			break
+	_expect(industrial > 0, "An industrial zoning profile exists")
+	# Grass median (style 2, 3 m) at z = 300, painted (style 1, 1 m) at z = 480.
+	for road in [[300.0, 2, 3.0], [480.0, 1, 1.0]]:
+		var z: float = road[0]
+		await _commit_crossing_stroke(PackedVector3Array([Vector3(-150.0, 0.0, z), Vector3(150.0, 0.0, z)]))
+		var edge: int = _simulation.get_hovered_edge(0.0, z)
+		var section: Dictionary = _simulation.get_edge_cross_section(edge)
+		_expect(_simulation.set_edge_cross_section(edge, 2, 2, road[1], road[2], 0,
+			int(section["speed_kmh"]), int(section["sidewalks"]), true, true),
+			"The road at z %s takes a median" % z)
+		await _frames(5)
+		var path := PackedVector2Array()
+		for x in range(-40, 41, 8):
+			path.append(Vector2(x, z - 20.0))
+		var preview: Dictionary = _simulation.get_zoning_cells_preview_packed(3, path, 10.0, industrial)
+		_expect(preview.get("valid", false), "Cells along the road at z %s" % z)
+		_expect(_simulation.apply_zoning_cells_preview(preview["cells"], preview["dependencies"], industrial),
+			"Industrial paint along the road at z %s" % z)
+		var gap: int = _simulation.get_closest_node(Vector3(48.0, 0.0, z), 10.0)
+		_expect(gap >= 0 and _simulation.get_node_connection_count(gap) == 2,
+			"The paint opens a gap past it at z %s" % z)
+	if _failures > 0:
+		return
+	var views := {
+		"grass-whole": [Vector3(0.0, 60.0, 380.0), Vector3(10.0, 0.0, 300.0)],
+		"grass-gap": [Vector3(48.0, 26.0, 330.0), Vector3(48.0, 0.0, 300.0)],
+		"painted-whole": [Vector3(0.0, 60.0, 560.0), Vector3(10.0, 0.0, 480.0)],
+		"painted-gap": [Vector3(48.0, 26.0, 510.0), Vector3(48.0, 0.0, 480.0)],
+	}
+	for name: String in views:
+		_camera.position = views[name][0]
+		_camera.look_at(views[name][1])
+		await _capture(name)
 		await process_frame
 
 func _crossing_nodes() -> Array[int]:

@@ -303,3 +303,27 @@ fn a_placed_farm_opens_a_gap_that_undo_alone_takes_back() {
         "the site stays"
     );
 }
+
+// The painted median's marking vertices within `half_x` of x = 0 on the road's centre band.
+fn hatching_near_middle(core: &mut SimCore, half_x: f32) -> usize {
+    core.precompute_road_mesh_data();
+    let mesh = core
+        .transit_network
+        .try_generate_mesh_data(&core.region_graph, &core.heightmap)
+        .expect("current roadbed");
+    mesh.marking_vertices
+        .iter()
+        .filter(|v| v.x.abs() < half_x && v.z.abs() < PAINTED.width_m * 0.5 + 0.2)
+        .count()
+}
+
+#[test]
+fn a_gap_stops_the_painted_hatching() {
+    let (mut core, edge) = divided_road(Some(PAINTED));
+    assert!(
+        hatching_near_middle(&mut core, 3.0) > 0,
+        "hatching mid-road"
+    );
+    core.add_median_gap(edge, 150.0).unwrap();
+    assert_eq!(hatching_near_middle(&mut core, 3.0), 0, "the gap is open");
+}

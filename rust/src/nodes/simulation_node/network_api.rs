@@ -1300,6 +1300,20 @@ impl SimulationNode {
     // view and a snapshot carrying the new render generation, as the simulation thread does
     // after its own commands. A refused edit publishes nothing. O(the edit's closure) plus the
     // publication's graph copy when the graph changed.
+    /// Publishes roads a non-road edit changed, as [`Self::publish_road_edit`] does: zoning paint
+    /// or a placed site that opened median gaps (`ROAD-144`).
+    pub(crate) fn publish_roads_changed_by_site_edit(&mut self) {
+        let (snapshot, publication) = {
+            let mut core = self.lock_core();
+            let publication = core.finalize_network_render_products();
+            (core.build_snapshot(), publication)
+        };
+        snapshot.install(&self.snapshot);
+        if let Some(publication) = publication {
+            self.road_tool.publish(publication);
+        }
+    }
+
     fn publish_road_edit(&mut self, edit: impl FnOnce(&mut SimCore) -> bool) -> bool {
         let (snapshot, publication) = {
             let mut core = self.lock_core();
