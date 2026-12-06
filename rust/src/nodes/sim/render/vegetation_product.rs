@@ -472,6 +472,26 @@ pub(crate) fn canopy_cover_scale(plant: &AuthoredPlant) -> f32 {
     (scale * canopy_height_ratio(species, variant, jittered_height_scale(scale, seed))) as f32
 }
 
+/// The tree kind the renderer draws for `plant`, resolved as [`place`] resolves its mesh: the
+/// pin, else the appearance seed. `None` for a bush, a rock or a pin past the species' meshes.
+pub(crate) fn canopy_kind(plant: &AuthoredPlant) -> Option<CanopyKind> {
+    let species = usize::from(plant.species);
+    if species >= BUSH {
+        return None;
+    }
+    let pin = plant.variant & !FIXED_LOOK;
+    if usize::from(pin) > VARIANT_COUNTS[species] {
+        return None;
+    }
+    let seed = if plant.variant & FIXED_LOOK != 0 {
+        i64::from(hash_int(i64::from(plant.yaw.to_bits())))
+    } else {
+        i64::from(hash_vector2(plant.x, plant.z))
+    };
+    let variant = appearance_variant(species, usize::from(pin).wrapping_sub(1), seed);
+    canopy_model(species, variant).map(|(kind, _)| kind)
+}
+
 // Counting sort by (species, variant), stable, so each bucket keeps placement order.
 fn group(scratch: &mut Scratch) {
     let Scratch {

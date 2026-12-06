@@ -3,7 +3,8 @@
 //! Fixed-resolution crown coverage from the renderer's accepted canopy decisions.
 
 use super::*;
-use crate::nodes::sim::render::vegetation_product::canopy_cover_scale;
+use crate::nodes::sim::render::vegetation_product::{canopy_cover_scale, canopy_kind};
+use crate::simulation::vegetation::edits::CanopyKind;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // Independent of the saved candidate spacing. One world-aligned 1 m sample per bit produces
@@ -28,7 +29,14 @@ pub(super) struct Coverage {
     width: usize,
     height: usize,
     samples: Vec<AtomicU64>,
+    // The samples under pine and under spruce crowns, for the forest floor's kind.
+    pine: Vec<AtomicU64>,
+    spruce: Vec<AtomicU64>,
 }
+
+/// Neighbourhood, in texels each way, over which the forest floor's stand and its tree mix are
+/// averaged (`TEXEL_M * (2 * r + 1)` = 40 m), so the floor lies between crowns too.
+const FLOOR_RADIUS_TEXELS: usize = 2;
 
 impl Coverage {
     /// Evaluates O(K + A) local candidates/additions with indexed footprint queries.
@@ -43,6 +51,8 @@ impl Coverage {
             width,
             height,
             samples: (0..width * height).map(|_| AtomicU64::new(0)).collect(),
+            pine: (0..width * height).map(|_| AtomicU64::new(0)).collect(),
+            spruce: (0..width * height).map(|_| AtomicU64::new(0)).collect(),
         };
         let (cell_m, salt) = grid(core, VegetationLayer::Canopy);
         let low = cell_at(
@@ -99,6 +109,11 @@ impl Coverage {
 
     fn splat(&self, plant: &Plant) {
         let radius = crown_radius(plant);
+        let kind = match canopy_kind(plant) {
+            Some(CanopyKind::Pine) => Some(&self.pine),
+            Some(CanopyKind::Spruce) => Some(&self.spruce),
+            _ => None,
+        };
         let center = Vector2::new(plant.x, plant.z);
         let low = ((center - Vector2::splat(radius) - self.origin) / TEXEL_M).floor();
         let high = ((center + Vector2::splat(radius) - self.origin) / TEXEL_M).floor();
@@ -115,8 +130,11 @@ impl Coverage {
                     }
                 }
                 // OR is commutative: overlap is a union, independent of scheduling or order.
-                self.samples[z as usize * self.width + x as usize]
-                    .fetch_or(mask, Ordering::Relaxed);
+                let index = z as usize * self.width + x as usize;
+                self.samples[index].fetch_or(mask, Ordering::Relaxed);
+                if let Some(kind) = kind {
+                    kind[index].fetch_or(mask, Ordering::Relaxed);
+                }
             }
         }
     }
@@ -156,7 +174,7 @@ impl Coverage {
 
     /// Converts the completed patch to the existing dictionary/packed-array bridge format.
     pub(super) fn payload(&self, generations: [i64; 18]) -> VarDictionary {
-        let mut data = self.grid();
+        let mut data = self.dictionary(PackedByteArray::from(self.floor_bytes().as_slice()));
         data.set(
             "generations",
             PackedInt64Array::from(generations.as_slice()),
@@ -164,20 +182,50 @@ impl Coverage {
         data
     }
 
+    /// Four bytes a texel for the terrain and the grass: the crown cover ([`Self::byte`]); the
+    /// stand, the cover averaged over [`FLOOR_RADIUS_TEXELS`] around; and the shares of that
+    /// neighbourhood's crown samples under pine and under spruce (the rest broadleaf; both zero
+    /// where no crown is near). Clamped at the grid edge. `O(texels * (2 * r + 1)^2)`.
+    fn floor_bytes(&self) -> Vec<u8> {
+        let count = |samples: &[AtomicU64]| -> Vec<u32> {
+            samples
+                .iter()
+                .map(|sample| sample.load(Ordering::Relaxed).count_ones())
+                .collect()
+        };
+        let (fill, pine, spruce) = (count(&self.samples), count(&self.pine), count(&self.spruce));
+        let stand = self.stand_bytes(FLOOR_RADIUS_TEXELS);
+        let radius = FLOOR_RADIUS_TEXELS;
+        let mut bytes = Vec::with_capacity(fill.len() * 4);
+        for i in 0..fill.len() {
+            let (x, z) = (i % self.width, i / self.width);
+            let xs = x.saturating_sub(radius)..(x + radius + 1).min(self.width);
+            let zs = z.saturating_sub(radius)..(z + radius + 1).min(self.height);
+            let (mut all, mut pines, mut spruces) = (0u32, 0u32, 0u32);
+            for zz in zs {
+                for xx in xs.clone() {
+                    let j = zz * self.width + xx;
+                    all += fill[j];
+                    pines += pine[j].min(fill[j]);
+                    spruces += spruce[j].min(fill[j]);
+                }
+            }
+            let share = |part: u32| {
+                if all == 0 {
+                    0
+                } else {
+                    ((part.min(all) * 255 + all / 2) / all) as u8
+                }
+            };
+            bytes.extend([self.byte(i), stand[i], share(pines), share(spruces)]);
+        }
+        bytes
+    }
+
     /// The texels' bytes, as the bridge's (tests).
     #[cfg(test)]
     pub(super) fn bytes(&self) -> Vec<u8> {
         (0..self.samples.len()).map(|i| self.byte(i)).collect()
-    }
-
-    /// Dimensions, bytes and world bounds alone, for a reader that tracks no revisions.
-    pub(super) fn grid(&self) -> VarDictionary {
-        let mut bytes = PackedByteArray::new();
-        bytes.resize(self.samples.len());
-        for (i, byte) in bytes.as_mut_slice().iter_mut().enumerate() {
-            *byte = self.byte(i);
-        }
-        self.dictionary(bytes)
     }
 
     /// Coverage averaged over the `(2 * radius + 1)` texel square around each texel, in the
@@ -328,6 +376,8 @@ mod tests {
             width,
             height,
             samples: (0..width * height).map(|_| AtomicU64::new(0)).collect(),
+            pine: (0..width * height).map(|_| AtomicU64::new(0)).collect(),
+            spruce: (0..width * height).map(|_| AtomicU64::new(0)).collect(),
         };
         for &i in full {
             coverage.samples[i].store(u64::MAX, Ordering::Relaxed);
