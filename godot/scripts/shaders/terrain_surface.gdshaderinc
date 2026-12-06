@@ -880,7 +880,11 @@ void fragment() {
 		// Rust publishes accepted crown coverage. One bilinear fetch; no stand-field mirror.
 		vec2 cover_uv = (var_world_pos.xz - land_cover_world_bounds.xy)
 			/ max(land_cover_world_bounds.zw, vec2(0.001));
-		float land_cover = texture(land_cover_texture, cover_uv).r;
+		vec4 cover_texel = texture(land_cover_texture, cover_uv);
+		float land_cover = cover_texel.r;
+		// The floor's ground: closed crowns, or a stand between its crowns, and what grows on it.
+		float floor_ground = forest_floor_amount(cover_texel);
+		vec3 floor_kinds = forest_floor_kinds(cover_texel);
 		// A lone crown fills at most about 0.45 of its 8 m texel, and bilinear filtering spreads it
 		// over 16 m. Its own shadow is smaller than that and lies off to one side, so as floor it
 		// drew a blurred brown disc larger than the tree. Litter and shade therefore follow only
@@ -973,19 +977,25 @@ void fragment() {
 			ROUGHNESS = 1.0;
 			SPECULAR = PAVING_SPECULAR;
 		} else {
-			color = apply_grass_detail(color, var_world_pos, clamp(grass_detail_mask, 0.0, 1.0));
+			// The lawn photo's detail is meadow; the forest floor draws its own.
+			color = apply_grass_detail(color, var_world_pos,
+				clamp(grass_detail_mask, 0.0, 1.0) * (1.0 - 0.9 * floor_ground));
 			// The turf under and between the blades (`VEG-38`). The forest floor keeps a quarter of
 			// the meadow's blades (grass.gdshader), so a quarter of their shade.
 			vec2 turf_tilt;
-			color = apply_grass_turf(color, var_world_pos, clamp(grass_detail_mask, 0.0, 1.0),
-				var_view_distance_m, 1.0 - 0.76 * floor_cover, turf_tilt);
+			// The sward's shade follows what stands on the floor: dense heath, sparse grass on moss.
+			float floor_sward = dot(floor_kinds, vec3(0.6, 0.15, 0.35));
+			color = apply_grass_turf(color, var_world_pos,
+				clamp(grass_detail_mask, 0.0, 1.0) * (1.0 - 0.85 * floor_ground),
+				var_view_distance_m, mix(1.0, floor_sward, floor_ground), turf_tilt);
 			// Litter, moss and duff replace grass hue at the same albedo luminance. The floor is
 			// darker than a meadow because of the light that reaches it, not because of its albedo:
 			// the tree shadows remove the sun, and the sky term below removes the sky the crowns hide.
-			vec3 forest_floor = mix(vec3(0.46, 0.40, 0.28), vec3(0.38, 0.45, 0.30), macro_mask);
-			vec3 luminance_weights = vec3(0.2126, 0.7152, 0.0722);
-			forest_floor *= dot(color, luminance_weights) / dot(forest_floor, luminance_weights);
-			color = mix(color, forest_floor, floor_cover);
+			// The speckle is a few centimetres to a third of a metre: full within 40 m.
+			// The leaves (4-6 cm) within about 20 m of the camera, the speckle within 40 m.
+			float floor_detail = 1.0 - smoothstep(18.0, 70.0, var_view_distance_m);
+			vec3 forest_floor = forest_floor_color(var_world_pos.xz, floor_kinds, color_luminance(color), floor_detail);
+			color = mix(color, forest_floor, floor_ground * grass_detail_mask);
 			// Past the cascades there are no tree shadows left to supply it, and the floor of a
 			// closed stand returned to open-meadow brightness while the crowns standing on it kept
 			// their own replacement term. That is the pale far field: lit field with dark specks,

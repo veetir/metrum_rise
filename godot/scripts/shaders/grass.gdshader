@@ -80,6 +80,10 @@ const float GRAIN_BLADE_SATURATION = 0.88;
 
 varying vec3 root_position;
 varying float forest_cover;
+// The forest floor's kinds (heath, moss, herbs; forest_floor_kinds) and the closed crowns'
+// share, which alone dims the sky.
+varying vec3 floor_kinds;
+varying float crown_floor;
 varying float field_cover;
 varying float blade_height;
 varying float grass_sheen;
@@ -108,6 +112,15 @@ float overlay_at(sampler2D map, vec4 bounds, vec2 world_xz) {
 		return 0.0;
 	}
 	return textureLod(map, uv, 0.0).r;
+}
+
+vec4 overlay4_at(sampler2D map, vec4 bounds, vec2 world_xz) {
+	vec2 uv = (world_xz - bounds.xy) / max(bounds.zw, vec2(0.001));
+	if (bounds.z <= 0.0 || bounds.w <= 0.0 || any(lessThan(uv, vec2(0.0)))
+			|| any(greaterThan(uv, vec2(1.0)))) {
+		return vec4(0.0);
+	}
+	return textureLod(map, uv, 0.0);
 }
 
 float height_at(vec2 uv) {
@@ -170,6 +183,8 @@ void vertex() {
 	blade_near = density;
 	blade_tone = 0.5;
 	forest_cover = 0.0;
+	floor_kinds = vec3(0.0, 0.0, 1.0);
+	crown_floor = 0.0;
 	grass_sheen = 1.0;
 	blade_height = UV.y;
 	if (keep) {
@@ -191,12 +206,15 @@ void vertex() {
 		surface.yz += vec2(delta.x + delta.z - delta.y - delta.w,
 			delta.x + delta.w - delta.y - delta.z) / 1.6;
 		root_position.y = surface.x - 0.025;
-		float cover = overlay_at(land_cover_texture, land_cover_world_bounds, xz);
-		forest_cover = cover * smoothstep(0.35, 0.7, cover) * (1.0 - field_cover);
+		vec4 cover = overlay4_at(land_cover_texture, land_cover_world_bounds, xz);
+		forest_cover = forest_floor_amount(cover) * (1.0 - field_cover);
+		floor_kinds = forest_floor_kinds(cover);
+		crown_floor = cover.r * smoothstep(0.35, 0.7, cover.r) * (1.0 - field_cover);
 		keep = natural > 0.99 && textureLod(watermap, water_uv, 0.0).r < 0.001
 			&& dot(surface.yz, surface.yz) < 0.36
 			&& overlay_at(coal_pit_texture, coal_pit_overlay_world_bounds, xz) < 0.01
-			&& cell_random(cell, 197u + part_salt) < mix(1.0, 0.24, forest_cover);
+			// Heath and moss carry a few blades, herbs some; the ground draws the rest.
+			&& cell_random(cell, 197u + part_salt) < mix(1.0, dot(floor_kinds, vec3(0.2, 0.12, 0.35)), forest_cover);
 	}
 	if (keep) {
 		// Grain stands 0.8 to 1 m. Meadow height follows its patch (tall where the meadow is
@@ -205,7 +223,8 @@ void vertex() {
 		if (even) {
 			blade_tone = grass_patch(xz);
 			height = mix(0.27, 0.48, blade_tone) * mix(0.9, 1.1, cell_random(cell, 229u + part_salt))
-				* mix(1.0, 0.55, forest_cover) * smoothstep(0.0, 0.85, density);
+				* mix(1.0, dot(floor_kinds, vec3(0.6, 0.45, 0.75)), forest_cover);
+			height *= smoothstep(0.0, 0.85, density);
 		}
 		float angle = cell_random(cell, 293u + part_salt) * TAU;
 		mat2 turn = mat2(vec2(cos(angle), sin(angle)), vec2(-sin(angle), cos(angle)));
@@ -228,7 +247,7 @@ void vertex() {
 		float wave = sin(phase) * 0.5 + 0.5;
 		float lean = min(weather_wind.y, 3.5) * gust_factor
 			* (0.10 + storminess * 0.12 + wave * mix(0.10, 0.24, storminess));
-		lean *= mix(1.0, 0.35, forest_cover) * mix(1.0, 1.2, field_cover);
+		lean *= mix(1.0, dot(floor_kinds, vec3(0.5, 0.4, 0.5)), forest_cover) * mix(1.0, 1.2, field_cover);
 		lean = min(lean, 1.15);
 		float bend = lean * UV.y;
 		blade_xz += downwind * sin(bend) * height * UV.y;
@@ -285,8 +304,7 @@ void fragment() {
 	vec3 color = terrain_surface_color(root_position.y, macro, 0.0);
 	color = apply_natural_land_variation(color, root_position.xz, 0.0, 0.0, 0.0, 0.0, 0.0);
 	color = grass_ground_mean(color, root_position);
-	vec3 floor_color = mix(vec3(0.46, 0.40, 0.28), vec3(0.38, 0.45, 0.30), macro);
-	floor_color *= dot(color, vec3(0.2126, 0.7152, 0.0722)) / dot(floor_color, vec3(0.2126, 0.7152, 0.0722));
+	vec3 floor_color = forest_floor_color(root_position.xz, floor_kinds, color_luminance(color), 0.0);
 	color = mix(color, floor_color, forest_cover);
 	if (field_cover > 0.5) {
 		color = terrain_grain_field_color(root_position.xz);
@@ -312,7 +330,7 @@ void fragment() {
 	IRRADIANCE = vec4(0.0, 0.0, 0.0, 1.0);
 	RADIANCE = vec4(0.0, 0.0, 0.0, 1.0);
 	EMISSION = color * ground_shadow_ambient * scene_ambient_light.rgb
-		* mix(1.0, canopy_floor_sky_transmission, 1.0 - pow(1.0 - forest_cover, 2.0));
+		* mix(1.0, canopy_floor_sky_transmission, 1.0 - pow(1.0 - crown_floor, 2.0));
 	grass_cloud_sun = weather_cloud_sun((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
 	if (zoning_mask_enabled) {
 		apply_zoning_ground(root_position, CAMERA_POSITION_WORLD, ALBEDO, EMISSION);

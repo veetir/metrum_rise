@@ -438,6 +438,75 @@ vec3 apply_grass_turf(vec3 color, vec3 grass_position, float grass_mask, float d
 	return color * (1.0 + relief * near) * mix(1.0, GRASS_TURF_SHADE, near * sward);
 }
 
+// Forest floor (ground types experiment). The land cover texel holds the crown cover (r), the
+// stand around it over 40 m (g), and the shares of that stand's crowns under pine (b) and spruce
+// (a); a single-channel map (the backdrop's, the empty one) reads g = 0 and carries no mix.
+
+// How much of the ground is forest floor, 0 on a meadow to 1 in a stand: closed crowns, or a
+// stand between its crowns. The generated forest's crowns cover about 10-22 % of a 40 m square
+// (one tree per 16 m canopy cell), a lone tree a few per cent.
+float forest_floor_amount(vec4 cover) {
+	float crowns = cover.r * smoothstep(0.35, 0.7, cover.r);
+	return max(crowns, smoothstep(0.035, 0.11, cover.g));
+}
+
+// The floor's kinds, summing to 1: heath under pine (x), moss under spruce (y), herbs and litter
+// under broadleaf (z). Without a mix (g = 0) the floor is the herb kind.
+vec3 forest_floor_kinds(vec4 cover) {
+	float known = step(0.002, cover.g);
+	float pine = cover.b * known;
+	float spruce = cover.a * known;
+	// Sharpen the mix a little: a stand reads as the kind most of its trees are.
+	vec3 kinds = pow(vec3(pine, spruce, max(1.0 - pine - spruce, 0.0)), vec3(1.6));
+	return kinds / max(kinds.x + kinds.y + kinds.z, 1e-4);
+}
+
+// The floor's albedo at `xz` for `kinds`, at `luma` scaled by each kind's brightness. Heath: an
+// olive-yellow carpet of dwarf shrubs, finely speckled with russet leaves, greener blueberry
+// stretches and pale lichen. Moss: a deep green carpet of cushions with brown needle duff between.
+// Broadleaf: green herbs over leaf litter. `detail` (1 near, 0 far) fades the fine speckle where a
+// pixel spans more than it, so far ground keeps its mean colour without shimmer. Six value-noise
+// reads.
+vec3 forest_floor_color(vec2 xz, vec3 kinds, float luma, float detail) {
+	float broad = noise2d(xz * 0.09 + vec2(41.0, 13.0));
+	float mid = noise2d(xz * 0.31 + vec2(3.1, 7.7));
+	float fine = mix(0.5, noise2d(xz * 3.1 + vec2(5.0, 29.0)), detail);
+	float finer = mix(0.5, noise2d(xz * 7.3 + vec2(11.0, 2.0)), detail);
+	float lichen = smoothstep(0.66, 0.84, noise2d(xz * 0.17 + vec2(17.0, 3.0)) * 0.75 + fine * 0.25);
+	vec3 heath = mix(vec3(0.47, 0.45, 0.23), vec3(0.37, 0.42, 0.19), smoothstep(0.35, 0.75, mid));
+	heath = mix(heath, vec3(0.47, 0.33, 0.21), smoothstep(0.55, 0.85, fine) * 0.55);
+	heath = mix(heath, vec3(0.66, 0.66, 0.56), lichen * 0.55);
+	heath *= mix(0.82, 1.14, finer);
+	vec3 moss = mix(vec3(0.27, 0.39, 0.14), vec3(0.33, 0.44, 0.15), mid);
+	moss = mix(moss, vec3(0.36, 0.29, 0.19), smoothstep(0.62, 0.86, noise2d(xz * 0.45 + vec2(7.0, 51.0))) * 0.8);
+	moss *= mix(0.78, 1.18, fine) * mix(0.9, 1.08, finer);
+	vec3 herb = mix(vec3(0.34, 0.46, 0.22), vec3(0.45, 0.38, 0.26), smoothstep(0.5, 0.8, mid) * 0.7);
+	herb *= mix(0.88, 1.1, fine);
+	// Near the camera the heath is leaves seen from above and the moss its cushions: a 4 cm and a
+	// 6 cm lattice of discs, each its own colour (one hash a pixel each).
+	float leaves = smoothstep(0.9, 1.0, detail);
+	if (leaves > 0.0) {
+		vec2 leaf_cell = floor(xz / 0.04);
+		vec2 leaf_hash = hash22(leaf_cell);
+		float leaf = smoothstep(0.0, 0.004, 0.017 - length(xz - (leaf_cell + 0.25 + 0.5 * leaf_hash) * 0.04));
+		vec3 leaf_color = leaf_hash.x < 0.45 ? vec3(0.33, 0.43, 0.15) : leaf_hash.x < 0.68 ? vec3(0.21, 0.31, 0.12)
+			: leaf_hash.x < 0.88 ? vec3(0.52, 0.48, 0.21) : vec3(0.52, 0.30, 0.17);
+		// The ground between the leaves is in their shade.
+		heath *= mix(1.0, 0.5, leaves);
+		heath = mix(heath, leaf_color * mix(0.8, 1.25, leaf_hash.y), leaf * leaves * step(leaf_hash.y, 0.9));
+		vec2 cushion_cell = floor(xz / 0.06);
+		vec2 cushion_hash = hash22(cushion_cell + 31.0);
+		float cushion = 1.0 - length(xz - (cushion_cell + 0.5) * 0.06) / 0.042;
+		moss *= mix(1.0, mix(0.72, 1.22, clamp(cushion, 0.0, 1.0)) * mix(0.9, 1.1, cushion_hash.x), leaves);
+	}
+	// The floor's albedo is below a meadow's: shrubs, moss and litter are darker than lit grass.
+	vec3 lumas = vec3(0.82, 0.66, 0.82) * mix(0.92, 1.08, broad);
+	heath = match_luminance(heath, luma * lumas.x * color_luminance(heath) / 0.44);
+	moss = match_luminance(moss, luma * lumas.y * color_luminance(moss) / 0.35);
+	herb = match_luminance(herb, luma * lumas.z * color_luminance(herb) / 0.40);
+	return heath * kinds.x + moss * kinds.y + herb * kinds.z;
+}
+
 float hillshade_mask(vec3 normal) {
 	// Held at the authored cartographic angle rather than following the live sun. This mask is
 	// a readability device baked into albedo, so swinging it with the day cycle would double
