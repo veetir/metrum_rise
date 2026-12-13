@@ -2206,3 +2206,60 @@ fn a_patch_biome_texture_matches_sample_grid_on_the_land_cover_texels() {
     // The stripes reach the patch: more than one class.
     assert!(bytes.iter().any(|&b| b != bytes[0]));
 }
+
+// `VEG-41`: the CPU biome grid on a world without imported biomes gives the rules' classes (an
+// independent `resolve_biome_map` with no authored layer), each byte `sample_grid`'s primary at
+// its texel's centre; over a patch's texture it is that texture, texel for texel.
+#[test]
+fn the_cpu_biome_grid_gives_the_rules_classes_on_the_textures_texels() {
+    use crate::simulation::biome::derive::resolve_biome_map;
+    use crate::simulation::biome::{AuthoredBiomes, Biome, BiomeSample, LandCover};
+    let mut core = super::super::tests::vegetation_test_core(Default::default());
+    core.authored_biomes = AuthoredBiomes::from_world_config(&core.config);
+    core.resolve_biome_map_internal();
+    let rules = resolve_biome_map(
+        &core.config,
+        &core.heightmap,
+        &core.watermap,
+        &core.vegetation,
+        &AuthoredBiomes::from_world_config(&core.config),
+    );
+    assert_eq!(core.biome_map.land_cover(), LandCover::StandField);
+
+    // A rect off the lattice on every side.
+    let rect = Rect2::new(Vector2::new(-301.5, -97.0), Vector2::new(610.0, 395.25));
+    let (bounds, width, height) = rect_texel_grid(rect).unwrap();
+    assert_eq!([bounds.x, bounds.y], [-304.0, -104.0]);
+    assert_eq!((width, height), (77, 51));
+    assert!(bounds.x + bounds.z >= rect.position.x + rect.size.x);
+    assert!(bounds.y + bounds.w >= rect.position.y + rect.size.y);
+    let bytes = biome_texels(&core.biome_map, bounds, width, height);
+    let mut expected = vec![BiomeSample::pure(Biome::MesicForest); width * height];
+    rules.sample_grid(bounds.x + 4.0, bounds.y + 4.0, 8.0, width, height, &mut expected);
+    for (i, (byte, sample)) in bytes.iter().zip(&expected).enumerate() {
+        assert_eq!(*byte, sample.primary as u8, "texel {i}");
+    }
+    // The stand field leaves meadow between the forest.
+    assert!(bytes.contains(&(Biome::Meadow as u8)));
+    assert!(bytes.contains(&(Biome::MesicForest as u8)));
+
+    // A rect just inside a patch's texture takes exactly its texels.
+    let layout = PatchLayout::new(&core);
+    let world_size = Vector2::new(layout.half_w * 2.0, layout.half_h * 2.0);
+    let key = Vector2i::new(2, 1);
+    let (patch_bounds, patch_w, patch_h) = patch_texel_grid(world_size, layout.span, key).unwrap();
+    let inside = Rect2::new(
+        Vector2::new(patch_bounds.x + 0.5, patch_bounds.y + 0.5),
+        Vector2::new(patch_bounds.z - 1.0, patch_bounds.w - 1.0),
+    );
+    assert_eq!(rect_texel_grid(inside), Some((patch_bounds, patch_w, patch_h)));
+    // Nothing for an empty, inverted, unbounded or over-large rect.
+    for bad in [
+        Rect2::new(Vector2::ZERO, Vector2::ZERO),
+        Rect2::new(Vector2::ZERO, Vector2::new(-8.0, 8.0)),
+        Rect2::new(Vector2::ZERO, Vector2::new(f32::INFINITY, 8.0)),
+        Rect2::new(Vector2::ZERO, Vector2::new(8.0 * 4097.0, 8.0)),
+    ] {
+        assert_eq!(rect_texel_grid(bad), None, "{bad:?}");
+    }
+}

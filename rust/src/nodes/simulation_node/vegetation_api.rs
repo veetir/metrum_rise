@@ -623,7 +623,36 @@ pub(crate) fn patch_texel_grid(
     ))
 }
 
-/// One class id byte per texel of a [`patch_texel_grid`] (`bounds`, `width` x `height`),
+/// Texels a side [`rect_texel_grid`] gives at most: 32 km, past any world.
+pub(crate) const RECT_TEXEL_GRID_MAX: usize = 4096;
+
+/// The smallest grid of the patch textures' 8 m texels (multiples of 8 m in world space) that
+/// covers `rect` (x world x, y world z): its world rectangle `(min_x, min_z, size_x, size_z)` and
+/// texel counts. `None` for a rect without area, not finite, or over [`RECT_TEXEL_GRID_MAX`]
+/// texels a side. The CPU biome grid (`VEG-41`) uses it so its texels are the textures'. `O(1)`.
+pub(crate) fn rect_texel_grid(rect: Rect2) -> Option<(Vector4, usize, usize)> {
+    let end = rect.position + rect.size;
+    let finite = [rect.position.x, rect.position.y, end.x, end.y]
+        .iter()
+        .all(|v| v.is_finite());
+    if !finite || rect.size.x <= 0.0 || rect.size.y <= 0.0 {
+        return None;
+    }
+    let first = (rect.position / land_cover::TEXEL_M).floor();
+    let texels = (end / land_cover::TEXEL_M).ceil() - first;
+    let limit = RECT_TEXEL_GRID_MAX as f32;
+    if texels.x > limit || texels.y > limit {
+        return None;
+    }
+    let (origin, size) = (first * land_cover::TEXEL_M, texels * land_cover::TEXEL_M);
+    Some((
+        Vector4::new(origin.x, origin.y, size.x, size.y),
+        texels.x as usize,
+        texels.y as usize,
+    ))
+}
+
+/// One class id byte per texel of a [`patch_texel_grid`] or [`rect_texel_grid`] (`bounds`, `width` x `height`),
 /// row-major: the primary biome at each texel's centre, the dominant class of the four samples
 /// around it (`BiomeMap::sample_grid`). `O(texels)`, one allocation.
 pub(crate) fn biome_texels(

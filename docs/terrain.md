@@ -28475,6 +28475,13 @@ so no patch build waits for the core; `terrain.gd` uploads it at a patch's build
 when the map's revision moved. The grass copies both through `TERRAIN_PARAMETERS`. Nothing reads
 it yet: the forest floor (workstream A) is its first reader.
 
+The same classes on the CPU: `get_biome_grid(rect)` gives the bytes of the smallest grid of those
+8 m texels covering a world rectangle, with its `origin` (a multiple of 8 m), `texel_m`, size and
+the map's `revision` (`vegetation_api::rect_texel_grid`, at most 4,096 texels a side), read from
+the render snapshot, so stamping by class on the CPU agrees with `biome_class_at` texel for
+texel. On a world without imported biomes the map holds the rules' classes (meadow outside the
+generated stands), and the grid gives those.
+
 #### Trees by biome (`VEG-03`)
 
 The generator reads the map at every candidate (`generated_candidate`, the rates and mixes in

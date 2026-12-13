@@ -44,6 +44,7 @@
 //! | | `get_biome_at` | debug probes |
 //! | | `get_biome_debug_map` | `terrain.gd` (debug view `biome`) |
 //! | | `get_biome_patch` | `terrain.gd` (patch materials, grass) |
+//! | | `get_biome_grid` | none yet (the forest floor's CPU stamping) |
 //! | | `get_biome_map_revision` | `terrain.gd`, `terrain_biome_debug.gd` |
 //! | **Environment** | `get_pollution_image_data` | `overlay_manager.gd` |
 //! | | `get_noise_image_data` | `overlay_manager.gd` |

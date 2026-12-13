@@ -3,7 +3,7 @@
 ## The biome map's bridge (`VEG-41`): a created world has a resolved map at a fresh revision,
 ## `get_biome_at` names its classes, `get_biome_debug_map` carries one class byte per terrain
 ## sample with texel-centred bounds, `get_biome_patch` gives a patch's 8 m texture on its land
-## cover texels, and the terrain debug view `biome` (15) uploads it and turning the view off
+## cover texels, `get_biome_grid` gives the same classes on the CPU, and the terrain debug view `biome` (15) uploads it and turning the view off
 ## releases it.
 extends SceneTree
 
@@ -63,6 +63,22 @@ func _run() -> void:
 		"patch texels are 8 m from one texel before the patch, got %s" % patch_bounds)
 	_expect(int(patch.get("revision", -1)) == simulation.get_biome_map_revision(), "the patch carries the map's revision")
 	_expect(simulation.get_biome_patch(Vector2i(-1, 0)).is_empty(), "a patch outside the world has no texture")
+
+	# The CPU grid over the same texels is the patch texture, byte for byte, and each texel is
+	# the point query's primary class at its centre.
+	var inside := Rect2(patch_bounds.x + 0.5, patch_bounds.y + 0.5, patch_bounds.z - 1.0, patch_bounds.w - 1.0)
+	var grid: Dictionary = simulation.get_biome_grid(inside)
+	_expect(grid.get("origin", Vector2.INF) == Vector2(patch_bounds.x, patch_bounds.y) and float(grid.get("texel_m", 0.0)) == 8.0,
+		"the grid lies on the texture's texels, got %s" % grid.get("origin"))
+	_expect(grid.get("bytes", PackedByteArray()) == patch_bytes, "the grid over a patch is its texture")
+	var grid_bytes: PackedByteArray = grid.get("bytes", PackedByteArray())
+	var grid_width := int(grid.get("width", 0))
+	for iz in range(0, int(grid.get("height", 0)), 7):
+		for ix in range(0, grid_width, 7):
+			var centre: Vector2 = grid["origin"] + (Vector2(ix, iz) + Vector2(0.5, 0.5)) * 8.0
+			var primary := int(simulation.get_biome_at(centre.x, centre.y)["primary"])
+			_expect(grid_bytes[iz * grid_width + ix] == primary, "grid texel (%d, %d) is the point query's class" % [ix, iz])
+	_expect(simulation.get_biome_grid(Rect2(0, 0, 0, 8)).is_empty(), "a rect without area has no grid")
 
 	# The debug view uploads the map while it is on and releases it when it is off.
 	var debug := TerrainBiomeDebug.new()

@@ -84,6 +84,30 @@ impl SimulationNode {
         out
     }
 
+    /// Returns the biome classes over `rect` (x world x, y world z) for stamping on the CPU, on
+    /// the patch textures' 8 m texels (`VEG-41`): `bytes`, one class id per texel, row-major
+    /// (`width` x `height`); `origin`, the first texel's minimum corner, a multiple of `texel_m`
+    /// (8 m), so texel `(ix, iz)` holds `floor((p - origin) / texel_m)`; and `revision`, the
+    /// map's. Each byte is what `biome_class_at` gives the shader on that texel. Empty for a
+    /// rect without area or over 4,096 texels a side. O(texels), read from the render
+    /// snapshot without the core lock.
+    #[func]
+    pub fn get_biome_grid(&self, rect: Rect2) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        let Some((bounds, width, height)) = vegetation_api::rect_texel_grid(rect) else {
+            return out;
+        };
+        let map = self.biome_map();
+        let bytes = vegetation_api::biome_texels(&map, bounds, width, height);
+        out.set("bytes", PackedByteArray::from(bytes));
+        out.set("origin", Vector2::new(bounds.x, bounds.y));
+        out.set("texel_m", bounds.z / width as f32);
+        out.set("width", width as i64);
+        out.set("height", height as i64);
+        out.set("revision", map.revision() as i64);
+        out
+    }
+
     /// Returns the biome map's revision, which changes whenever the map is replaced.
     #[func]
     pub fn get_biome_map_revision(&self) -> i64 {
