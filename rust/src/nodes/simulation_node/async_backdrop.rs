@@ -91,25 +91,25 @@ pub(crate) fn check(spawner: &BackdropSpawner) {
     state.running = true;
     drop(state);
     let next = spawner.clone();
-    spawner.async_jobs.spawn(move || run(&next));
+    spawner.async_jobs.spawn(move || run(&next, false));
 }
 
 /// Runs the job now on the calling thread (a world's setup, `TERRAIN-41` D2: the load shows the
 /// backdrop from its first frame instead of after a job queued behind the load's payload jobs):
 /// the build samples the blocks on the background pool's workers and returns when it is
-/// installed. Nothing when a job is running or the core is busy. Returns whether this world's
-/// product exists afterwards. `O(blocks x 129^2)` reads, about 1 ms on the shipped map.
+/// installed. It waits for the core as any main-thread caller does (the turnstile): a job that
+/// holds the core at that moment would otherwise leave the load's first frames without cells.
+/// Nothing when a job is running. Returns whether this world's product exists afterwards.
+/// `O(blocks x 129^2)` reads, about 1 ms on the shipped map, plus the wait for the core.
 pub(crate) fn run_now(spawner: &BackdropSpawner) -> bool {
     {
-        let Ok(mut state) = spawner.shared.state.try_lock() else {
-            return false;
-        };
+        let mut state = spawner.shared.state.lock().unwrap();
         if state.running {
             return false;
         }
         state.running = true;
     }
-    run(spawner);
+    run(spawner, true);
     let world = spawner.shared.world();
     let state = spawner.shared.state.lock().unwrap();
     state.product.as_ref().is_some_and(|product| product.world == world)
@@ -123,10 +123,11 @@ struct Taken {
     water: Arc<SparseChunkGrid<f32>>,
 }
 
-// One sampling job: a build or a refresh, then the job's end.
-fn run(spawner: &BackdropSpawner) {
+// One sampling job: a build or a refresh, then the job's end. `wait`: the sources are taken
+// waiting for the core (a world's setup) instead of under `try_lock`.
+fn run(spawner: &BackdropSpawner, wait: bool) {
     let world = spawner.shared.world();
-    let taken = take(spawner);
+    let taken = take(spawner, wait);
     let mut state = spawner.shared.state.lock().unwrap();
     let Some(taken) = taken else {
         state.running = false;
@@ -186,12 +187,17 @@ fn run(spawner: &BackdropSpawner) {
     }
 }
 
-// The core's sources under `try_lock`: `O(storage chunks)` pointer copies and one `Arc`.
-fn take(spawner: &BackdropSpawner) -> Option<Taken> {
-    if spawner.turnstile.has_waiter() {
-        return None;
-    }
-    let core = SimulationNode::try_lock_shared_core(&spawner.core)?;
+// The core's sources under `try_lock`, or waiting for the core through the turnstile when
+// `wait`: `O(storage chunks)` pointer copies and one `Arc`.
+fn take(spawner: &BackdropSpawner, wait: bool) -> Option<Taken> {
+    let core = if wait {
+        SimulationNode::wait_for_shared_core(&spawner.turnstile, &spawner.core)
+    } else {
+        if spawner.turnstile.has_waiter() {
+            return None;
+        }
+        SimulationNode::try_lock_shared_core(&spawner.core)?
+    };
     let key = source_key(&core);
     let layout = key.layout?;
     Some(Taken {

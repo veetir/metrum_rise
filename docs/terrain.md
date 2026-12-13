@@ -22186,7 +22186,12 @@ whatever the map's size.
 (`StreamNode.set_backdrop_drawing`), then `StreamNode.build_backdrop()` runs D1's sampling job on the
 calling thread and makes the textures at once, so the load's first frame shows the backdrop (without
 it the first job queued behind the load's payload jobs and the first frames showed sky: on the
-low-spec stand-in below the first 1.5 s of frames). The overlay, coal pit and field overlay
+low-spec stand-in below the first 1.5 s of frames). That setup build waits for the core through the
+turnstile and for the backdrop's lock, as any main-thread caller does; the per-frame jobs keep
+`try_lock`. Until 2026-12-13 it also used `try_lock`, so a payload or land cover job holding the core
+at that moment left the first frames without cells until a frame's retry found the core free:
+`terrain_backdrop_handover_test` failed in 6 of 10 gates on this Mac (the Rust suite in parallel),
+up to about 30 whole-map frames uncovered, and passed 4 of 4 after. The overlay, coal pit and field overlay
 parameters follow the patch materials' updates. The block's textures are bound to its material once
 and replaced under their handles by D1's refreshes, so an edit under a drawn cell shows without a
 rebind.
