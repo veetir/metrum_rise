@@ -114,26 +114,26 @@ impl VegetationGenerator {
         //       [conifer, spruce of conifers, aspen of broadleaves]
         match biome {
             Biome::MesicForest | Biome::Meadow | Biome::Water | Biome::OpenMire => generic(true),
-            // Lehto: spruce with birch and aspen, a dense shrub layer.
+            // Lehto: birch, spruce and aspen (40 / 40 / 20), no pine; a dense shrub layer.
             Biome::HerbRichForest => named(
                 CANOPY_STAND_ACCEPT,
                 0.75,
                 ROCK_ACCEPT,
                 1.05,
-                [0.45, 0.85, 0.30],
+                [0.40, 1.0, 1.0 / 3.0],
             ),
-            // VT and CT: open pine heath over lichen and heather.
-            Biome::DryHeathForest => named(0.66, 0.35, 0.015, 0.90, [0.90, 0.10, 0.10]),
+            // VT and CT: open pine heath over lichen and heather (pine 92, spruce 3, birch 5).
+            Biome::DryHeathForest => named(0.66, 0.35, 0.015, 0.90, [0.95, 3.0 / 95.0, 0.0]),
             // Thin soil over bedrock: sparse low pine, boulders.
             Biome::RockyForest => named(0.40, 0.25, 0.080, 0.70, [0.90, 0.05, 0.10]),
             // Korpi: spruce and downy birch on wet peat.
             Biome::SpruceMire => named(0.70, 0.55, 0.002, 0.90, [0.75, 0.85, 0.05]),
-            // Räme: sparse stunted pine.
-            Biome::PineMire => named(0.42, 0.45, 0.0, 0.55, [0.92, 0.05, 0.0]),
+            // Räme: sparse stunted pine (pine 92, spruce 2, birch 6).
+            Biome::PineMire => named(0.42, 0.45, 0.0, 0.55, [0.94, 2.0 / 94.0, 0.0]),
             // Birch-fringed shores, thinner stands.
             Biome::Lakeshore => named(0.55, 0.55, ROCK_ACCEPT, 0.95, [0.40, 0.40, 0.15]),
-            // Sorted sand and gravel: pine.
-            Biome::Esker => named(0.70, 0.35, ROCK_ACCEPT, 1.0, [0.92, 0.05, 0.10]),
+            // Sorted sand and gravel: pine with a little birch (pine 95, birch 5).
+            Biome::Esker => named(0.70, 0.35, ROCK_ACCEPT, 1.0, [0.95, 0.0, 0.0]),
             // Young regrowth: few low saplings of birch and pine in a dense shrub layer.
             Biome::Clearcut => named(0.10, 0.85, ROCK_ACCEPT, 0.35, [0.50, 0.30, 0.20]),
         }
@@ -202,6 +202,38 @@ mod tests {
                 (profile.canopy, profile.understory, profile.rock),
                 (0.0, 0.0, 0.0)
             );
+        }
+    }
+
+    // The concept round's art direction (pine / spruce / birch / aspen, percent); spruce mire
+    // keeps its own mix.
+    #[test]
+    fn species_mixes_follow_the_ground_concepts() {
+        let generator = VegetationGenerator::default();
+        for (biome, expected) in [
+            (Biome::DryHeathForest, [92.0, 3.0, 5.0, 0.0]),
+            (Biome::Esker, [95.0, 0.0, 5.0, 0.0]),
+            (Biome::PineMire, [92.0, 2.0, 6.0, 0.0]),
+            (Biome::HerbRichForest, [0.0, 40.0, 40.0, 20.0]),
+            (Biome::SpruceMire, [11.25, 63.75, 23.75, 1.25]),
+        ] {
+            let CanopyMix::Named {
+                conifer,
+                spruce,
+                aspen,
+            } = generator.stand_profile(biome, true).mix
+            else {
+                panic!("{biome:?} names its mix");
+            };
+            let shares = [
+                conifer * (1.0 - spruce),
+                conifer * spruce,
+                (1.0 - conifer) * (1.0 - aspen),
+                (1.0 - conifer) * aspen,
+            ];
+            for (share, percent) in shares.iter().zip(expected) {
+                assert!((share * 100.0 - percent).abs() < 1e-4, "{biome:?}: {shares:?}");
+            }
         }
     }
 }

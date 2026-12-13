@@ -560,6 +560,9 @@ func _hide_brush_preview() -> void:
 	_hide_point_preview()
 	if _preview_visible:
 		_preview_visible = false
+		# The biome brush shares the disc's globals: show sets them all again.
+		_preview_mode = -1
+		_preview_footprint = Vector3.INF
 		RenderingServer.global_shader_parameter_set("vegetation_brush_enabled", false)
 
 func _update_point_preview(pos: Vector2, delta := 0.0) -> void:

@@ -46,6 +46,9 @@
 //! | | `get_biome_patch` | `terrain.gd` (patch materials, grass) |
 //! | | `get_biome_grid` | none yet (the forest floor's CPU stamping) |
 //! | | `get_biome_map_revision` | `terrain.gd`, `terrain_biome_debug.gd` |
+//! | | `get_biome_edit_generation`, `get_biome_patch_generation` | `terrain.gd`, `terrain_biome_debug.gd` (live painting) |
+//! | | `paint_biome`, `end_biome_stroke`, `get_biome_brush_max_radius` | `biome_brush_tool.gd` |
+//! | | `get_biome_debug_colors` | `biome_brush_tool.gd`, `terrain_panel.gd` |
 //! | **Environment** | `get_pollution_image_data` | `overlay_manager.gd` |
 //! | | `get_noise_image_data` | `overlay_manager.gd` |
 //! | | `get_desirability_image_data` | `overlay_manager.gd` |

@@ -22213,7 +22213,12 @@ whatever the map's size.
 (`StreamNode.set_backdrop_drawing`), then `StreamNode.build_backdrop()` runs D1's sampling job on the
 calling thread and makes the textures at once, so the load's first frame shows the backdrop (without
 it the first job queued behind the load's payload jobs and the first frames showed sky: on the
-low-spec stand-in below the first 1.5 s of frames). The overlay, coal pit and field overlay
+low-spec stand-in below the first 1.5 s of frames). That setup build waits for the core through the
+turnstile and for the backdrop's lock, as any main-thread caller does; the per-frame jobs keep
+`try_lock`. Until 2026-12-13 it also used `try_lock`, so a payload or land cover job holding the core
+at that moment left the first frames without cells until a frame's retry found the core free:
+`terrain_backdrop_handover_test` failed in 6 of 10 gates on this Mac (the Rust suite in parallel),
+up to about 30 whole-map frames uncovered, and passed 4 of 4 after. The overlay, coal pit and field overlay
 parameters follow the patch materials' updates. The block's textures are bound to its material once
 and replaced under their handles by D1's refreshes, so an edit under a drawn cell shows without a
 rebind.
@@ -28418,23 +28423,26 @@ Two layers:
 
 - **Authored** (`AuthoredBiomes`): what a world definition stores, `world_biome_chunks` (format
   7; one byte a sample in 512 m storage chunks, 255 unknown, chunks wholly unknown left out). A
-  world of format 6 or older loads with none. The world editor writes it back unchanged.
+  world of format 6 or older loads with none. The world editor writes it back with what its biome
+  brush painted: a painted sample stores its class with bit 0x40 set (`BIOME_PAINTED`), so the
+  format is unchanged.
 - **Resolved** (`BiomeMap`): every sample, built by `biome::derive::resolve_biome_map` when a
   world is created or loaded from a world definition, after its water, and saved in the game
   save (`biome_chunks`, save format 135; chunks wholly mesic left out). A loaded game reads the
   map it was saved with, so later terrain edits never move it. `SimCore::biome_map` is an
   `Arc`, replaced whole with a higher `revision()`.
 
-Resolution, per sample, in this order: under water (baseline depth above 1 mm) water; within
-16 m (8-neighbour steps) of water and at most 2 m above its level lakeshore, unless the authored
-class is a mire; the authored class; else terrain rules on slope (central differences of the
+Resolution, per sample, in this order: under water (baseline depth above 1 mm) water; a painted
+class; within 16 m (8-neighbour steps) of water and at most 2 m above its level lakeshore, unless
+the authored class is a mire; the authored class; else terrain rules on slope (central differences of the
 ground, the water surface over water) and relief (height minus the mean within 48 m): slope
 0.7 or more, or relief 6 m or more with slope 0.2 or more, rocky; relief 2.5 m or more dry
 heath; -2 m or less herb-rich; mesic otherwise. On a world with authored biomes every mire and
 open field is mapped already (the topographic database maps them all), so a gap is forest. On
 a world without, ground outside the generated tree stands (`VegetationGenerator::in_stand`) is
 meadow and a flat hollow (slope under 0.02, relief under -0.75 m) is open mire, or in a stand
-spruce or pine mire by a 160 m noise on the vegetation seed. Cost O(samples x (relief window
+spruce or pine mire by a 160 m noise on the vegetation seed. A world is surveyed when its layer
+holds a class from open data; painted classes alone leave it on the stand field. Cost O(samples x (relief window
 side, 13 samples at 8 m, + shore band steps, 2 at 8 m)), every pass parallel over rows with Rayon, temporary dense buffers
 of the sample count; every value depends only on fixed inputs, so the bytes do not depend on
 scheduling. Fresh on this Mac (M2 Pro, release `metrum-game biomes` on the Kuopio below): the
@@ -28498,9 +28506,9 @@ id constants and `biome_class_at(world_xz)` (-1 where no texture is bound). The 
 patch's land cover texels (8 m, one past the patch on every side, the same
 `vegetation_api::patch_texel_grid`); a texel holds the primary class `sample_grid` gives at its
 centre. `get_biome_patch(key)` builds it from the render snapshot, which carries the map's `Arc`,
-so no patch build waits for the core; `terrain.gd` uploads it at a patch's build and again only
-when the map's revision moved. The grass copies both through `TERRAIN_PARAMETERS`. Nothing reads
-it yet: the forest floor (workstream A) is its first reader.
+so no patch build waits for the core; `terrain.gd` uploads it at a patch's build when the map's
+revision moved, and for the biome brush when the patch's generation moved (below). The grass
+copies both through `TERRAIN_PARAMETERS`. The forest floor (workstream A) is its first reader.
 
 The same classes on the CPU: `get_biome_grid(rect)` gives the bytes of the smallest grid of those
 8 m texels covering a world rectangle, with its `origin` (a multiple of 8 m), `texel_m`, size and
@@ -28508,6 +28516,48 @@ the map's `revision` (`vegetation_api::rect_texel_grid`, at most 4,096 texels a 
 the render snapshot, so stamping by class on the CPU agrees with `biome_class_at` texel for
 texel. On a world without imported biomes the map holds the rules' classes (meadow outside the
 generated stands), and the grid gives those.
+
+#### Painting the biome map
+
+A player paints the map's classes with the biome brush: in a game from the Terrain palette's
+Land type tile (`biome_brush_tool.gd`, key 8 on the palette), before one in the world editor's
+Land Types tool (key 0). The list is the eleven land classes by plain name; water is the lakes'
+own and never painted. While the brush is the tool the terrain shows the biome view (15), the
+classes in their debug colours, and the disc on the ground is the painted class's colour.
+Ctrl with the wheel sizes the brush (8 to 256 m radius), Shift steps the class.
+
+`SimulationNode.paint_biome(pos, radius, class, stroke, wait)` (`editing/biome_paint.rs`) writes
+the class on every sample whose position lies in the disc, except water samples, into the
+resolved map (which the save stores, so a saved game keeps it with no format change) and into the
+authored layer flagged painted (which a world definition stores, so a world painted in the editor
+resolves to the same classes next time, the painting over the shore band and the open data).
+O(samples in the disc), at most 257 x 257 at the 256 m bound on a 2 m world. A press's stamp
+waits for the core; a drag's answers `busy` while the simulation holds it and paints on a later
+frame. Refusals, each with a line on the cursor chip: a class that cannot be painted, outside
+the map, only water under the brush. A drag restamps after half a radius of travel.
+
+Revision and generations. The map's `revision`, which every cached product keys on, moves once a
+stroke: at `end_biome_stroke()` (the tool's release, Ctrl+Z, leaving the tool), when another
+stroke's stamp arrives, before an undo, and at once for a standalone stamp (stroke 0). It never
+moves inside a stroke or per frame. Inside a stroke every stamp that changed a class advances the
+map's `edit_generation` and the generations of the 16 x 16-sample blocks it wrote (128 m on an 8 m
+world); `get_biome_patch_generation(key)` sums them under a patch's texels. `terrain.gd` polls
+`get_biome_edit_generation()` each frame (O(1)) and, when it moved, re-asks the textures of the
+built patches whose generation moved; the biome view re-uploads its map at most every 150 ms
+while it changes. So the classes show while the stroke is painted, and products keyed on the
+revision (the forest floor's chunks) rebuild once when it ends.
+
+The trees follow at once: a stamp restales the vegetation patches over the written samples
+(`invalidate_vegetation_over`, one sample past them for the blend), which regrow with the new
+class's mix and density. One undo entry holds a stroke (`BiomeEditUndo`: each written sample's
+resolved class and authored byte before the stroke); an undo writes them back byte for byte,
+moves the revision once and restales the same trees. The world editor has no undo for any tool.
+
+Tests: `rust/src/nodes/sim/core/tests/biome_paint.rs` (a stroke writes exactly its discs' samples,
+one revision, one undo entry, undo byte for byte; water stays; the save and the world definition
+keep the painting, which does not make a world surveyed), `godot/tests/biome_map_api_test.gd`
+(the texels inside the disc and none outside, the generations, the refusals, the view follows a
+stamp), `godot/tests/vegetation_edit_test.gd` (the palette's Land type tile).
 
 #### Trees by biome (`VEG-03`)
 
@@ -28522,13 +28572,13 @@ density choice still sets the grid). Open mire is open either way.
 | Biome, in a forest | Canopy acceptance | Conifer share | Spruce of conifers | Aspen of broadleaves | Shrubs | Rocks | Height |
 |---|---|---|---|---|---|---|---|
 | mesic, meadow (generic) | 0.78 | 0.5 | renderer's choice | renderer's choice | 0.62 | 0.010 | 1 |
-| herb-rich | 0.78 | 0.45 | 0.85 | 0.30 | 0.75 | 0.010 | 1.05 |
-| dry heath | 0.66 | 0.90 | 0.10 | 0.10 | 0.35 | 0.015 | 0.90 |
+| herb-rich | 0.78 | 0.40 | 1 | 1/3 | 0.75 | 0.010 | 1.05 |
+| dry heath | 0.66 | 0.95 | 3/95 | 0 | 0.35 | 0.015 | 0.90 |
 | rocky | 0.40 | 0.90 | 0.05 | 0.10 | 0.25 | 0.080 | 0.70 |
 | spruce mire | 0.70 | 0.75 | 0.85 | 0.05 | 0.55 | 0.002 | 0.90 |
-| pine mire | 0.42 | 0.92 | 0.05 | 0 | 0.45 | 0 | 0.55 |
+| pine mire | 0.42 | 0.94 | 2/94 | 0 | 0.45 | 0 | 0.55 |
 | lakeshore | 0.55 | 0.40 | 0.40 | 0.15 | 0.55 | 0.010 | 0.95 |
-| esker | 0.70 | 0.92 | 0.05 | 0.10 | 0.35 | 0.010 | 1 |
+| esker | 0.70 | 0.95 | 0 | 0 | 0.35 | 0.010 | 1 |
 | clearcut | 0.10 | 0.50 | 0.30 | 0.20 | 0.85 | 0.010 | 0.35 |
 | open mire (forest or not) | 0.03 | 1 | 0 | - | 0.20 | 0 | 0.40 |
 
@@ -28543,8 +28593,21 @@ golden recorder wrote identical files for all 510 uploads from the code before a
 this Mac, 2026-12-13). Cost per candidate: one O(1) sample lookup and a table match;
 not yet timed.
 
-Not done: the world-level northern term of `VEG-03` (lower height and a narrower species set
-for a Lapland world); painting; bedrock outcrop placement.
+The mixes of dry heath, esker, pine mire and herb-rich forest follow the ground concepts' art
+direction (pine / spruce / birch / aspen, percent): dry heath 92 / 3 / 5 / 0, esker 95 / 0 / 5 / 0,
+pine mire 92 / 2 / 6 / 0, herb-rich 0 / 40 / 40 / 20 (the concepts' grey alder is not a species
+in the game); `species_mixes_follow_the_ground_concepts` pins them.
+
+Bedrock needs no placement of its own: the forest floor's rocky tiles carry the outcrops wherever
+the map says rocky forest, and the generator's boulders stay as they are.
+
+Parked: the world-level northern term of `VEG-03`. It would take a world latitude (blank worlds
+at 60 degrees N, the sun's; Kuopio 62.9), ramp a term `n` from 0 at 64 degrees N to 1 at 69,
+scale stem height by `1 - 0.4 n` and fade aspen, then spruce, out of the named mixes (and pin
+pine or birch in the generic one), so every world at or south of 64 degrees N grows the same
+plants bitwise. The sun stays at 60 degrees N regardless. It needs a save-format decision first:
+the latitude must be saved with the world and the game (world definition and save), and no
+format here reads an optional table or column. Also not done: painting.
 
 ## Remaining Planned Deterministic Implementation
 

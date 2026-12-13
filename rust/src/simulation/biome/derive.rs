@@ -6,16 +6,18 @@
 //! tick; the result is saved, so later terrain edits do not move it. Precedence per sample:
 //!
 //! 1. under water (baseline depth above [`WET_DEPTH_M`]): [`Biome::Water`];
-//! 2. the shore band, land within [`SHORE_BAND_M`] of water and at most [`SHORE_RISE_M`] above
+//! 2. a class the biome brush painted ([`BIOME_PAINTED`](super::BIOME_PAINTED));
+//! 3. the shore band, land within [`SHORE_BAND_M`] of water and at most [`SHORE_RISE_M`] above
 //!    its level: [`Biome::Lakeshore`], unless the authored class is a mire;
-//! 3. the authored class, where the world definition has one;
-//! 4. terrain rules from slope and local relief (the sample's height above the mean within
+//! 4. the authored class, where the world definition has one;
+//! 5. terrain rules from slope and local relief (the sample's height above the mean within
 //!    [`RELIEF_RADIUS_M`]). On a world with surveyed biomes every mire, field and meadow is
 //!    already authored (the topographic database maps them all), so a gap there is forest
 //!    whose site type the rules choose. On a world without them, ground outside the generated
 //!    tree stands is meadow and flat hollows are mire.
 //!
-//! A world with surveyed biomes takes its forest and open land from the map
+//! A world is surveyed when its definition holds an open-data class; painting alone does not
+//! make one. A world with surveyed biomes takes its forest and open land from the map
 //! ([`LandCover::Surveyed`]); one without keeps the stand field's ([`LandCover::StandField`]).
 //!
 //! Cost: O(samples x (relief window side + shore band)), all passes parallel over rows with
@@ -23,7 +25,7 @@
 //! the shipped Kuopio) that live only for the call. Every sample's value depends only on fixed
 //! inputs, so the result does not depend on scheduling.
 
-use super::{AuthoredBiomes, Biome, BiomeMap, LandCover};
+use super::{AuthoredBiomes, BIOME_COUNT, Biome, BiomeMap, LandCover, decode_authored};
 use crate::simulation::core::config::WorldConfig;
 use crate::simulation::terrain::TerrainSystem;
 use crate::simulation::vegetation::{VegetationGenerator, value_noise};
@@ -66,7 +68,9 @@ pub(crate) fn resolve_biome_map(
     vegetation: &VegetationGenerator,
     authored: &AuthoredBiomes,
 ) -> BiomeMap {
-    let surveyed = !authored.is_empty();
+    let authored_dense = authored.clone_dense();
+    // Open data stores plain class ids; painting and gaps leave none.
+    let surveyed = authored_dense.iter().any(|&byte| usize::from(byte) < BIOME_COUNT);
     let land_cover = if surveyed {
         LandCover::Surveyed
     } else {
@@ -76,7 +80,6 @@ pub(crate) fn resolve_biome_map(
     let (width, height) = map.grid_dimensions();
     let heights = terrain.clone_source_dense();
     let depths = water.clone_baseline_depth_dense();
-    let authored_dense = authored.clone_dense();
     let (origin_x, origin_z) = map.origin();
     let grid = Grid {
         width,
@@ -107,7 +110,8 @@ struct Grid {
     origin_z: f32,
 }
 
-// The rules on dense row-major buffers; `authored` holds `BIOME_UNKNOWN` for gaps.
+// The rules on dense row-major buffers; `authored` holds `BIOME_UNKNOWN` for gaps and painted
+// classes flagged `BIOME_PAINTED`.
 fn resolve_classes(
     grid: &Grid,
     heights: &[f32],
@@ -135,9 +139,12 @@ fn resolve_classes(
         classes.par_chunks_mut(w).enumerate().for_each(|(z, row)| {
             for (x, out) in row.iter_mut().enumerate() {
                 let i = z * w + x;
-                let authored_class = Biome::from_id(authored[i]);
+                let authored = decode_authored(authored[i]);
+                let authored_class = authored.map(|(class, _)| class);
                 let biome = if depths[i] > WET_DEPTH_M {
                     Biome::Water
+                } else if let Some((class, true)) = authored {
+                    class
                 } else if shore_level[i].is_finite()
                     && surface[i] <= shore_level[i] + SHORE_RISE_M
                     && !authored_class.is_some_and(Biome::is_mire)

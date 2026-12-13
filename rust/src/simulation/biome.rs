@@ -11,8 +11,9 @@
 //!
 //! Two layers:
 //! - [`AuthoredBiomes`]: what a world definition stores, from real open data where the importer
-//!   (`tools/import_biome_map.py`) found it and [`BIOME_UNKNOWN`] elsewhere. Player painting
-//!   would write here.
+//!   (`tools/import_biome_map.py`) found it and [`BIOME_UNKNOWN`] elsewhere. The biome brush
+//!   writes here too, flagged [`BIOME_PAINTED`]: a painted class wins over the shore band and the
+//!   open data, and does not make a world surveyed.
 //! - [`BiomeMap`]: every sample resolved, by [`derive::resolve_biome_map`] when a world is
 //!   created (authored values, then water, shore and terrain rules for the gaps). The save
 //!   stores it, so a loaded game reads exactly the map it was saved with, whatever terrain edits
@@ -22,9 +23,26 @@ pub(crate) mod derive;
 
 use crate::simulation::core::config::WorldConfig;
 use crate::simulation::core::sparse_chunk_grid::SparseChunkGrid;
+use std::collections::HashMap;
 
 /// Stored value of an authored sample that no source classified.
 pub(crate) const BIOME_UNKNOWN: u8 = 0xFF;
+
+/// Flag on a stored authored class that the biome brush painted rather than the open data
+/// gave (`VEG-41`): stored as `class | BIOME_PAINTED`.
+pub(crate) const BIOME_PAINTED: u8 = 0x40;
+
+/// An authored sample's class and whether the brush painted it; `None` for an unknown sample or
+/// a byte no class has.
+pub(crate) fn decode_authored(byte: u8) -> Option<(Biome, bool)> {
+    let painted = byte != BIOME_UNKNOWN && byte & BIOME_PAINTED != 0;
+    Biome::from_id(if painted { byte & !BIOME_PAINTED } else { byte }).map(|class| (class, painted))
+}
+
+// Side of the sample blocks whose edits `BiomeMap::generation_over` counts: 128 m on an 8 m
+// world, so a patch's texture is rebuilt for a stroke a block from its edge and not one a
+// storage chunk away.
+const GENERATION_BLOCK: usize = 16;
 
 /// Number of biome classes; class ids are `0..BIOME_COUNT`.
 pub(crate) const BIOME_COUNT: usize = 12;
@@ -208,19 +226,30 @@ impl AuthoredBiomes {
         (self.lattice.width, self.lattice.height)
     }
 
-    /// The authored class of one sample, `None` where no source classified it.
-    // Interface for ground cover, painting and gameplay (VEG-41); no caller in this slice.
-    #[allow(dead_code)]
+    /// The authored class of one sample, painted or from open data; `None` where no source
+    /// classified it.
+    #[cfg(test)]
     pub(crate) fn get(&self, x: usize, z: usize) -> Option<Biome> {
-        Biome::from_id(self.classes.get(x, z))
+        decode_authored(self.classes.get(x, z)).map(|(class, _)| class)
     }
 
-    /// Sets one sample; `None` clears it back to unknown.
-    // Interface for ground cover, painting and gameplay (VEG-41); no caller in this slice.
-    #[allow(dead_code)]
+    /// Sets one sample from open data; `None` clears it back to unknown.
+    #[cfg(test)]
     pub(crate) fn set(&mut self, x: usize, z: usize, biome: Option<Biome>) {
         self.classes
             .set(x, z, biome.map_or(BIOME_UNKNOWN, |biome| biome as u8));
+    }
+
+    /// One sample's stored byte: a class, a class flagged [`BIOME_PAINTED`] or
+    /// [`BIOME_UNKNOWN`].
+    pub(crate) fn stored(&self, x: usize, z: usize) -> u8 {
+        self.classes.get(x, z)
+    }
+
+    /// Sets one sample's stored byte, as [`Self::stored`] gives it.
+    pub(crate) fn set_stored(&mut self, x: usize, z: usize, byte: u8) {
+        debug_assert!(byte == BIOME_UNKNOWN || decode_authored(byte).is_some());
+        self.classes.set(x, z, byte);
     }
 
     /// Side of the storage chunks the layer is saved in, in samples.
@@ -228,7 +257,8 @@ impl AuthoredBiomes {
         self.classes.chunk_size()
     }
 
-    /// Whether no sample is classified (a world without biome data).
+    /// Whether no sample is classified (a world without biome data or painting).
+    #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         self.classes.materialized_chunk_count() == 0
     }
@@ -242,7 +272,7 @@ impl AuthoredBiomes {
     pub(crate) fn replace_from_dense(&mut self, dense: &[u8]) -> Result<(), String> {
         if let Some(bad) = dense
             .iter()
-            .find(|&&id| id != BIOME_UNKNOWN && Biome::from_id(id).is_none())
+            .find(|&&id| id != BIOME_UNKNOWN && decode_authored(id).is_none())
         {
             return Err(format!("unknown authored biome id {bad}"));
         }
@@ -281,6 +311,13 @@ pub(crate) struct BiomeMap {
     classes: SparseChunkGrid<u8>,
     land_cover: LandCover,
     revision: u64,
+    // Advances with every painted stamp and undo (`VEG-41`), inside a stroke as well, while the
+    // revision moves once a stroke: what a live view of the painting keys on.
+    edit_generation: u64,
+    // Edits per block of `GENERATION_BLOCK` x `GENERATION_BLOCK` samples, by block coordinates:
+    // a product that reads a few blocks keys on their sum ([`Self::generation_over`]) and is
+    // rebuilt only where a stroke reached.
+    block_generations: HashMap<(usize, usize), u64>,
 }
 
 impl BiomeMap {
@@ -298,6 +335,8 @@ impl BiomeMap {
             ),
             land_cover: LandCover::StandField,
             revision: 0,
+            edit_generation: 0,
+            block_generations: HashMap::new(),
         }
     }
 
@@ -321,6 +360,85 @@ impl BiomeMap {
     pub(crate) fn with_revision(mut self, revision: u64) -> Self {
         self.revision = revision;
         self
+    }
+
+    /// Moves the revision on by one: a painted stroke ended or an undo restored samples.
+    pub(crate) fn advance_revision(&mut self) {
+        self.revision += 1;
+    }
+
+    /// Advances with every painted stamp and undo, also inside a stroke; see
+    /// [`Self::revision`] for what moves once a stroke.
+    pub(crate) fn edit_generation(&self) -> u64 {
+        self.edit_generation
+    }
+
+    /// The sum of the edit generations of the sample blocks holding the samples that
+    /// [`Self::biome_at`] reads inside the world rectangle `min..max`: it changes when a stamp
+    /// or undo changed one of those samples, and otherwise only for one in a block the
+    /// rectangle shares. O(blocks in the rectangle), no allocation.
+    pub(crate) fn generation_over(&self, min: (f32, f32), max: (f32, f32)) -> u64 {
+        if self.block_generations.is_empty() {
+            return 0;
+        }
+        let (x0, z0) = self.lattice.grid_coords(min.0, min.1);
+        let (x1, z1) = self.lattice.grid_coords(max.0, max.1);
+        let block = |coord: f32| coord as usize / GENERATION_BLOCK;
+        let mut sum = 0u64;
+        for bz in block(z0.floor())..=block(z1.ceil()) {
+            for bx in block(x0.floor())..=block(x1.ceil()) {
+                let generation = self.block_generations.get(&(bx, bz)).copied().unwrap_or(0);
+                sum = sum.wrapping_add(generation);
+            }
+        }
+        sum
+    }
+
+    /// Writes painted or restored samples `(x, z, class id)`, advancing the edit generation and
+    /// the generation of every sample block written. The revision stays: the caller moves it
+    /// once the stroke ends. O(samples), copying each written storage chunk once when it is
+    /// shared.
+    pub(crate) fn write_samples(&mut self, samples: &[(usize, usize, u8)]) {
+        if samples.is_empty() {
+            return;
+        }
+        let mut last = None;
+        for &(x, z, id) in samples {
+            debug_assert!(Biome::from_id(id).is_some());
+            self.classes.set(x, z, id);
+            let key = (x / GENERATION_BLOCK, z / GENERATION_BLOCK);
+            // Samples come in runs along a row; count each block once a run.
+            if last != Some(key) {
+                last = Some(key);
+                *self.block_generations.entry(key).or_default() += 1;
+            }
+        }
+        self.edit_generation += 1;
+    }
+
+    /// World position of sample `(x, z)`.
+    pub(crate) fn sample_position(&self, x: usize, z: usize) -> (f32, f32) {
+        (
+            self.lattice.origin_x + x as f32 * self.lattice.cell_m,
+            self.lattice.origin_z + z as f32 * self.lattice.cell_m,
+        )
+    }
+
+    /// The samples whose positions lie within `radius` of `(x, z)`, as an inclusive index range
+    /// on each axis clamped to the grid; `None` when the disc misses the world.
+    pub(crate) fn sample_range(
+        &self,
+        (x, z): (f32, f32),
+        radius: f32,
+    ) -> Option<(std::ops::RangeInclusive<usize>, std::ops::RangeInclusive<usize>)> {
+        let l = &self.lattice;
+        let axis = |centre: f32, origin: f32, count: usize| {
+            let lo = ((centre - radius - origin) / l.cell_m).ceil().max(0.0);
+            let hi = ((centre + radius - origin) / l.cell_m).floor();
+            (hi >= lo && hi >= 0.0 && lo < count as f32)
+                .then(|| lo as usize..=(hi as usize).min(count - 1))
+        };
+        Some((axis(x, l.origin_x, l.width)?, axis(z, l.origin_z, l.height)?))
     }
 
     /// Sample dimensions `(width, height)`.

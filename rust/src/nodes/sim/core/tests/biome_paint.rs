@@ -1,0 +1,262 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The biome brush (`VEG-41`): a stroke writes exactly the samples in its discs, moves the map's
+//! revision once, undoes byte for byte, leaves water alone, and the save and the world
+//! definition keep what it painted.
+
+use super::super::street_scene::{blank_world, scene_core};
+use super::temp_save_path;
+use crate::nodes::sim::core::SimCore;
+use crate::nodes::sim::editing::BiomePaintRefusal;
+use crate::simulation::biome::{BIOME_PAINTED, BIOME_UNKNOWN, Biome, LandCover};
+use crate::simulation::vegetation::VegetationConfig;
+use godot::prelude::Vector2;
+
+fn world() -> SimCore {
+    let mut core = blank_world(|_| {});
+    core.resolve_biome_map_internal();
+    core
+}
+
+// Every sample whose position lies within one of `discs`.
+fn inside(core: &SimCore, x: usize, z: usize, discs: &[(Vector2, f32)]) -> bool {
+    let (wx, wz) = core.biome_map.sample_position(x, z);
+    discs
+        .iter()
+        .any(|&(c, r)| (wx - c.x).powi(2) + (wz - c.y).powi(2) <= r * r)
+}
+
+#[test]
+fn a_stroke_paints_exactly_its_discs_moves_the_revision_once_and_undoes_byte_for_byte() {
+    let mut core = world();
+    let before = core.biome_map.clone_dense();
+    let authored_before = core.authored_biomes.clone_dense();
+    let revision = core.biome_map.revision();
+    let generation = core.biome_map.edit_generation();
+    let undo_depth = core.undo_stack.len();
+    // Off the 8 m lattice, overlapping.
+    let discs = [
+        (Vector2::new(-37.0, 11.5), 41.0),
+        (Vector2::new(5.25, 30.0), 41.0),
+    ];
+    let mut changed = 0;
+    for &(centre, radius) in &discs {
+        let stamp = core
+            .paint_biome_internal(centre, radius, Biome::RockyForest as u8, 7)
+            .unwrap();
+        changed += stamp.changed;
+        assert_eq!(
+            core.biome_map.revision(),
+            revision,
+            "no revision inside the stroke"
+        );
+    }
+    assert!(changed > 0);
+    assert!(
+        core.biome_map.edit_generation() >= generation + 2,
+        "every stamp is a live edit"
+    );
+    // The trees under the stroke regrow: its vegetation patch's revision moved.
+    let (px, pz) = core
+        .heightmap
+        .render_patch_keys_for_world_bounds(-37.0, 11.5, -37.0, 11.5)[0];
+    let key = crate::simulation::vegetation::edits::pack_patch_key(px as i32, pz as i32);
+    assert!(core.vegetation_edits.patch_generation(key) > 0);
+    // Painting the same class again over a painted disc changes nothing.
+    let again = core
+        .paint_biome_internal(discs[0].0, discs[0].1, Biome::RockyForest as u8, 7)
+        .unwrap();
+    assert_eq!(again.changed, 0);
+    assert!(core.end_biome_stroke_internal());
+    assert_eq!(core.biome_map.revision(), revision + 1, "once a stroke");
+    assert!(
+        !core.end_biome_stroke_internal(),
+        "an ended stroke moves nothing"
+    );
+    assert_eq!(
+        core.undo_stack.len(),
+        undo_depth + 1,
+        "one undo entry a stroke"
+    );
+
+    let after = core.biome_map.clone_dense();
+    let (w, h) = core.biome_map.grid_dimensions();
+    let mut painted = 0;
+    for z in 0..h {
+        for x in 0..w {
+            let i = z * w + x;
+            let stored = core.authored_biomes.stored(x, z);
+            if inside(&core, x, z, &discs) {
+                assert_eq!(
+                    after[i],
+                    Biome::RockyForest as u8,
+                    "sample ({x}, {z}) inside"
+                );
+                assert_eq!(stored, Biome::RockyForest as u8 | BIOME_PAINTED);
+                painted += usize::from(before[i] != after[i]);
+            } else {
+                assert_eq!(after[i], before[i], "sample ({x}, {z}) outside");
+                assert_eq!(stored, authored_before[i]);
+            }
+        }
+    }
+    assert_eq!(painted, changed);
+
+    assert!(core.undo_action_internal());
+    assert_eq!(
+        core.biome_map.clone_dense(),
+        before,
+        "undo restores the classes"
+    );
+    assert_eq!(
+        core.authored_biomes.clone_dense(),
+        authored_before,
+        "and the authored layer"
+    );
+    assert_eq!(
+        core.biome_map.revision(),
+        revision + 2,
+        "an undo moves the revision once"
+    );
+    assert_eq!(core.undo_stack.len(), undo_depth);
+}
+
+#[test]
+fn an_undo_ends_an_open_stroke_and_another_strokes_stamp_ends_it_too() {
+    let mut core = world();
+    let revision = core.biome_map.revision();
+    let centre = Vector2::new(0.0, 0.0);
+    core.paint_biome_internal(centre, 20.0, Biome::SpruceMire as u8, 1)
+        .unwrap();
+    core.paint_biome_internal(
+        centre + Vector2::new(100.0, 0.0),
+        20.0,
+        Biome::Esker as u8,
+        2,
+    )
+    .unwrap();
+    assert_eq!(
+        core.biome_map.revision(),
+        revision + 1,
+        "stroke 1 ended by stroke 2"
+    );
+    assert!(core.undo_action_internal());
+    // Stroke 2 ended before its undo restored it: one each.
+    assert_eq!(core.biome_map.revision(), revision + 3);
+    assert_eq!(
+        core.biome_map.class_at(centre.x, centre.y),
+        Biome::SpruceMire,
+        "stroke 1 is still there"
+    );
+    // A standalone stamp moves the revision at once.
+    core.paint_biome_internal(centre, 20.0, Biome::Clearcut as u8, 0)
+        .unwrap();
+    assert_eq!(core.biome_map.revision(), revision + 4);
+    assert!(core.open_biome_stroke.is_none());
+}
+
+#[test]
+fn the_brush_leaves_water_alone_and_says_why_it_painted_nothing() {
+    let mut core = world();
+    // A pond: the samples within 30 m of (100, 100) become water.
+    let (w, h) = core.biome_map.grid_dimensions();
+    let mut dense = core.biome_map.clone_dense();
+    let pond = (Vector2::new(100.0, 100.0), 30.0);
+    for z in 0..h {
+        for x in 0..w {
+            if inside(&core, x, z, &[pond]) {
+                dense[z * w + x] = Biome::Water as u8;
+            }
+        }
+    }
+    let mut map = (*core.biome_map).clone();
+    map.replace_from_dense(&dense).unwrap();
+    core.biome_map = std::sync::Arc::new(map);
+
+    let stamp = core
+        .paint_biome_internal(
+            Vector2::new(130.0, 100.0),
+            40.0,
+            Biome::HerbRichForest as u8,
+            3,
+        )
+        .unwrap();
+    assert!(stamp.changed > 0);
+    let after = core.biome_map.clone_dense();
+    for (i, (&old, &new)) in dense.iter().zip(&after).enumerate() {
+        if old == Biome::Water as u8 {
+            assert_eq!(new, old, "sample {i} stays water");
+            assert_eq!(core.authored_biomes.stored(i % w, i / w), BIOME_UNKNOWN);
+        }
+    }
+    let refuse = |core: &mut SimCore, centre: Vector2, radius: f32, class: u8| {
+        core.paint_biome_internal(centre, radius, class, 3)
+            .unwrap_err()
+    };
+    assert_eq!(
+        refuse(&mut core, pond.0, 20.0, Biome::Meadow as u8),
+        BiomePaintRefusal::Water
+    );
+    assert_eq!(
+        refuse(
+            &mut core,
+            Vector2::new(5000.0, 0.0),
+            20.0,
+            Biome::Meadow as u8
+        ),
+        BiomePaintRefusal::OutsideWorld
+    );
+    assert_eq!(
+        refuse(&mut core, Vector2::ZERO, 257.0, Biome::Meadow as u8),
+        BiomePaintRefusal::OutsideWorld
+    );
+    assert_eq!(
+        refuse(&mut core, Vector2::ZERO, 20.0, Biome::Water as u8),
+        BiomePaintRefusal::Class
+    );
+    assert_eq!(
+        refuse(&mut core, Vector2::ZERO, 20.0, 12),
+        BiomePaintRefusal::Class
+    );
+}
+
+#[test]
+fn the_save_and_the_world_definition_keep_the_painting() {
+    let mut core = world();
+    assert_eq!(core.biome_map.land_cover(), LandCover::StandField);
+    core.paint_biome_internal(Vector2::new(-60.0, 40.0), 50.0, Biome::RockyForest as u8, 4)
+        .unwrap();
+    core.paint_biome_internal(Vector2::new(80.0, -20.0), 50.0, Biome::SpruceMire as u8, 4)
+        .unwrap();
+    core.end_biome_stroke_internal();
+    let painted = core.biome_map.clone_dense();
+
+    let path = temp_save_path("biome_paint_save");
+    core.save_game_settled_at(path.to_str().unwrap(), None, 0)
+        .expect("save");
+    let mut loaded = scene_core();
+    loaded.load_game_internal(path.to_str().unwrap()).unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(
+        loaded.biome_map.clone_dense(),
+        painted,
+        "the save keeps the map"
+    );
+
+    // The world definition keeps the painted layer, and resolving it again gives the painting
+    // back over the rules; painting alone does not make the world surveyed.
+    let path = temp_save_path("biome_paint_world");
+    core.save_world_definition_internal(path.to_str().unwrap(), "painted")
+        .expect("save world");
+    let mut reloaded = scene_core();
+    reloaded
+        .load_world_definition_internal(path.to_str().unwrap(), VegetationConfig::default())
+        .expect("load world");
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(
+        reloaded.authored_biomes.clone_dense(),
+        core.authored_biomes.clone_dense()
+    );
+    assert_eq!(reloaded.biome_map.land_cover(), LandCover::StandField);
+    assert_eq!(reloaded.biome_map.clone_dense(), painted);
+}

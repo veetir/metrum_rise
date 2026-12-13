@@ -281,6 +281,8 @@ pub struct SimCore {
     pub(crate) authored_biomes: AuthoredBiomes,
     /// The resolved biome map every reader queries; replaced whole, never mutated in place.
     pub(crate) biome_map: Arc<BiomeMap>,
+    /// The biome brush's stroke whose changes have not moved the map's revision yet (`VEG-41`).
+    pub(crate) open_biome_stroke: Option<u64>,
     /// Live resource-extractor polygons and depletion counters.
     pub(crate) resource_extraction: ResourceExtractionSystem,
     /// Live agricultural field polygons for renewable farm production.
@@ -500,6 +502,7 @@ impl SimCore {
             resource_deposits: ResourceDepositSystem::from_world_config(&config),
             authored_biomes: AuthoredBiomes::from_world_config(&config),
             biome_map: Arc::new(BiomeMap::from_world_config(&config)),
+            open_biome_stroke: None,
             resource_extraction: ResourceExtractionSystem::new(),
             agriculture: AgricultureSystem::new(),
             world_lake_fill_preview: None,

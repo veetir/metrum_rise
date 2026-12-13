@@ -553,6 +553,8 @@ pub(crate) enum SimulationRuntimeSnapshot {
     TerrainStroke(Box<crate::nodes::sim::editing::TerrainStrokeHeights>),
     /// Cells changed by one vegetation brush stroke.
     VegetationEdit(VegetationEditUndo),
+    /// Samples changed by one biome brush stroke (`VEG-41`).
+    BiomeEdit(crate::nodes::sim::editing::BiomeEditUndo),
     /// Previous designations and affected lots of one gesture; buildings are never snapshotted.
     CellZoningEdit(crate::simulation::zoning::CellZoningEdit),
     /// The buildings and occupancy a turn pocket edit moved between its pair of edges

@@ -223,6 +223,9 @@ var _surface_commit_revision := 0
 # Land cover epoch at which every built patch whose land cover was stale was last asked for, or
 # -1 for none.
 var _land_cover_clean_epoch := -1
+# The biome map's edit generation the built patches' biome textures were last checked at
+# (`VEG-41`), or -1 for none.
+var _biome_clean_generation := -1
 # Land covers asked of the land cover jobs (`RENDER-40`, built on the background pool): key ->
 # true until handed over or cancelled, so a stale patch is asked once while its job is out.
 var _land_cover_asked := {}
@@ -479,6 +482,7 @@ func _process(delta: float) -> void:
 
 	if not network_refresh_pending and not simulation_node.is_terrain_dirty():
 		_sync_land_cover()
+	_sync_biome_edits()
 
 	var water_sync_start_us := Time.get_ticks_usec()
 	water_sync_perf_stats = _process_water_patch_texture_sync_queue(
@@ -1587,6 +1591,7 @@ func _clear_patches() -> void:
 	_prewarm_requests.clear()
 	# A load restarts both epoch counters, so an old value could match a new world.
 	_land_cover_clean_epoch = -1
+	_biome_clean_generation = -1
 	_land_cover_asked.clear()
 	_land_cover_landed.clear()
 	simulation_node.clear_vegetation_land_covers()
@@ -1891,12 +1896,14 @@ func _commit_patch_land_cover(patch: Dictionary, stage: Dictionary) -> void:
 	material.set_shader_parameter("land_cover_world_bounds", stage["world_bounds"])
 	_patch_parameters_changed(patch, LAND_COVER_PARAMETERS)
 
-# The patch's biome texture (`VEG-41`): 66 x 66 class ids from the render snapshot, rebuilt only when
-# the map's revision moved since the patch took it (a world was replaced), so a payload that only
-# changed the ground costs one revision read. A patch without one reads class -1.
-func _commit_patch_biome(key: Vector2i, patch: Dictionary) -> void:
+# The patch's biome texture (`VEG-41`): 66 x 66 class ids from the render snapshot, rebuilt at a
+# build only when the map's revision moved since the patch took it (a world was replaced or a
+# brush stroke ended), so a payload that only changed the ground costs one revision read; the
+# brush's own stamps reach built patches through `_sync_biome_edits`. A patch without one reads
+# class -1. `force` rebuilds it whatever the revision.
+func _commit_patch_biome(key: Vector2i, patch: Dictionary, force := false) -> void:
 	var revision: int = simulation_node.get_biome_map_revision()
-	if int(patch.get("biome_revision", -1)) == revision:
+	if not force and int(patch.get("biome_revision", -1)) == revision:
 		return
 	var data: Dictionary = simulation_node.get_biome_patch(key)
 	if data.is_empty():
@@ -1907,8 +1914,24 @@ func _commit_patch_biome(key: Vector2i, patch: Dictionary) -> void:
 	material.set_shader_parameter("biome_texture", ImageTexture.create_from_image(image))
 	material.set_shader_parameter("biome_world_bounds", data["world_bounds"])
 	patch["biome_revision"] = int(data["revision"])
+	patch["biome_generation"] = int(data["generation"])
 	_graded_material_changed(key)
 	_patch_parameters_changed(patch, BIOME_PARAMETERS)
+
+# The biome brush's stamps and their undo (`VEG-41`): O(1) while the map's edit generation stands;
+# when it moved, one walk over the built patches rebuilds the textures of those whose samples a
+# stamp changed (`get_biome_patch_generation`, a few chunk reads each), and the debug view follows.
+func _sync_biome_edits() -> void:
+	var generation: int = simulation_node.get_biome_edit_generation()
+	if generation != _biome_clean_generation:
+		_biome_clean_generation = generation
+		for key: Vector2i in patches:
+			var patch: Dictionary = patches[key]
+			if not patch.has("biome_generation"):
+				continue
+			if simulation_node.get_biome_patch_generation(key) != int(patch["biome_generation"]):
+				_commit_patch_biome(key, patch, true)
+	_biome_debug.follow(simulation_node)
 
 func _sync_land_cover() -> void:
 	# O(1) while no revision moved: the epoch advances with either stream. When it moved, one walk
