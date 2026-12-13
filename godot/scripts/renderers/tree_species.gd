@@ -141,6 +141,11 @@ static var _hedge_run_meshes: Array[BoxMesh] = []
 static var _hedge_run_sources: Array[StandardMaterial3D] = []
 # Granite boulders from tools/model_landscape.py, on one tiled stone texture.
 const ROCK_MODEL_DIR := "res://assets/models/vegetation/rocks/"
+# The forest floor from tools/model_understory.py. Card plants (bilberry, fern) convert like the
+# trees; moss, mossy granite, litter and logs are opaque on one shared atlas. They are drawn as
+# composed patches (scripts/benchmarks/understory_patch.gd), never one by one in the plant pool.
+const UNDERSTORY_MODEL_DIR := "res://assets/models/vegetation/understory/"
+static var _understory_material: ShaderMaterial
 
 # Per model directory, the converter's measured means of each form.
 static var _model_info: Dictionary = {}
@@ -800,3 +805,27 @@ static func _rock(variant: int) -> ArrayMesh:
 	surface.generate_tangents()
 	surface.set_material(_rock_material)
 	return surface.commit()
+
+## One opaque forest-floor model on the shared understory atlas: vertex colour tints the atlas,
+## as the rock material does. Startup only: O(vertices) for the tangents.
+static func _understory_opaque(model: String) -> ArrayMesh:
+	if _form_meshes.has(model):
+		return _form_meshes[model]
+	if _understory_material == null:
+		var source := StandardMaterial3D.new()
+		source.vertex_color_use_as_albedo = true
+		source.albedo_texture = load(UNDERSTORY_MODEL_DIR + "understory_albedo.png")
+		source.normal_enabled = true
+		source.normal_texture = load(UNDERSTORY_MODEL_DIR + "understory_normal.png")
+		source.roughness = 0.92
+		_understory_material = WindowMaterials.create(source)
+	var scene: Node = (load(UNDERSTORY_MODEL_DIR + model + ".glb") as PackedScene).instantiate()
+	var source_mesh: Mesh = (scene.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D).mesh
+	scene.free()
+	var surface := SurfaceTool.new()
+	surface.create_from(source_mesh, 0)
+	surface.generate_tangents()
+	surface.set_material(_understory_material)
+	var mesh := surface.commit()
+	_form_meshes[model] = mesh
+	return mesh

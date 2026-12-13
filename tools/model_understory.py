@@ -1,0 +1,919 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Build the Finnish forest floor, in metres with ground at Z=0 (glTF Y=0).
+
+blender --background --factory-startup --python tools/model_understory.py -- <out_dir>
+"""
+import argparse
+import hashlib
+import json
+import math
+from pathlib import Path
+import random
+import struct
+import sys
+import tempfile
+import time
+
+import bpy
+import numpy as np
+from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import model_landscape as land
+import model_trees as trees
+from model_trees import TAU, UP, SIZE
+
+FOOT = -.075
+BUDGET = {'bilberry': (350, 600), 'moss': (100, 220),
+          'rock_moss': (350, 750), 'fern': (140, 260),
+          'litter': (100, 220), 'log': (250, 600)}
+
+
+def radial(a):
+    return Vector((math.cos(a), math.sin(a), 0))
+
+
+def leaf_maps(form, out):
+    """Four shoot tiles or two tall frond tiles, rooted at V=0."""
+    fern = form == 'fern'
+    rng = random.Random(183 + fern)
+    base = np.array((.51, .65, .23) if fern else (.266, .381, .223))
+    stem = np.array((.55, .62, .22) if fern else (.36, .34, .12))
+    image = np.zeros((SIZE, SIZE, 4), np.float32)
+    image[..., :3] = base
+    normal = np.empty_like(image)
+    normal[:] = (.5, .5, 1, 1)
+
+    def blade(start, end, width, tint, twig=False):
+        # Work in tile space so the long fern pinnae retain their aspect ratio.
+        a = np.array(start)
+        delta = np.array(end) - a
+        axis = delta / np.linalg.norm(delta)
+        cross = np.array((-axis[1], axis[0]))
+        x0, y0 = np.floor((np.minimum(a, end) - width) * scale).astype(int).clip(0, scale)
+        x1, y1 = np.ceil((np.maximum(a, end) + width) * scale).astype(int).clip(0, scale)
+        y, x = np.mgrid[y0:y1, x0:x1]
+        x = (x + .5) / scale[0] - a[0]
+        y = (y + .5) / scale[1] - a[1]
+        t = (x * axis[0] + y * axis[1]) / np.linalg.norm(delta)
+        q = (x * cross[0] + y * cross[1]) / width
+        u = np.clip(t, 0, 1)
+        if twig:
+            edge = 1 - .30 * u
+        elif fern:
+            edge = (1 - u**2) ** .65 * (.66 + .34 * np.cos(86*u - 4*np.abs(q)))
+        else:
+            edge = np.sin(math.pi*u)**.52 * (.98 + .02*np.sin(90*u)) * (.93 + .14*u)
+        mask = (t >= 0) & (t <= 1) & (np.abs(q) <= edge)
+        light = .92 + .16*u - .15*np.abs(q) + .16*np.exp(-30*np.abs(q))
+        light += .055*np.cos(44*u - 5*np.abs(q)) + .065*q
+        region = np.s_[oy+y0:oy+y1, ox+x0:ox+x1]
+        image[region][mask, :3] = tint * light[mask, None]
+        image[region][mask, 3] = 1
+        curve = q[mask, None] * cross * .42
+        normal[region][mask, :2] = .5 + curve*.5
+        normal[region][mask, 2] = .5 + .5*np.sqrt(1 - (curve*curve).sum(axis=1))
+
+    scale = np.array((512, 1024 if fern else 512))
+    for tile in range(2 if fern else 4):
+        ox, oy = tile % 2 * 512, tile // 2 * 512
+        blade((.5, 0), (.5, .965), .012, stem, True)
+        if fern:
+            for j in range(24):
+                t = j / 24
+                for sign in (-1, 1):
+                    y = .155 + .80*t + sign*.006 + rng.uniform(-.005, .005)
+                    reach = (.28 + .24*math.sin(math.pi*t)) * (1-t**2)**.78
+                    reach *= rng.uniform(.76, 1.08)
+                    blade((.5, y), (.5 + sign*reach, y + rng.uniform(.060, .11)*(1-.55*t)),
+                          .023*(1-.48*t), base*rng.uniform(.72, 1.18))
+            blade((.5, .94), (.5, .995), .032, base)
+        else:
+            # Alternating lateral twigs with small, staggered oval leaves.
+            for j in range(10):
+                sign = (-1)**(j + tile)
+                root = np.array((.5, .073 + .083*j))
+                tip = root + (sign*rng.uniform(.27, .35)*(1-.032*j), rng.uniform(.09, .15))
+                blade(root, tip, .005, stem, True)
+                for k in range(7):
+                    p = root + (tip-root) * (.16 + .14*k)
+                    end = p + (sign*rng.uniform(.05, .097), (-1)**k*rng.uniform(.065, .109))
+                    tint = base + np.array((.081, .058, -.055))*rng.uniform(-.46, 1)
+                    blade(p, np.clip(end, .025, .975), rng.uniform(.029, .042),
+                          tint * rng.uniform(.78, 1.23) * (.84 + .033*j))
+            for j in range(6):
+                blade((.5, .66 + .054*j), (.5 + (-1)**j*.098, .76 + .046*j),
+                      .041, base*rng.uniform(.96, 1.29))
+    trees.png(out / f'{form}_foliage.png', image)
+    trees.png(out / f'{form}_normal.png', normal)
+    bark = np.ones((256, 256, 4), np.float32)
+    grain = land.field(np.random.default_rng(413), 256, 48)
+    bark[..., :3] = (.94 + .10*grain[..., None]) * (stem if fern else (.33, .25, .13))
+    if not fern:
+        # A tiny bloom-blue swatch for solid berries in the same opaque primitive.
+        bark[112:144, 200:232, :3] = (.21, .29, .46)
+    trees.png(out / f'{form}_bark.png', bark)
+    return image[..., 3]
+
+
+def assemble(mesh, name, dims=None):
+    obj = mesh.make_object(name, mesh.vertices, mesh.faces, mesh.uv, mesh.normals,
+                           mesh.colors, mesh.slots)
+    if dims:
+        w, d, h = dims
+        land.fit_mesh(obj, (w, d, h - FOOT), FOOT)
+    return obj
+
+
+def shoot(mesh, a, b, radius):
+    # Three tapered sides meet at the node where the leaf petioles take over.
+    axis = (b-a).normalized()
+    x = axis.orthogonal().normalized()
+    y = axis.cross(x)
+    ring = [x*math.cos(t) + y*math.sin(t) for t in (0, TAU/3, -TAU/3)]
+    for j, n in enumerate(ring):
+        m = ring[j-1]
+        mesh.face([a + m*radius, a + n*radius, b], [(0, 0), (.32, 0), (.16, 1)],
+                  [m, n, (m+n).normalized()], [(1, 1, 1, 1)]*3, 0)
+
+
+def berry(mesh, p):
+    ring = [radial(i*TAU/4) for i in range(4)]
+    for i, n in enumerate(ring):
+        for pole, a, b in [(UP, ring[i-1], n), (-UP, n, ring[i-1])]:
+            normals = [pole, a, b]
+            mesh.face([p + v*.011 for v in normals], [(.84, .5)]*3, normals,
+                      [(1, 1, 1, 1)]*3, 0)
+
+
+def bilberry(out, alpha, variant, reduced):
+    width, depth, height, count = [(1.48, 1.23, .29, 16), (1.85, 1.48, .43, 19),
+                                   (2.16, 1.32, .36, 21), (1.87, 1.61, .15, 23)][variant]
+    carpet = variant == 3
+    mesh = trees.Tree('bilberry', out, alpha)
+    rng = random.Random(3701 + variant)
+    for i in range(count):
+        a = i * 2.399963 + rng.uniform(-.25, .25)
+        r = (i / count)**(.45 if carpet else .61)
+        reach = r * (.77 + .17*math.sin(3*a+variant) + .09*math.cos(5*a))
+        root = radial(a) * reach + UP*FOOT
+        h = (1 - .58*r*r) * rng.uniform(.58, 1.17)
+        fork = root + radial(a+.8)*.055 + UP*(.095*h - FOOT)
+        tip = fork + radial(a)*.09 + UP*(.16*h)
+        shoot(mesh, root, fork, .014 if reduced else .009)
+        if not reduced:
+            shoot(mesh, fork, tip, .006)
+        for j in ((1,) if r > .88 else (0, 1) if carpet else (0, 1, 2)):
+            phi = a + (j-1)*1.94 + rng.uniform(-.3, .3)
+            end = fork + radial(phi)*rng.uniform(.09, .16) + UP*(.09*h)
+            if j != 1 and not reduced:
+                shoot(mesh, fork, end, .005)
+                if not carpet and j == 0 and i in (3, 7, 10):
+                    berry(mesh, end - UP*.009)
+            if reduced and (j == 2 or (carpet and j == 0)):
+                continue
+            for k in range(1 if reduced else 3):
+                start = fork if reduced else fork.lerp(end if j != 1 else tip, (.05, .49, .85)[k])
+                angle = phi + (0, 1.26, -1.18)[k]
+                axis = (radial(angle)*(.81 if k != 2 else .44) + UP*h).normalized()
+                length = (.38 if reduced else .266) * h**.32
+                w = (.43 if reduced else .239) * h**.23
+                # Sprays face the sky. A crown at the fork makes the two halves
+                # of a near-vertical shoot switch shading hemispheres.
+                mesh.card(start + axis*length, -axis, w, length, .52*math.sin(i+3*j+k),
+                          (i+j+k) % 4, fork-UP*.36)
+                shade = min(1., .72 + .26*h + .05*k)
+                mesh.colors[-4:] = [(shade, shade, shade, 1)] * 4
+    return assemble(mesh, f'bilberry_{variant}' + ('_lod1' if reduced else ''),
+                    (width, depth, height))
+
+
+def fern(out, alpha, variant, reduced):
+    width, depth, height, count = [(.78, .68, .47, 8), (1.03, .94, .72, 10),
+                                   (1.28, 1.13, .86, 11)][variant]
+    mesh = trees.Tree('fern', out, alpha)
+    rng = random.Random(906 + variant)
+    for i in range(count):
+        a = i*2.399963 + rng.uniform(-.24, .24)
+        outward, side = radial(a), radial(a + math.pi/2)
+        r = (i+.5)/count
+        reach = (.22 + .49*r) * rng.uniform(.86, 1.17)
+        h = (1.02 - .33*r) * rng.uniform(.86, 1.15)
+        curl = .34 + .55*r + .07*math.sin(5*i+variant)
+        root = outward*.042 + UP*FOOT
+        start = root + UP*.13 + outward*.042
+        shoot(mesh, root, start, .012)
+        steps = 2 if reduced else 5
+        # Both halves share the curved rachis. Tilt and twist increase towards the apex.
+        rows = []
+        for j in range(steps+1):
+            t = j / steps
+            p = start + outward*reach*(.32*t+.68*t*t) + UP*h*(1.67*t-curl*t*t*1.56)
+            tangent = outward*reach*(.32+1.36*t) + UP*h*(1.67-3.12*curl*t)
+            n = tangent.cross(side).normalized()
+            across = (side + n*.38*math.sin(t*3+i)).normalized()
+            row = []
+            for s in ((-1, 1) if reduced else (-1, 0, 1)):
+                pos = p + across*s*.134 + n*(abs(s)*.036 if not reduced else 0)
+                uv = ((i%2 + .5 + .5*s)*.5, t)
+                shade = min(1., .59 + .38*t + .08*math.sin(i))
+                row.append((pos, uv, (n + UP*.25 - across*s*.28).normalized(),
+                            (shade, shade, shade, 1)))
+            rows.append(row)
+        for lower, upper in zip(rows, rows[1:]):
+            for k in range(len(lower)-1):
+                corners = (lower[k], upper[k], upper[k+1], lower[k+1])
+                mesh.face(*zip(*corners), 1)
+    return assemble(mesh, f'fern_{variant}' + ('_lod1' if reduced else ''),
+                    (width, depth, height))
+
+
+def surface_material(out):
+    """Pack granite, feather moss and split wood into one opaque material."""
+    rng = np.random.default_rng(991)
+    n = 1024
+    rgba = np.ones((n*2, n*2, 4), np.float32)
+    normal = np.ones_like(rgba)
+
+    def tile(y, x, rgb, relief):
+        area = np.s_[y:y+rgb.shape[0], x:x+rgb.shape[1], :3]
+        rgba[area] = rgb
+        dy, dx = np.gradient(relief)
+        ns = np.stack((-dx, -dy, np.ones_like(dx)), -1)
+        normal[area] = .5 + .5*ns/np.linalg.norm(ns, axis=-1, keepdims=True)
+
+    broad, mottling, fleck, grain = [land.field(rng, n, f) for f in (5, 23, 86, 340)]
+    # Ragged colonies with pale outer rims and darker centres.
+    island = .64*broad + .49*mottling + .39*fleck + .23*grain
+    cover = np.clip((island-.78)*7, 0, 1)
+    mineral = .40 + .037*broad + .055*mottling + .04*fleck + .075*grain
+    pale = .63 + .12*np.exp(-((island-1)**2)/.045) + .059*grain
+    stone = (mineral*(1-cover))[..., None] * np.array((1., .99, .965))
+    stone += (pale*cover)[..., None] * np.array((.91, 1., .915))
+    tile(0, 0, stone, .76*mottling + .45*fleck + .24*grain + .46*cover)
+
+    tips = land.field(rng, n, 205)
+    pile = .68 + .061*broad + .042*mottling + .058*fleck + .089*tips + .102*grain
+    tile(0, n, np.repeat(pile[..., None], 3, axis=2), .41*fleck + .36*tips + .27*grain)
+
+    y, x = np.mgrid[:n, :n*2]
+    warp = np.tile(.9*broad + .26*mottling + .07*fleck, (1, 2))
+    cracks = np.abs(np.sin(.087*y + .004*x + warp))
+    split = np.clip(1-5*cracks, 0, 1)
+    fibre = np.sin(.51*y + warp*4 + .011*x)
+    rot = np.clip(np.tile(.67*mottling + .35*fleck + .19*grain, (1, 2)) + .43*warp, 0, 1)
+    wood = .56 + .084*warp + .067*fibre - .32*split + .079*np.tile(grain, (1, 2)) - .18*rot
+    tile(n, 0, wood[..., None]*np.array((1., .874, .725)), wood*2 - 1.7*split)
+    # Reuse the landscape node graph without ever writing over its rock tiles.
+    with tempfile.TemporaryDirectory(dir=out) as folder:
+        folder = Path(folder)
+        trees.png(folder/'rock_albedo.png', rgba)
+        trees.png(folder/'rock_normal.png', normal)
+        mat = land.rock_material(folder)
+        for node in mat.node_tree.nodes:
+            if node.type == 'TEX_IMAGE':
+                src = Path(node.image.filepath)
+                dst = out / src.name.replace('rock_', 'understory_')
+                src.replace(dst)
+                node.image.filepath = str(dst)
+                node.image.name = dst.name
+    return mat
+
+
+class Opaque(trees.Tree):
+    """Use the existing opaque stone shader and its vertex RGB for the cushions."""
+    def __init__(self, mat, stone=None):
+        self.vertices, self.faces, self.uv = [], [], []
+        self.normals, self.colors, self.slots = [], [], []
+        self.materials = [mat]
+        if stone:
+            colors = stone.color_attributes['CrownAO'].data
+            for poly in stone.polygons:
+                loops = poly.loop_indices
+                self.face([stone.vertices[v].co.copy() for v in poly.vertices],
+                          [stone.uv_layers.active.data[i].uv.copy() for i in loops],
+                          [stone.corner_normals[i].vector.copy() for i in loops],
+                          [tuple(colors[i].color) for i in loops], 0)
+
+    def surface(self, *corners):
+        points, normals, colors = zip(*corners)
+        # Keep a continuous projection across the whole cushion.
+        uv = [(.75 + .145*p.x, .25 + .145*p.y) for p in points]
+        self.face(points, uv, normals, colors, 0)
+
+    def cushion(self, peak, *rings):
+        for j in range(len(rings[0])):
+            self.surface(peak, rings[0][j-1], rings[0][j])
+            for inner, outer in zip(rings, rings[1:]):
+                self.surface(inner[j-1], outer[j-1], outer[j], inner[j])
+
+
+def moss_color(tint, value):
+    return (*np.clip(tint * value, 0, 1), 1)
+
+
+def hummock(mat, variant, reduced):
+    width, depth, height = [(.82, .64, .085), (1.84, 1.28, .146), (1.29, .96, .112)][variant]
+    mesh = Opaque(mat)
+    for i in range(2):
+        a = variant*1.6 + i*2.3
+        centre = radial(a)*(.65 if i else 0)
+        radius = .48 if i else .71
+        h = height*(.73 if i else 1.)
+        tint = np.array((.33, .42, .265) if variant == 2 and i else
+                        (.201 + .038*i, .247 + .033*i, .043)) * (1., .80, .94)[variant]
+        peak = (centre + UP*h, UP, moss_color(tint, 1.08))
+        shoulder, skirt, edge = [], [], []
+        count = 12 if reduced else 18
+        for j in range(count):
+            angle = (variant*1.6 + 2.3 + i*math.pi if reduced else a) + TAU*j/count
+            d = radial(angle)
+            length = radius*(1 + .14*math.cos(3*angle+i) + .095*math.sin(5*angle-variant))
+            wave = .77 + .078*math.sin(4*angle+i)
+            top = centre + d*length*.58 + UP*h*wave
+            shoulder.append((top, (UP+d*.19).normalized(), moss_color(tint, .93)))
+            rim = centre + d*length
+            skirt.append((rim + UP*h*.21, (UP+d*.58).normalized(), moss_color(tint, .55)))
+            # Keep the visible outline when the middle ring disappears. The
+            # inward edge between lobes still extends to full rooting depth.
+            z = -.012 if reduced and j != 0 else FOOT
+            edge.append((rim + d*length*.12 + UP*z,
+                         (UP+d*.8).normalized(), moss_color(tint, .35)))
+            if not reduced:
+                # Low, trailing tongues rooted in the outer skirt.
+                tip = rim + d*(.054 + .027*math.cos(7*angle)) - UP*.004
+                side = UP.cross(d)*.016
+                root = rim - d*.045 + UP*h*.34
+                normal = (UP+d*.36).normalized()
+                mesh.surface((root-side, normal, moss_color(tint, .74)),
+                             (tip, normal, moss_color(tint, .36)),
+                             (root+side, normal, moss_color(tint, .78)))
+        mesh.cushion(peak, shoulder, *([] if reduced else [skirt]), edge)
+    return assemble(mesh, f'moss_{variant}' + ('_lod1' if reduced else ''), (width, depth, height))
+
+
+def cap_sites(stone, variant):
+    """Grow clustered islands around the summit and local concavities."""
+    rng = random.Random(1337 + variant)
+    _, depth, height = land.ROCK_DIMS[variant]
+    neighbours = [[] for _ in stone.vertices]
+    for e in stone.edges:
+        i, j = e.vertices
+        neighbours[i].append(stone.vertices[j].co)
+        neighbours[j].append(stone.vertices[i].co)
+    candidates = []
+    for v in stone.vertices:
+        if v.normal.z < .29 or v.co.z < .42*height:
+            continue
+        ring = neighbours[v.index]
+        hollow = (sum(ring, Vector()) / len(ring) - v.co).dot(v.normal)
+        candidates.append((hollow/depth + .035*rng.random(), v))
+    summit = max(stone.vertices, key=lambda v: v.co.z)
+    seeds = [summit]
+    for _, v in sorted(candidates, key=lambda pair: -pair[0]):
+        if all((v.co-c.co).length > .32*depth for c in seeds):
+            seeds.append(v)
+        if len(seeds) == 3:
+            break
+    sites = []
+    for i in range(12 + variant % 3):
+        v = seeds[i % len(seeds)]
+        axis = v.normal.orthogonal().normalized()
+        across = v.normal.cross(axis)
+        a = 2.4*(i//len(seeds)) + variant
+        r = 0 if i < len(seeds) else rng.uniform(.17, .30)*depth
+        p = v.co + (axis*math.cos(a) + across*math.sin(a))*r
+        size = depth * (rng.uniform(.207, .263) if not r else rng.uniform(.077, .168))
+        sites.append((p, size, a))
+    return sites
+
+
+def cap_mesh(stone, sites, mat, name, reduced):
+    mesh = Opaque(mat, stone)
+    stone.calc_loop_triangles()
+    bvh = BVHTree.FromPolygons([v.co for v in stone.vertices],
+                               [p.vertices[:] for p in stone.loop_triangles], all_triangles=True)
+    for i, (p, radius, a) in enumerate(sites):
+        centre, n, _, _ = bvh.find_nearest(p)
+        x = n.orthogonal().normalized()
+        y = n.cross(x)
+        tint = np.array((.187, .229, .035)) * (.91 + .23*math.sin(4*i))
+        h = min(.036, radius*.16)
+        peak = (centre + n*h, n, moss_color(tint, 1.26))
+        edge, shoulder = [], []
+        count = 6 if reduced else 10
+        for j in range(count):
+            angle = TAU*j/count + a
+            d = x*math.cos(angle) + y*math.sin(angle)
+            span = radius*(.95 + .23*math.cos(3*angle+i) + .16*math.sin(5*angle))
+            if d.z < 0:
+                span = min(span, .84*centre.z / -d.z)
+            # Project back to the actual facets, including after LOD collapse.
+            q, normal, _, _ = bvh.find_nearest(centre + d*span)
+            # Fade to the olive-grey substrate before the geometry meets it.
+            edge.append((q - normal*h*.055, normal, (.132, .15, .076, 1)))
+            if not reduced:
+                s, ns, _, _ = bvh.find_nearest(centre + d*span*.64)
+                lift = .68 + .085*math.sin(7*j+i)
+                shoulder.append((s + ns*h*lift, (ns+d*.19).normalized(),
+                                 moss_color(tint, lift+.14)))
+        first = len(mesh.vertices)
+        mesh.cushion(peak, *([edge] if reduced else [shoulder, edge]))
+        # Map each island in its own tangent plane. A global XY projection
+        # stretches the moss vertically on steep faces and the sides of logs.
+        scale = .151/radius
+        for k in range(first, len(mesh.vertices)):
+            offset = mesh.vertices[k] - centre
+            mesh.uv[k] = (.75 + scale*offset.dot(x), .25 + scale*offset.dot(y))
+    return assemble(mesh, name)
+
+
+def granite(mat, variant):
+    rock = land.build_rock(variant, mat)
+    name = f'rock_moss_{variant}'
+    stone = rock.data
+    _, _, height = land.ROCK_DIMS[variant]
+    # Bury the haunches, compressing only the buried portion into the root band.
+    sink = height*.20
+    for v in stone.vertices:
+        z = v.co.z - sink
+        v.co.z = z if z > 0 else z*.095/(sink-FOOT)
+    stone.update()
+    sites = cap_sites(stone, variant)
+    scale = .43/max(land.ROCK_DIMS[variant])
+    for poly in stone.polygons:
+        axis = max(range(3), key=lambda k: abs(poly.normal[k]))
+        a, b = ((1, 2), (0, 2), (0, 1))[axis]
+        for li in poly.loop_indices:
+            p = stone.vertices[stone.loops[li].vertex_index].co
+            v = p[b] - (.37*height if b == 2 else 0)
+            stone.uv_layers.active.data[li].uv = (.25+p[a]*scale, .25+v*scale)
+    for loop in stone.loops:
+        p = stone.vertices[loop.vertex_index].co
+        # Tint the damp granite under each cushion out past its projected rim.
+        dist = min((p-centre).length/r for centre, r, _ in sites)
+        damp = max(0, min(1, (1.66-dist)*1.25))
+        tint = np.array((.84, .85, .85))*(1-damp) + np.array((.435, .495, .218))*damp
+        ao = .51+.49*min(1, max(0, p.z/(height*.36)))
+        stone.color_attributes['CrownAO'].data[loop.index].color = moss_color(tint, ao)
+    full = cap_mesh(rock.data, sites, mat, name, False)
+    modifier = rock.modifiers.new('Stone reduction', 'DECIMATE')
+    modifier.ratio = .34
+    evaluated = rock.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    lod = cap_mesh(evaluated.data, sites, mat, name + '_lod1', True)
+    bpy.data.objects.remove(rock, do_unlink=True)
+    return full, lod
+
+
+def fallen_log(mat, variant, reduced):
+    """A split snag with sunken belly, fluted rotten wood and two moss runs."""
+    mesh = Opaque(mat)
+    sides = 8 if reduced else 12
+    steps = 6 if reduced else 12
+    rings = []
+    for j in range(steps+1):
+        t = j/steps
+        ring = []
+        for k in range(sides+1):
+            a = k*TAU/sides
+            d = Vector((0, math.cos(a), math.sin(a)))
+            radius = .123 - .042*t + .012*math.sin(5*a+3*t) + .007*math.cos(3*a-t*19)
+            # A longitudinal wound cuts through the front of the bark.
+            fissure = max(0, math.cos(a-2.6))**18 * max(0, math.sin(t*7-.8))
+            radius *= 1-.39*fissure
+            x = 2.67*(t-.5)
+            if j in (0, steps):
+                x += .071*math.sin(5*a+j/steps) + .045*math.cos(3*a)
+            pos = Vector((x, .024*math.sin(8*t), .048-.021*t)) + d*radius
+            pos.z = max(-.087, pos.z)
+            shade = (.72+.19*math.cos(4*a+2*t)) if d.z > 0 else .44
+            shade *= 1-.74*fissure
+            ring.append((pos, (.04+.92*t, .52+.46*k/sides), d, (shade,)*3+(1,)))
+        rings.append(ring)
+    for left, right in zip(rings, rings[1:]):
+        for k in range(sides):
+            mesh.face(*zip(left[k], left[k+1], right[k+1], right[k]), 0)
+    for ring, sign in ((rings[0], -1), (rings[-1], 1)):
+        centre = Vector((sign*1.25, 0, .04))
+        for k in range(sides):
+            a, b = ring[k][0], ring[k+1][0]
+            mesh.face([centre, a, b] if sign > 0 else [centre, b, a],
+                      [(.5,.8), (.52,.84), (.48,.84)], [Vector((sign,0,0))]*3,
+                      [(.28,.22,.16,1), (.94,.86,.75,1), (.91,.79,.64,1)], 0)
+    if not reduced:
+        # Loose, curling bark scales along the split.
+        for j in range(2, 10):
+            k = 4 + j%3
+            a, b = rings[j][k][0], rings[j][k+1][0]
+            c = rings[j+1][k][0]
+            n = rings[j][k][2]
+            end = c + n*(.016+.012*math.sin(j)) + Vector((.096,0,0))
+            mesh.face([a, b, end, c+n*.013], [(.18,.65), (.18,.69), (.34,.67), (.32,.65)],
+                      [n]*4, [(.68,.57,.45,1), (.84,.79,.72,1), (1,1,1,1), (.73,.69,.64,1)], 0)
+    trunk = assemble(mesh, 'Split trunk')
+    sites = [(Vector((x, .046*math.sin(i*4), .16)), .115+.026*math.sin(i), i*2.4)
+             for i, x in enumerate((-1.15, -.99, -.79, -.68, -.14, .37, .54, .69))]
+    obj = cap_mesh(trunk.data, sites, mat, f'log_{variant}' + ('_lod1' if reduced else ''), reduced)
+    bpy.data.objects.remove(trunk, do_unlink=True)
+    return obj
+
+
+def litter(mat, variant, reduced):
+    """A metre of fallen needles, curled leaves, twigs and sparse grass fans."""
+    mesh = Opaque(mat)
+    rng = random.Random(962)
+    for i in range(8):
+        root = radial(i*2.4)*(.16+.32*i/7) + UP*FOOT
+        for j in range(7):
+            a = rng.uniform(0, TAU)
+            side = radial(a+math.pi/2)*(.019 if reduced else .009)
+            reach = rng.uniform(.068, .216)
+            height = rng.uniform(.12, .266)
+            tip = root + radial(a)*reach + UP*(.269 if i == j == 0 else height)
+            if not reduced or j < 3:
+                mesh.surface((root-side, UP, (.06,.11,.015,1)),
+                             (tip, UP, (.57,.71,.18,1)), (root+side, UP, (.1,.14,.02,1)))
+    for i in range(4):
+        root = Vector((rng.uniform(-.39,.39), rng.uniform(-.39,.39), .006))
+        shoot(mesh, root, root + radial(i*2.4)*.21 + UP*.021, .011)
+        mesh.uv[-9:] = [(.24,.63), (.24,.65), (.32,.64)]*3
+    for i in range(132):
+        p = Vector((rng.uniform(-.5,.5), rng.uniform(-.5,.5), .004))
+        a = rng.uniform(0, TAU)
+        axis = radial(a)*rng.uniform(.056,.146)
+        side = radial(a+math.pi/2)*(.026 if i < 12 else .004)
+        c = moss_color(np.array((.54, .29, .103)), rng.uniform(.36, 1.45))
+        if reduced and (i % 2 or i >= 60):
+            continue
+        if reduced:
+            side *= 2.1
+        if i < 12:
+            mesh.surface((p, UP, c), (p+axis*.4-side+UP*.009, UP, c),
+                         (p+axis, UP, c), (p+axis*.4+side+UP*.017, UP, c))
+        else:
+            mesh.surface((p-side, UP, c), (p+axis+UP*.008, UP, c), (p+side, UP, c))
+    return assemble(mesh, f'litter_{variant}' + ('_lod1' if reduced else ''), (1.08, 1.08, .194))
+
+
+def opaque_export(obj, out, stats):
+    """Point all opaque forms at the shared understory atlas."""
+    path = out / (obj.name + '.glb')
+    raw = path.read_bytes()
+    length = struct.unpack_from('<I', raw, 12)[0]
+    doc = json.loads(raw[20:20+length])
+    for im in doc['images']:
+        assert im['name'] in ('understory_normal', 'understory_albedo')
+        im['uri'] = im['name'] + '.png'
+        assert (out / im['uri']).is_file()
+    payload = json.dumps(doc, separators=(',', ':')).encode()
+    payload += b' ' * (-len(payload) % 4)
+    tail = raw[20+length:]
+    path.write_bytes(struct.pack('<5I', 0x46546C67, 2, 20+len(payload)+len(tail),
+                                 len(payload), 0x4E4F534A) + payload + tail)
+    prim, = doc['meshes'][0]['primitives']
+    mat = doc['materials'][prim['material']]
+    assert mat['name'] == 'rock_stone' and mat.get('alphaMode', 'OPAQUE') == 'OPAQUE'
+    assert {'POSITION', 'NORMAL', 'COLOR_0', 'TEXCOORD_0'} <= prim['attributes'].keys()
+    assert doc['accessors'][prim['indices']]['count'] == stats['triangles']*3
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def build(out):
+    objects, stats = {}, {}
+    mat = surface_material(out)
+    for form, builder, count in [('bilberry', bilberry, 4), ('moss', hummock, 3),
+                                 ('rock_moss', granite, 6), ('fern', fern, 3),
+                                 ('litter', litter, 1), ('log', fallen_log, 1)]:
+        plants = form in ('bilberry', 'fern')
+        if plants:
+            alpha = leaf_maps(form, out)
+        for i in range(count):
+            if plants:
+                pair = [builder(out, alpha, i, reduced) for reduced in (False, True)]
+            elif form == 'rock_moss':
+                pair = granite(mat, i)
+            else:
+                pair = [builder(mat, i, reduced) for reduced in (False, True)]
+            for obj in pair:
+                s = land.measure(obj)
+                assert -.10 <= s['base_z_m'] <= -.05, (obj.name, s)
+                assert min(t.area for t in obj.data.loop_triangles) > 1e-11, obj.name
+                land.export_glb(obj, out)
+                path = out / (obj.name + '.glb')
+                s['glb_sha256'] = land.validate(path, s) if plants else opaque_export(obj, out, s)
+                stats[obj.name] = s
+                objects[obj.name] = obj
+                obj.hide_render = True
+            full, lod = (stats[obj.name]['triangles'] for obj in pair)
+            lo, hi = BUDGET[form]
+            assert lo <= full <= hi and .20 <= lod/full <= .35, (form, i, full, lod)
+            for key in ('width_x_m', 'width_y_m', 'height_m'):
+                a, b = (stats[obj.name][key] for obj in pair)
+                assert abs(a-b) < .08*a, (form, i, key, a, b)
+    return objects, stats
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('out_dir', type=Path)
+    parser.add_argument('--skip-previews', action='store_true')
+    args = parser.parse_args(sys.argv[sys.argv.index('--')+1:])
+    started = time.perf_counter()
+    out = args.out_dir.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    bpy.ops.object.select_all(action='SELECT')
+    bpy.ops.object.delete(use_global=False)
+    objects, stats = build(out)
+    metrics = dict(blender=bpy.app.version_string, models=stats,
+                   script_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
+    if not args.skip_previews:
+        metrics.update(previews(objects, out))
+    metrics['total_seconds'] = round(time.perf_counter()-started, 2)
+    (out / 'metrics.json').write_text(json.dumps(metrics, indent=2) + '\n')
+
+
+def scatter(objects):
+    """Measure unions of rotated elliptical footprints on a 5 cm preview grid."""
+    rng = random.Random(630)
+    y, x = np.mgrid[-5.975:6:.05, -5.975:6:.05]
+    cover = np.zeros(x.shape, bool)
+    stone = cover.copy()
+    placements = []
+
+    def place(name, px, py, size):
+        yaw = rng.random()*TAU
+        w, d, _ = objects[name].dimensions
+        u = (x-px)*math.cos(yaw) + (y-py)*math.sin(yaw)
+        v = (y-py)*math.cos(yaw) - (x-px)*math.sin(yaw)
+        footprint = (u/w)**2 + (v/d)**2 < (.47*size)**2
+        group = stone if name.startswith('rock') else cover
+        group[footprint] = True
+        placements.append((name, px, py, size, yaw))
+
+    for i, px, py in [(5, -1.35, -2.25), (0, -.62, -2.54), (2, 3.31, -.59),
+                      (1, 2.98, -.97), (3, -4.5, 1.65), (4, 4.52, 4.75), (5, -.8, 3.9)]:
+        place(f'rock_moss_{i}', px, py, 1.)
+    # Broken sweeps skirt a winding glade, with ferns nested at the margins.
+    drifts = [(-3.9,-3.6), (-1.6,-3.7), (2.1,-3.2), (4.6,-2.), (-3.3,-.4),
+              (-4.2,2.7), (-2.4,4.7), (.1,2.6), (2.5,1.3), (4.5,3.8)]
+    for i, (px, py) in enumerate(drifts):
+        for j in range(3 if i % 3 else 1):
+            place(f'fern_{rng.randrange(3)}', px + rng.uniform(-1,1),
+                  py + rng.uniform(-1,1), rng.uniform(.72, 1.06))
+    for _ in range(500):
+        px, py = rng.choice(drifts)
+        px += rng.gauss(0, 1.16)
+        py += rng.gauss(0, .98)
+        if max(abs(px), abs(py)) > 5.85:
+            continue
+        if stone[int((py+6)*20), int((px+6)*20)]:
+            continue
+        name = rng.choice(['bilberry_0', 'bilberry_1', 'bilberry_2', 'moss_0',
+                           'moss_1', 'moss_1', 'moss_2'])
+        place(name, px, py, rng.uniform(.78, 1.14))
+        if (cover & ~stone).mean() > .625:
+            break
+    grass = ~cover & ~stone & (np.sin(x*1.25 + .8*y) + np.cos(y*1.6) > -.18)
+    fractions = {k: round(float(v.mean()), 4) for k, v in
+                 [('low_cover', cover & ~stone), ('rock', stone), ('grass', grass),
+                  ('litter_and_wood', ~(cover | stone | grass))]}
+    return placements, grass, fractions
+
+
+def ground_props(grass):
+    """Continue the colony edges at ankle height over a bed of duff."""
+    rng = random.Random(726)
+    props = []
+    # Overlap the loose litter across cell boundaries. Smaller fans at the
+    # edge of the cutaway keep most of the fine geometry rooted on the slab.
+    for row in range(23):
+        for col in range(23):
+            x = (col-11)*.505 + rng.uniform(-.18,.18)
+            y = (row-11)*.505 + rng.uniform(-.18,.18)
+            opening = grass[int((y+6)*20), int((x+6)*20)]
+            edge = 6 - max(abs(x), abs(y))
+            size = min(edge*1.52, rng.uniform(.86,1.26) if opening else rng.uniform(.72,1.06))
+            props.append(('litter_0', x, y, size, rng.random()*TAU))
+            if opening:
+                props.append(('litter_0', x-.09, y+.08, size*.89, rng.random()*TAU))
+    for row in range(13):
+        for col in range(13):
+            x = (col-6)*.88 + rng.uniform(-.28,.28)
+            y = (row-6)*.88 + rng.uniform(-.28,.28)
+            opening = grass[int((y+6)*20), int((x+6)*20)]
+            edge = 6 - max(abs(x), abs(y))
+            if rng.random() < (.53 if opening else .94):
+                size = min(edge, rng.uniform(.79,1.16))
+                props.append(('bilberry_3', x, y, size, rng.random()*TAU))
+            if rng.random() < .75:
+                name = rng.choice(['moss_0', 'moss_0', 'moss_1', 'moss_2'])
+                size = min(edge, rng.uniform(.59,1.01))
+                props.append((name, x, y, size, rng.random()*TAU))
+    # Run the last swath parallel to the cut face. A random rotation here
+    # either leaves a bald border or scatters detached leaves into the sky.
+    for side in range(4):
+        angle = side*math.pi/2
+        for j in range(36):
+            along = (j-17.5)*.317 + rng.uniform(-.06,.06)
+            size = rng.uniform(.54,.91)
+            p = radial(angle)*(6-.54*size) + radial(angle+math.pi/2)*along
+            props.append(('litter_0', p.x, p.y, size, angle+rng.randrange(4)*math.pi/2))
+            if rng.random() < .47:
+                props.append(('bilberry_3', p.x, p.y, size*.55, rng.random()*TAU))
+    for x, y, dx, dy in [(-.8,-1.2,2.52,-.96), (-4.1,2.2,2.1,1.2)]:
+        props.append(('log_0', x+dx/2, y+dy/2, math.hypot(dx,dy)/2.67, math.atan2(dy,dx)))
+    return props
+
+
+def preview_trees(directory):
+    directory.mkdir(exist_ok=True)
+    sources = []
+    for name, builder, variants in [('birch', trees.build_birch, range(3)),
+                                    ('pine', trees.build_pine, [0])]:
+        alpha = trees.atlas(name, directory)
+        trees.bark_texture(name, directory)
+        for i in variants:
+            tree, obj = builder(directory, alpha, 3, i)
+            bpy.data.objects.remove(tree.reduced_obj, do_unlink=True)
+            obj.hide_render = True
+            sources.append(obj)
+        trees.preview_cutoff(bpy.data.materials[name+'_foliage'])
+    return sources
+
+
+def instance(src, x, y, size, yaw):
+    obj = bpy.data.objects.new('Preview_' + src.name, src.data)
+    bpy.context.collection.objects.link(obj)
+    obj.location = (x, y, 0)
+    obj.rotation_euler.z = yaw
+    obj.scale = (size,)*3
+    return obj
+
+
+def horizon(objects, sources, floor, placements):
+    """Continue the flat study patch into an ascending treeline for the eye view."""
+    def elevation(x, y):
+        return .43*max(0, x-6) + .17*max(0, y-12) + .19*max(0, -x-8)
+
+    xs, ys = [-60, -8, 6, 60], [-10, 12, 60]
+    mesh = bpy.data.meshes.new('Distant slope')
+    vertices = [(x, y, elevation(x,y)-.01) for y in ys for x in xs]
+    mesh.from_pydata(vertices, [], [(i, i+1, i+5, i+4) for i in (0, 1, 2, 4, 5, 6)])
+    mesh.materials.append(floor)
+    slope = bpy.data.objects.new(mesh.name, mesh)
+    bpy.context.collection.objects.link(slope)
+    backdrop = [slope]
+    rng = random.Random(540)
+    for row in range(10):
+        for col in range(-row-4, row+5):
+            src = rng.choice([*sources, sources[-1], sources[-1]])
+            x = 4.2*col+rng.uniform(-2,2)
+            y = 9+row*4+rng.random()*3
+            if (row < 3 and abs(x) < 3) or (x > 7 and rng.random() < .72):
+                continue
+            tree = instance(src, x, y, rng.uniform(.32, .75), rng.uniform(0, TAU))
+            tree.location.z = elevation(x, y)-.09
+            backdrop.append(tree)
+    # Overlap the preview drifts across the slope. Fine debris survives
+    # through the first belt, then only the low sprigs and cushions carry on.
+    for dy in range(0, 56, 11):
+        for dx in range(-dy-11, dy+12, 11):
+            if not dx and not dy:
+                continue
+            for name, px, py, size, yaw in placements:
+                x, y = px+dx, py+dy
+                if y < abs(x)-7 or name == 'log_0' or max(abs(x), y) > 60:
+                    continue
+                if name == 'litter_0' and (max(abs(x), y) > 14 or rng.random() < .49):
+                    continue
+                if dy > 24 and rng.random() < .26:
+                    continue
+                if name.startswith('rock'):
+                    size *= rng.uniform(.32, .68)
+                else:
+                    size *= 1.13
+                obj = instance(objects[name+'_lod1'], x, y, size, yaw + rng.uniform(-1, 1))
+                obj.location.z = elevation(x, y)-.011
+                normal = Vector((-.43 if x > 6 else (.19 if x < -8 else 0),
+                                 -.17 if y > 12 else 0, 1)).normalized()
+                obj.rotation_euler.rotate(UP.rotation_difference(normal))
+                backdrop.append(obj)
+    return backdrop
+
+
+def sheet(directory, names, cols, filename, factor):
+    tiles = []
+    for name in names:
+        im = bpy.data.images.load(str(directory / (name+'.png')), check_existing=False)
+        im.colorspace_settings.name = 'Non-Color'
+        w, h = im.size
+        data = np.empty(h*w*4, np.float32)
+        im.pixels.foreach_get(data)
+        tiles.append(data.reshape(h//factor, factor, w//factor, factor, 4).mean(axis=(1,3)))
+        bpy.data.images.remove(im)
+    rows = [np.hstack(tiles[i:i+cols]) for i in range(0, len(tiles), cols)]
+    trees.png(directory / filename, np.vstack(rows[::-1]))
+
+
+def previews(objects, out):
+    directory = out / 'previews'
+    directory.mkdir(exist_ok=True)
+    for mat in bpy.data.materials:
+        if mat.name.endswith('_foliage'):
+            trees.preview_cutoff(mat)
+    scene = bpy.context.scene
+    scene.render.engine = 'CYCLES'
+    scene.cycles.device = 'CPU'
+    scene.cycles.samples = 10
+    scene.cycles.seed = 412
+    scene.cycles.use_denoising = True
+    scene.cycles.transparent_max_bounces = 32
+    scene.cycles.max_bounces = 2
+    scene.render.resolution_percentage = 100
+    scene.render.image_settings.file_format = 'PNG'
+    scene.view_settings.view_transform = 'AgX'
+    scene.view_settings.look = 'AgX - Medium High Contrast'
+    bg = scene.world.node_tree.nodes.get('Background')
+    bg.inputs[0].default_value = (.61, .76, .98, 1)
+    bg.inputs[1].default_value = .65
+    light = bpy.data.lights.new('Sun', 'SUN')
+    light.energy, light.angle = 4., math.radians(3)
+    sun = bpy.data.objects.new('Sun', light)
+    scene.collection.objects.link(sun)
+    sun.location = (16, -5, 14)
+    trees.aim(sun, (0, 0, 0))
+    # Warm brown duff under the loose needles and leaves.
+    floor = land.simple_material('Forest litter', (.09, .084, .048))
+    nodes, links = floor.node_tree.nodes, floor.node_tree.links
+    noise = nodes.new('ShaderNodeTexNoise')
+    noise.inputs['Scale'].default_value = 21
+    noise.inputs['Detail'].default_value = 6
+    noise.inputs['Roughness'].default_value = .76
+    links.new(nodes.new('ShaderNodeNewGeometry').outputs['Position'], noise.inputs['Vector'])
+    ramp = nodes.new('ShaderNodeValToRGB')
+    ramp.color_ramp.elements[0].color = (.026, .012, .006, 1)
+    ramp.color_ramp.elements[1].color = (.123, .067, .031, 1)
+    ramp.color_ramp.elements[0].position = .35
+    ramp.color_ramp.elements[1].position = .65
+    links.new(noise.outputs['Fac'], ramp.inputs[0])
+    links.new(ramp.outputs[0], nodes.get('Principled BSDF').inputs['Base Color'])
+    ground = land.box('Ground', (0, 0, -.05), (120, 120, .10), floor)
+    cam = bpy.data.objects.new('Camera', bpy.data.cameras.new('Camera'))
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    times = {}
+
+    def render(name, location, target, lens, w=1440, h=800):
+        cam.location = location
+        trees.aim(cam, target)
+        cam.data.lens = lens
+        scene.render.resolution_x, scene.render.resolution_y = w, h
+        path = directory / (name + '.png')
+        scene.render.filepath = str(path)
+        start = time.perf_counter()
+        bpy.ops.render.render(write_still=True)
+        land.strip_png_metadata(path)
+        times[name] = round(time.perf_counter()-start, 3)
+
+    solos = []
+    for name, obj in objects.items():
+        if name.endswith('_lod1'):
+            continue
+        obj.hide_render = False
+        size = max(obj.dimensions)
+        target = UP * (obj.dimensions.z + FOOT)*.45
+        render(name+'_eye', target + Vector((.9, -2., .91))*size, target, 68, 576, 576)
+        solos.append(name+'_eye')
+        obj.hide_render = True
+    sheet(directory, solos, 3, 'contact.png', 2)
+    sources = preview_trees(directory / 'canopy')
+    for src, (x, y, yaw) in zip(sources, [(-3.65,-.94,.7), (1.75,-.10,.35),
+                                          (-2.46,4.6,1.2), (4.85,2.13,.65)]):
+        instance(src, x, y, .83, yaw)
+    placements, grass, fractions = scatter(objects)
+    placements.extend(ground_props(grass))
+    plants = [instance(objects[name], x, y, size, yaw) for name, x, y, size, yaw in placements]
+    backdrop = horizon(objects, sources, floor, placements)
+    render('patch_eye', (0, -6.0, 1.70), (0, 1.5, 1.26), 17, 1800, 1000)
+    ground.scale = (12, 12, .10)
+    for obj in backdrop:
+        obj.hide_render = True
+    for obj, (name, *_) in zip(plants, placements):
+        obj.data = objects[name+'_lod1'].data
+    for distance, angle, lens in [(30, 32, 50), (80, 52, 90)]:
+        a = math.radians(angle)
+        render(f'patch_{distance}m', (0, -distance*math.cos(a), distance*math.sin(a)),
+               (0, 0, .5), lens, 1800, 1000)
+    sheet(directory, ['patch_eye', 'patch_30m', 'patch_80m'], 3, 'side_by_side.png', 2)
+    # Keep the original drift estimates separate from the overlapping infill.
+    triangles = {name: len(obj.data.loop_triangles) for name, obj in objects.items()}
+    cost = {level: sum(triangles[name+suffix] for name, *_ in placements)
+            for level, suffix in [('full', ''), ('reduced', '_lod1')]}
+    return dict(render_seconds=times, primary_drift_footprints=fractions,
+                patch_instances=len(plants), patch_understory_triangles=cost)
+
+
+if __name__ == '__main__':
+    main()

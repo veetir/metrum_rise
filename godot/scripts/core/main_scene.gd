@@ -26,6 +26,45 @@ func _ready() -> void:
 		add_child(benchmark)
 		benchmark.call_deferred("run")
 
+# Debug only (understory study): with METRUM_UNDERSTORY_PATCH naming the exported study patch
+# (tools/model_understory.py placements as JSON), F9 drops it where the centre of the view meets
+# the ground and hides the grass; F9 again takes it away.
+var _understory_patch: Node3D = null
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	var key := event as InputEventKey
+	var path := OS.get_environment("METRUM_UNDERSTORY_PATCH")
+	if path.is_empty() or key == null or not key.pressed or key.echo or key.keycode != KEY_F9:
+		return
+	get_viewport().set_input_as_handled()
+	var grass := get_node_or_null("Grass") as Node3D
+	if _understory_patch != null:
+		_understory_patch.queue_free()
+		_understory_patch = null
+		if grass != null:
+			grass.visible = true
+			grass.set_process(true)
+		return
+	var camera := get_viewport().get_camera_3d()
+	if camera == null:
+		return
+	# Where the centre of the view meets the ground, marched in 1 m steps; 14 m ahead otherwise.
+	var ahead := -camera.global_basis.z
+	var from := camera.global_position
+	var at := Vector2(from.x, from.z) + Vector2(ahead.x, ahead.z).normalized() * 14.0
+	for step in 3000:
+		var p := from + ahead * float(step)
+		if p.y <= float($SimulationNode.get_world_surface_height(Vector2(p.x, p.z))):
+			at = Vector2(p.x, p.z)
+			break
+	_understory_patch = preload("res://scripts/benchmarks/understory_patch.gd").create(path, at,
+		$SimulationNode, false)
+	add_child(_understory_patch)
+	if grass != null:
+		grass.visible = false
+		grass.set_process(false)
+	print("Understory patch at %s: %s" % [at, _understory_patch.counts])
+
 func _attach_top_menu() -> void:
 	if has_node("TopMenu"):
 		return

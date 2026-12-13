@@ -5,6 +5,7 @@
 Usage: python3 tools/prepare_tree_models.py imgs/tree_models/out
        python3 tools/prepare_tree_models.py --landscape imgs/landscape_models/out
        python3 tools/prepare_tree_models.py --flowers <tools/model_flowers.py output>
+       python3 tools/prepare_tree_models.py --understory <tools/model_understory.py output>
 
 Writes godot/assets/models/vegetation/trees/ (or landscape/, and rocks/ for --landscape):
   <form>_<n>.glb      meshes with image, texture and sampler references removed; the game
@@ -20,6 +21,10 @@ Writes godot/assets/models/vegetation/trees/ (or landscape/, and rocks/ for --la
                       --landscape and --flowers replaces only its own forms' entries.
   rocks/rock_<n>.glb  stripped like the rest, beside the shared rock_albedo.png and
                       rock_normal.png tiles, which the game's rock material samples.
+  understory/         the forest floor from tools/model_understory.py: bilberry and fern like
+                      the trees (both levels, understory.json), and the opaque moss, mossy
+                      granite, litter and log models beside their shared understory_albedo.png
+                      and understory_normal.png atlas.
 
 The shaders divide texture colour by these means, so vertex colour stays the mean albedo:
 the distant levels, the impostor bake and the crown integral read it without the textures.
@@ -46,6 +51,10 @@ LANDSCAPE_FORMS = ("lilac", "spirea", "rose", "cotoneaster", "mugo", "juniper",
                    "hedge_low", "hedge_mid", "hedge_tall")
 FLOWER_FORMS = ("peony", "lupine", "phlox", "hydrangea", "rhododendron", "summer_flowers")
 ROCKS = 6
+# Forest-floor forms from tools/model_understory.py and their model counts: card plants, then the
+# opaque forms on the shared understory atlas.
+UNDERSTORY_PLANTS = (("bilberry", 4), ("fern", 3))
+UNDERSTORY_OPAQUE = (("moss", 3), ("rock_moss", 6), ("litter", 1), ("log", 1))
 SIZE = 512
 THRESHOLD = 0.4
 # The card shader samples mip 4 for its depth term; see vegetation_wind_cards.gdshader.
@@ -192,7 +201,24 @@ def main():
                         help="yard plants and rocks from tools/model_landscape.py")
     parser.add_argument("--flowers", action="store_true",
                         help="yard flowers from tools/model_flowers.py")
+    parser.add_argument("--understory", action="store_true",
+                        help="forest floor from tools/model_understory.py")
     args = parser.parse_args()
+    if args.understory:
+        output = MODELS / "understory"
+        metadata = {}
+        for form, models in UNDERSTORY_PLANTS:
+            metadata.update(prepare_forms(args.source, output, (form,), models, ("", "_lod1")))
+        (output / "understory.json").write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n")
+        for form, models in UNDERSTORY_OPAQUE:
+            for n in range(models):
+                for suffix in ("", "_lod1"):
+                    name = f"{form}_{n}{suffix}.glb"
+                    strip_glb(args.source / name, output / name)
+        for tile in ("understory_albedo.png", "understory_normal.png"):
+            shutil.copyfile(args.source / tile, output / tile)
+        print(json.dumps(metadata, indent=1))
+        return
     if args.landscape or args.flowers:
         # The game draws a yard plant at one level; the reduced models are not shipped.
         output = MODELS / "landscape"

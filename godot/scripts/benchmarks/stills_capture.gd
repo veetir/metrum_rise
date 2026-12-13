@@ -19,6 +19,7 @@ var _scene: Node3D
 var _sim: SimulationNode
 var _terrain: Node
 var _camera: Camera3D
+var _patch: Node3D
 var _failed := false
 
 func _initialize() -> void:
@@ -51,6 +52,14 @@ func _shoot(shot: Dictionary) -> void:
 		await _free_scene()
 		return
 	var records: Array = []
+	_patch = null
+	if shot.has("patch"):
+		# Debug: the modelled forest-floor study patch on the terrain (understory_patch.gd).
+		var spec: Dictionary = shot["patch"]
+		_patch = preload("res://scripts/benchmarks/understory_patch.gd").create(str(spec["json"]),
+			Vector2(spec["at"][0], spec["at"][1]), _sim, bool(spec.get("reduced", false)))
+		_scene.add_child(_patch)
+		print("STILLS patch %s" % _patch.counts)
 	var hours: Array = shot.get("hours", _job.get("hours", [10.0]))
 	var walls := str(shot.get("walls", _job.get("walls", "textured")))
 	var grass: Node3D = _scene.get_node("Grass")
@@ -143,6 +152,14 @@ func _aim(view: Dictionary) -> void:
 		(_scene.get_node("CameraNode") as Camera3D).current = true
 		return
 	_camera.current = true
+	_camera.fov = float(view.get("fov", _job.get("fov", 60.0)))
+	if view.has("patch_eye") and _patch != null:
+		# Patch-relative Blender-frame camera (understory_patch.gd world_point).
+		var e: Array = view["patch_eye"]
+		var t: Array = view["patch_target"]
+		_camera.position = _patch.world_point(_sim, Vector3(e[0], e[1], e[2]))
+		_camera.look_at(_patch.world_point(_sim, Vector3(t[0], t[1], t[2])), Vector3.UP)
+		return
 	if not view.has("eye") and view.has("h"):
 		# `metrum-game views` writes the form after the view's name and a colon.
 		var v := Array(str(view["h"]).get_slice(":", str(view["h"]).get_slice_count(":") - 1).split(",")).map(
