@@ -41,6 +41,8 @@ var zebra_tool: Node3D
 @onready var vegetation_tool = $"../VegetationTool"
 const TerrainBrushTool := preload("res://scripts/tools/terrain_brush_tool.gd")
 var terrain_brush := TerrainBrushTool.new()
+const BiomeBrushTool := preload("res://scripts/tools/biome_brush_tool.gd")
+var biome_brush := BiomeBrushTool.new()
 @onready var main_ui = $"../MainUI"
 @onready var agents_node = $"../Agents"
 @onready var buildings_node = $"../Buildings"
@@ -49,7 +51,7 @@ var building_inspector: Node
 var junction_debug_overlay: Node3D
 var agent_inspector: Node3D
 
-enum Tool { NONE, ROAD, WALKWAY, ZONING, SERVICES, INDUSTRY, AGENT, SCULPT, SELECT, BULLDOZE, VEGETATION, FIELD_EDIT, ROUNDABOUT, ZEBRA }
+enum Tool { NONE, ROAD, WALKWAY, ZONING, SERVICES, INDUSTRY, AGENT, SCULPT, SELECT, BULLDOZE, VEGETATION, FIELD_EDIT, ROUNDABOUT, ZEBRA, BIOME }
 var current_tool: Tool = Tool.NONE:
 	set(value):
 		if current_tool != value:
@@ -96,9 +98,11 @@ var _camera_window_focused := true
 
 func _init() -> void:
 	add_child(terrain_brush)
+	add_child(biome_brush)
 
 func _ready():
 	terrain_brush.setup(self)
+	biome_brush.setup(self)
 	tool_changed.connect(func(tool: int): terrain_brush.set_active(tool == Tool.SCULPT))
 	get_window().focus_exited.connect(_on_camera_focus_exited)
 	get_window().focus_entered.connect(func(): _camera_window_focused = true)
@@ -335,6 +339,9 @@ func _input(event):
 	if event is InputEventMouseButton and not event.pressed \
 			and event.button_index == terrain_brush.stroke_button:
 		terrain_brush.release(event)
+	if event is InputEventMouseButton and not event.pressed \
+			and event.button_index == biome_brush.stroke_button:
+		biome_brush.release()
 	if not _world_ready or not _camera_window_focused:
 		return
 	# Godot 4.7.1 dispatches every gesture twice from Input._parse_input_event_impl: once from
@@ -350,9 +357,13 @@ func _input(event):
 	# The pause menu and Options cover the city: the wheel scrolls them, it does not zoom.
 	if _ui_has_modal_popup() or _overlay_open():
 		terrain_brush.interrupt()
+		biome_brush.interrupt()
 		_cancel_camera_motion()
 		return
 	if current_tool == Tool.SCULPT and terrain_brush.apply_gesture(event):
+		get_viewport().set_input_as_handled()
+		return
+	if current_tool == Tool.BIOME and biome_brush.apply_gesture(event):
 		get_viewport().set_input_as_handled()
 		return
 	var camera := get_viewport().get_camera_3d() as CameraNode
@@ -442,6 +453,7 @@ func _unhandled_input(event):
 			KEY_Z: 
 				if event.ctrl_pressed:
 					terrain_brush.end_stroke()
+					biome_brush.end_stroke()
 					if event.shift_pressed:
 						simulation_node.redo_terrain_action()
 					else:
@@ -498,6 +510,10 @@ func _unhandled_input(event):
 	if event is InputEventMouseButton:
 		if current_tool == Tool.SCULPT and event.pressed and terrain_brush_world_input() \
 				and terrain_brush.press(event):
+			get_viewport().set_input_as_handled()
+			return
+		if current_tool == Tool.BIOME and event.pressed and terrain_brush_world_input() \
+				and biome_brush.press(event):
 			get_viewport().set_input_as_handled()
 			return
 		_handle_mouse(event)
@@ -652,6 +668,8 @@ func _activate_tool_logic(tool_type: Tool, enabled: bool):
 			if select_tool: select_tool.active = enabled
 		Tool.VEGETATION:
 			if vegetation_tool: vegetation_tool.active = enabled
+		Tool.BIOME:
+			biome_brush.set_active(enabled)
 		Tool.BULLDOZE:
 			if bulldoze_tool: bulldoze_tool.active = enabled
 		Tool.ROUNDABOUT:

@@ -125,6 +125,8 @@ func _run() -> void:
 	host.add_child(manager)
 	manager.set_script(InputManager)
 	manager.vegetation_tool = tool
+	manager.simulation_node = simulation
+	manager.biome_brush.setup(manager)
 	manager.current_tool = InputManager.Tool.VEGETATION
 	manager._activate_tool_logic(InputManager.Tool.VEGETATION, true)
 	_expect(tool.active, "input routing must activate the vegetation tool")
@@ -458,10 +460,11 @@ func _run() -> void:
 	_expect(tool.mode == VegetationTool.Mode.REMOVE and remove_button.button_pressed, "Remove must update the same mode as E")
 	remove_button.pressed.emit()
 	_expect(tool.mode == VegetationTool.Mode.PLANT and not remove_button.button_pressed, "Remove must toggle back to planting")
-	# Number keys: 1 Raise and lower, 2-6 the categories, 7 Remove. A category's digit opens it,
-	# then steps through its options.
+	# Number keys: 1 Raise and lower, 2-6 the categories, 7 Remove, 8 Land type. A category's digit
+	# opens it, then steps through its options.
 	var slots := panel.number_slots()
-	_expect(slots.size() == 7 and slots[6][0] == remove_button, "the palette numbers its seven tiles")
+	_expect(slots.size() == 8 and slots[6][0] == remove_button and slots[7][0] == panel._biome_button,
+		"the palette numbers its eight tiles")
 	slots[3][1].call()
 	var flowers := TerrainPanel.group_options("flowers")
 	_expect(panel._open_group == "flowers" and tool.option_index == flowers[0], "3 opens Flowers")
@@ -471,6 +474,24 @@ func _run() -> void:
 	_expect(tool.mode == VegetationTool.Mode.REMOVE, "7 is Remove")
 	slots[3][1].call()
 	_expect(tool.mode == VegetationTool.Mode.PLANT and tool.option_index == flowers[1], "the open category's digit leaves Remove first")
+	# 8 opens the land types and paints the brush's type; again steps to the next one.
+	var biome: Node = manager.biome_brush
+	biome.option_index = 0
+	slots[7][1].call()
+	_expect(manager.current_tool == InputManager.Tool.BIOME and biome.active, "8 takes the biome brush")
+	_expect(panel._open_group == TerrainPanel.BIOME_GROUP and panel._option_buttons.size() == biome.OPTIONS.size(),
+		"8 opens every land type")
+	slots[7][1].call()
+	_expect(biome.option_index == 1 and panel._option_buttons[1].button_pressed, "8 again steps to the next land type")
+	panel._option_buttons[3].pressed.emit()
+	_expect(biome.option_index == 3 and biome.OPTIONS[3].label == "Rocky forest", "a land type tile picks itself")
+	_expect(biome.option_color(3).is_equal_approx(Color8(143, 143, 153)), "a land type shows the biome view's colour")
+	_expect(MetrumDebug.visual_mode_index("terrain_visual") == 15 or get_root().get_node_or_null("DebugConsole") == null,
+		"the biome brush turns the biome view on")
+	panel._biome_button.pressed.emit()
+	_expect(manager.current_tool == InputManager.Tool.NONE and not biome.active, "the open Land type tile closes the brush")
+	manager.current_tool = InputManager.Tool.VEGETATION
+	manager._activate_tool_logic(InputManager.Tool.VEGETATION, true)
 	panel.free()
 
 	tool.radius = VegetationTool.MIN_RADIUS_M

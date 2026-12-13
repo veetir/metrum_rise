@@ -2,6 +2,7 @@
 
 //! Regression tests for simulation state, snapshots, demand cadence, and budget behavior.
 
+mod biome_paint;
 mod border_connection;
 mod building_lod_fixture;
 mod stream_pond_fixture;

@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 ## The Terrain palette, laid out like Services: one row of category tiles, [Raise and lower |
-## Trees, Shrubs, Flowers, Hedges, Rocks | Remove], and beside it the open category's planting
-## options as picture tiles: the game's meshes planted the way Rust's preset plants them. A
-## category tile shows one of its options' pictures. Names, and what a mix plants, are in the
-## tooltips.
+## Trees, Shrubs, Flowers, Hedges, Rocks | Remove | Land type], and beside it the open category's
+## options as picture tiles: the game's meshes planted the way Rust's preset plants them, and for
+## Land type the biome brush's classes in the biome view's colours. A category tile shows one of
+## its options' pictures. Names, and what a mix plants, are in the tooltips.
 ##
 ## The pictures are files, `assets/ui/vegetation/<name>.png`, baked offline by
 ## `tests/bake_vegetation_pictures.gd` from Rust's preset samples and the game's meshes; the
 ## menu only loads them. An option without its file keeps the brush icon, logged on the
 ## `events` debug channel.
 ##
-## Number keys 1-7 press the row's tiles in order (`number_slots`); a category's digit while it is
+## Number keys 1-8 press the row's tiles in order (`number_slots`); a category's digit while it is
 ## open steps to its next option.
 ##
 ## A view with the tools' wiring: a click selects the vegetation tool's option and mode, or the
@@ -26,6 +26,11 @@ const UIStyle = preload("res://scripts/ui/ui_style.gd")
 const InputManager = preload("res://scripts/core/input_manager.gd")
 const TerrainBrushTool := preload("res://scripts/tools/terrain_brush_tool.gd")
 const VegetationTool = preload("res://scripts/tools/vegetation_tool.gd")
+const BiomeBrushTool = preload("res://scripts/tools/biome_brush_tool.gd")
+## The open category id of the biome brush's land types.
+const BIOME_GROUP := "biome"
+# Side of a land type's swatch picture, in pixels.
+const SWATCH_PX := 48
 ## Where the baked pictures live; see `picture_path`.
 const PICTURE_DIR := "res://assets/ui/vegetation/"
 
@@ -42,6 +47,8 @@ var _sculpt_modes: HBoxContainer
 var _sculpt_mode_buttons: Array[Button] = []
 var _roads_follow_button: Button
 var _remove_button: Button
+var _biome_button: Button
+var _biome: Node
 var _group_buttons: Dictionary = {}
 var _option_buttons: Dictionary = {}
 var _options_panel: Control
@@ -52,6 +59,7 @@ var _open_group := ""
 func build(input_manager: Node) -> void:
 	_input_manager = input_manager
 	_tool = input_manager.vegetation_tool
+	_biome = input_manager.biome_brush
 	size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	var palette := HBoxContainer.new()
 	palette.add_theme_constant_override("separation", 6)
@@ -102,6 +110,14 @@ func build(input_manager: Node) -> void:
 	_remove_button.toggle_mode = true
 	_remove_button.pressed.connect(_on_remove_pressed)
 	categories.add_child(_remove_button)
+	categories.add_child(VSeparator.new())
+	_biome_button = HudIcons.icon_button("brush", "Land type",
+		"Paint the land: forest types, mires, meadow and shore", CATEGORY_TILE)
+	_biome_button.toggle_mode = true
+	# Mesic forest, dry heath, rocky forest and spruce mire.
+	HudIcons.set_picture(_biome_button, _swatch([0, 2, 3, 4]))
+	_biome_button.pressed.connect(func(): _on_group_pressed(BIOME_GROUP))
+	categories.add_child(_biome_button)
 
 	# The open category's options, beside the categories in the same shell.
 	var options := HBoxContainer.new()
@@ -117,6 +133,7 @@ func build(input_manager: Node) -> void:
 
 	_tool.option_changed.connect(func(_index: int): _follow_option())
 	_tool.mode_changed.connect(func(_mode: int): refresh_marks())
+	_biome.option_changed.connect(func(_index: int): _follow_biome_option())
 	input_manager.terrain_brush.mode_changed.connect(refresh_marks)
 	input_manager.tool_changed.connect(func(_tool_id: int): refresh_marks())
 	visibility_changed.connect(_on_visibility_changed)
@@ -136,8 +153,12 @@ func refresh_marks() -> void:
 	HudIcons.mark(_remove_button, current == InputManager.Tool.VEGETATION and _tool.mode == VegetationTool.Mode.REMOVE)
 	for id in _group_buttons:
 		HudIcons.mark(_group_buttons[id], _options_panel.visible and id == _open_group)
+	var painting: bool = current == InputManager.Tool.BIOME
+	HudIcons.mark(_biome_button, painting or (_options_panel.visible and _open_group == BIOME_GROUP))
+	var selected: int = _biome.option_index if _open_group == BIOME_GROUP else _tool.option_index
+	var marking := painting if _open_group == BIOME_GROUP else planting
 	for index in _option_buttons:
-		HudIcons.mark(_option_buttons[index], planting and index == _tool.option_index)
+		HudIcons.mark(_option_buttons[index], marking and index == selected)
 
 ## The options of category `id` in option order, as indices into `BRUSH_OPTIONS`.
 static func group_options(id: String) -> PackedInt32Array:
@@ -154,6 +175,7 @@ func number_slots() -> Array:
 	for group in GROUPS:
 		slots.append([_group_buttons[group[0]], _number_group.bind(group[0])])
 	slots.append([_remove_button, _on_remove_pressed])
+	slots.append([_biome_button, _number_group.bind(BIOME_GROUP)])
 	for slot in slots:
 		var tile: Button = slot[0]
 		var action: Callable = slot[1]
@@ -167,6 +189,11 @@ func number_slots() -> Array:
 func _number_group(id: String) -> void:
 	if not (_options_panel.visible and _open_group == id):
 		_on_group_pressed(id)
+		return
+	if id == BIOME_GROUP:
+		if _input_manager.current_tool == InputManager.Tool.BIOME:
+			_biome.option_index += 1
+		_paint_biome()
 		return
 	if _input_manager.current_tool == InputManager.Tool.VEGETATION and _tool.mode == VegetationTool.Mode.PLANT:
 		var options := group_options(id)
@@ -197,9 +224,13 @@ func _on_roads_follow_pressed() -> void:
 func _on_group_pressed(id: String) -> void:
 	if _options_panel.visible and _open_group == id:
 		_close_group()
-		if _input_manager.current_tool == InputManager.Tool.VEGETATION:
+		if _input_manager.current_tool in [InputManager.Tool.VEGETATION, InputManager.Tool.BIOME]:
 			_input_manager._cancel_active_tool()
 		refresh_marks()
+		return
+	if id == BIOME_GROUP:
+		_open(id)
+		_paint_biome()
 		return
 	var options := group_options(id)
 	if options.is_empty():
@@ -210,8 +241,23 @@ func _on_group_pressed(id: String) -> void:
 	_plant()
 
 func _on_option_pressed(index: int) -> void:
+	if _open_group == BIOME_GROUP:
+		_biome.option_index = index
+		_paint_biome()
+		return
 	_tool.option_index = index
 	_plant()
+
+func _paint_biome() -> void:
+	if _input_manager.current_tool != InputManager.Tool.BIOME:
+		_input_manager._toggle_tool(InputManager.Tool.BIOME)
+	refresh_marks()
+
+# Shift + wheel steps the land types; the menu shows them.
+func _follow_biome_option() -> void:
+	if visible and _open_group != BIOME_GROUP:
+		_open(BIOME_GROUP)
+	refresh_marks()
 
 func _on_remove_pressed() -> void:
 	var removing: bool = _input_manager.current_tool == InputManager.Tool.VEGETATION \
@@ -244,6 +290,17 @@ func _open(id: String) -> void:
 		_option_row.remove_child(child)
 		child.queue_free()
 	_option_buttons.clear()
+	if id == BIOME_GROUP:
+		for index in BiomeBrushTool.OPTIONS.size():
+			var option: Dictionary = BiomeBrushTool.OPTIONS[index]
+			var button := HudIcons.icon_button("brush", option.label, option.detail, HudIcons.TILE_SIZE)
+			button.toggle_mode = true
+			HudIcons.set_picture(button, _swatch([index]))
+			button.pressed.connect(func(): _on_option_pressed(index))
+			_option_row.add_child(button)
+			_option_buttons[index] = button
+		_options_panel.show()
+		return
 	for index in group_options(id):
 		var option: Dictionary = VegetationTool.BRUSH_OPTIONS[index]
 		var button := HudIcons.icon_button("brush", option.label, option.get("detail", ""), HudIcons.TILE_SIZE)
@@ -257,6 +314,16 @@ func _open(id: String) -> void:
 func _close_group() -> void:
 	_open_group = ""
 	_options_panel.hide()
+
+# A picture of the biome view's colours of the land types `options` (indices into the brush's
+# `OPTIONS`): one fills it; several split it in columns.
+func _swatch(options: Array) -> ImageTexture:
+	var image := Image.create_empty(SWATCH_PX, SWATCH_PX, false, Image.FORMAT_RGBA8)
+	var band := SWATCH_PX / options.size()
+	for i in options.size():
+		var width := SWATCH_PX - band * i if i == options.size() - 1 else band
+		image.fill_rect(Rect2i(band * i, 0, width, SWATCH_PX), _biome.option_color(options[i]))
+	return ImageTexture.create_from_image(image)
 
 ## The baked picture of option `index`.
 static func picture_path(index: int) -> String:

@@ -2,8 +2,12 @@
 
 //! Logic for modifying simulation state (road placement, terrain sculpt, zoning, edge editing).
 
+mod biome_paint;
 mod terrain_brush;
 
+pub(crate) use biome_paint::{BiomeEditUndo, MAX_BIOME_BRUSH_RADIUS_M};
+#[cfg(test)]
+pub(crate) use biome_paint::BiomePaintRefusal;
 pub(crate) use terrain_brush::{
     BuildingHandle, GameTerrainStroke, TerrainBrushMode, TerrainProtection, TerrainStrokeHeights,
 };

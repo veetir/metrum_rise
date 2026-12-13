@@ -4,7 +4,9 @@
 ## `get_biome_at` names its classes, `get_biome_debug_map` carries one class byte per terrain
 ## sample with texel-centred bounds, `get_biome_patch` gives a patch's 8 m texture on its land
 ## cover texels, `get_biome_grid` gives the same classes on the CPU, and the terrain debug view `biome` (15) uploads it and turning the view off
-## releases it.
+## releases it. The biome brush (`paint_biome`) changes the texels inside its disc and none outside,
+## moves the edit and patch generations at once and the revision when the stroke ends, refuses
+## with its reason, and the debug view follows a stamp.
 extends SceneTree
 
 const WORLD_M := 1024.0
@@ -86,6 +88,7 @@ func _run() -> void:
 	debug.sync(simulation)
 	_expect(debug._texture != null, "the biome view must upload the map")
 	_expect(debug._texture.get_width() == samples, "the uploaded map must keep its size")
+	_check_brush(simulation, debug, samples)
 	MetrumDebug.set_visual_mode("terrain_visual", "off")
 	debug.sync(simulation)
 	_expect(debug._texture == null, "turning the view off must release the map")
@@ -93,3 +96,58 @@ func _run() -> void:
 	simulation.queue_free()
 	await process_frame
 	quit(0 if _failures == 0 else 1)
+
+# One stroke of the brush with the biome view on.
+func _check_brush(simulation: SimulationNode, debug: RefCounted, samples: int) -> void:
+	const ROCKY := 3
+	var centre := Vector2(300.0, 300.0)
+	var radius := 40.0
+	var rect := Rect2(centre - Vector2(80, 80), Vector2(160, 160))
+	var before: Dictionary = simulation.get_biome_grid(rect)
+	var revision := simulation.get_biome_map_revision()
+	var generation := simulation.get_biome_edit_generation()
+	var key := Vector2i(int((centre.x + WORLD_M * 0.5) / 512.0), int((centre.y + WORLD_M * 0.5) / 512.0))
+	var patch_generation := simulation.get_biome_patch_generation(key)
+	var far_generation := simulation.get_biome_patch_generation(Vector2i(0, 0))
+	var stamp: Dictionary = simulation.paint_biome(centre, radius, ROCKY, 1, true)
+	_expect(int(stamp.get("refusal", -1)) == 0 and int(stamp.get("changed", 0)) > 0, "a stamp paints: %s" % stamp)
+	_expect(simulation.get_biome_map_revision() == revision, "the revision waits for the stroke's end")
+	_expect(simulation.get_biome_edit_generation() > generation, "the edit generation moves at once")
+	_expect(simulation.get_biome_patch_generation(key) != patch_generation, "the painted patch's generation moves")
+	_expect(simulation.get_biome_patch_generation(Vector2i(0, 0)) == far_generation, "a patch away from it keeps its own")
+	_expect(int(simulation.get_biome_patch(key).get("generation", -1)) == simulation.get_biome_patch_generation(key),
+		"the patch texture carries its generation")
+	var after: Dictionary = simulation.get_biome_grid(rect)
+	var old_bytes: PackedByteArray = before["bytes"]
+	var new_bytes: PackedByteArray = after["bytes"]
+	var width := int(after["width"])
+	var inside_ok := true
+	var outside_ok := true
+	for iz in int(after["height"]):
+		for ix in width:
+			var at: Vector2 = after["origin"] + (Vector2(ix, iz) + Vector2(0.5, 0.5)) * 8.0
+			var i := iz * width + ix
+			# A texel blends the four samples around its centre: within one sample of the edge
+			# either answer is right.
+			if at.distance_to(centre) <= radius - CELL_M:
+				inside_ok = inside_ok and new_bytes[i] == ROCKY
+			elif at.distance_to(centre) >= radius + CELL_M:
+				outside_ok = outside_ok and new_bytes[i] == old_bytes[i]
+	_expect(inside_ok, "every texel inside the disc is the painted class")
+	_expect(outside_ok, "no texel outside the disc changed")
+	# The view follows the stamp without waiting for the revision.
+	debug._uploaded_ms = -1000000
+	debug.follow(simulation)
+	_expect(debug._generation == simulation.get_biome_edit_generation() and debug._texture.get_width() == samples,
+		"the biome view uploads the painted map")
+	_expect(simulation.end_biome_stroke() and simulation.get_biome_map_revision() == revision + 1,
+		"the stroke's end moves the revision once")
+	_expect(not simulation.end_biome_stroke() and simulation.get_biome_map_revision() == revision + 1,
+		"an ended stroke moves nothing")
+	_expect(int(simulation.paint_biome(Vector2(5000, 0), 20.0, ROCKY, 2, true).get("refusal", 0)) == 2,
+		"a stamp off the map says so")
+	_expect(int(simulation.paint_biome(centre, 20.0, 11, 2, true).get("refusal", 0)) == 1,
+		"water is not a class to paint")
+	var colors: PackedColorArray = simulation.get_biome_debug_colors()
+	_expect(colors.size() == 12 and colors[ROCKY].is_equal_approx(Color8(143, 143, 153)),
+		"the brush's colours are the biome view's")

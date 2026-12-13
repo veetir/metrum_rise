@@ -550,6 +550,8 @@ impl SimCore {
     /// Pops the last state snapshot from the undo stack and restores simulation state.
     /// Returns true if an action was undone.
     pub fn undo_action_internal(&mut self) -> bool {
+        // A biome stroke still open moves its revision before anything is restored.
+        self.end_biome_stroke_internal();
         // A commit's deferred lots first: the undo restores what they changed (`ROAD-68-G`
         // part 7).
         self.adopt_pending_cell_lots();
@@ -809,6 +811,9 @@ impl SimCore {
                 // On the restored profiles; the buildings' doors follow below, as above.
                 SimulationRuntimeSnapshot::ParcelGeometries(rows) => {
                     self.set_parcel_geometries(&rows);
+                }
+                SimulationRuntimeSnapshot::BiomeEdit(journal) => {
+                    self.restore_biome_edit(journal);
                 }
                 SimulationRuntimeSnapshot::VegetationEdit(journal) => {
                     // Every cell restores independently and every patch revision only has
