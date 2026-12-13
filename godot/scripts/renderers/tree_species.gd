@@ -258,6 +258,8 @@ static func _authored_mesh(directory: String, info_file: String, model: String,
 				+ (1.0 - TRUNK_TOP_WEIGHT) * Vector2(at.x, at.z).length() / reach, 0.0, 1.0) \
 				if sway_per_m < 0.0 else clampf(at.y * sway_per_m, 0.0, 0.8)
 			colors[i] = Color(colors[i].r * key[0], colors[i].g * key[1], colors[i].b * key[2], weight)
+			if directory == UNDERSTORY_MODEL_DIR:
+				colors[i] = _floor_contact_shade(colors[i], at.y)
 		var kept := []
 		kept.resize(Mesh.ARRAY_MAX)
 		for channel in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_TEX_UV, Mesh.ARRAY_INDEX]:
@@ -288,6 +290,8 @@ static func _form_material_pair(directory: String, info_file: String, form: Stri
 		cards.set_shader_parameter("foliage_mask", load(directory + form + "_foliage.dds"))
 		cards.set_shader_parameter("leaf_mean", Vector3(info.leaf_mean[0], info.leaf_mean[1], info.leaf_mean[2]))
 		cards.set_shader_parameter("leaf_depth_mean", info.leaf_depth_mean)
+		if directory == UNDERSTORY_MODEL_DIR:
+			cards.set_shader_parameter("leaf_specular", 0.0)
 		# A uniform rather than the vertex colour, so the mesh the impostor bake reads, and its
 		# digest, keep the unscaled leaves; the impostor takes the same share per layer.
 		if directory == TREE_MODEL_DIR:
@@ -824,8 +828,27 @@ static func _understory_opaque(model: String) -> ArrayMesh:
 	scene.free()
 	var surface := SurfaceTool.new()
 	surface.create_from(source_mesh, 0)
+	var arrays := surface.commit_to_arrays()
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var colors: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	for i in vertices.size():
+		colors[i] = _floor_contact_shade(colors[i], vertices[i].y)
+	arrays[Mesh.ARRAY_COLOR] = colors
+	surface = SurfaceTool.new()
+	surface.create_from_arrays(arrays)
 	surface.generate_tangents()
 	surface.set_material(_understory_material)
 	var mesh := surface.commit()
 	_form_meshes[model] = mesh
 	return mesh
+
+## The floor's contact shade: a carpet a hand high is lit at its top and dark at its foot, where
+## its neighbours hide the sky and the sun. The renderer has no occlusion of its own for it, so
+## the models carry it in their colour, from FLOOR_FOOT_SHADE at the ground to none at
+## FLOOR_SHADE_TOP_M. Alpha (the sway weight) is kept.
+const FLOOR_FOOT_SHADE := 0.2
+const FLOOR_SHADE_TOP_M := 0.3
+
+static func _floor_contact_shade(color: Color, height_m: float) -> Color:
+	var shade := lerpf(FLOOR_FOOT_SHADE, 1.0, smoothstep(-0.05, FLOOR_SHADE_TOP_M, height_m))
+	return Color(color.r * shade, color.g * shade, color.b * shade, color.a)

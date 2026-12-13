@@ -89,7 +89,10 @@ func _add_floor(sim: Node) -> void:
 func _duff(v: Vector3) -> Color:
 	var noise := 0.5 + 0.5 * sin(v.x * 7.1 + sin(v.z * 5.3) * 2.0) * cos(v.z * 6.7 + sin(v.x * 4.1) * 2.0)
 	noise = clampf((noise - 0.2) / 0.6, 0.0, 1.0)
-	return FLOOR_DARK.lerp(FLOOR_LIGHT, noise)
+	# The duff shows only between the plants, in their shade: darker and greyer than the lit ramp.
+	var duff := FLOOR_DARK.lerp(FLOOR_LIGHT, noise)
+	var grey := (duff.r + duff.g + duff.b) / 3.0
+	return Color(lerpf(duff.r, grey, 0.35), lerpf(duff.g, grey, 0.35), lerpf(duff.b, grey, 0.35)) * 0.6
 
 ## A Blender-frame point of the study cameras (patch-relative, Z up) in the world.
 func world_point(sim: Node, blender: Vector3) -> Vector3:

@@ -16,6 +16,8 @@ uniform vec3 leaf_mean = vec3(0.6);
 uniform float leaf_depth_mean = 0.675;
 // Leaf albedo share of this form; see LEAF_ALBEDO_SCALE in tree_species.gd.
 uniform float leaf_albedo_scale = 1.0;
+// Specular of the cards; the forest floor's (tree_species.gd) takes none.
+uniform float leaf_specular = 0.5;
 
 varying float canopy_light;
 varying float shadow_keep;
@@ -85,6 +87,7 @@ void fragment() {
 	vec3 leaf_colour = COLOR.rgb * leaf_albedo_scale;
 	ALBEDO = leaf_colour * canopy_light * (1.0 + 0.55 * (leaf_depth_mean - depth)) * leaf.rgb / leaf_mean;
 	ROUGHNESS = 1.0;
+	SPECULAR = leaf_specular;
 	BACKLIGHT = vegetation_backlight(leaf_colour) * canopy_light;
 	float threshold = vegetation_dither_threshold(FRAGCOORD.xy);
 	ALPHA = threshold >= dither.x && threshold < dither.y ? leaf.a : 0.0;
