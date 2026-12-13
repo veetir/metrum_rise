@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Biome map queries for debug views and probes (`VEG-41`).
+//! Biome map queries for the renderer, debug views and probes (`VEG-41`).
 
 use super::*;
 use crate::simulation::biome::BiomeMap;
@@ -50,6 +50,40 @@ impl SimulationNode {
         out
     }
 
+    /// Returns terrain patch `key`'s biome texture for the patch materials and the grass
+    /// (`biome_texture`, `biome_world_bounds`): `bytes`, one class id per 8 m texel, row-major
+    /// (an R8 image of `width` x `height`, drawn with nearest filtering); `world_bounds`, the
+    /// texels' world rectangle `(min_x, min_z, size_x, size_z)`, the patch's land cover's; and
+    /// `revision`, the map's. Empty outside the world or before the first snapshot. O(texels),
+    /// read from the render snapshot without the core lock.
+    #[func]
+    pub fn get_biome_patch(&self, key: Vector2i) -> VarDictionary {
+        // From the render snapshot, so a patch build never waits for the core.
+        let (map, world_size, span) = {
+            let snapshot = self.snapshot.read().unwrap();
+            (
+                snapshot.biome_map.clone(),
+                snapshot.terrain_world_size,
+                snapshot.terrain_cell_m * snapshot.terrain_patch_interval_cells as f32,
+            )
+        };
+        let mut out = VarDictionary::new();
+        let Some(map) = map else {
+            return out;
+        };
+        let Some((bounds, width, height)) = vegetation_api::patch_texel_grid(world_size, span, key)
+        else {
+            return out;
+        };
+        let bytes = vegetation_api::biome_texels(&map, bounds, width, height);
+        out.set("bytes", PackedByteArray::from(bytes));
+        out.set("width", width as i64);
+        out.set("height", height as i64);
+        out.set("world_bounds", bounds);
+        out.set("revision", map.revision() as i64);
+        out
+    }
+
     /// Returns the biome map's revision, which changes whenever the map is replaced.
     #[func]
     pub fn get_biome_map_revision(&self) -> i64 {
@@ -58,8 +92,10 @@ impl SimulationNode {
 }
 
 impl SimulationNode {
-    // The current map, held past the core lock.
+    // The current map from the render snapshot, so no query waits for the core; the core's own
+    // before the first snapshot.
     fn biome_map(&self) -> Arc<BiomeMap> {
-        Arc::clone(&self.lock_core().biome_map)
+        let published = self.snapshot.read().unwrap().biome_map.clone();
+        published.unwrap_or_else(|| Arc::clone(&self.lock_core().biome_map))
     }
 }

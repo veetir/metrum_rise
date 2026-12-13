@@ -28463,6 +28463,18 @@ Save format 135 and world format 7 were taken on `feat/biome-map` from `dev` at 
 world 6. If `dev` raises either first, renumber on the merge: the constants, the format checks
 in the tests, the reference save's `save_meta` and its pin, and this section.
 
+#### The renderer's biome texture
+
+Every terrain patch material and grass draw carries `biome_texture` (R8, nearest) and
+`biome_world_bounds`, declared in `godot/scripts/shaders/biome_class.gdshaderinc` with the class
+id constants and `biome_class_at(world_xz)` (-1 where no texture is bound). The texels are the
+patch's land cover texels (8 m, one past the patch on every side, the same
+`vegetation_api::patch_texel_grid`); a texel holds the primary class `sample_grid` gives at its
+centre. `get_biome_patch(key)` builds it from the render snapshot, which carries the map's `Arc`,
+so no patch build waits for the core; `terrain.gd` uploads it at a patch's build and again only
+when the map's revision moved. The grass copies both through `TERRAIN_PARAMETERS`. Nothing reads
+it yet: the forest floor (workstream A) is its first reader.
+
 #### Trees by biome (`VEG-03`)
 
 The generator reads the map at every candidate (`generated_candidate`, the rates and mixes in

@@ -22,6 +22,7 @@ uniform sampler2D field_overlay_texture : repeat_disable, filter_linear;
 uniform sampler2D watermap : repeat_disable, filter_linear;
 uniform sampler2D land_cover_texture : hint_default_black, repeat_disable, filter_linear;
 uniform vec4 land_cover_world_bounds = vec4(0.0);
+#include "res://scripts/shaders/biome_class.gdshaderinc"
 uniform sampler2D terrain_coal_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D terrain_grain_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D site_asphalt_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;

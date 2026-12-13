@@ -2,8 +2,9 @@
 
 ## The biome map's bridge (`VEG-41`): a created world has a resolved map at a fresh revision,
 ## `get_biome_at` names its classes, `get_biome_debug_map` carries one class byte per terrain
-## sample with texel-centred bounds, and the terrain debug view `biome` (15) uploads it and
-## turning the view off releases it.
+## sample with texel-centred bounds, `get_biome_patch` gives a patch's 8 m texture on its land
+## cover texels, and the terrain debug view `biome` (15) uploads it and turning the view off
+## releases it.
 extends SceneTree
 
 const WORLD_M := 1024.0
@@ -50,6 +51,18 @@ func _run() -> void:
 		in_range = in_range and value < 12
 	_expect(in_range, "every byte must be a class id")
 	_expect(int(map.get("revision", -1)) == simulation.get_biome_map_revision(), "the map carries its revision")
+
+	# A patch's biome texture: 8 m texels one past the patch on every side, from the snapshot.
+	var patch: Dictionary = simulation.get_biome_patch(Vector2i(0, 0))
+	var texels := int(patch.get("width", 0))
+	var patch_bytes: PackedByteArray = patch.get("bytes", PackedByteArray())
+	var patch_bounds: Vector4 = patch.get("world_bounds", Vector4.ZERO)
+	_expect(texels > 2 and int(patch.get("height", 0)) == texels, "a patch texture must be square, got %s" % texels)
+	_expect(patch_bytes.size() == texels * texels, "a patch texture must hold a byte per texel")
+	_expect(is_equal_approx(patch_bounds.z, texels * 8.0) and is_equal_approx(patch_bounds.x, -WORLD_M * 0.5 - 8.0),
+		"patch texels are 8 m from one texel before the patch, got %s" % patch_bounds)
+	_expect(int(patch.get("revision", -1)) == simulation.get_biome_map_revision(), "the patch carries the map's revision")
+	_expect(simulation.get_biome_patch(Vector2i(-1, 0)).is_empty(), "a patch outside the world has no texture")
 
 	# The debug view uploads the map while it is on and releases it when it is off.
 	var debug := TerrainBiomeDebug.new()

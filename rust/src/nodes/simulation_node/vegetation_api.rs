@@ -598,6 +598,54 @@ fn product_dictionary(
 }
 
 // One layout calculation, using exactly the fields published by get_terrain_patch_layout.
+/// Terrain patch `key`'s land cover texel grid: its world rectangle `(min_x, min_z, size_x,
+/// size_z)` and its texel counts, one 8 m texel past the patch on every side; `None` outside the
+/// world. `world_size` and `span` are the terrain's and its render patches', as
+/// [`PatchLayout::new`] reads them from the core (the render snapshot carries both). The biome
+/// texture (`VEG-41`) uses it so its texels are the land cover's. `O(1)`.
+pub(crate) fn patch_texel_grid(
+    world_size: Vector2,
+    span: f32,
+    key: Vector2i,
+) -> Option<(Vector4, usize, usize)> {
+    let layout = PatchLayout {
+        span,
+        half_w: world_size.x * 0.5,
+        half_h: world_size.y * 0.5,
+    };
+    let (first, end) = land_cover::texel_span(layout.origin(key)?, layout.span);
+    let (origin, size) = (first * land_cover::TEXEL_M, (end - first) * land_cover::TEXEL_M);
+    let texels = end - first;
+    Some((
+        Vector4::new(origin.x, origin.y, size.x, size.y),
+        texels.x as usize,
+        texels.y as usize,
+    ))
+}
+
+/// One class id byte per texel of a [`patch_texel_grid`] (`bounds`, `width` x `height`),
+/// row-major: the primary biome at each texel's centre, the dominant class of the four samples
+/// around it (`BiomeMap::sample_grid`). `O(texels)`, one allocation.
+pub(crate) fn biome_texels(
+    map: &crate::simulation::biome::BiomeMap,
+    bounds: Vector4,
+    width: usize,
+    height: usize,
+) -> Vec<u8> {
+    let half = land_cover::TEXEL_M * 0.5;
+    use crate::simulation::biome::{Biome, BiomeSample};
+    let mut samples = vec![BiomeSample::pure(Biome::MesicForest); width * height];
+    map.sample_grid(
+        bounds.x + half,
+        bounds.y + half,
+        land_cover::TEXEL_M,
+        width,
+        height,
+        &mut samples,
+    );
+    samples.iter().map(|sample| sample.primary as u8).collect()
+}
+
 struct PatchLayout {
     span: f32,
     half_w: f32,

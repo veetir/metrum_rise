@@ -35,6 +35,7 @@ const TERRAIN_PARAMETERS := [
 	&"inner_sample_size_texels", &"patch_world_size_m", &"terrain_cell_m",
 	&"watermap", &"watermap_texture_size", &"watermap_inner_sample_offset_texels",
 	&"watermap_inner_sample_size_texels", &"land_cover_texture", &"land_cover_world_bounds",
+	&"biome_texture", &"biome_world_bounds",
 	&"field_overlay_texture", &"field_overlay_world_bounds", &"coal_pit_texture",
 	&"coal_pit_overlay_world_bounds", &"terrain_grain_albedo", &"terrain_grain_detail_scale",
 	&"terrain_grain_tint", &"terrain_grain_brightness", &"terrain_grain_mix_strength",

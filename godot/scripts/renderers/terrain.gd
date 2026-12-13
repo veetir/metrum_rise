@@ -41,6 +41,8 @@ const WATERMAP_PARAMETERS: Array[StringName] = [
 	&"watermap_inner_sample_size_texels",
 ]
 const LAND_COVER_PARAMETERS: Array[StringName] = [&"land_cover_texture", &"land_cover_world_bounds"]
+# The patch's biome classes (`VEG-41`, `biome_class.gdshaderinc`) on its land cover's texels.
+const BIOME_PARAMETERS: Array[StringName] = [&"biome_texture", &"biome_world_bounds"]
 const SceneLightingConfig := preload("res://scripts/core/scene_lighting.gd")
 const TreeSpecies := preload("res://scripts/renderers/tree_species.gd")
 const PerfDebug := preload("res://scripts/core/perf_debug.gd")
@@ -1093,6 +1095,7 @@ func _create_patch(key: Vector2i, initial_lod_step: int, allow_async: bool = tru
 		patches[key],
 		_stage_patch_land_cover(key, patches[key], true, patch_data.get("land_cover", {}) as Dictionary)
 	)
+	_commit_patch_biome(key, patches[key])
 	# A build draws its payload's land cover even when a revision moved since; the current one
 	# is asked for here, as the epoch's walk may have passed before the build (`RENDER-40`).
 	if not _land_cover_current(key, patches[key]["land_cover"]):
@@ -1327,6 +1330,7 @@ func _commit_staged_patch_data(
 	_surface_commit_revision += 1
 	_push_surface_generation(key)
 	_commit_patch_land_cover(patch, stage["land_cover"])
+	_commit_patch_biome(key, patch)
 
 	var material: ShaderMaterial = patch["material"] as ShaderMaterial
 	var live_generation: int = patch.get("live_brush_generation", 0)
@@ -1886,6 +1890,25 @@ func _commit_patch_land_cover(patch: Dictionary, stage: Dictionary) -> void:
 	material.set_shader_parameter("land_cover_texture", stage["texture"])
 	material.set_shader_parameter("land_cover_world_bounds", stage["world_bounds"])
 	_patch_parameters_changed(patch, LAND_COVER_PARAMETERS)
+
+# The patch's biome texture (`VEG-41`): 66 x 66 class ids from the render snapshot, rebuilt only when
+# the map's revision moved since the patch took it (a world was replaced), so a payload that only
+# changed the ground costs one revision read. A patch without one reads class -1.
+func _commit_patch_biome(key: Vector2i, patch: Dictionary) -> void:
+	var revision: int = simulation_node.get_biome_map_revision()
+	if int(patch.get("biome_revision", -1)) == revision:
+		return
+	var data: Dictionary = simulation_node.get_biome_patch(key)
+	if data.is_empty():
+		return
+	var image := Image.create_from_data(int(data["width"]), int(data["height"]), false,
+		Image.FORMAT_R8, data["bytes"])
+	var material: ShaderMaterial = patch["material"] as ShaderMaterial
+	material.set_shader_parameter("biome_texture", ImageTexture.create_from_image(image))
+	material.set_shader_parameter("biome_world_bounds", data["world_bounds"])
+	patch["biome_revision"] = int(data["revision"])
+	_graded_material_changed(key)
+	_patch_parameters_changed(patch, BIOME_PARAMETERS)
 
 func _sync_land_cover() -> void:
 	# O(1) while no revision moved: the epoch advances with either stream. When it moved, one walk

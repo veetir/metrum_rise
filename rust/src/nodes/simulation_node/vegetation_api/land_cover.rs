@@ -15,6 +15,15 @@ const SAMPLES: usize = 8;
 const CROWN_RADII_M: [f32; 2] = [3.0, 3.5];
 const MAX_CROWN_M: f32 = 3.5 * 1.35;
 
+/// The texel grid of a square of `span` metres at `origin`, in texels of [`TEXEL_M`]: its first
+/// texel and the texel past its last, one texel beyond the square on every side. The land cover
+/// and the biome texture (`VEG-41`) of a patch share it.
+pub(super) fn texel_span(origin: Vector2, span: f32) -> (Vector2, Vector2) {
+    let first = (origin / TEXEL_M).floor() - Vector2::ONE;
+    let end = ((origin + Vector2::splat(span)) / TEXEL_M).ceil() + Vector2::ONE;
+    (first, end)
+}
+
 /// Visible crown radius for terrain coverage and the bulldoze preview marker.
 pub(super) fn crown_radius(plant: &Plant) -> f32 {
     CROWN_RADII_M
@@ -34,8 +43,7 @@ impl Coverage {
     /// Evaluates O(K + A) local candidates/additions with indexed footprint queries.
     /// Each accepted crown touches at most nine texels and 64 fixed samples per texel.
     pub(super) fn build(core: &impl VegetationWorld, origin: Vector2, span: f32) -> Self {
-        let first = (origin / TEXEL_M).floor() - Vector2::ONE;
-        let end = ((origin + Vector2::splat(span)) / TEXEL_M).ceil() + Vector2::ONE;
+        let (first, end) = texel_span(origin, span);
         let width = (end.x - first.x) as usize;
         let height = (end.y - first.y) as usize;
         let coverage = Self {

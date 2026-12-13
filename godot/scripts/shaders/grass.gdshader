@@ -55,6 +55,7 @@ global uniform vec4 scene_ambient_light : source_color;
 global uniform float scene_ambient_desaturation;
 
 #define GRASS_BAKED_WORLD_NOISE
+#include "res://scripts/shaders/biome_class.gdshaderinc"
 #include "res://scripts/shaders/ground_grass.gdshaderinc"
 #include "res://scripts/shaders/terrain_grain.gdshaderinc"
 #include "res://scripts/shaders/weather_wind.gdshaderinc"

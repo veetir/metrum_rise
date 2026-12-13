@@ -825,6 +825,9 @@ pub struct RenderSnapshot {
     pub terrain_patch_interval_cells: usize,
     /// Terrain sample spacing in metres.
     pub terrain_cell_m: f32,
+    /// The biome map (`VEG-41`), so the renderer's patch textures never wait for the core;
+    /// `None` only in a snapshot never built.
+    pub(crate) biome_map: Option<Arc<crate::simulation::biome::BiomeMap>>,
     /// Terrain storage chunk span in metres.
     pub terrain_chunk_span_m: f32,
     /// Current terrain border top loop.
@@ -895,6 +898,7 @@ impl Default for RenderSnapshot {
             terrain_patch_rows: 0,
             terrain_patch_interval_cells: 0,
             terrain_cell_m: 0.0,
+            biome_map: None,
             terrain_chunk_span_m: 0.0,
             terrain_border_loop: Arc::new(Vec::new()),
             zoning_overlay_revision: 0,
@@ -1108,6 +1112,7 @@ impl SimCore {
         snapshot.terrain_patch_rows = patch_rows;
         snapshot.terrain_patch_interval_cells = self.heightmap.render_patch_interval_cells();
         snapshot.terrain_cell_m = self.config.terrain_cell_m;
+        snapshot.biome_map = Some(Arc::clone(&self.biome_map));
         snapshot.terrain_chunk_span_m = self.heightmap.chunk_span_m();
         if border_dirty {
             snapshot.terrain_border_loop = Arc::new(self.heightmap.border_loop_positions());

@@ -347,8 +347,6 @@ impl BiomeMap {
 
     /// The class of the sample nearest a world point. O(1), no allocation.
     #[inline]
-    // Interface for ground cover, painting and gameplay (VEG-41); no caller in this slice.
-    #[allow(dead_code)]
     pub(crate) fn class_at(&self, world_x: f32, world_z: f32) -> Biome {
         let (gx, gz) = self.lattice.grid_coords(world_x, world_z);
         self.class_at_sample(gx.round() as usize, gz.round() as usize)
@@ -379,8 +377,6 @@ impl BiomeMap {
 
     /// Fills `out[iz * nx + ix]` with [`Self::biome_at`] at `(origin_x + ix * step_m,
     /// origin_z + iz * step_m)`. O(nx * nz), no allocation. Panics if `out.len() != nx * nz`.
-    // Interface for ground cover, painting and gameplay (VEG-41); no caller in this slice.
-    #[allow(dead_code)]
     pub(crate) fn sample_grid(
         &self,
         origin_x: f32,

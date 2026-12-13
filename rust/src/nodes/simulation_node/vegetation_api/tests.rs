@@ -2164,3 +2164,45 @@ fn surveyed_land_cover_puts_forest_where_the_map_has_it() {
     assert!(share(counts[2]) < 0.1, "a surveyed meadow is open: {}", share(counts[2]));
     assert!(share(counts[3]) < 0.05, "open mire is open in a stand: {}", share(counts[3]));
 }
+
+// `VEG-41`: a patch's biome texture lies on its land cover's texels, and each byte is the primary
+// class `BiomeMap::sample_grid` gives at that texel's centre.
+#[test]
+fn a_patch_biome_texture_matches_sample_grid_on_the_land_cover_texels() {
+    use crate::simulation::biome::{BIOME_COUNT, BiomeMap, BiomeSample, Biome};
+    let mut core = super::super::tests::vegetation_test_core(Default::default());
+    let mut map = BiomeMap::from_world_config(&core.config);
+    let (w, h) = map.grid_dimensions();
+    // Stripes of every class a few samples wide, so texels straddle class edges.
+    let dense: Vec<u8> = (0..w * h)
+        .map(|i| (((i % w) / 3 + (i / w) / 5) % BIOME_COUNT) as u8)
+        .collect();
+    map.replace_from_dense(&dense).unwrap();
+    core.biome_map = std::sync::Arc::new(map);
+    let key = Vector2i::new(2, 1);
+    let layout = PatchLayout::new(&core);
+    let world_size = Vector2::new(layout.half_w * 2.0, layout.half_h * 2.0);
+    let (bounds, width, height) = patch_texel_grid(world_size, layout.span, key).unwrap();
+    let (_, cover_width, cover_height, cover_bounds) =
+        land_cover::Coverage::build(&core, layout.origin(key).unwrap(), layout.span)
+            .stand_parts(STAND_RADIUS_TEXELS);
+    assert_eq!((width, height), (cover_width, cover_height));
+    assert_eq!([bounds.x, bounds.y, bounds.z, bounds.w], cover_bounds);
+    let bytes = biome_texels(&core.biome_map, bounds, width, height);
+    let texel = bounds.z / width as f32;
+    let mut expected = vec![BiomeSample::pure(Biome::MesicForest); width * height];
+    core.biome_map.sample_grid(
+        bounds.x + 0.5 * texel,
+        bounds.y + 0.5 * texel,
+        texel,
+        width,
+        height,
+        &mut expected,
+    );
+    assert_eq!(bytes.len(), width * height);
+    for (i, (byte, sample)) in bytes.iter().zip(&expected).enumerate() {
+        assert_eq!(*byte, sample.primary as u8, "texel {i}");
+    }
+    // The stripes reach the patch: more than one class.
+    assert!(bytes.iter().any(|&b| b != bytes[0]));
+}
