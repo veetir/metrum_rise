@@ -548,7 +548,7 @@ godot_vehicle_chain() {
         vehicle_ground_support_test road_turn_lanes_test road_walkway_preset_test road_types_test \
         road_builder_test road_junction_preview_test road_preview_stream_test \
         road_tunnels_test road_batch_preview_test road_height_handles_test agent_inspector_test \
-        core_busy_input_test; do
+        core_busy_input_test biome_map_api_test; do
         run_godot_bridge_test "$script" || return 1
     done
     # Record and replay (`RENDER-32-I`): the zoning reference test's graded renderers record their
@@ -742,6 +742,9 @@ build_gate_targets() {
         return 1
     fi
     if ! python3 -m unittest discover -s "$PROJECT_ROOT/tools" -p test_import_dem_world_definition.py; then
+        return 1
+    fi
+    if ! python3 -m unittest discover -s "$PROJECT_ROOT/tools" -p test_import_biome_map.py; then
         return 1
     fi
     if ! python3 -m unittest discover -s "$PROJECT_ROOT/tools" -p test_road_benchmark_report.py; then

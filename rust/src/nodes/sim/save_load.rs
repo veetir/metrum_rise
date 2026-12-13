@@ -94,6 +94,7 @@ impl SimCore {
                 terrain: &self.heightmap,
                 water: &self.watermap,
                 resource_deposits: &self.resource_deposits,
+                biome_map: &self.biome_map,
                 graph: &self.region_graph,
                 zoning: &self.zoning,
                 pollution: &self.pollution,
@@ -192,6 +193,10 @@ impl SimCore {
         self.heightmap = loaded.terrain;
         self.watermap = loaded.water;
         self.resource_deposits = loaded.resource_deposits;
+        // A save holds the resolved map, not the world definition's layer it came from.
+        self.authored_biomes =
+            crate::simulation::biome::AuthoredBiomes::from_world_config(&self.config);
+        self.replace_biome_map(loaded.biome_map);
         self.region_graph = loaded.graph;
         self.parking = loaded.parking;
         self.transit_network = loaded.transit_network;

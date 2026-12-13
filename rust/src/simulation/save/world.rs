@@ -37,6 +37,9 @@ use crate::simulation::grid::data_grid::DataGrid;
 use crate::simulation::grid::noise::NoiseSystem;
 use crate::simulation::grid::pollution::PollutionSystem;
 use crate::simulation::network::graph::RegionGraph;
+use crate::simulation::biome::{
+    Biome, BiomeChunkRow, BiomeMap, LandCover, apply_biome_chunk_row, biome_chunk_rows,
+};
 use crate::simulation::resources::{
     COAL_RESOURCE_ID, RESOURCE_RICHNESS_MAX, ResourceDepositSystem,
 };
@@ -1208,6 +1211,61 @@ pub(super) fn load_water(
         .replace_baseline_depth_from_dense(&unpack_f32_blob(&baseline_db, w * h)?)
         .map_err(SaveLoadError::custom)?;
     Ok(water)
+}
+
+// The resolved biome map (`VEG-41`), leaving out chunks wholly mesic forest (the map's
+// default). O(samples).
+pub(super) fn save_biome_map(tx: &Transaction, biome_map: &BiomeMap) -> SaveLoadResult<()> {
+    let mut stmt = tx.prepare(
+        "INSERT INTO biome_chunks(chunk_x, chunk_z, width_samples, height_samples, class_blob_u8) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for row in biome_chunk_rows(
+        &biome_map.clone_dense(),
+        biome_map.grid_dimensions(),
+        biome_map.chunk_size(),
+        Biome::MesicForest as u8,
+    ) {
+        stmt.execute(params![
+            usize_to_i64(row.chunk_x)?,
+            usize_to_i64(row.chunk_z)?,
+            usize_to_i64(row.width_samples)?,
+            usize_to_i64(row.height_samples)?,
+            row.blob,
+        ])?;
+    }
+    tx.execute(
+        "INSERT INTO biome_state(land_cover) VALUES (?1)",
+        [biome_map.land_cover() as i64],
+    )?;
+    Ok(())
+}
+
+pub(super) fn load_biome_map(conn: &Connection, config: &WorldConfig) -> SaveLoadResult<BiomeMap> {
+    let mut biome_map = BiomeMap::from_world_config(config);
+    let dimensions = biome_map.grid_dimensions();
+    let mut dense = vec![Biome::MesicForest as u8; dimensions.0 * dimensions.1];
+    let mut stmt = conn.prepare(
+        "SELECT chunk_x, chunk_z, width_samples, height_samples, class_blob_u8 FROM biome_chunks ORDER BY chunk_z, chunk_x",
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let row = BiomeChunkRow {
+            chunk_x: i64_to_usize(row.get(0)?)?,
+            chunk_z: i64_to_usize(row.get(1)?)?,
+            width_samples: i64_to_usize(row.get(2)?)?,
+            height_samples: i64_to_usize(row.get(3)?)?,
+            blob: row.get(4)?,
+        };
+        apply_biome_chunk_row(&mut dense, dimensions, biome_map.chunk_size(), &row)
+            .map_err(SaveLoadError::custom)?;
+    }
+    biome_map
+        .replace_from_dense(&dense)
+        .map_err(SaveLoadError::custom)?;
+    let code: i64 = conn.query_row("SELECT land_cover FROM biome_state", [], |row| row.get(0))?;
+    let land_cover = LandCover::from_code(code)
+        .ok_or_else(|| SaveLoadError::custom(format!("unknown biome land cover {code}")))?;
+    Ok(biome_map.with_land_cover(land_cover))
 }
 
 pub(super) fn load_resource_deposits(

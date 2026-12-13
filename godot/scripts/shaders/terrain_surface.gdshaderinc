@@ -22,6 +22,7 @@ uniform sampler2D field_overlay_texture : repeat_disable, filter_linear;
 uniform sampler2D watermap : repeat_disable, filter_linear;
 uniform sampler2D land_cover_texture : hint_default_black, repeat_disable, filter_linear;
 uniform vec4 land_cover_world_bounds = vec4(0.0);
+#include "res://scripts/shaders/biome_class.gdshaderinc"
 uniform sampler2D terrain_coal_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D terrain_grain_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D site_asphalt_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -47,6 +48,11 @@ uniform vec2 world_size = vec2(256.0, 256.0);
 uniform vec4 coal_pit_overlay_world_bounds = vec4(0.0, 0.0, 0.0, 0.0);
 uniform vec4 field_overlay_world_bounds = vec4(0.0, 0.0, 0.0, 0.0);
 global uniform int terrain_visual_debug_mode;
+// Debug view 15 (`biome`, VEG-41): the world's biome map, one class id byte per terrain sample
+// (R8, id / 255), and its world rectangle (min_x, min_z, size_x, size_z). terrain.gd uploads it
+// only while the view is on.
+global uniform sampler2D terrain_biome_debug_map;
+global uniform vec4 terrain_biome_debug_bounds;
 uniform vec2 terrain_debug_patch_key = vec2(0.0);
 uniform float terrain_debug_lod_step = 1.0;
 global uniform int terrain_grass_visual_debug_mode;
@@ -397,6 +403,37 @@ vec3 terrain_debug_lod_color(float lod_step) {
 	return vec3(1.00, 0.12, 0.08);
 }
 
+// One colour per biome class id, in id order (rust/src/simulation/biome.rs).
+const vec3 BIOME_DEBUG_COLORS[12] = vec3[12](
+	vec3(0.18, 0.48, 0.18), // mesic forest
+	vec3(0.48, 0.80, 0.22), // herb-rich forest
+	vec3(0.66, 0.46, 0.22), // dry heath forest
+	vec3(0.56, 0.56, 0.60), // rocky forest
+	vec3(0.08, 0.34, 0.34), // spruce mire
+	vec3(0.48, 0.34, 0.62), // pine mire
+	vec3(0.88, 0.55, 0.80), // open mire
+	vec3(0.40, 0.88, 0.92), // lakeshore
+	vec3(1.00, 0.86, 0.25), // meadow
+	vec3(0.98, 0.46, 0.12), // esker
+	vec3(0.88, 0.16, 0.16), // clearcut
+	vec3(0.08, 0.22, 0.70)  // water
+);
+
+// The biome class colour of the sample nearest a world point, shaded by the surface normal so
+// relief stays readable under the flat classes.
+vec3 terrain_biome_debug_color(vec2 world_xz, vec3 normal) {
+	ivec2 size = textureSize(terrain_biome_debug_map, 0);
+	if (size.x < 2 || terrain_biome_debug_bounds.z <= 0.0) {
+		return vec3(1.0, 0.0, 1.0);
+	}
+	vec2 uv = (world_xz - terrain_biome_debug_bounds.xy) / terrain_biome_debug_bounds.zw;
+	ivec2 texel = clamp(ivec2(floor(uv * vec2(size))), ivec2(0), size - 1);
+	int id = int(round(texelFetch(terrain_biome_debug_map, texel, 0).r * 255.0));
+	vec3 color = id >= 0 && id < 12 ? BIOME_DEBUG_COLORS[id] : vec3(1.0, 0.0, 1.0);
+	float shade = clamp(dot(normalize(normal), normalize(vec3(-0.5, 0.8, -0.3))), 0.0, 1.0);
+	return color * mix(0.55, 1.05, shade);
+}
+
 vec3 terrain_visual_debug_color(
 	vec2 patch_uv,
 	float height_sample,
@@ -432,6 +469,9 @@ vec3 terrain_visual_debug_color(
 			debug_color = graded_debug.w < 0.0 ? vec3(0.2)
 				: terrain_debug_patch_color(vec2(graded_debug.w, 17.0));
 		}
+	} else if (terrain_visual_debug_mode == 15) {
+		// No patch border: the map is checked against the real one, not the patch grid.
+		return terrain_biome_debug_color(var_world_pos.xz, normal);
 	} else if (terrain_visual_debug_mode == 1) {
 		debug_color = terrain_debug_patch_color(terrain_debug_patch_key);
 	} else if (terrain_visual_debug_mode == 2) {

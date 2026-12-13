@@ -6,9 +6,10 @@ use super::*;
 use crate::nodes::sim::core::VegetationEditUndo;
 use crate::simulation::terrain::graded::GroundClass;
 use crate::simulation::vegetation::edits::{
-    AuthoredPlant as Plant, FIXED_LOOK, VARIANT_FROM_SEED, VegetationCell, VegetationLayer,
-    canopy_model_height_m, pack_patch_key,
+    AuthoredPlant as Plant, FIXED_LOOK, VARIANT_COUNTS, VARIANT_FROM_SEED, VegetationCell,
+    VegetationLayer, canopy_model_height_m, pack_patch_key,
 };
+use crate::simulation::vegetation::site::{self, CanopyMix};
 use crate::simulation::vegetation::{hash, unit};
 use brush::preset;
 pub(crate) use jobs::VegetationJobs;
@@ -597,6 +598,83 @@ fn product_dictionary(
 }
 
 // One layout calculation, using exactly the fields published by get_terrain_patch_layout.
+/// Terrain patch `key`'s land cover texel grid: its world rectangle `(min_x, min_z, size_x,
+/// size_z)` and its texel counts, one 8 m texel past the patch on every side; `None` outside the
+/// world. `world_size` and `span` are the terrain's and its render patches', as
+/// [`PatchLayout::new`] reads them from the core (the render snapshot carries both). The biome
+/// texture (`VEG-41`) uses it so its texels are the land cover's. `O(1)`.
+pub(crate) fn patch_texel_grid(
+    world_size: Vector2,
+    span: f32,
+    key: Vector2i,
+) -> Option<(Vector4, usize, usize)> {
+    let layout = PatchLayout {
+        span,
+        half_w: world_size.x * 0.5,
+        half_h: world_size.y * 0.5,
+    };
+    let (first, end) = land_cover::texel_span(layout.origin(key)?, layout.span);
+    let (origin, size) = (first * land_cover::TEXEL_M, (end - first) * land_cover::TEXEL_M);
+    let texels = end - first;
+    Some((
+        Vector4::new(origin.x, origin.y, size.x, size.y),
+        texels.x as usize,
+        texels.y as usize,
+    ))
+}
+
+/// Texels a side [`rect_texel_grid`] gives at most: 32 km, past any world.
+pub(crate) const RECT_TEXEL_GRID_MAX: usize = 4096;
+
+/// The smallest grid of the patch textures' 8 m texels (multiples of 8 m in world space) that
+/// covers `rect` (x world x, y world z): its world rectangle `(min_x, min_z, size_x, size_z)` and
+/// texel counts. `None` for a rect without area, not finite, or over [`RECT_TEXEL_GRID_MAX`]
+/// texels a side. The CPU biome grid (`VEG-41`) uses it so its texels are the textures'. `O(1)`.
+pub(crate) fn rect_texel_grid(rect: Rect2) -> Option<(Vector4, usize, usize)> {
+    let end = rect.position + rect.size;
+    let finite = [rect.position.x, rect.position.y, end.x, end.y]
+        .iter()
+        .all(|v| v.is_finite());
+    if !finite || rect.size.x <= 0.0 || rect.size.y <= 0.0 {
+        return None;
+    }
+    let first = (rect.position / land_cover::TEXEL_M).floor();
+    let texels = (end / land_cover::TEXEL_M).ceil() - first;
+    let limit = RECT_TEXEL_GRID_MAX as f32;
+    if texels.x > limit || texels.y > limit {
+        return None;
+    }
+    let (origin, size) = (first * land_cover::TEXEL_M, texels * land_cover::TEXEL_M);
+    Some((
+        Vector4::new(origin.x, origin.y, size.x, size.y),
+        texels.x as usize,
+        texels.y as usize,
+    ))
+}
+
+/// One class id byte per texel of a [`patch_texel_grid`] or [`rect_texel_grid`] (`bounds`, `width` x `height`),
+/// row-major: the primary biome at each texel's centre, the dominant class of the four samples
+/// around it (`BiomeMap::sample_grid`). `O(texels)`, one allocation.
+pub(crate) fn biome_texels(
+    map: &crate::simulation::biome::BiomeMap,
+    bounds: Vector4,
+    width: usize,
+    height: usize,
+) -> Vec<u8> {
+    let half = land_cover::TEXEL_M * 0.5;
+    use crate::simulation::biome::{Biome, BiomeSample};
+    let mut samples = vec![BiomeSample::pure(Biome::MesicForest); width * height];
+    map.sample_grid(
+        bounds.x + half,
+        bounds.y + half,
+        land_cover::TEXEL_M,
+        width,
+        height,
+        &mut samples,
+    );
+    samples.iter().map(|sample| sample.primary as u8).collect()
+}
+
 struct PatchLayout {
     span: f32,
     half_w: f32,
@@ -1054,23 +1132,23 @@ fn generated_candidate(
     if !inside_world(core, x, z) {
         return None;
     }
-    let in_stand = generator.in_stand(x, z);
-    let (species, density) = if canopy {
-        let species = if hash(cx, cz, salt.wrapping_add(5)).is_multiple_of(2) {
-            SPECIES_CONIFER
-        } else {
-            SPECIES_BROADLEAF
-        };
-        (species, generator.canopy_accept(in_stand))
+    // The biome sets what grows (`VEG-03`); the world's land cover whether it is forest.
+    let biome_map = core.biome_map();
+    let biome = biome_map.class_at(x, z);
+    let forest = site::forested(biome_map.land_cover(), biome, generator.in_stand(x, z));
+    let profile = generator.stand_profile(biome, forest);
+    let (species, variant, density) = if canopy {
+        let (species, variant) = canopy_tree(profile.mix, cx, cz, salt);
+        (species, variant, profile.canopy)
     } else if hash(cx, cz, salt.wrapping_add(5)).is_multiple_of(8) {
         // Rocks are an accent, not ground cover: at bush density they read as
         // scattered debris across every open field. They are geology rather than
         // forest, so the density dial does not move them.
-        (SPECIES_ROCK, generator.rock_accept())
+        (SPECIES_ROCK, VARIANT_FROM_SEED, profile.rock)
     } else {
         // Undergrowth fills the forest floor, which is where the sparse canopy
         // currently reads as isolated trees standing on lawn.
-        (SPECIES_BUSH, generator.understory_accept(in_stand))
+        (SPECIES_BUSH, VARIANT_FROM_SEED, profile.understory)
     };
     if unit(cx, cz, salt.wrapping_add(6)) > density {
         return None;
@@ -1080,12 +1158,47 @@ fn generated_candidate(
         x,
         z,
         yaw,
-        scale,
+        // Exact on the generic profile (a factor of 1).
+        scale: scale * profile.height,
         species: species as u8,
-        // The generator names a species and leaves the modelled tree inside it to the
-        // renderer, which is what every scattered plant did before the brush could pin one.
-        variant: VARIANT_FROM_SEED,
+        variant,
     })
+}
+
+// The canopy species and mesh pin of one candidate. The generic mix names a species and leaves
+// the modelled tree inside it to the renderer, which is what every scattered plant did before
+// the brush could pin one; a named mix pins pine, spruce, birch or aspen.
+fn canopy_tree(mix: CanopyMix, cx: i32, cz: i32, salt: u32) -> (f32, u8) {
+    let CanopyMix::Named {
+        conifer,
+        spruce,
+        aspen,
+    } = mix
+    else {
+        let species = if hash(cx, cz, salt.wrapping_add(5)).is_multiple_of(2) {
+            SPECIES_CONIFER
+        } else {
+            SPECIES_BROADLEAF
+        };
+        return (species, VARIANT_FROM_SEED);
+    };
+    let is_conifer = unit(cx, cz, salt.wrapping_add(5)) < conifer;
+    let (species, second_share) = if is_conifer {
+        (SPECIES_CONIFER, spruce)
+    } else {
+        (SPECIES_BROADLEAF, aspen)
+    };
+    // Of every three variants the third is spruce (aspen) and the other two pine (birch); every
+    // one is a tree the appearance seed may draw (`edits::canopy_model`).
+    let groups = u32::from(VARIANT_COUNTS[species as usize]) / 3;
+    let slot = if unit(cx, cz, salt.wrapping_add(11)) < second_share {
+        2
+    } else {
+        hash(cx, cz, salt.wrapping_add(13)) % 2
+    };
+    let variant = (hash(cx, cz, salt.wrapping_add(12)) % groups) * 3 + slot;
+    // Biased by one: zero is `VARIANT_FROM_SEED`.
+    (species, variant as u8 + 1)
 }
 
 fn inside_world(core: &impl VegetationWorld, x: f32, z: f32) -> bool {

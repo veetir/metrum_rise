@@ -109,6 +109,7 @@ fn write_snapshot(
             terrain: &TerrainSystem::from_world_config(config),
             water: &WaterSystem::from_world_config(config),
             resource_deposits: &ResourceDepositSystem::from_world_config(config),
+            biome_map: &crate::simulation::biome::BiomeMap::from_world_config(config),
             pollution: &PollutionSystem::new(config),
             noise: &NoiseSystem::new(config),
             demand: &DemandSystem::new(),

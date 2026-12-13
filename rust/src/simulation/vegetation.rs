@@ -11,6 +11,7 @@
 //! field in GLSL and coloured ground as forest whether or not a tree stood on it.
 
 pub mod edits;
+pub(crate) mod site;
 
 use crate::simulation::core::config::WorldConfig;
 

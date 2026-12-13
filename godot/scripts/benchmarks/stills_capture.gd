@@ -12,6 +12,9 @@
 ## {name: "saved"} for the camera the save restored. Each image is <out>/<view>[_h<hour>][_plain].png: the hour suffix
 ## when the job has several hours, `_plain` for the walls' flat colour when `walls` is "both".
 ## <out>/capture.json lists every image with whether the terrain settled before it was taken.
+## A shot may name a `world` (a world definition, started as a new game with the default
+## vegetation) instead of a `save`. `visual` ({mode: value}, in the shot or the job) switches
+## debug visual modes through the debug console after the load, as the `visual` command does.
 extends SceneTree
 
 var _job: Dictionary
@@ -47,9 +50,10 @@ func _shoot(shot: Dictionary) -> void:
 	var out := str(shot["out"])
 	DirAccess.make_dir_recursive_absolute(out)
 	var started := Time.get_ticks_msec()
-	if not await _load(str(shot["save"])):
+	var source := str(shot.get("save", shot.get("world", "")))
+	if not await _load(source, shot.has("world"), shot.get("visual", {})):
 		_failed = true
-		push_error("STILLS: the save %s did not load" % shot["save"])
+		push_error("STILLS: %s did not load" % source)
 		await _free_scene()
 		return
 	var records: Array = []
@@ -121,7 +125,7 @@ func _shoot(shot: Dictionary) -> void:
 					"textured": textured, "settled": settled, "saved": saved,
 					"camera": _vector(get_root().get_camera_3d().global_position)})
 				print("STILL %s settled %s saved %s" % [path, settled, saved])
-	var record := {"v": 1, "save": shot["save"], "images": records,
+	var record := {"v": 1, "save": source, "images": records,
 		"seconds": float(Time.get_ticks_msec() - started) / 1000.0}
 	var file := FileAccess.open(out.path_join("capture.json"), FileAccess.WRITE)
 	file.store_string(JSON.stringify(record, " ", true))
@@ -131,7 +135,7 @@ func _shoot(shot: Dictionary) -> void:
 # The rounds' load sequence (BUILD-05 L1's capture): the packs, the save, the input manager's world
 # refresh, the packs again; input, the game camera and the UI off; the weather pinned, parking
 # filled; then 120 frames for the world to stream in.
-func _load(save: String) -> bool:
+func _load(save: String, is_world: bool, shot_visual: Dictionary) -> bool:
 	var packs := PackedStringArray(_job.get("packs", ["kuopio", "parking", "vehicles"]))
 	preload("res://scripts/core/mod_pack_config.gd").save_enabled_pack_ids(Array(packs))
 	_scene = load("res://scenes/Main.tscn").instantiate()
@@ -144,9 +148,13 @@ func _load(save: String) -> bool:
 	var mods := ProjectSettings.globalize_path("user://mods")
 	_sim.load_asset_packs(mods, packs)
 	_scene.get_node("Buildings").reload_asset_packs()
-	if not _sim.load_game(save):
+	if is_world:
+		if not manager.menu_start_new_game(save, {}):
+			return false
+	elif not _sim.load_game(save):
 		return false
-	manager._refresh_after_world_load()
+	else:
+		manager._refresh_after_world_load()
 	_sim.load_asset_packs(mods, packs)
 	_scene.get_node("Buildings").reload_asset_packs()
 	manager.set_process(false)
@@ -170,6 +178,13 @@ func _load(save: String) -> bool:
 			child.visible = false
 	_terrain = _scene.get_node("Terrain")
 	manager.terrain_brush.set_process(false)
+	var visual: Dictionary = _job.get("visual", {}).duplicate()
+	visual.merge(shot_visual, true)
+	var console: Node = root.get_node_or_null("DebugConsole")
+	for mode in visual:
+		if console == null or not console.set_visual_mode(str(mode), str(visual[mode])):
+			push_error("STILLS: the visual mode %s %s was refused" % [mode, visual[mode]])
+			return false
 	for frame in int(_job.get("load_frames", 120)):
 		await process_frame
 	return true

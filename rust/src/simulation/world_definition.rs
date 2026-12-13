@@ -6,6 +6,9 @@
 //! it stores only the authored world metadata and source terrain needed to
 //! start a fresh game or continue editing the world later.
 
+use crate::simulation::biome::{
+    AuthoredBiomes, BIOME_UNKNOWN, BiomeChunkRow, apply_biome_chunk_row, biome_chunk_rows,
+};
 use crate::simulation::core::config::WorldConfig;
 use crate::simulation::resources::{COAL_RESOURCE_ID, ResourceDepositSystem};
 use crate::simulation::save::refusal::{RefusalKind, Refused};
@@ -16,8 +19,9 @@ use std::fmt::{Display, Formatter};
 use std::path::Path;
 
 // Format 6 stores terrain heights and the base elevation in metres; formats 1-5 stored them in
-// units of 20 m (`LEGACY_HEIGHT_UNIT_M`) and load converted.
-const WORLD_DEFINITION_FORMAT_VERSION: i64 = 6;
+// units of 20 m (`LEGACY_HEIGHT_UNIT_M`) and load converted. Format 7 adds the authored biome
+// layer (`VEG-41`); an older world loads with none.
+const WORLD_DEFINITION_FORMAT_VERSION: i64 = 7;
 
 const WORLD_DEFINITION_SCHEMA: &str = r#"
 CREATE TABLE world_definition_meta(
@@ -58,6 +62,14 @@ CREATE TABLE world_resource_deposit_chunks(
     richness_blob_u16_le BLOB NOT NULL,
     PRIMARY KEY(resource_id, chunk_x, chunk_z)
 );
+CREATE TABLE world_biome_chunks(
+    chunk_x INTEGER NOT NULL,
+    chunk_z INTEGER NOT NULL,
+    width_samples INTEGER NOT NULL,
+    height_samples INTEGER NOT NULL,
+    class_blob_u8 BLOB NOT NULL,
+    PRIMARY KEY(chunk_x, chunk_z)
+);
 "#;
 
 /// One authored lake fill record persisted in a reusable world definition.
@@ -96,6 +108,8 @@ pub(crate) struct WorldDefinitionView<'a> {
     pub open_water_fills: &'a [AuthoredOpenWaterFill],
     /// Authored natural-resource deposit layers for the world.
     pub resource_deposits: &'a ResourceDepositSystem,
+    /// Authored biome classes (`VEG-41`), unknown where no source classified a sample.
+    pub authored_biomes: &'a AuthoredBiomes,
 }
 
 /// Fully loaded blank-world definition ready to instantiate as runtime state.
@@ -112,6 +126,8 @@ pub(crate) struct LoadedWorldDefinition {
     pub open_water_fills: Vec<AuthoredOpenWaterFill>,
     /// Authored natural-resource deposit layers loaded from the world definition.
     pub resource_deposits: ResourceDepositSystem,
+    /// Authored biome classes; empty for a world of format 6 or older.
+    pub authored_biomes: AuthoredBiomes,
 }
 
 /// Error produced while reading or writing one authored world definition.
@@ -293,6 +309,25 @@ fn write_world_definition(
         }
     }
     drop(resource_stmt);
+
+    let mut biome_stmt = tx.prepare(
+        "INSERT INTO world_biome_chunks(chunk_x, chunk_z, width_samples, height_samples, class_blob_u8) VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?;
+    for row in biome_chunk_rows(
+        &view.authored_biomes.clone_dense(),
+        view.authored_biomes.grid_dimensions(),
+        view.authored_biomes.chunk_size(),
+        BIOME_UNKNOWN,
+    ) {
+        biome_stmt.execute(params![
+            row.chunk_x as i64,
+            row.chunk_z as i64,
+            row.width_samples as i64,
+            row.height_samples as i64,
+            row.blob,
+        ])?;
+    }
+    drop(biome_stmt);
 
     Ok(())
 }
@@ -543,6 +578,7 @@ pub(crate) fn load_world_definition_from_sqlite(
     }
     validate_resource_deposit_dimensions(&config, &resource_deposits)?;
     validate_authored_water(&config, &lake_fills, &open_water_fills)?;
+    let authored_biomes = load_authored_biomes(&conn, &config, format_version)?;
 
     Ok(LoadedWorldDefinition {
         name,
@@ -551,7 +587,42 @@ pub(crate) fn load_world_definition_from_sqlite(
         lake_fills,
         open_water_fills,
         resource_deposits,
+        authored_biomes,
     })
+}
+
+// The authored biome layer of a format-7 world; empty for an older one.
+fn load_authored_biomes(
+    conn: &Connection,
+    config: &WorldConfig,
+    format_version: i64,
+) -> WorldDefinitionResult<AuthoredBiomes> {
+    let mut authored = AuthoredBiomes::from_world_config(config);
+    if format_version < 7 {
+        return Ok(authored);
+    }
+    let dimensions = authored.grid_dimensions();
+    let chunk = authored.chunk_size();
+    let mut dense = vec![BIOME_UNKNOWN; dimensions.0 * dimensions.1];
+    let mut stmt = conn.prepare(
+        "SELECT chunk_x, chunk_z, width_samples, height_samples, class_blob_u8 FROM world_biome_chunks ORDER BY chunk_z, chunk_x",
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let row = BiomeChunkRow {
+            chunk_x: i64_to_usize(row.get(0)?)?,
+            chunk_z: i64_to_usize(row.get(1)?)?,
+            width_samples: i64_to_usize(row.get(2)?)?,
+            height_samples: i64_to_usize(row.get(3)?)?,
+            blob: row.get(4)?,
+        };
+        apply_biome_chunk_row(&mut dense, dimensions, chunk, &row)
+            .map_err(|err| WorldDefinitionError::custom(format!("world definition {err}")))?;
+    }
+    authored
+        .replace_from_dense(&dense)
+        .map_err(|err| WorldDefinitionError::custom(format!("world definition {err}")))?;
+    Ok(authored)
 }
 
 fn validate_world_name(name: &str) -> WorldDefinitionResult<()> {
@@ -712,6 +783,7 @@ fn i64_to_usize(value: i64) -> WorldDefinitionResult<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::simulation::biome::Biome;
 
     fn temp_path(name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!(
@@ -736,6 +808,9 @@ mod tests {
         let mut resource_deposits = ResourceDepositSystem::from_world_config(&config);
         resource_deposits.set_coal_richness_at(2, 2, 450);
         resource_deposits.set_coal_richness_at(7, 6, 900);
+        let mut authored_biomes = AuthoredBiomes::from_world_config(&config);
+        authored_biomes.set(3, 1, Some(Biome::OpenMire));
+        authored_biomes.set(32, 16, Some(Biome::Esker));
 
         save_world_definition_to_sqlite(
             &path,
@@ -754,6 +829,7 @@ mod tests {
                     surface_elevation_m: 41.5,
                 }],
                 resource_deposits: &resource_deposits,
+                authored_biomes: &authored_biomes,
             },
         )
         .expect("world definition should save");
@@ -762,6 +838,12 @@ mod tests {
             load_world_definition_from_sqlite(&path).expect("world definition should load");
 
         assert_eq!(loaded.name, "Blank Test World");
+        assert_eq!(
+            loaded.authored_biomes.clone_dense(),
+            authored_biomes.clone_dense()
+        );
+        assert_eq!(loaded.authored_biomes.get(32, 16), Some(Biome::Esker));
+        assert_eq!(loaded.authored_biomes.get(4, 1), None);
         assert_eq!(loaded.config, config);
         assert_eq!(
             loaded.terrain.clone_source_dense(),
@@ -845,6 +927,7 @@ mod tests {
                 lake_fills: &[],
                 open_water_fills: &[],
                 resource_deposits: &ResourceDepositSystem::from_world_config(&config),
+                authored_biomes: &AuthoredBiomes::from_world_config(&config),
             },
         )
         .expect("world definition should save");
@@ -878,6 +961,7 @@ mod tests {
                 lake_fills: &[],
                 open_water_fills: &[],
                 resource_deposits: &resource_deposits,
+                authored_biomes: &AuthoredBiomes::from_world_config(&config),
             },
         )
         .expect("world definition should save");
@@ -965,6 +1049,7 @@ CREATE TABLE world_terrain_chunks(
                 lake_fills: &[],
                 open_water_fills: &[],
                 resource_deposits: &ResourceDepositSystem::from_world_config(&config),
+                authored_biomes: &AuthoredBiomes::from_world_config(&config),
             },
         )
         .expect("world definition should save");
@@ -1011,6 +1096,7 @@ CREATE TABLE world_terrain_chunks(
                 lake_fills: &[],
                 open_water_fills: &[],
                 resource_deposits: &ResourceDepositSystem::from_world_config(&config),
+                authored_biomes: &AuthoredBiomes::from_world_config(&config),
             },
         )
         .expect("world definition should save");
@@ -1033,7 +1119,7 @@ CREATE TABLE world_terrain_chunks(
                 "format 5, heights converted",
             ),
             (
-                "UPDATE world_definition_meta SET format_version = 7",
+                "UPDATE world_definition_meta SET format_version = 8",
                 Some(RefusalKind::Newer),
                 "newer format",
             ),

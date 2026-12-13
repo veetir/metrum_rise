@@ -7,6 +7,7 @@ use crate::nodes::sim::core::RoadCommitRequest;
 use crate::simulation::buildings::allocator::yard::YardEvent;
 use super::placement::plan_add;
 use crate::simulation::vegetation::edits::{CanopyKind, canopy_model};
+use crate::simulation::vegetation::site::CanopyMix;
 use crate::simulation::vegetation::{VegetationConfig, VegetationGenerator};
 use std::collections::HashSet;
 use std::time::Instant;
@@ -2094,4 +2095,171 @@ fn preset_samples_show_what_each_preset_plants() {
 // Pine is the conifer variants the brush's pine set pins, biased by one.
 fn brush_variant_is_pine(variant: u8) -> bool {
     variant > 0 && [0, 1, 3, 4, 6, 7, 9, 10].contains(&(variant - 1))
+}
+
+// `VEG-03`: a named mix pins the tree it names, of the species it names; the generic mix pins
+// nothing.
+#[test]
+fn canopy_mixes_pin_the_trees_they_name() {
+    let named = |conifer, spruce, aspen| CanopyMix::Named {
+        conifer,
+        spruce,
+        aspen,
+    };
+    let cases = [
+        (named(1.0, 1.0, 0.0), CanopyKind::Spruce),
+        (named(1.0, 0.0, 0.0), CanopyKind::Pine),
+        (named(0.0, 0.0, 1.0), CanopyKind::Aspen),
+        (named(0.0, 0.0, 0.0), CanopyKind::Birch),
+    ];
+    for (mix, kind) in cases {
+        let mut variants = HashSet::new();
+        for cell in 0..400 {
+            let (species, pin) = canopy_tree(mix, cell % 20, cell / 20, 77);
+            assert!(pin != VARIANT_FROM_SEED, "{mix:?}");
+            let (drawn, _) = canopy_model(species as usize, usize::from(pin) - 1).unwrap();
+            assert_eq!(drawn, kind, "{mix:?} pin {pin}");
+            variants.insert(pin);
+        }
+        // Every model of the kind is drawn, not one repeated tree.
+        assert_eq!(variants.len(), if kind == CanopyKind::Pine || kind == CanopyKind::Birch { 8 } else { 4 });
+    }
+    for cell in 0..100 {
+        let (species, pin) = canopy_tree(CanopyMix::Generic, cell, 3, 77);
+        assert_eq!(pin, VARIANT_FROM_SEED);
+        assert!(species == SPECIES_CONIFER || species == SPECIES_BROADLEAF);
+    }
+}
+
+// `VEG-03`: on a surveyed world the map decides forest and open land, whatever the stand field
+// says; on a stand-field world the stand field does, and an all-mesic map grows what it grew
+// before biomes.
+#[test]
+fn surveyed_land_cover_puts_forest_where_the_map_has_it() {
+    use crate::simulation::biome::{Biome, BiomeMap, LandCover};
+    let mut core = super::super::tests::vegetation_test_core(Default::default());
+    // Canopy records of one 510 m patch away from the world edge, six floats each.
+    let canopy = |core: &SimCore| {
+        let cell_m = core.vegetation.canopy_cell_m;
+        scatter_layer(core, Vector2::new(-255.0, -255.0), 510.0, cell_m, 0, true).len() / 6
+    };
+    let control = canopy(&core);
+    let mut counts = Vec::new();
+    for (biome, land_cover) in [
+        (Biome::MesicForest, LandCover::StandField),
+        (Biome::MesicForest, LandCover::Surveyed),
+        (Biome::Meadow, LandCover::Surveyed),
+        (Biome::OpenMire, LandCover::StandField),
+    ] {
+        let mut map = BiomeMap::from_world_config(&core.config).with_land_cover(land_cover);
+        let (w, h) = map.grid_dimensions();
+        map.replace_from_dense(&vec![biome as u8; w * h]).unwrap();
+        core.biome_map = std::sync::Arc::new(map);
+        counts.push(canopy(&core));
+    }
+    let cells = (510.0f32 / core.vegetation.canopy_cell_m).powi(2);
+    let share = |count: usize| count as f32 / cells;
+    assert_eq!(counts[0], control, "an all-mesic stand-field map grows the generic forest");
+    assert!(share(counts[1]) > 0.7, "surveyed mesic is closed forest: {}", share(counts[1]));
+    assert!(share(counts[2]) < 0.1, "a surveyed meadow is open: {}", share(counts[2]));
+    assert!(share(counts[3]) < 0.05, "open mire is open in a stand: {}", share(counts[3]));
+}
+
+// `VEG-41`: a patch's biome texture lies on its land cover's texels, and each byte is the primary
+// class `BiomeMap::sample_grid` gives at that texel's centre.
+#[test]
+fn a_patch_biome_texture_matches_sample_grid_on_the_land_cover_texels() {
+    use crate::simulation::biome::{BIOME_COUNT, BiomeMap, BiomeSample, Biome};
+    let mut core = super::super::tests::vegetation_test_core(Default::default());
+    let mut map = BiomeMap::from_world_config(&core.config);
+    let (w, h) = map.grid_dimensions();
+    // Stripes of every class a few samples wide, so texels straddle class edges.
+    let dense: Vec<u8> = (0..w * h)
+        .map(|i| (((i % w) / 3 + (i / w) / 5) % BIOME_COUNT) as u8)
+        .collect();
+    map.replace_from_dense(&dense).unwrap();
+    core.biome_map = std::sync::Arc::new(map);
+    let key = Vector2i::new(2, 1);
+    let layout = PatchLayout::new(&core);
+    let world_size = Vector2::new(layout.half_w * 2.0, layout.half_h * 2.0);
+    let (bounds, width, height) = patch_texel_grid(world_size, layout.span, key).unwrap();
+    let (_, cover_width, cover_height, cover_bounds) =
+        land_cover::Coverage::build(&core, layout.origin(key).unwrap(), layout.span)
+            .stand_parts(STAND_RADIUS_TEXELS);
+    assert_eq!((width, height), (cover_width, cover_height));
+    assert_eq!([bounds.x, bounds.y, bounds.z, bounds.w], cover_bounds);
+    let bytes = biome_texels(&core.biome_map, bounds, width, height);
+    let texel = bounds.z / width as f32;
+    let mut expected = vec![BiomeSample::pure(Biome::MesicForest); width * height];
+    core.biome_map.sample_grid(
+        bounds.x + 0.5 * texel,
+        bounds.y + 0.5 * texel,
+        texel,
+        width,
+        height,
+        &mut expected,
+    );
+    assert_eq!(bytes.len(), width * height);
+    for (i, (byte, sample)) in bytes.iter().zip(&expected).enumerate() {
+        assert_eq!(*byte, sample.primary as u8, "texel {i}");
+    }
+    // The stripes reach the patch: more than one class.
+    assert!(bytes.iter().any(|&b| b != bytes[0]));
+}
+
+// `VEG-41`: the CPU biome grid on a world without imported biomes gives the rules' classes (an
+// independent `resolve_biome_map` with no authored layer), each byte `sample_grid`'s primary at
+// its texel's centre; over a patch's texture it is that texture, texel for texel.
+#[test]
+fn the_cpu_biome_grid_gives_the_rules_classes_on_the_textures_texels() {
+    use crate::simulation::biome::derive::resolve_biome_map;
+    use crate::simulation::biome::{AuthoredBiomes, Biome, BiomeSample, LandCover};
+    let mut core = super::super::tests::vegetation_test_core(Default::default());
+    core.authored_biomes = AuthoredBiomes::from_world_config(&core.config);
+    core.resolve_biome_map_internal();
+    let rules = resolve_biome_map(
+        &core.config,
+        &core.heightmap,
+        &core.watermap,
+        &core.vegetation,
+        &AuthoredBiomes::from_world_config(&core.config),
+    );
+    assert_eq!(core.biome_map.land_cover(), LandCover::StandField);
+
+    // A rect off the lattice on every side.
+    let rect = Rect2::new(Vector2::new(-301.5, -97.0), Vector2::new(610.0, 395.25));
+    let (bounds, width, height) = rect_texel_grid(rect).unwrap();
+    assert_eq!([bounds.x, bounds.y], [-304.0, -104.0]);
+    assert_eq!((width, height), (77, 51));
+    assert!(bounds.x + bounds.z >= rect.position.x + rect.size.x);
+    assert!(bounds.y + bounds.w >= rect.position.y + rect.size.y);
+    let bytes = biome_texels(&core.biome_map, bounds, width, height);
+    let mut expected = vec![BiomeSample::pure(Biome::MesicForest); width * height];
+    rules.sample_grid(bounds.x + 4.0, bounds.y + 4.0, 8.0, width, height, &mut expected);
+    for (i, (byte, sample)) in bytes.iter().zip(&expected).enumerate() {
+        assert_eq!(*byte, sample.primary as u8, "texel {i}");
+    }
+    // The stand field leaves meadow between the forest.
+    assert!(bytes.contains(&(Biome::Meadow as u8)));
+    assert!(bytes.contains(&(Biome::MesicForest as u8)));
+
+    // A rect just inside a patch's texture takes exactly its texels.
+    let layout = PatchLayout::new(&core);
+    let world_size = Vector2::new(layout.half_w * 2.0, layout.half_h * 2.0);
+    let key = Vector2i::new(2, 1);
+    let (patch_bounds, patch_w, patch_h) = patch_texel_grid(world_size, layout.span, key).unwrap();
+    let inside = Rect2::new(
+        Vector2::new(patch_bounds.x + 0.5, patch_bounds.y + 0.5),
+        Vector2::new(patch_bounds.z - 1.0, patch_bounds.w - 1.0),
+    );
+    assert_eq!(rect_texel_grid(inside), Some((patch_bounds, patch_w, patch_h)));
+    // Nothing for an empty, inverted, unbounded or over-large rect.
+    for bad in [
+        Rect2::new(Vector2::ZERO, Vector2::ZERO),
+        Rect2::new(Vector2::ZERO, Vector2::new(-8.0, 8.0)),
+        Rect2::new(Vector2::ZERO, Vector2::new(f32::INFINITY, 8.0)),
+        Rect2::new(Vector2::ZERO, Vector2::new(8.0 * 4097.0, 8.0)),
+    ] {
+        assert_eq!(rect_texel_grid(bad), None, "{bad:?}");
+    }
 }
