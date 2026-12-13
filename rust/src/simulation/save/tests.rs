@@ -518,8 +518,8 @@ fn sqlite_round_trip_preserves_authoritative_state() {
     resource_deposits.set_coal_richness_at(2, 3, 450);
     resource_deposits.set_coal_richness_at(8, 7, 900);
     let biome_map = {
-        use crate::simulation::biome::{BIOME_COUNT, BiomeMap};
-        let mut map = BiomeMap::from_world_config(&config);
+        use crate::simulation::biome::{BIOME_COUNT, BiomeMap, LandCover};
+        let mut map = BiomeMap::from_world_config(&config).with_land_cover(LandCover::Surveyed);
         let (w, h) = map.grid_dimensions();
         let dense: Vec<u8> = (0..w * h).map(|i| ((i / 7) % BIOME_COUNT) as u8).collect();
         map.replace_from_dense(&dense).unwrap();
@@ -1459,6 +1459,7 @@ fn sqlite_round_trip_preserves_authoritative_state() {
         resource_deposits.clone_coal_richness_dense()
     );
     assert_eq!(loaded.biome_map.clone_dense(), biome_map.clone_dense());
+    assert_eq!(loaded.biome_map.land_cover(), biome_map.land_cover());
     assert_eq!(
         loaded.demand.households_to_admit_today,
         demand.households_to_admit_today

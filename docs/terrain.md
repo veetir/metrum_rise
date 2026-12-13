@@ -28463,9 +28463,42 @@ Save format 135 and world format 7 were taken on `feat/biome-map` from `dev` at 
 world 6. If `dev` raises either first, renumber on the merge: the constants, the format checks
 in the tests, the reference save's `save_meta` and its pin, and this section.
 
-Not done: the tree generator does not read the map yet (`VEG-03`: a meadow or open mire still
-grows the stand field's trees, and the real forests' edges are not the generated stands');
-painting; bedrock outcrop placement.
+#### Trees by biome (`VEG-03`)
+
+The generator reads the map at every candidate (`generated_candidate`, the rates and mixes in
+`rust/src/simulation/vegetation/site.rs`). Whether a candidate stands in a forest is the map's
+**land cover**, saved with it (`biome_state`, save format 135): `stand_field` on a world without
+surveyed biomes, where the stand field decides as before; `surveyed` on a world with them, where
+every class but meadow, open mire and water is forest and the stand field is not read, so the
+forest edges are the surveyed ones and the new-game coverage choice has no effect there (the
+density choice still sets the grid). Open mire is open either way.
+
+| Biome, in a forest | Canopy acceptance | Conifer share | Spruce of conifers | Aspen of broadleaves | Shrubs | Rocks | Height |
+|---|---|---|---|---|---|---|---|
+| mesic, meadow (generic) | 0.78 | 0.5 | renderer's choice | renderer's choice | 0.62 | 0.010 | 1 |
+| herb-rich | 0.78 | 0.45 | 0.85 | 0.30 | 0.75 | 0.010 | 1.05 |
+| dry heath | 0.66 | 0.90 | 0.10 | 0.10 | 0.35 | 0.015 | 0.90 |
+| rocky | 0.40 | 0.90 | 0.05 | 0.10 | 0.25 | 0.080 | 0.70 |
+| spruce mire | 0.70 | 0.75 | 0.85 | 0.05 | 0.55 | 0.002 | 0.90 |
+| pine mire | 0.42 | 0.92 | 0.05 | 0 | 0.45 | 0 | 0.55 |
+| lakeshore | 0.55 | 0.40 | 0.40 | 0.15 | 0.55 | 0.010 | 0.95 |
+| esker | 0.70 | 0.92 | 0.05 | 0.10 | 0.35 | 0.010 | 1 |
+| clearcut | 0.10 | 0.50 | 0.30 | 0.20 | 0.85 | 0.010 | 0.35 |
+| open mire (forest or not) | 0.03 | 1 | 0 | - | 0.20 | 0 | 0.40 |
+
+Outside a forest every other class keeps the open-country rates (canopy 0.06, shrubs 0.05,
+rocks 0.010) and the generic mix. Height multiplies the candidate's scale. A named mix pins the
+mesh variant (biased by one) among the twelve the appearance seed could draw: the third of
+every three is spruce (aspen), the other two pine (birch), each chosen by the cell's hash, so a
+stand keeps the renderer's variety within the tree it names. The generic profile is the
+generator's rates before biomes with no pin and a factor of 1, so a world whose map is mesic and
+meadow on the stand field, every blank world, grows the same plants bitwise: the vegetation
+golden recorder wrote identical files for all 510 uploads from the code before and after (on
+this Mac, 2026-12-13). Cost per candidate: one O(1) sample lookup and a table match;
+not yet timed.
+
+Not done: the world-level northern term of `VEG-03` (lower height and a narrower species set
+for a Lapland world); painting; bedrock outcrop placement.
 
 ## Remaining Planned Deterministic Implementation
 

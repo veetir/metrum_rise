@@ -38,7 +38,7 @@ use crate::simulation::grid::noise::NoiseSystem;
 use crate::simulation::grid::pollution::PollutionSystem;
 use crate::simulation::network::graph::RegionGraph;
 use crate::simulation::biome::{
-    Biome, BiomeChunkRow, BiomeMap, apply_biome_chunk_row, biome_chunk_rows,
+    Biome, BiomeChunkRow, BiomeMap, LandCover, apply_biome_chunk_row, biome_chunk_rows,
 };
 use crate::simulation::resources::{
     COAL_RESOURCE_ID, RESOURCE_RICHNESS_MAX, ResourceDepositSystem,
@@ -1233,6 +1233,10 @@ pub(super) fn save_biome_map(tx: &Transaction, biome_map: &BiomeMap) -> SaveLoad
             row.blob,
         ])?;
     }
+    tx.execute(
+        "INSERT INTO biome_state(land_cover) VALUES (?1)",
+        [biome_map.land_cover() as i64],
+    )?;
     Ok(())
 }
 
@@ -1258,7 +1262,10 @@ pub(super) fn load_biome_map(conn: &Connection, config: &WorldConfig) -> SaveLoa
     biome_map
         .replace_from_dense(&dense)
         .map_err(SaveLoadError::custom)?;
-    Ok(biome_map)
+    let code: i64 = conn.query_row("SELECT land_cover FROM biome_state", [], |row| row.get(0))?;
+    let land_cover = LandCover::from_code(code)
+        .ok_or_else(|| SaveLoadError::custom(format!("unknown biome land cover {code}")))?;
+    Ok(biome_map.with_land_cover(land_cover))
 }
 
 pub(super) fn load_resource_deposits(

@@ -621,6 +621,11 @@ fn kuopio_source_world_loads_its_stored_metres() {
     assert_eq!((format, cell_m), (7, 8.0), "the shipped world is format 7 at 8 m");
     let core = kuopio_source_core();
     assert!(!core.authored_biomes.is_empty(), "the shipped world carries its biome layer");
+    // A new game on it takes its forest and open land from the map (`VEG-03`).
+    assert_eq!(
+        core.biome_map.land_cover(),
+        crate::simulation::biome::LandCover::Surveyed
+    );
     let (width, chunk) = (core.heightmap.width, (chunk_m / cell_m).ceil() as usize);
     assert_eq!((width, core.heightmap.height), (2305, 2305));
     let mut metres = vec![base; width * core.heightmap.height];

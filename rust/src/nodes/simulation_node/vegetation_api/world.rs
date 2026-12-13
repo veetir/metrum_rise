@@ -6,13 +6,14 @@
 //! the simulation core itself on the simulation's own paths (edits, picking, tests), or a
 //! [`VegetationPatchInputs`] snapshot that a background worker queries off the simulation lock.
 //! The snapshot is the graded bakes' kind (`GradedInputs` in `graded_tiles_api.rs`): the
-//! heightmap, roadbed, road mesh chunks and water depth shared in `O(1)`, and for the patch's
-//! window only the building sites, the terrain query index entries, the committed fields and
-//! the vegetation edits copied. Inside its window every answer equals the core's bitwise, so a
+//! heightmap, roadbed, road mesh chunks, water depth and biome map shared in `O(1)`, and for
+//! the patch's window only the building sites, the terrain query index entries, the committed
+//! fields and the vegetation edits copied. Inside its window every answer equals the core's bitwise, so a
 //! patch built from a snapshot equals the live patch.
 
 use super::*;
 use crate::simulation::agriculture::FieldClearanceIndex;
+use crate::simulation::biome::BiomeMap;
 use crate::simulation::buildings::allocator::SiteSnapshot;
 use crate::simulation::network::render::RoadChunkMap;
 use crate::simulation::network::roadbed::RoadbedSystem;
@@ -22,6 +23,7 @@ use crate::simulation::vegetation::VegetationGenerator;
 use crate::simulation::vegetation::edits::VegetationEdits;
 use crate::simulation::water::VisibleDepth;
 use std::cell::RefCell;
+use std::sync::Arc;
 
 /// The reads of the vegetation queries ([`decorative_tree_patch`], the stand cover, the hedge
 /// runs and the placement rules under them).
@@ -30,6 +32,8 @@ pub(crate) trait VegetationWorld: Sync {
     fn generator(&self) -> &VegetationGenerator;
     /// The player's edits.
     fn edits(&self) -> &VegetationEdits;
+    /// The world's biome map, which sets what the generator grows where (`VEG-03`).
+    fn biome_map(&self) -> &BiomeMap;
     /// The heightmap's world size, metres.
     fn world_size(&self) -> (f32, f32);
     /// The compiled roadbed.
@@ -68,6 +72,10 @@ impl VegetationWorld for SimCore {
 
     fn edits(&self) -> &VegetationEdits {
         &self.vegetation_edits
+    }
+
+    fn biome_map(&self) -> &BiomeMap {
+        &self.biome_map
     }
 
     fn world_size(&self) -> (f32, f32) {
@@ -126,6 +134,7 @@ thread_local! {
 pub(crate) struct VegetationPatchInputs {
     generator: VegetationGenerator,
     edits: VegetationEdits,
+    biome_map: Arc<BiomeMap>,
     terrain: TerrainSystem,
     roadbed: RoadbedSystem,
     road_chunks: RoadChunkMap,
@@ -174,6 +183,7 @@ impl VegetationPatchInputs {
         Some(Self {
             generator: core.vegetation,
             edits,
+            biome_map: Arc::clone(&core.biome_map),
             terrain: core.heightmap.clone(),
             roadbed: core.transit_network.roadbed.clone(),
             road_chunks: core.cached_road_mesh_chunks.clone(),
@@ -201,6 +211,10 @@ impl VegetationWorld for VegetationPatchInputs {
 
     fn edits(&self) -> &VegetationEdits {
         &self.edits
+    }
+
+    fn biome_map(&self) -> &BiomeMap {
+        &self.biome_map
     }
 
     fn world_size(&self) -> (f32, f32) {

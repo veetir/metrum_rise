@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What grows on each biome (`VEG-03`): the generator's acceptance rates, species mix and stem
+//! size for a candidate, from its biome and whether it stands in a forest.
+//!
+//! Whether a candidate stands in a forest is the world's [`LandCover`]: the stand field on a
+//! world without surveyed biomes, the map's classes on one with them. Inside a forest the class
+//! sets the rates and the mix; outside one the open-country rates hold, except on open mire,
+//! which is open whatever decides. [`Biome::MesicForest`] and [`Biome::Meadow`] keep the
+//! generic profile, the generator's rates before biomes with the renderer choosing between
+//! pine and spruce, birch and aspen, so a world of only those two (every blank world) grows
+//! the same plants it did. Every other class names its trees through a pinned mesh variant.
+//!
+//! The shares follow the Finnish site types: spruce on moist and rich mineral soil and in
+//! korpi, pine on dry heath, eskers, bedrock and räme, birch on shores and regrowth, aspen
+//! among the broadleaves of groves; poorer and wetter sites grow sparser and shorter stands.
+
+use super::{
+    CANOPY_OPEN_ACCEPT, CANOPY_STAND_ACCEPT, ROCK_ACCEPT, UNDERSTORY_OPEN_ACCEPT,
+    UNDERSTORY_STAND_ACCEPT, VegetationGenerator,
+};
+use crate::simulation::biome::{Biome, LandCover};
+
+/// Which modelled trees a canopy candidate draws.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum CanopyMix {
+    /// Conifer or broadleaf at even odds, the renderer choosing the tree within the species.
+    Generic,
+    /// Named trees: `conifer` the conifer share, `spruce` the spruce share of the conifers (the
+    /// rest pine), `aspen` the aspen share of the broadleaves (the rest birch).
+    Named {
+        /// Share of the stems that are conifers.
+        conifer: f32,
+        /// Share of the conifers that are spruce.
+        spruce: f32,
+        /// Share of the broadleaves that are aspen.
+        aspen: f32,
+    },
+}
+
+/// The generator's rates, mix and size for one candidate.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct StandProfile {
+    /// Acceptance of a canopy candidate.
+    pub(crate) canopy: f32,
+    /// Acceptance of an understory shrub candidate.
+    pub(crate) understory: f32,
+    /// Acceptance of a rock candidate (one understory candidate in eight).
+    pub(crate) rock: f32,
+    /// Factor on the candidate's scale: below 1 a stunted or young stand.
+    pub(crate) height: f32,
+    /// Which trees the canopy draws.
+    pub(crate) mix: CanopyMix,
+}
+
+// A named stand's profile.
+const fn named(
+    canopy: f32,
+    understory: f32,
+    rock: f32,
+    height: f32,
+    [conifer, spruce, aspen]: [f32; 3],
+) -> StandProfile {
+    StandProfile {
+        canopy,
+        understory,
+        rock,
+        height,
+        mix: CanopyMix::Named {
+            conifer,
+            spruce,
+            aspen,
+        },
+    }
+}
+
+impl Biome {
+    /// Whether the class is forest on a world whose land cover is [`LandCover::Surveyed`]:
+    /// everything but fields and meadows, open mire and water. A clearcut is young forest.
+    pub(crate) fn surveyed_forest(self) -> bool {
+        !matches!(self, Biome::Meadow | Biome::OpenMire | Biome::Water)
+    }
+}
+
+/// Whether a candidate at `biome` stands in a forest: the stand field's verdict `in_stand` or
+/// the map's, by the world's land cover.
+pub(crate) fn forested(land_cover: LandCover, biome: Biome, in_stand: bool) -> bool {
+    match land_cover {
+        LandCover::StandField => in_stand,
+        LandCover::Surveyed => biome.surveyed_forest(),
+    }
+}
+
+impl VegetationGenerator {
+    /// The rates, mix and size of a candidate on `biome`, in a forest or not. `O(1)`.
+    pub(crate) fn stand_profile(&self, biome: Biome, forested: bool) -> StandProfile {
+        let generic = |forest: bool| StandProfile {
+            canopy: self.canopy_accept(forest),
+            understory: self.understory_accept(forest),
+            rock: self.rock_accept(),
+            height: 1.0,
+            mix: CanopyMix::Generic,
+        };
+        if !self.config.enabled {
+            return generic(false);
+        }
+        // Open bog and fen: a few stunted pines over dwarf shrubs, no boulders on the peat.
+        if biome == Biome::OpenMire {
+            return named(0.03, 0.20, 0.0, 0.40, [1.0, 0.0, 0.0]);
+        }
+        if !forested {
+            return generic(false);
+        }
+        //       [conifer, spruce of conifers, aspen of broadleaves]
+        match biome {
+            Biome::MesicForest | Biome::Meadow | Biome::Water | Biome::OpenMire => generic(true),
+            // Lehto: spruce with birch and aspen, a dense shrub layer.
+            Biome::HerbRichForest => named(
+                CANOPY_STAND_ACCEPT,
+                0.75,
+                ROCK_ACCEPT,
+                1.05,
+                [0.45, 0.85, 0.30],
+            ),
+            // VT and CT: open pine heath over lichen and heather.
+            Biome::DryHeathForest => named(0.66, 0.35, 0.015, 0.90, [0.90, 0.10, 0.10]),
+            // Thin soil over bedrock: sparse low pine, boulders.
+            Biome::RockyForest => named(0.40, 0.25, 0.080, 0.70, [0.90, 0.05, 0.10]),
+            // Korpi: spruce and downy birch on wet peat.
+            Biome::SpruceMire => named(0.70, 0.55, 0.002, 0.90, [0.75, 0.85, 0.05]),
+            // Räme: sparse stunted pine.
+            Biome::PineMire => named(0.42, 0.45, 0.0, 0.55, [0.92, 0.05, 0.0]),
+            // Birch-fringed shores, thinner stands.
+            Biome::Lakeshore => named(0.55, 0.55, ROCK_ACCEPT, 0.95, [0.40, 0.40, 0.15]),
+            // Sorted sand and gravel: pine.
+            Biome::Esker => named(0.70, 0.35, ROCK_ACCEPT, 1.0, [0.92, 0.05, 0.10]),
+            // Young regrowth: few low saplings of birch and pine in a dense shrub layer.
+            Biome::Clearcut => named(0.10, 0.85, ROCK_ACCEPT, 0.35, [0.50, 0.30, 0.20]),
+        }
+    }
+}
+
+const _: () = assert!(CANOPY_OPEN_ACCEPT < CANOPY_STAND_ACCEPT);
+const _: () = assert!(UNDERSTORY_OPEN_ACCEPT < UNDERSTORY_STAND_ACCEPT);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mesic_and_meadow_keep_the_generic_rates() {
+        let generator = VegetationGenerator::default();
+        for biome in [Biome::MesicForest, Biome::Meadow] {
+            for forest in [true, false] {
+                let profile = generator.stand_profile(biome, forest);
+                assert_eq!(profile.mix, CanopyMix::Generic);
+                assert_eq!(profile.height, 1.0);
+                assert_eq!(profile.canopy, generator.canopy_accept(forest));
+                assert_eq!(profile.understory, generator.understory_accept(forest));
+                assert_eq!(profile.rock, generator.rock_accept());
+            }
+        }
+    }
+
+    #[test]
+    fn wet_and_poor_sites_grow_sparser_and_lower_than_mesic() {
+        let generator = VegetationGenerator::default();
+        let mesic = generator.stand_profile(Biome::MesicForest, true);
+        for biome in [
+            Biome::PineMire,
+            Biome::RockyForest,
+            Biome::OpenMire,
+            Biome::Clearcut,
+        ] {
+            let profile = generator.stand_profile(biome, true);
+            assert!(
+                profile.canopy < mesic.canopy && profile.height < mesic.height,
+                "{biome:?}"
+            );
+        }
+        // Open mire is open even where the stand field says forest.
+        let open_mire = generator.stand_profile(Biome::OpenMire, true);
+        assert!(open_mire.canopy < CANOPY_OPEN_ACCEPT);
+    }
+
+    #[test]
+    fn surveyed_worlds_read_forest_from_the_map() {
+        assert!(forested(LandCover::Surveyed, Biome::MesicForest, false));
+        assert!(!forested(LandCover::Surveyed, Biome::Meadow, true));
+        assert!(forested(LandCover::Surveyed, Biome::Clearcut, false));
+        assert!(forested(LandCover::StandField, Biome::Meadow, true));
+        assert!(!forested(LandCover::StandField, Biome::MesicForest, false));
+    }
+
+    #[test]
+    fn a_disabled_generator_stays_empty() {
+        let mut generator = VegetationGenerator::default();
+        generator.config.enabled = false;
+        for biome in Biome::ALL {
+            let profile = generator.stand_profile(biome, true);
+            assert_eq!(
+                (profile.canopy, profile.understory, profile.rock),
+                (0.0, 0.0, 0.0)
+            );
+        }
+    }
+}

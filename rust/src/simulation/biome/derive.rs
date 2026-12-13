@@ -15,12 +15,15 @@
 //!    whose site type the rules choose. On a world without them, ground outside the generated
 //!    tree stands is meadow and flat hollows are mire.
 //!
+//! A world with surveyed biomes takes its forest and open land from the map
+//! ([`LandCover::Surveyed`]); one without keeps the stand field's ([`LandCover::StandField`]).
+//!
 //! Cost: O(samples x (relief window side + shore band)), all passes parallel over rows with
 //! Rayon, and a few dense row-major buffers of the world's sample count (about 5.3 million on
 //! the shipped Kuopio) that live only for the call. Every sample's value depends only on fixed
 //! inputs, so the result does not depend on scheduling.
 
-use super::{AuthoredBiomes, Biome, BiomeMap};
+use super::{AuthoredBiomes, Biome, BiomeMap, LandCover};
 use crate::simulation::core::config::WorldConfig;
 use crate::simulation::terrain::TerrainSystem;
 use crate::simulation::vegetation::{VegetationGenerator, value_noise};
@@ -63,7 +66,13 @@ pub(crate) fn resolve_biome_map(
     vegetation: &VegetationGenerator,
     authored: &AuthoredBiomes,
 ) -> BiomeMap {
-    let mut map = BiomeMap::from_world_config(config);
+    let surveyed = !authored.is_empty();
+    let land_cover = if surveyed {
+        LandCover::Surveyed
+    } else {
+        LandCover::StandField
+    };
+    let mut map = BiomeMap::from_world_config(config).with_land_cover(land_cover);
     let (width, height) = map.grid_dimensions();
     let heights = terrain.clone_source_dense();
     let depths = water.clone_baseline_depth_dense();
@@ -81,7 +90,7 @@ pub(crate) fn resolve_biome_map(
         &heights,
         &depths,
         &authored_dense,
-        !authored.is_empty(),
+        surveyed,
         vegetation,
     );
     map.replace_from_dense(&classes)

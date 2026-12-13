@@ -146,6 +146,9 @@ CREATE TABLE biome_chunks(
     class_blob_u8 BLOB NOT NULL,
     PRIMARY KEY(chunk_x, chunk_z)
 );
+CREATE TABLE biome_state(
+    land_cover INTEGER NOT NULL
+);
 CREATE TABLE demand_state(
     households_to_admit_today INTEGER NOT NULL,
     households_to_remove_today INTEGER NOT NULL,

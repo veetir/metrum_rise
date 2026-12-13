@@ -250,17 +250,42 @@ impl AuthoredBiomes {
     }
 }
 
+/// Where a world's forest and open land come from (`VEG-03`): which of the generator's stand
+/// field and the map's own classes decides whether a tree candidate stands in a forest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LandCover {
+    /// The vegetation generator's stand field, as on a world without biome data: the map's
+    /// classes pick species and size inside a stand and outside one, not where stands are.
+    StandField = 0,
+    /// The map: a world with surveyed biome data, whose fields, open mires and clearcuts are
+    /// mapped, so every other class is forest. The stand field is not read.
+    Surveyed = 1,
+}
+
+impl LandCover {
+    /// The stored code's land cover; `None` for a code no build wrote.
+    pub(crate) fn from_code(code: i64) -> Option<Self> {
+        match code {
+            0 => Some(Self::StandField),
+            1 => Some(Self::Surveyed),
+            _ => None,
+        }
+    }
+}
+
 /// Every terrain sample's resolved biome, the map ground cover, debug views and later gameplay
 /// read. Immutable between edits: the core hands it out as an `Arc` and replaces it whole.
 #[derive(Clone, Debug)]
 pub(crate) struct BiomeMap {
     lattice: SampleLattice,
     classes: SparseChunkGrid<u8>,
+    land_cover: LandCover,
     revision: u64,
 }
 
 impl BiomeMap {
-    /// A map of all [`Biome::MesicForest`] on the world's terrain lattice, at revision 0.
+    /// A map of all [`Biome::MesicForest`] on the world's terrain lattice, its land cover from
+    /// the stand field, at revision 0.
     pub(crate) fn from_world_config(config: &WorldConfig) -> Self {
         let lattice = SampleLattice::from_world_config(config);
         Self {
@@ -271,8 +296,20 @@ impl BiomeMap {
                 config.terrain_storage_chunk_cells(),
                 Biome::MesicForest as u8,
             ),
+            land_cover: LandCover::StandField,
             revision: 0,
         }
+    }
+
+    /// Where the world's forest and open land come from.
+    pub(crate) fn land_cover(&self) -> LandCover {
+        self.land_cover
+    }
+
+    /// Returns this map with its forest and open land from `land_cover`.
+    pub(crate) fn with_land_cover(mut self, land_cover: LandCover) -> Self {
+        self.land_cover = land_cover;
+        self
     }
 
     /// Changes whenever a stored sample changes; key cached products on it.
