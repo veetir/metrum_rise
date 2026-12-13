@@ -23,7 +23,7 @@ Writes godot/assets/models/vegetation/trees/ (or landscape/, and rocks/ for --la
                       rock_normal.png tiles, which the game's rock material samples.
   understory/         the forest floor from tools/model_understory.py: bilberry and fern like
                       the trees (both levels, understory.json), and the opaque moss, mossy
-                      granite, litter and log models beside their shared understory_albedo.png
+                      granite, bedrock, litter and log models beside their shared understory_albedo.png
                       and understory_normal.png atlas.
 
 The shaders divide texture colour by these means, so vertex colour stays the mean albedo:
@@ -54,7 +54,7 @@ ROCKS = 6
 # Forest-floor forms from tools/model_understory.py and their model counts: card plants, then the
 # opaque forms on the shared understory atlas.
 UNDERSTORY_PLANTS = (("bilberry", 4), ("fern", 3))
-UNDERSTORY_OPAQUE = (("moss", 3), ("rock_moss", 6), ("litter", 1), ("log", 1))
+UNDERSTORY_OPAQUE = (("moss", 3), ("rock_moss", 6), ("litter", 1), ("log", 1), ("bedrock", 3))
 SIZE = 512
 THRESHOLD = 0.4
 # The card shader samples mip 4 for its depth term; see vegetation_wind_cards.gdshader.

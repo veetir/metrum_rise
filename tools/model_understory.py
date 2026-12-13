@@ -3,6 +3,7 @@
 """Build the Finnish forest floor, in metres with ground at Z=0 (glTF Y=0).
 
 blender --background --factory-startup --python tools/model_understory.py -- <out_dir>
+For a tiled study add --study-job job_mesic.json --anchor X Z (densest point in the game log).
 """
 import argparse
 import hashlib
@@ -24,11 +25,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import model_landscape as land
 import model_trees as trees
 from model_trees import TAU, UP, SIZE
+from prepare_tree_models import THRESHOLD, foliage_levels, read_png
 
 FOOT = -.075
 BUDGET = {'bilberry': (350, 600), 'moss': (100, 220),
           'rock_moss': (350, 750), 'fern': (140, 260),
-          'litter': (100, 220), 'log': (250, 600)}
+          'litter': (100, 220), 'log': (250, 600), 'bedrock': (400, 900)}
 
 
 def radial(a):
@@ -39,8 +41,8 @@ def leaf_maps(form, out):
     """Four shoot tiles or two tall frond tiles, rooted at V=0."""
     fern = form == 'fern'
     rng = random.Random(183 + fern)
-    base = np.array((.51, .65, .23) if fern else (.266, .381, .223))
-    stem = np.array((.55, .62, .22) if fern else (.36, .34, .12))
+    base = np.array((.345, .515, .237) if fern else (.266, .381, .223))
+    stem = np.array((.393, .485, .208) if fern else (.36, .34, .12))
     image = np.zeros((SIZE, SIZE, 4), np.float32)
     image[..., :3] = base
     normal = np.empty_like(image)
@@ -172,19 +174,20 @@ def bilberry(out, alpha, variant, reduced):
                 shoot(mesh, fork, end, .005)
                 if not carpet and j == 0 and i in (3, 7, 10):
                     berry(mesh, end - UP*.009)
-            if reduced and (j == 2 or (carpet and j == 0)):
-                continue
+            # Keep every fork direction at distance. A broad spray replaces the
+            # three sprays along each branch, including the low lateral carpet.
             for k in range(1 if reduced else 3):
                 start = fork if reduced else fork.lerp(end if j != 1 else tip, (.05, .49, .85)[k])
                 angle = phi + (0, 1.26, -1.18)[k]
                 axis = (radial(angle)*(.81 if k != 2 else .44) + UP*h).normalized()
                 length = (.38 if reduced else .266) * h**.32
-                w = (.43 if reduced else .239) * h**.23
+                w = (.35 if carpet else .46) if reduced else .239
+                w *= h**.23
                 # Sprays face the sky. A crown at the fork makes the two halves
                 # of a near-vertical shoot switch shading hemispheres.
                 mesh.card(start + axis*length, -axis, w, length, .52*math.sin(i+3*j+k),
                           (i+j+k) % 4, fork-UP*.36)
-                shade = min(1., .72 + .26*h + .05*k)
+                shade = min(1., .72 + .26*h + .05*(1 if reduced else k))
                 mesh.colors[-4:] = [(shade, shade, shade, 1)] * 4
     return assemble(mesh, f'bilberry_{variant}' + ('_lod1' if reduced else ''),
                     (width, depth, height))
@@ -205,7 +208,9 @@ def fern(out, alpha, variant, reduced):
         root = outward*.042 + UP*FOOT
         start = root + UP*.13 + outward*.042
         shoot(mesh, root, start, .012)
-        steps = 2 if reduced else 5
+        # Spend the third span on the arching outer fronds so the silhouette
+        # survives the bend. Inner, upright fronds need only two spans.
+        steps = 2 + int(r > .5) if reduced else 5
         # Both halves share the curved rachis. Tilt and twist increase towards the apex.
         rows = []
         for j in range(steps+1):
@@ -216,7 +221,7 @@ def fern(out, alpha, variant, reduced):
             across = (side + n*.38*math.sin(t*3+i)).normalized()
             row = []
             for s in ((-1, 1) if reduced else (-1, 0, 1)):
-                pos = p + across*s*.134 + n*(abs(s)*.036 if not reduced else 0)
+                pos = p + across*s*(.124 if reduced else .134) + n*(abs(s)*.036 if not reduced else 0)
                 uv = ((i%2 + .5 + .5*s)*.5, t)
                 shade = min(1., .59 + .38*t + .08*math.sin(i))
                 row.append((pos, uv, (n + UP*.25 - across*s*.28).normalized(),
@@ -390,7 +395,7 @@ def cap_sites(stone, variant):
     return sites
 
 
-def cap_mesh(stone, sites, mat, name, reduced):
+def cap_mesh(stone, sites, mat, name, reduced, lichen_start=None):
     mesh = Opaque(mat, stone)
     stone.calc_loop_triangles()
     bvh = BVHTree.FromPolygons([v.co for v in stone.vertices],
@@ -401,6 +406,13 @@ def cap_mesh(stone, sites, mat, name, reduced):
         y = n.cross(x)
         tint = np.array((.187, .229, .035)) * (.91 + .23*math.sin(4*i))
         h = min(.036, radius*.16)
+        if lichen_start is not None:
+            if i >= lichen_start:
+                tint = np.array((.63, .69, .50)) * (.86 + .13*math.cos(3*i))
+                h = min(.024, radius*.14)
+            else:
+                tint *= (1.38, 1.28, 1.21)
+                h = min(.085, radius*.26)
         peak = (centre + n*h, n, moss_color(tint, 1.26))
         edge, shoulder = [], []
         count = 6 if reduced else 10
@@ -410,10 +422,19 @@ def cap_mesh(stone, sites, mat, name, reduced):
             span = radius*(.95 + .23*math.cos(3*angle+i) + .16*math.sin(5*angle))
             if d.z < 0:
                 span = min(span, .84*centre.z / -d.z)
+            if lichen_start is not None:
+                # Stop the cushion at the first deep joint. A single nearest
+                # point query at the rim can jump to the opposite lip.
+                for step in range(1, 9):
+                    _, _, _, gap = bvh.find_nearest(centre + d*(span*step/8))
+                    if gap > .16*radius:
+                        span *= max(1, step-1)/8
+                        break
             # Project back to the actual facets, including after LOD collapse.
             q, normal, _, _ = bvh.find_nearest(centre + d*span)
             # Fade to the olive-grey substrate before the geometry meets it.
-            edge.append((q - normal*h*.055, normal, (.132, .15, .076, 1)))
+            bury = .42 if lichen_start is not None else .055
+            edge.append((q - normal*h*bury, normal, (.132, .15, .076, 1)))
             if not reduced:
                 s, ns, _, _ = bvh.find_nearest(centre + d*span*.64)
                 lift = .68 + .085*math.sin(7*j+i)
@@ -458,13 +479,91 @@ def granite(mat, variant):
         tint = np.array((.84, .85, .85))*(1-damp) + np.array((.435, .495, .218))*damp
         ao = .51+.49*min(1, max(0, p.z/(height*.36)))
         stone.color_attributes['CrownAO'].data[loop.index].color = moss_color(tint, ao)
-    full = cap_mesh(rock.data, sites, mat, name, False)
+    return capped_pair(rock, sites, mat, name)
+
+
+def capped_pair(rock, sites, mat, name, lichen_start=None):
+    full = cap_mesh(rock.data, sites, mat, name, False, lichen_start)
     modifier = rock.modifiers.new('Stone reduction', 'DECIMATE')
     modifier.ratio = .34
     evaluated = rock.evaluated_get(bpy.context.evaluated_depsgraph_get())
-    lod = cap_mesh(evaluated.data, sites, mat, name + '_lod1', True)
+    lod = cap_mesh(evaluated.data, sites, mat, name + '_lod1', True, lichen_start)
     bpy.data.objects.remove(rock, do_unlink=True)
     return full, lod
+
+
+def bedrock(mat, variant):
+    """Glacial whalebacks with a long polished ramp and a broken, steeper lee end."""
+    length, breadth, height, split, seam, skew = [
+        (7.2, 4.1, 1.04, .28, -.21, .29),
+        (5.6, 3.1, .61, -.14, .26, -.38),
+        (3.8, 2.8, .39, .38, .08, -.16),
+    ][variant]
+    name = f'bedrock_{variant}'
+    # Keep narrow rows either side of the joints. The asymmetric offsets form
+    # ledges instead of cutting identical grooves all the way across the slab.
+    us = [-1, -.96, -.8, -.61, -.42, (split-.42)/2, split-.085, split-.032,
+          split, split+.025, split+.068, split+.15, (split+.94)/2, .79, .91, .975, 1]
+    vs = [-1, -.94, -.73, (seam-.86)/2, seam-.115, seam-.046, seam,
+          seam+.043, seam+.13, (seam+.92)/2, .78, .95, 1]
+    cols, rows = len(us), len(vs)
+    vertices, faces, shades = [], [], []
+    for j, v in enumerate(vs):
+        for i, u in enumerate(us):
+            # Round the four corners, bending both fractures with the flow.
+            x = u*math.sqrt(1-.48*v*v) + (1-u*u)*(skew*v + .025*math.sin(8*v+variant))
+            y = v*math.sqrt(1-.52*u*u) + (1-v*v)*(.12*math.sin(3*u+variant) - .08*u)
+            y *= 1 + .07*math.sin(6*u+variant) + .04*math.sin(11*u-2*v)
+            dome = ((1-u*u)*(1-v*v))**.46
+            roll = .88 + .31*u + .09*math.sin(6*v+variant) + .05*math.cos(9*u+3*v)
+            cross = (.32+.14*math.cos(v*4+variant)) if u == split else 0
+            joint = (.18+.13*math.sin(u*4-variant)) if v == seam else 0
+            step = (.14 if u > split else 0) + (.09 if v < seam else 0)
+            z = dome*(roll-step-cross-joint)
+            # Continue the flanks below grade so a rigid instance on a mild
+            # slope still has a downhill face. Close the underside below it.
+            vertices.append((x, y, z if dome else -.55))
+            shade = (.79+.12*math.cos(14*v+3*u+variant))*(.50+.50*dome)
+            shades.append(shade * max(.13, 1-2.5*(cross+joint)))
+            if i and j:
+                k = j*cols+i
+                faces.extend([(k-cols-1, k-cols, k), (k-cols-1, k, k-1)])
+    rim = [*range(cols-1), *range(cols-1, rows*cols-1, cols),
+           *range(rows*cols-1, (rows-1)*cols, -1), *range((rows-1)*cols, 0, -cols)]
+    faces.extend((len(vertices), rim[i], rim[i-1]) for i in range(len(rim)))
+    vertices.append((0, 0, -.55))
+    shades.append(.23)
+    stone = bpy.data.meshes.new('Slab')
+    stone.from_pydata(vertices, [], faces)
+    stone.update()
+    rock = bpy.data.objects.new('Slab', stone)
+    bpy.context.collection.objects.link(rock)
+    depth = .12*length
+    land.fit_mesh(rock, (length, breadth, height+depth), -depth)
+    uv = stone.uv_layers.new(name='UVMap')
+    color = stone.color_attributes.new(name='CrownAO', type='FLOAT_COLOR', domain='CORNER')
+    for poly in stone.polygons:
+        poly.use_smooth = True
+        axis = max(range(3), key=lambda k: abs(poly.normal[k]))
+        a, b = ((1, 2), (0, 2), (0, 1))[axis]
+        for li in poly.loop_indices:
+            k = stone.loops[li].vertex_index
+            p = stone.vertices[k].co
+            # Sample different bands of the same granite for adjacent shelves.
+            scale = (.45, -.40, .37)[variant]/length
+            uv.data[li].uv = (.25 + scale*p[a], (.25, .17, .32)[variant] + scale*p[b])
+            color.data[li].color = moss_color(np.array((1., .974, .92)), shades[k])
+    # Cluster feather moss on the sheltered lip, lichens in smaller raised
+    # colonies along the shoulders. Reproject onto each level's actual faces.
+    sites = []
+    for i, j, radius in [
+            (10, 3, .11), (11, 4, .094), (10, 5, .069), (12, 8, .14),
+            (13, 9, .089), (11, 8, .076), (7, 9, .085), (5, 5, .089), (4, 5, .068),
+            (3, 8, .055), (4, 9, .073), (5, 9, .034), (6, 3, .049),
+            (12, 3, .057), (13, 4, .042)]:
+        p = stone.vertices[j*cols+i].co.copy()
+        sites.append((p, radius*breadth, 2.4*len(sites)+variant))
+    return capped_pair(rock, sites, mat, name, lichen_start=9)
 
 
 def fallen_log(mat, variant, reduced):
@@ -580,25 +679,84 @@ def opaque_export(obj, out, stats):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def card_cover(mesh, levels):
+    """Projected leaf union above the duff at the two study scales, averaged over four yaws.
+
+    Orthographic at the focus distance. Use the converter's actual mip chain, the longest
+    screen derivative for LOD and repeat/trilinear sampling before alpha scissoring.
+    """
+    def bilinear(level, uv):
+        a = levels[level][..., 3]
+        p = uv * len(a) - .5
+        x, y = np.floor(p).astype(int).T
+        u, v = (p - np.floor(p)).T
+        return sum(a[(y+j) % len(a), (x+i) % len(a)] * wx * wy
+                   for i, wx in enumerate((1-u, u)) for j, wy in enumerate((1-v, v)))
+
+    triangles = [t for t in mesh.loop_triangles if t.material_index == 1]
+    points = np.array([[mesh.vertices[i].co[:] for i in t.vertices] for t in triangles])
+    uv = np.array([[mesh.uv_layers.active.data[i].uv[:] for i in t.loops] for t in triangles])
+    uv[..., 1] = 1 - uv[..., 1]
+    result = {}
+    for distance, tilt, fov in [(30, 32, 22.6), (80, 52, 12.7)]:
+        ppm = 500 / (distance * math.tan(math.radians(fov/2)))
+        area = 0
+        for yaw in range(4):
+            right = radial(yaw*TAU/4)
+            a = math.radians(tilt)
+            up = UP*math.cos(a) + UP.cross(right)*math.sin(a)
+            pixels = np.zeros((320, 320), bool)
+            screen = points @ np.array([right[:], up[:]]).T * ppm + 160
+            for p, tex, z in zip(screen, uv, points[..., 2]):
+                edges = p[1:] - p[0]
+                if abs(np.linalg.det(edges)) < 1e-8:
+                    continue
+                inv = np.linalg.inv(edges)
+                lo, hi = np.floor(p.min(0)).astype(int), np.ceil(p.max(0)).astype(int)
+                y, x = np.mgrid[lo[1]:hi[1], lo[0]:hi[0]]
+                weights = (np.stack((x, y), -1) + .5 - p[0]) @ inv
+                inside = ((weights >= 0).all(-1) & (weights.sum(-1) <= 1)
+                          & (z[0] + weights @ (z[1:] - z[0]) > .01))
+                if not inside.any():
+                    continue
+                delta = tex[1:] - tex[0]
+                rho = np.linalg.norm(inv @ delta, axis=1).max() * len(levels[0])
+                lod = min(math.log2(max(1, rho)), len(levels)-1)
+                t = tex[0] + weights[inside] @ delta
+                f = lod - int(lod)
+                alpha = (1-f)*bilinear(int(lod), t) + f*bilinear(math.ceil(lod), t)
+                pixels[y[inside], x[inside]] |= alpha >= 255*THRESHOLD
+            area += pixels.sum() / ppm**2
+        result[f'{distance}m'] = round(float(area/4), 4)
+    return result
+
+
 def build(out):
     objects, stats = {}, {}
     mat = surface_material(out)
     for form, builder, count in [('bilberry', bilberry, 4), ('moss', hummock, 3),
                                  ('rock_moss', granite, 6), ('fern', fern, 3),
-                                 ('litter', litter, 1), ('log', fallen_log, 1)]:
+                                 ('litter', litter, 1), ('log', fallen_log, 1),
+                                 ('bedrock', bedrock, 3)]:
         plants = form in ('bilberry', 'fern')
         if plants:
             alpha = leaf_maps(form, out)
+            levels = foliage_levels(read_png(out / f'{form}_foliage.png'))
         for i in range(count):
             if plants:
                 pair = [builder(out, alpha, i, reduced) for reduced in (False, True)]
-            elif form == 'rock_moss':
-                pair = granite(mat, i)
+            elif form in ('rock_moss', 'bedrock'):
+                pair = builder(mat, i)
             else:
                 pair = [builder(mat, i, reduced) for reduced in (False, True)]
             for obj in pair:
                 s = land.measure(obj)
-                assert -.10 <= s['base_z_m'] <= -.05, (obj.name, s)
+                if plants:
+                    s['projected_leaf_m2'] = card_cover(obj.data, levels)
+                if form == 'bedrock':
+                    assert -.95 <= s['base_z_m'] <= -.38 and .2 <= s['height_m'] <= 1.2, s
+                else:
+                    assert -.10 <= s['base_z_m'] <= -.05, (obj.name, s)
                 assert min(t.area for t in obj.data.loop_triangles) > 1e-11, obj.name
                 land.export_glb(obj, out)
                 path = out / (obj.name + '.glb')
@@ -609,6 +767,10 @@ def build(out):
             full, lod = (stats[obj.name]['triangles'] for obj in pair)
             lo, hi = BUDGET[form]
             assert lo <= full <= hi and .20 <= lod/full <= .35, (form, i, full, lod)
+            if plants:
+                near, far = (stats[obj.name]['projected_leaf_m2'] for obj in pair)
+                for view, area in near.items():
+                    assert .94*area <= far[view] <= 1.06*area, (form, i, view, near, far)
             for key in ('width_x_m', 'width_y_m', 'height_m'):
                 a, b = (stats[obj.name][key] for obj in pair)
                 assert abs(a-b) < .08*a, (form, i, key, a, b)
@@ -619,7 +781,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out_dir', type=Path)
     parser.add_argument('--skip-previews', action='store_true')
+    parser.add_argument('--study-job', type=Path)
+    parser.add_argument('--anchor', nargs=2, type=float, metavar=('X', 'Z'))
     args = parser.parse_args(sys.argv[sys.argv.index('--')+1:])
+    if args.study_job and not args.anchor:
+        parser.error('--study-job requires --anchor X Z')
     started = time.perf_counter()
     out = args.out_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -629,7 +795,7 @@ def main():
     metrics = dict(blender=bpy.app.version_string, models=stats,
                    script_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
     if not args.skip_previews:
-        metrics.update(previews(objects, out))
+        metrics.update(previews(objects, out, args.study_job, args.anchor))
     metrics['total_seconds'] = round(time.perf_counter()-started, 2)
     (out / 'metrics.json').write_text(json.dumps(metrics, indent=2) + '\n')
 
@@ -817,7 +983,27 @@ def sheet(directory, names, cols, filename, factor):
     trees.png(directory / filename, np.vstack(rows[::-1]))
 
 
-def previews(objects, out):
+def study_placements(data, anchor):
+    """Replay the stamper's signed 64-bit hash and turns on a flat, fully stocked stand."""
+    m = data['tile_m']
+    ax, az = anchor
+    for tx in range(math.floor(ax/m)-2, math.floor(ax/m)+3):
+        for tz in range(math.floor(az/m)-2, math.floor(az/m)+2):
+            h = (tx*73856093) ^ (tz*19349663)
+            h = ((h ^ (h >> 13))*1274126177 + 2**63) % 2**64 - 2**63
+            h = abs(h ^ (h >> 16))
+            turn = (h >> 4) % 4 * math.pi/2
+            for p in data['tiles'][h % len(data['tiles'])]['placements']:
+                x, y, yaw = p['x'], p['y'], p['yaw']
+                if h & 64:
+                    x, yaw = -x, math.pi-yaw
+                px = (tx+.5)*m - ax + x*math.cos(turn) - y*math.sin(turn)
+                py = az - (tz+.5)*m + y*math.cos(turn) + x*math.sin(turn)
+                if abs(px) < 22 and -15 < py < 20:
+                    yield p['name'], px, py, p['size'], yaw+turn
+
+
+def previews(objects, out, job_path, anchor):
     directory = out / 'previews'
     directory.mkdir(exist_ok=True)
     for mat in bpy.data.materials:
@@ -876,6 +1062,25 @@ def previews(objects, out):
         bpy.ops.render.render(write_still=True)
         land.strip_png_metadata(path)
         times[name] = round(time.perf_counter()-start, 3)
+
+    if job_path:
+        job = json.loads(job_path.read_text())
+        w, h = job['size']
+        for shot in job['shots']:
+            path = Path(shot['tiles']['json'].replace('@G@', str(job_path.resolve().parent/'game')))
+            plants = []
+            for name, x, y, size, yaw in study_placements(json.loads(path.read_text()), anchor):
+                if math.hypot(x, y) >= shot['tiles']['near']:
+                    name += '_lod1'
+                plants.append(instance(objects[name], x, y, size, yaw))
+            for view in shot['views']:
+                # The game's FOV is vertical, Blender's sensor fit is horizontal.
+                lens = cam.data.sensor_width*h/w / (2*math.tan(math.radians(view['fov']/2)))
+                render(view['name'], view['patch_eye'], view['patch_target'], lens, w, h)
+            for obj in plants:
+                obj.hide_render = True
+        sheet(directory, list(times), len(times), 'side_by_side.png', 2)
+        return dict(render_seconds=times, anchor=anchor)
 
     solos = []
     for name, obj in objects.items():
