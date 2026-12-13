@@ -69,6 +69,7 @@ var _mask_texture: ImageTexture
 var _mask_dirty := false
 ## Per-frame build time; METRUM_UNDERSTORY_BUDGET_US raises it for stills.
 var _budget_us := BUILD_BUDGET_US
+var _biome_revision := -1
 var _debug := not OS.get_environment("METRUM_UNDERSTORY_DEBUG").is_empty()
 ## Debug counters.
 var chunks_built := 0
@@ -117,6 +118,13 @@ func _process(_delta: float) -> void:
 		print("UNDERSTORY frame: camera %s sim %s sets %d chunks %d" % [camera != null, _sim != null, _sets.size(), _chunks.size()])
 	if camera == null or _sim == null or _sets.is_empty():
 		return
+	# A biome edit (or a new world) restamps every chunk, nearest first.
+	var revision := int(_sim.get_biome_map_revision())
+	if revision != _biome_revision:
+		_biome_revision = revision
+		for key: Vector2i in _chunks.keys():
+			(_chunks[key] as Chunk).level = -1
+		_building = {}
 	var eye := Vector2(camera.global_position.x, camera.global_position.z)
 	# The rings follow the ground under the camera; a camera high above sees no floor detail.
 	var height := camera.global_position.y - float(_sim.get_world_surface_height(eye))
