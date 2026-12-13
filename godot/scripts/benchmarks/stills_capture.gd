@@ -60,6 +60,30 @@ func _shoot(shot: Dictionary) -> void:
 			Vector2(spec["at"][0], spec["at"][1]), _sim, bool(spec.get("reduced", false)))
 		_scene.add_child(_patch)
 		print("STILLS patch %s" % _patch.counts)
+	if shot.has("tiles"):
+		# Debug: the forest floor stamped as tiles over a square (understory_tiles.gd).
+		var spec: Dictionary = shot["tiles"]
+		var built_ms := Time.get_ticks_msec()
+		var tiles: Node3D = preload("res://scripts/benchmarks/understory_tiles.gd").create(
+			str(spec["json"]), Vector2(spec["centre"][0], spec["centre"][1]), float(spec["half"]),
+			Vector2(spec["eye"][0], spec["eye"][1]), float(spec.get("near", 30.0)), _sim)
+		_scene.add_child(tiles)
+		print("STILLS tiles %s in %d ms" % [tiles.counts, Time.get_ticks_msec() - built_ms])
+	if shot.has("stand_probe"):
+		# Debug: trees per 50 m cell of a square, to find stands to shoot.
+		var spec: Dictionary = shot["stand_probe"]
+		var lo := Vector2(spec["min"][0], spec["min"][1])
+		var span := float(spec["span"])
+		var plants: PackedFloat32Array = _sim.get_decorative_tree_patch(lo, span, false)
+		var cells := {}
+		for i in range(0, plants.size(), 6):
+			if int(plants[i + 5]) <= 1:
+				var key := Vector2i(floori((plants[i] - lo.x) / 50.0), floori((plants[i + 2] - lo.y) / 50.0))
+				cells[key] = int(cells.get(key, 0)) + 1
+		var best := cells.keys()
+		best.sort_custom(func(a, b): return cells[a] > cells[b])
+		for key: Vector2i in best.slice(0, 12):
+			print("STAND %d,%d %d" % [lo.x + key.x * 50 + 25, lo.y + key.y * 50 + 25, cells[key]])
 	var hours: Array = shot.get("hours", _job.get("hours", [10.0]))
 	var walls := str(shot.get("walls", _job.get("walls", "textured")))
 	var grass: Node3D = _scene.get_node("Grass")
