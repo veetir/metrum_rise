@@ -28375,6 +28375,90 @@ Remaining direction:
 
 - integrate DEM import into the WorldEditor UI instead of keeping it as an offline tool only
 
+### 7. Biome map (`VEG-41`)
+
+Every terrain sample carries one natural site type, after the Finnish forest site types. Ground
+cover placement reads it (the understory work), the terrain debug view `biome` shows it, and
+gameplay may later (building cost on mire or bedrock). It describes the authored land, not what
+stands on it: a road or building grades the ground and the class under it stays.
+
+Classes (`rust/src/simulation/biome.rs`; the ids are save data, appended, never renumbered): 0
+mesic forest (MT), 1 herb-rich forest (lehto, OMT), 2 dry heath forest (VT, CT), 3 rocky forest
+(bedrock, thin soil), 4 spruce mire (korpi), 5 pine mire (räme), 6 open mire (neva, letto), 7
+lakeshore, 8 meadow (field, pasture, park), 9 esker, 10 clearcut (young regrowth), 11 water.
+
+Two layers:
+
+- **Authored** (`AuthoredBiomes`): what a world definition stores, `world_biome_chunks` (format
+  7; one byte a sample in 512 m storage chunks, 255 unknown, chunks wholly unknown left out). A
+  world of format 6 or older loads with none. The world editor writes it back unchanged.
+- **Resolved** (`BiomeMap`): every sample, built by `biome::derive::resolve_biome_map` when a
+  world is created or loaded from a world definition, after its water, and saved in the game
+  save (`biome_chunks`, save format 135; chunks wholly mesic left out). A loaded game reads the
+  map it was saved with, so later terrain edits never move it. `SimCore::biome_map` is an
+  `Arc`, replaced whole with a higher `revision()`.
+
+Resolution, per sample, in this order: under water (baseline depth above 1 mm) water; within
+16 m (8-neighbour steps) of water and at most 2 m above its level lakeshore, unless the authored
+class is a mire; the authored class; else terrain rules on slope (central differences of the
+ground, the water surface over water) and relief (height minus the mean within 48 m): slope
+0.7 or more, or relief 6 m or more with slope 0.2 or more, rocky; relief 2.5 m or more dry
+heath; -2 m or less herb-rich; mesic otherwise. On a world with authored biomes every mire and
+open field is mapped already (the topographic database maps them all), so a gap is forest. On
+a world without, ground outside the generated tree stands (`VegetationGenerator::in_stand`) is
+meadow and a flat hollow (slope under 0.02, relief under -0.75 m) is open mire, or in a stand
+spruce or pine mire by a 160 m noise on the vegetation seed. Cost O(samples x (relief window
+side, 13 samples at 8 m, + shore band steps, 2 at 8 m)), every pass parallel over rows with Rayon, temporary dense buffers
+of the sample count; every value depends only on fixed inputs, so the bytes do not depend on
+scheduling. Fresh on this Mac (M2 Pro, release `metrum-game biomes` on the Kuopio below): the
+whole world load including the resolution 0.68 s warm, 1.24 s on a cold first run.
+
+Queries (all O(1) without allocation): `class_at(x, z)` the nearest sample's class;
+`biome_at(x, z)` primary, secondary and blend, from the bilinear weights of the four samples
+around the point summed per class (ties to the lower id; `blend` is the secondary's share,
+0-0.5, a one-sample ramp at a boundary); `sample_grid` the same over a patch into a caller's
+buffer. Outside the world the edge sample answers. Godot: `get_biome_at`, `get_biome_debug_map`
+(the debug view's R8 upload, `terrain_biome_debug.gd`, only while the view is on),
+`get_biome_map_revision`.
+
+The authored layer from open data, `tools/import_biome_map.py` (tests
+`tools/test_import_biome_map.py`; needs numpy, shapely, pyogrio and rasterio), into an existing
+world definition in place, in the DEM importer's sample frame. Layers, each drawn over the last:
+topographic forested mire (35412, 35422) pine mire, paludified land (35300) spruce mire, open
+forest land (39110) clearcut; Forest Centre stands (subgroup 2/3/4-5 spruce/pine/open mire,
+scrub and waste land on mineral soil rocky; development A0, S0, T1, Y1 clearcut; soil 40 or
+fertility 7-8 rocky; soil 12 esker; fertility 1-2 herb-rich, 3 mesic, 4-6 dry heath); GTK
+eskers; topographic open mire (35411, 35421), fields, gardens, meadows, parks, sports grounds and
+cemeteries meadow, sand (34300) esker, rock and boulder fields (34100, 34700) rocky. The stand
+data covers private forest only; state forest and the town are gaps the rules fill. Sources
+(CC BY 4.0, `CREDITS.md`) are downloaded under `maps/raw/Kuopio/` (not committed):
+
+```bash
+cd maps/raw/Kuopio
+mkdir -p metsakeskus maastotietokanta gtk
+for s in P5111 P5112 P5113 P5114 P5121 P5122 P5123 P5124; do
+  for l in A B C D E F G H; do (cd metsakeskus && curl -sSLf -O \
+    "https://avoin.metsakeskus.fi/aineistot/Metsavarakuviot/Karttalehti/MV_$s$l.zip"); done
+  for h in L R; do (cd maastotietokanta && curl -sSLf -O \
+    "https://kartat.kapsi.fi/files/maastotietokanta/kaikki/etrs89/shp/P5/P51/$s$h.shp.zip"); done
+done
+curl -sS -o gtk/glaciofluvial_moraine_formations.geojson "https://gtkdata.gtk.fi/arcgis/rest/services/Rajapinnat/GTK_Maapera_WMS/MapServer/4/query?where=1%3D1&geometry=520000,6962000,546000,6988000&geometryType=esriGeometryEnvelope&inSR=3067&outSR=3067&spatialRel=esriSpatialRelIntersects&outFields=*&f=geojson"
+cd ../../..
+python3 tools/import_biome_map.py --world <world.sqlite> --centre-e 533000 --centre-n 6975000 \
+  --forest-stands maps/raw/Kuopio/metsakeskus --topographic maps/raw/Kuopio/maastotietokanta \
+  --eskers maps/raw/Kuopio/gtk/glaciofluvial_moraine_formations.geojson --report-dir <dir>
+metrum-game biomes <world.sqlite> --png <map.png>   # the resolved map, as a new game makes it
+```
+
+On the shipped Kuopio (2026-12-13 downloads): 10,143 stands, 7 GTK eskers; 1,857,086 of
+5,313,025 samples from data, then resolved: water 47.8 %, mesic 24.3 %, herb-rich 14.8 %, dry
+heath 4.0 %, lakeshore 2.2 %, meadow 2.1 %, rocky 2.0 %, clearcut 1.3 %, esker 0.7 %, spruce
+and pine mire 0.4 % each, open mire 0.05 %. The layer adds about 5 MB to the world file.
+
+Not done: the tree generator does not read the map yet (`VEG-03`: a meadow or open mire still
+grows the stand field's trees, and the real forests' edges are not the generated stands');
+painting; bedrock outcrop placement.
+
 ## Remaining Planned Deterministic Implementation
 
 The remaining slices below are still intended next steps.

@@ -45,6 +45,7 @@ use crate::simulation::network::TransitNetwork;
 use crate::simulation::network::render::NetworkMeshData;
 use crate::simulation::network::road_edit::FinalizedRoadGeometry;
 use crate::simulation::network::roadbed::SurfaceChunkKey;
+use crate::simulation::biome::{AuthoredBiomes, BiomeMap};
 use crate::simulation::resources::ResourceDepositSystem;
 use crate::simulation::terrain::{TerrainSystem, terrain_local_sample_margin_m};
 use crate::simulation::vegetation::{VegetationConfig, VegetationGenerator};
@@ -275,6 +276,11 @@ pub struct SimCore {
     pub(crate) world_open_water_fills: Vec<AuthoredOpenWaterFill>,
     /// Authored natural-resource deposit layers when editing or playing from a `WorldDefinition`.
     pub(crate) resource_deposits: ResourceDepositSystem,
+    /// Authored biome classes from the world definition (`VEG-41`); what a world-definition
+    /// save writes back. Empty in a game loaded from a save.
+    pub(crate) authored_biomes: AuthoredBiomes,
+    /// The resolved biome map every reader queries; replaced whole, never mutated in place.
+    pub(crate) biome_map: Arc<BiomeMap>,
     /// Live resource-extractor polygons and depletion counters.
     pub(crate) resource_extraction: ResourceExtractionSystem,
     /// Live agricultural field polygons for renewable farm production.
@@ -492,6 +498,8 @@ impl SimCore {
             world_lake_fills: Vec::new(),
             world_open_water_fills: Vec::new(),
             resource_deposits: ResourceDepositSystem::from_world_config(&config),
+            authored_biomes: AuthoredBiomes::from_world_config(&config),
+            biome_map: Arc::new(BiomeMap::from_world_config(&config)),
             resource_extraction: ResourceExtractionSystem::new(),
             agriculture: AgricultureSystem::new(),
             world_lake_fill_preview: None,

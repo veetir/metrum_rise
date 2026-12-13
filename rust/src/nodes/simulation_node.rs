@@ -41,6 +41,8 @@
 //! | | `get_agriculture_field_overlay_size` | `terrain.gd` |
 //! | | `get_agriculture_field_overlay_world_bounds` | `terrain.gd` |
 //! | | `get_agriculture_field_overlay_revision` | `terrain.gd` |
+//! | | `get_biome_at` | debug probes |
+//! | | `get_biome_debug_map` | `terrain.gd` (debug view `biome`) |
 //! | **Environment** | `get_pollution_image_data` | `overlay_manager.gd` |
 //! | | `get_noise_image_data` | `overlay_manager.gd` |
 //! | | `get_desirability_image_data` | `overlay_manager.gd` |
@@ -146,6 +148,7 @@ mod asset_api;
 pub(crate) mod async_backdrop;
 mod async_jobs;
 mod async_terrain;
+mod biome_api;
 mod building_lod_api;
 mod cell_zoning_api;
 mod core_lock_stats;

@@ -17,6 +17,7 @@ saves: work on copies.
 | Camera views of a save for stills | `metrum-game views SAVE` |
 | A product set to compare two builds | `metrum-game product FILE --out DIR` on each build; `tools/game.py compare` |
 | A model's bounds against the game's import | `metrum-game bounds --packs LIST --against FILE` |
+| A world's biome map as a new game resolves it (`VEG-41`) | `metrum-game biomes WORLD --png FILE` |
 | Stills, sheets and pixel differences | `tools/game.py stills shoot\|sheet\|diff` |
 | The real asset editor's Validate & export on a pack copy | `tools/game.py editor validate\|export` |
 | A copied asset's own thumbnail, captured by the real editor into a pack copy | `tools/game.py editor thumbnail` |
@@ -64,6 +65,7 @@ the examples `$COPY` is such a copy and `$ARTIFACTS` an output folder ([README](
 | `views SAVE [--preset L] [--buildings I,J] [--h]` | `views saves/climb08.sqlite --preset street,drive,wall@30 --h` | views with world `eye` and `target` and the `name:cx,cz,eye,tx,tz,at` form; a lot's view names its `lot`, `verdict` and `kind`. Presets: `street`, `oblique`, `drive` (a setback drive from its side and gate), `local:NAME:EX:EZ:EH:TX:TZ:TH` (per lot, eye and target in the lot's own metres: x along `right`, z along `facing` from its centre, heights above the ground), `overview`, `wall@D`, `point:X:Z@D`, and per building `walkers` and `yard` (the `PARK-40` walker stills' views) |
 | `product FILE --out DIR` | `product products/hillside.json --out $ARTIFACTS/br` | `DIR/product.jsonl`, one canonical line per row; times in `DIR/product.side.json` |
 | `bounds --packs L [--against FILE]` | `bounds --packs $COPY/mods --against bounds.json` | the parts whose model bounds differ from a dump of the game's (or a manifest mirror's), and how many are bitwise equal |
+| `biomes WORLD [--png FILE] [--step N]` | `biomes godot/bootstrap/worlds/kuopio_18432m_8m.sqlite --png $ARTIFACTS/biomes.png` | a row per class (id, name, samples, share, and how many came from the world's authored layer); the summary's `classes_sha256` hashes the whole resolved map; `--png` one pixel per `N`th sample in the debug view's palette, hillshaded |
 
 A save's packs default to those its scene used (`N.side.json` beside it). Every command takes
 `--where FIELD=V` / `FIELD!=V` and `--rows N` on its rows.

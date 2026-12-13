@@ -50,6 +50,16 @@ under `GPL-3.0-or-later`. Each asset folder has a `credits.txt` with the exact t
   shoals from the open topographic data service, retrieved 2026-04-17). Licence: CC BY 4.0, the
   National Land Survey's open data licence; the downloaded files carry no licence text, so this
   was not confirmed from the files themselves.
+- Kuopio map, biome layer (`tools/import_biome_map.py`, `VEG-41`), retrieved 2026-12-13, each
+  CC BY 4.0, classified into the game's biome classes (the source attributes are not kept):
+  - Finnish Forest Centre (Metsäkeskus) open forest data, forest stands
+    (`Metsävarakuviot`, map sheets P511x and P512x,
+    <https://avoin.metsakeskus.fi/aineistot/Metsavarakuviot/Karttalehti/>).
+  - National Land Survey of Finland Topographic Database, terrain classes of the same sheets
+    (the 2025 shapefile edition, through the `kartat.kapsi.fi` mirror of the open data).
+  - Geological Survey of Finland (GTK) Open Licence CC Attribution 4.0, includes material from
+    GTK glacial deposits and landforms (glaciofluvial and moraine formations, `GTK_Maapera_WMS`
+    layer 4, <https://gtkdata.gtk.fi/arcgis/rest/services/Rajapinnat/GTK_Maapera_WMS/MapServer>).
   packages. Licence: CC0 1.0.
 - [Quaternius](https://quaternius.com/): character models. Licence: CC0 1.0.
 - [ambientCG](https://ambientcg.com/view?id=DaySkyHDRI059B): Day Sky HDRI 059 B. Licence: CC0 1.0.

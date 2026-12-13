@@ -7,7 +7,7 @@ use crate::simulation::network::types::{EdgeClass, NodeType, TransitType, Vehicl
 
 /// Current save format version. A save loads only at this format: every format change breaks
 /// older saves, with no load branch for them (`SAVE-14`).
-pub const SAVE_VERSION: i64 = 134;
+pub const SAVE_VERSION: i64 = 135;
 
 /// Sentinel for an absent reference column.
 pub const NONE_REF: i64 = -1;
@@ -137,6 +137,14 @@ CREATE TABLE resource_deposit_chunks(
     height_samples INTEGER NOT NULL,
     richness_blob_u16_le BLOB NOT NULL,
     PRIMARY KEY(resource_id, chunk_x, chunk_z)
+);
+CREATE TABLE biome_chunks(
+    chunk_x INTEGER NOT NULL,
+    chunk_z INTEGER NOT NULL,
+    width_samples INTEGER NOT NULL,
+    height_samples INTEGER NOT NULL,
+    class_blob_u8 BLOB NOT NULL,
+    PRIMARY KEY(chunk_x, chunk_z)
 );
 CREATE TABLE demand_state(
     households_to_admit_today INTEGER NOT NULL,

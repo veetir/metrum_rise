@@ -7,6 +7,8 @@ use crate::nodes::sim::core::{
     AuthoredWaterPatchFillDebug, CityTreasury, SimCore, WorldLakeFillPreview,
     WorldLakeFillPreviewStatus, WorldWaterFillKind,
 };
+use crate::simulation::biome::derive::resolve_biome_map;
+use crate::simulation::biome::{AuthoredBiomes, BiomeMap};
 use crate::simulation::buildings::allocator::BuildingAllocator;
 use crate::simulation::core::config::WorldConfig;
 use crate::simulation::core::time::TimeSystem;
@@ -83,8 +85,30 @@ impl SimCore {
         let terrain = TerrainSystem::from_world_config(&config);
         // The world editor authors land, not a game, so it takes the shipped forest.
         self.reset_to_blank_world_runtime(config, terrain, VegetationConfig::default());
+        self.resolve_biome_map_internal();
         self.precompute_road_mesh_data();
         Ok(())
+    }
+
+    /// Resolves the biome map from the authored layer, terrain, water and vegetation
+    /// (`VEG-41`). Runs when a world is created or loaded from a world definition, after its
+    /// water: O(samples), parallel.
+    pub(crate) fn resolve_biome_map_internal(&mut self) {
+        let map = resolve_biome_map(
+            &self.config,
+            &self.heightmap,
+            &self.watermap,
+            &self.vegetation,
+            &self.authored_biomes,
+        );
+        self.replace_biome_map(map);
+    }
+
+    /// Installs a new biome map at a revision past the current one, so every product keyed on
+    /// the old revision is rebuilt.
+    pub(crate) fn replace_biome_map(&mut self, map: BiomeMap) {
+        let revision = self.biome_map.revision() + 1;
+        self.biome_map = std::sync::Arc::new(map.with_revision(revision));
     }
 
     /// Saves the current authored world state as a reusable world-definition asset.
@@ -111,6 +135,7 @@ impl SimCore {
                 lake_fills: &self.world_lake_fills,
                 open_water_fills: &self.world_open_water_fills,
                 resource_deposits: &self.resource_deposits,
+                authored_biomes: &self.authored_biomes,
             },
         )
         .map_err(|err| err.to_string())
@@ -533,14 +558,17 @@ impl SimCore {
             lake_fills,
             open_water_fills,
             resource_deposits,
+            authored_biomes,
         } = loaded;
         self.reset_to_blank_world_runtime(config, terrain, vegetation);
         self.world_lake_fills = lake_fills;
         self.world_open_water_fills = open_water_fills;
         self.resource_deposits = resource_deposits;
+        self.authored_biomes = authored_biomes;
         self.world_lake_fill_preview = None;
         self.rebuild_authored_water_preview_internal()
             .expect("loaded world definition water preview should rebuild");
+        self.resolve_biome_map_internal();
         self.precompute_road_mesh_data();
     }
 
@@ -600,6 +628,8 @@ impl SimCore {
         self.budget_history.clear();
         self.debug_household_admissions_since_daily = 0;
         self.resource_deposits = ResourceDepositSystem::from_world_config(&self.config);
+        self.authored_biomes = AuthoredBiomes::from_world_config(&self.config);
+        self.replace_biome_map(BiomeMap::from_world_config(&self.config));
         self.resource_extraction.clear();
         self.agriculture.clear();
         self.clear_world_transient_state();
@@ -1003,6 +1033,7 @@ mod tests {
             lake_fills: Vec::new(),
             open_water_fills: Vec::new(),
             resource_deposits: ResourceDepositSystem::from_world_config(&core.config),
+            authored_biomes: crate::simulation::biome::AuthoredBiomes::from_world_config(&core.config),
         };
         core.apply_loaded_world_definition(
             loaded,
@@ -1061,6 +1092,7 @@ mod tests {
             }],
             open_water_fills: Vec::new(),
             resource_deposits: ResourceDepositSystem::from_world_config(&core.config),
+            authored_biomes: crate::simulation::biome::AuthoredBiomes::from_world_config(&core.config),
         };
         core.apply_loaded_world_definition(
             loaded,
@@ -1108,6 +1140,7 @@ mod tests {
             }],
             open_water_fills: Vec::new(),
             resource_deposits: ResourceDepositSystem::from_world_config(&core.config),
+            authored_biomes: crate::simulation::biome::AuthoredBiomes::from_world_config(&core.config),
         };
 
         core.apply_loaded_world_definition(
@@ -1152,6 +1185,7 @@ mod tests {
             lake_fills: Vec::new(),
             open_water_fills: Vec::new(),
             resource_deposits: ResourceDepositSystem::from_world_config(&core.config),
+            authored_biomes: crate::simulation::biome::AuthoredBiomes::from_world_config(&core.config),
         };
 
         core.apply_loaded_world_definition(loaded, authored);
@@ -1168,6 +1202,7 @@ mod tests {
             lake_fills: Vec::new(),
             open_water_fills: Vec::new(),
             resource_deposits: ResourceDepositSystem::from_world_config(&core.config),
+            authored_biomes: crate::simulation::biome::AuthoredBiomes::from_world_config(&core.config),
         };
         core.apply_loaded_world_definition(
             loaded,
@@ -1594,6 +1629,7 @@ mod tests {
                 },
             ],
             resource_deposits: ResourceDepositSystem::from_world_config(&core.config),
+            authored_biomes: crate::simulation::biome::AuthoredBiomes::from_world_config(&core.config),
         };
         core.apply_loaded_world_definition(
             loaded,

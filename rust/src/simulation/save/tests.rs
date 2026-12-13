@@ -517,6 +517,14 @@ fn sqlite_round_trip_preserves_authoritative_state() {
     let mut resource_deposits = ResourceDepositSystem::from_world_config(&config);
     resource_deposits.set_coal_richness_at(2, 3, 450);
     resource_deposits.set_coal_richness_at(8, 7, 900);
+    let biome_map = {
+        use crate::simulation::biome::{BIOME_COUNT, BiomeMap};
+        let mut map = BiomeMap::from_world_config(&config);
+        let (w, h) = map.grid_dimensions();
+        let dense: Vec<u8> = (0..w * h).map(|i| ((i / 7) % BIOME_COUNT) as u8).collect();
+        map.replace_from_dense(&dense).unwrap();
+        map
+    };
     let (mut graph, edge_id) = snapshot_test_graph();
     let n0 = graph.edge(edge_id).start_node;
     let n1 = graph.edge(edge_id).end_node;
@@ -1022,6 +1030,7 @@ fn sqlite_round_trip_preserves_authoritative_state() {
                 terrain: &terrain,
                 water: &water,
                 resource_deposits: &resource_deposits,
+                biome_map: &biome_map,
                 graph: &graph,
                 zoning: &zoning,
                 pollution: &pollution,
@@ -1449,6 +1458,7 @@ fn sqlite_round_trip_preserves_authoritative_state() {
         loaded.resource_deposits.clone_coal_richness_dense(),
         resource_deposits.clone_coal_richness_dense()
     );
+    assert_eq!(loaded.biome_map.clone_dense(), biome_map.clone_dense());
     assert_eq!(
         loaded.demand.households_to_admit_today,
         demand.households_to_admit_today
@@ -1863,6 +1873,7 @@ fn load_quarantines_invalid_legacy_saved_parcels() {
             terrain: &terrain,
             water: &water,
             resource_deposits: &resource_deposits,
+            biome_map: &crate::simulation::biome::BiomeMap::from_world_config(&config),
             graph: &graph,
             zoning: &zoning,
             pollution: &pollution,
@@ -2760,7 +2771,7 @@ fn footpath_widths_round_trip_in_the_current_format() {
     conn.execute_batch(SCHEMA).unwrap();
     let maps = build_snapshot_maps(&graph, &BuildingAllocator::new()).unwrap();
     let tx = conn.transaction().unwrap();
-    assert_eq!(SAVE_VERSION, 134);
+    assert_eq!(SAVE_VERSION, 135);
     tx.execute(
         "INSERT INTO save_meta VALUES (?1, 0, 'test')",
         [SAVE_VERSION],

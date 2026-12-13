@@ -25,6 +25,7 @@ use crate::simulation::grid::pollution::PollutionSystem;
 use crate::simulation::network::TransitNetwork;
 use crate::simulation::network::graph::RegionGraph;
 use crate::simulation::pathing::cch::CchGraph;
+use crate::simulation::biome::BiomeMap;
 use crate::simulation::resources::ResourceDepositSystem;
 use crate::simulation::terrain::TerrainSystem;
 use crate::simulation::vegetation::{VegetationConfig, edits::VegetationEdits};
@@ -84,6 +85,8 @@ pub(crate) struct SaveGameView<'a> {
     pub terrain: &'a TerrainSystem,
     pub water: &'a WaterSystem,
     pub resource_deposits: &'a ResourceDepositSystem,
+    /// The resolved biome map (`VEG-41`).
+    pub biome_map: &'a BiomeMap,
     pub graph: &'a RegionGraph,
     pub zoning: &'a ZoningSystem,
     pub pollution: &'a PollutionSystem,
@@ -123,6 +126,8 @@ pub(crate) struct LoadedSimulation {
     pub terrain: TerrainSystem,
     pub water: WaterSystem,
     pub resource_deposits: ResourceDepositSystem,
+    /// The resolved biome map as saved, at revision 0.
+    pub biome_map: BiomeMap,
     pub graph: RegionGraph,
     pub transit_network: TransitNetwork,
     pub zoning: ZoningSystem,
@@ -509,6 +514,7 @@ fn write_snapshot(
         view.noise,
         maps,
     )?;
+    world::save_biome_map(tx, view.biome_map)?;
     world::save_supplier_roll(tx, &view.logistics.saved_supplier_roll(view.network))?;
     // Rolling buffers count as current while the CCH matches the saved road graph.
     let layout = view
@@ -679,6 +685,7 @@ pub(crate) fn load_from_sqlite(
     let terrain = world::load_terrain(&conn, &config)?;
     let water = world::load_water(&conn, &config, terrain.width, terrain.height)?;
     let resource_deposits = world::load_resource_deposits(&conn, &config)?;
+    let biome_map = world::load_biome_map(&conn, &config)?;
     let demand_row = conn.query_row(
         "SELECT households_to_admit_today, households_to_remove_today, persistent_exit_action_credit, upgrade_action_credit_residential, upgrade_action_credit_commercial, upgrade_action_credit_industrial, downgrade_action_credit_residential, downgrade_action_credit_commercial, downgrade_action_credit_industrial, despawn_action_credit_residential, despawn_action_credit_commercial, despawn_action_credit_industrial, cheat_max_demands_enabled, exit_eligible_today FROM demand_state LIMIT 1",
         [],
@@ -937,6 +944,7 @@ pub(crate) fn load_from_sqlite(
         terrain,
         water,
         resource_deposits,
+        biome_map,
         graph,
         transit_network,
         zoning,

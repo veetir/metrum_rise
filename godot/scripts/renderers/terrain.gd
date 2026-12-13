@@ -54,6 +54,7 @@ const RenderDebug := preload("res://scripts/renderers/render_debug.gd")
 const WorldMaterials := preload("res://scripts/renderers/world_materials.gd")
 const TerrainGradedTiles := preload("res://scripts/renderers/terrain_graded_tiles.gd")
 const PipelineTemplate := preload("res://scripts/renderers/pipeline_template.gd")
+const TerrainBiomeDebug := preload("res://scripts/renderers/terrain_biome_debug.gd")
 const TerrainBackdrop := preload("res://scripts/renderers/terrain_backdrop.gd")
 const BORDER_SKIRT_SHADER := preload("res://scripts/renderers/terrain_border.gdshader")
 const TERRAIN_COAL_ALBEDO_PATH := "res://assets/textures/general/coal/dark_rock_diff_2k.jpg"
@@ -295,6 +296,7 @@ var _terrain_debug_dirty_patch_total: int = 0
 
 # Per-world bake of the position-only ground noise that terrain.gdshader reads.
 var _world_noise := TerrainWorldNoise.new()
+var _biome_debug := TerrainBiomeDebug.new()
 
 # The graded cells are the stream backend's `RenderingServer` instances, not nodes under this
 # one: they follow its visibility here (`RENDER-32-K`).
@@ -368,6 +370,7 @@ func rebuild_from_simulation_state() -> void:
 	)
 	apply_terrain_memory()
 	_push_debug_modes()
+	_biome_debug.sync(simulation_node)
 	if graded_tiles != null:
 		_stream.attach_graded_book(null)
 		graded_tiles.dispose()
@@ -428,6 +431,9 @@ func _push_debug_modes() -> void:
 	_stream.set_terrain_modes(_terrain_force_full_world, _terrain_force_lod1)
 
 func _on_visual_mode_changed(mode: String) -> void:
+	if mode == "terrain_visual":
+		_biome_debug.sync(simulation_node)
+		return
 	if mode != "terrain_force_full_world" and mode != "terrain_force_lod1":
 		return
 	_push_debug_modes()
