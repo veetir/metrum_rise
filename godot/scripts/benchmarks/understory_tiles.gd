@@ -14,7 +14,7 @@
 extends Node3D
 
 const TreeSpecies := preload("res://scripts/renderers/tree_species.gd")
-const CARD_FORMS := ["bilberry", "fern"]
+const CARD_FORMS := ["bilberry", "fern", "lingonberry", "heather", "crowberry", "bogberry"]
 const STAND_GRID_M := 2.0
 const STAND_RADIUS_M := 12.0
 const STAND_MIN := 1.5

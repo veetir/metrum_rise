@@ -37,12 +37,25 @@ def radial(a):
     return Vector((math.cos(a), math.sin(a), 0))
 
 
+# Shoot colour, maximum spread, crown height, number of rooted sprays.
+SHRUBS = {
+    'lingonberry': ((.355, .456, .171), 1.36, .218, 13),
+    'heather': ((.34, .374, .137), 1.09, .279, 15),
+    'crowberry': ((.254, .336, .144), 1.52, .159, 14),
+    'bogberry': ((.336, .481, .342), 1.39, .468, 14),
+}
+BUDGET.update({form: (180, 400 if form == 'heather' else 320) for form in SHRUBS})
+
+
 def leaf_maps(form, out):
     """Four shoot tiles or two tall frond tiles, rooted at V=0."""
     fern = form == 'fern'
     rng = random.Random(183 + fern)
     base = np.array((.345, .515, .237) if fern else (.266, .381, .223))
     stem = np.array((.393, .485, .208) if fern else (.36, .34, .12))
+    if form in SHRUBS:
+        base = np.array(SHRUBS[form][0])
+        stem = np.array((.41, .284, .155))
     image = np.zeros((SIZE, SIZE, 4), np.float32)
     image[..., :3] = base
     normal = np.empty_like(image)
@@ -92,6 +105,20 @@ def leaf_maps(form, out):
                     blade((.5, y), (.5 + sign*reach, y + rng.uniform(.060, .11)*(1-.55*t)),
                           .023*(1-.48*t), base*rng.uniform(.72, 1.18))
             blade((.5, .94), (.5, .995), .032, base)
+        elif form in ('heather', 'crowberry'):
+            # Woody, ascending spires with tiny opposite leaves. Only some
+            # heather spires carry a terminal raceme of pink bells.
+            for j in range(7):
+                root = np.array((.5, .04 + .073*j))
+                tip = np.array((.5 + (-1)**j*(.39-.041*j), rng.uniform(.72, .96)))
+                blade(root, tip, .009, stem, True)
+                for k in range(16):
+                    p = root + (tip-root)*(.21+.049*k)
+                    end = p + ((-1)**k*rng.uniform(.035, .077), .053)
+                    bloom = form == 'heather' and tile != 0 and k > 10 and (j+tile)%3
+                    tint = np.array((.843, .53, .767)) if bloom else base
+                    blade(p, np.clip(end, .018, .987), .024 if bloom else .016,
+                          tint*rng.uniform(.78, 1.17)*(.77 + .022*k))
         else:
             # Alternating lateral twigs with small, staggered oval leaves.
             for j in range(10):
@@ -103,7 +130,7 @@ def leaf_maps(form, out):
                     p = root + (tip-root) * (.16 + .14*k)
                     end = p + (sign*rng.uniform(.05, .097), (-1)**k*rng.uniform(.065, .109))
                     tint = base + np.array((.081, .058, -.055))*rng.uniform(-.46, 1)
-                    blade(p, np.clip(end, .025, .975), rng.uniform(.029, .042),
+                    blade(p, np.clip(end, .025, .975), rng.uniform(.029, .042) * (1.19 if form == "lingonberry" else 1),
                           tint * rng.uniform(.78, 1.23) * (.84 + .033*j))
             for j in range(6):
                 blade((.5, .66 + .054*j), (.5 + (-1)**j*.098, .76 + .046*j),
@@ -115,7 +142,7 @@ def leaf_maps(form, out):
     bark[..., :3] = (.94 + .10*grain[..., None]) * (stem if fern else (.33, .25, .13))
     if not fern:
         # A tiny bloom-blue swatch for solid berries in the same opaque primitive.
-        bark[112:144, 200:232, :3] = (.21, .29, .46)
+        bark[112:144, 200:232, :3] = (.84, .07, .048) if form == "lingonberry" else (.21, .29, .46)
     trees.png(out / f'{form}_bark.png', bark)
     return image[..., 3]
 
@@ -191,6 +218,44 @@ def bilberry(out, alpha, variant, reduced):
                 mesh.colors[-4:] = [(shade, shade, shade, 1)] * 4
     return assemble(mesh, f'bilberry_{variant}' + ('_lod1' if reduced else ''),
                     (width, depth, height))
+
+
+def dwarf_shrub(form, out, alpha, variant, reduced):
+    _, spread, height, count = SHRUBS[form]
+    mesh = trees.Tree(form, out, alpha)
+    rng = random.Random(7731 + 47*variant + count)
+    upright = form == 'heather'
+    lean = (.57 if reduced else .46) if upright else 1.08
+    spray_width = (.505 if upright else .436) if reduced else .192
+    for i in range(count):
+        a = i*2.399963 + rng.uniform(-.27, .27)
+        r = (i/count)**.63
+        h = (1-.48*r*r)*rng.uniform(.81, 1.12)
+        root = radial(a)*r*(.32 if upright else .46) + UP*FOOT
+        fork = root + radial(a)*.045 + UP*(.054*h - FOOT)
+        shoot(mesh, root, fork, .009)
+        for j in (-1, 1):
+            phi = a + j*rng.uniform(.82, 1.36)
+            end = fork + radial(phi)*.082 + UP*.07*h
+            if not reduced:
+                shoot(mesh, fork, end, .005)
+                if form == 'lingonberry' and i in (2, 6, 9) and j == 1:
+                    berry(mesh, end)
+            # Retain two lateral sprays on the narrow, upright heather.
+            extra = upright and variant == 1 and j == 1 and i in (4, 9)
+            for k in range(1 + int(extra) if reduced else 3):
+                start = fork.lerp(end, (0., .51, .93)[k])
+                angle = phi + (0., 1.18, -.82)[k]
+                axis = (radial(angle)*lean + UP*h).normalized()
+                length = (.368 if reduced else .235)*h**.38
+                width = spray_width*h**.24
+                mesh.card(start + axis*length, -axis, width, length,
+                          .34*math.sin(3*i+j+k), (i+j+k)%4, fork-UP*.28)
+                shade = min(1., .63+.29*h+.067*(1 if reduced else k))
+                mesh.colors[-4:] = [(shade, shade, shade, 1)]*4
+    return assemble(mesh, f'{form}_{variant}' + ('_lod1' if reduced else ''),
+                    (spread*(.82+.09*variant), spread*(.78, .65, .84)[variant],
+                     height*(.88, 1., .96)[variant]))
 
 
 def fern(out, alpha, variant, reduced):
@@ -319,6 +384,140 @@ def moss_color(tint, value):
     return (*np.clip(tint * value, 0, 1), 1)
 
 
+# Dimensions and linear vertex tints on the shared fibrous atlas. The
+# sphagnum grades from wet peat at the foot to chartreuse and rust at the tips.
+CUSHIONS = {
+    'lichen': [(1.26, .94, .124, (.72, .75, .48)), (.91, .77, .098, (.54, .62, .43)),
+               (1.55, .91, .15, (.68, .69, .41))],
+    'drymoss': [(1.47, 1.12, .063, (.29, .29, .057)), (1.17, .88, .076, (.23, .266, .048))],
+    'sphagnum': [(1.56, 1.25, .26, (.27, .33, .044)), (1.95, 1.53, .355, (.37, .393, .052)),
+                 (1.09, .92, .18, (.42, .189, .05)), (1.65, 1.29, .114, (.124, .217, .045))],
+}
+BUDGET.update({form: (100, 220) for form in CUSHIONS})
+
+
+def cushion_colony(form, mat, variant, reduced):
+    width, depth, height, color = CUSHIONS[form][variant]
+    mesh = Opaque(mat)
+    # Overlapping heads and a trailing smaller lobe. Keep the same crest
+    # and footprint on the coarse mesh, merging the fine rim into the skirt.
+    for i in range(4):
+        a = variant*1.76 + 2.4*i
+        c = radial(a)*(.0, .39, .46, .57)[i]
+        radius = (.51, .41, .34, .247)[i]
+        h = height*(1., .84, .74, .55)[i]
+        tint = np.array(color)*(.97+.119*math.cos(i*4+variant))
+        peak = (c + UP*h, UP, moss_color(tint, 1.16))
+        rim, skirt, top = [], [], []
+        count = 6 if reduced else 9
+        for j in range(count):
+            angle = a + TAU*j/count
+            d = radial(angle)
+            r = radius*(1+.138*math.cos(3*angle+i)+.09*math.sin(5*angle))
+            tip = c + d*r*(.77 if reduced else .66) + UP*h*(.8+.119*math.sin(7*angle))
+            n = (UP+d*.47).normalized()
+            top.append((tip, n, moss_color(tint, .94+.12*math.sin(j*4))))
+            foot = c + d*r
+            rim.append((foot + UP*h*.27, (UP+d).normalized(), moss_color(tint, .51)))
+            skirt.append((foot+d*.04 + UP*(FOOT if j == 0 or not reduced else -.009),
+                          (UP+d*2).normalized(), moss_color(tint, .19)))
+            if not reduced:
+                side = UP.cross(d)*.034
+                crest = tip + d*.044 + UP*min(.032, h*.29)
+                mesh.surface((tip+side-UP*.012, n, moss_color(tint, .75)),
+                             (tip-side-UP*.012, n, moss_color(tint, .84)),
+                             (crest, n, moss_color(tint, 1.32)))
+        mesh.cushion(peak, top, *([] if reduced else [rim]), skirt)
+    return assemble(mesh, f'{form}_{variant}' + ('_lod1' if reduced else ''), (width, depth, height))
+
+
+def duff(mat, variant, reduced):
+    """Sandy pine litter with paired needles, and the low peat bed between hummocks."""
+    mesh = Opaque(mat)
+    rng = random.Random(689 + variant)
+    wet = variant == 1
+    tint = np.array((.044, .034, .019) if wet else (.411, .282, .161))
+    count = 11 if reduced else 19
+    rim, edge = [], []
+    for j in range(count):
+        a = TAU*j/count
+        d = radial(a)
+        r = .47+.068*math.sin(5*a)+.091*math.sin(3*a+1)
+        n = (UP+d*.13).normalized()
+        rim.append((d*r + UP*(.022+.006*math.cos(a*4)), n, moss_color(tint, .78+.25*math.sin(7*a))))
+        edge.append((d*r*1.23 + UP*FOOT, n, moss_color(tint, .37)))
+    mesh.cushion((UP*(.014 if wet else .029), UP, moss_color(tint, .64 if wet else 1.1)), rim, edge)
+    # Needles lie over the sandy crown and trail off into the litter.
+    for i in range(66):
+        a = rng.uniform(0, TAU)
+        p = radial(a)*rng.uniform(.06, .55) + UP*rng.uniform(.023, .034)
+        yaw = rng.uniform(0, TAU)
+        size = rng.uniform(.066, .169)
+        color = moss_color(np.array((.92, .596, .227)), rng.uniform(.55, 1.42)*(.39 if wet else 1))
+        if reduced and i >= 14:
+            continue
+        for angle in (yaw, yaw+.38):
+            side = radial(angle+TAU/4)*(.011 if reduced else .0052)
+            mesh.surface((p-side, UP, color), (p+radial(angle)*size+UP*.006, UP, color),
+                         (p+side, UP, color))
+    return assemble(mesh, f'duff_{variant}' + ('_lod1' if reduced else ''),
+                    (1.13, .93, .039) if not wet else (1.42, 1.24, .035))
+
+
+BUDGET.update(duff=(100, 220), sedge=(80, 150), horsetail=(80, 150))
+
+
+def sedge(mat, variant, reduced):
+    """Arching blades from a tight stool. Keep both upright and trailing leaves."""
+    mesh = Opaque(mat)
+    for i in range(15 if reduced else 28):
+        angle = i*2.399963 + variant
+        d = radial(angle)
+        r = (i*11 % 28)/28
+        side = UP.cross(d)*((.01355, .0139)[variant] if reduced else .008)
+        base = d*.053*r + UP*FOOT
+        h = (.44+.073*math.sin(5*i+variant))*(1-.46*r)
+        tint = np.array((.36, .511, .064))*(.84+.16*math.cos(3*i))
+        prev = None
+        for t in ((0, .56, 1) if reduced else (0, .36, .72, 1)):
+            p = base + d*(.047+.30*r)*t*t + UP*h*t*(1.73-(.61+.62*r)*t)
+            n = (UP*.68-d*(1.3-2*r*t)).normalized()
+            col = moss_color(tint, .27+.84*t)
+            edge = side*(1-.41*t)
+            pair = ((p+edge, n, col), (p-edge, n, col))
+            if t == 1:
+                mesh.surface(*prev, (p, n, col))
+            elif prev:
+                mesh.surface(*prev, pair[1], pair[0])
+            prev = pair
+    return assemble(mesh, f'sedge_{variant}' + ('_lod1' if reduced else ''),
+                    [(.62, .53, .42), (.78, .65, .56)][variant])
+
+
+def horsetail(mat, variant, reduced):
+    """Tapered jointed stems with stacked radial whorls above the wet gaps."""
+    mesh = Opaque(mat)
+    for i in range(5):
+        d = radial(2.4*i+variant)
+        root = d*(.064*i) + UP*FOOT
+        end = root + d*.041 + UP*(.75-.067*i+.045*math.sin(7*i+variant))
+        shoot(mesh, root, end, .008 if reduced else .007)
+        mesh.uv[-9:] = [(.62, .04), (.65, .04), (.64, .44)]*3
+        mesh.colors[-9:] = [(.21, .29, .039, 1)]*9
+        for j in ((0, 2, 4) if reduced else range(5)):
+            p = root.lerp(end, .42+.12*j)
+            count = 2 if reduced else 5
+            for k in range(count):
+                axis = radial(i + j*1.1 + TAU*k/count)
+                tip = p + axis*(.143-.017*j) + UP*(.013+.011*j)
+                side = UP.cross(axis)*(.012 if reduced else .004)
+                n = (UP-axis*.3).normalized()
+                mesh.surface((p-side, n, (.23, .36, .038, 1)), (tip, n, (.57, .71, .103, 1)),
+                             (p+side, n, (.29, .42, .05, 1)))
+    return assemble(mesh, f'horsetail_{variant}' + ('_lod1' if reduced else ''),
+                    [(.71, .58, .69), (.56, .48, .47)][variant])
+
+
 def hummock(mat, variant, reduced):
     width, depth, height = [(.82, .64, .085), (1.84, 1.28, .146), (1.29, .96, .112)][variant]
     mesh = Opaque(mat)
@@ -433,7 +632,7 @@ def cap_mesh(stone, sites, mat, name, reduced, lichen_start=None):
             # Project back to the actual facets, including after LOD collapse.
             q, normal, _, _ = bvh.find_nearest(centre + d*span)
             # Fade to the olive-grey substrate before the geometry meets it.
-            bury = .42 if lichen_start is not None else .055
+            bury = .85 if lichen_start is not None else .055
             edge.append((q - normal*h*bury, normal, (.132, .15, .076, 1)))
             if not reduced:
                 s, ns, _, _ = bvh.find_nearest(centre + d*span*.64)
@@ -485,7 +684,7 @@ def granite(mat, variant):
 def capped_pair(rock, sites, mat, name, lichen_start=None):
     full = cap_mesh(rock.data, sites, mat, name, False, lichen_start)
     modifier = rock.modifiers.new('Stone reduction', 'DECIMATE')
-    modifier.ratio = .34
+    modifier.ratio = .51 if lichen_start is not None else .34
     evaluated = rock.evaluated_get(bpy.context.evaluated_depsgraph_get())
     lod = cap_mesh(evaluated.data, sites, mat, name + '_lod1', True, lichen_start)
     bpy.data.objects.remove(rock, do_unlink=True)
@@ -493,38 +692,54 @@ def capped_pair(rock, sites, mat, name, lichen_start=None):
 
 
 def bedrock(mat, variant):
-    """Glacial whalebacks with a long polished ramp and a broken, steeper lee end."""
-    length, breadth, height, split, seam, skew = [
-        (7.2, 4.1, 1.04, .28, -.21, .29),
-        (5.6, 3.1, .61, -.14, .26, -.38),
-        (3.8, 2.8, .39, .38, .08, -.16),
+    """Two plucked scarps and three glacial pavements, with terminating joints."""
+    # Sections across the back, ordered from the steep toe to the buried tail.
+    length, breadth, height, skew, joints, bedding = [
+        (6.6, 3.65, 1.59, .25, (-.55, .31), None),
+        (5.35, 3.18, 1.29, -.36, (.54,), -.08),
+        (5.55, 2.67, .182, -.18, (-.39,), .39),
+        (4.28, 2.38, .137, .38, (), -.33),
+        (3.02, 1.91, .095, -.41, (-.61, .48), None),
     ][variant]
     name = f'bedrock_{variant}'
-    # Keep narrow rows either side of the joints. The asymmetric offsets form
-    # ledges instead of cutting identical grooves all the way across the slab.
-    us = [-1, -.96, -.8, -.61, -.42, (split-.42)/2, split-.085, split-.032,
-          split, split+.025, split+.068, split+.15, (split+.94)/2, .79, .91, .975, 1]
-    vs = [-1, -.94, -.73, (seam-.86)/2, seam-.115, seam-.046, seam,
-          seam+.043, seam+.13, (seam+.92)/2, .78, .95, 1]
+    us = [-1, -.94, -.79, -.22, .06, .72, .93, 1]
+    for joint in joints:
+        us.extend([joint-.042, joint, joint+.029, joint+.074])
+    us.sort()
+    if variant == 0:
+        vs = [-1, -.93, -.82, -.77, -.71, -.54, -.37, -.29, -.19, .13, .52, .87, 1]
+        profile = [0, .08, .31, .46, .41, .47, .92, 1., .923, .60, .28, .04, 0]
+    elif variant == 1:
+        vs = [-1, -.87, -.83, -.81, -.68, -.42, -.14, -.08, -.04, .11, .37, .82, 1]
+        profile = [0, .26, .81, .87, .96, 1., .92, .91, .74, .66, .35, .055, 0]
+    else:
+        vs = [-1, -.92, -.73, -.51, -.18, .05, .26, .72, .91, 1]
+        if bedding is not None:
+            vs = sorted(vs + [bedding-.058, bedding, bedding+.043])
+        profile = [(1-v*v)**.83 for v in vs]
     cols, rows = len(us), len(vs)
     vertices, faces, shades = [], [], []
     for j, v in enumerate(vs):
         for i, u in enumerate(us):
-            # Round the four corners, bending both fractures with the flow.
-            x = u*math.sqrt(1-.48*v*v) + (1-u*u)*(skew*v + .025*math.sin(8*v+variant))
-            y = v*math.sqrt(1-.52*u*u) + (1-v*v)*(.12*math.sin(3*u+variant) - .08*u)
-            y *= 1 + .07*math.sin(6*u+variant) + .04*math.sin(11*u-2*v)
-            dome = ((1-u*u)*(1-v*v))**.46
-            roll = .88 + .31*u + .09*math.sin(6*v+variant) + .05*math.cos(9*u+3*v)
-            cross = (.32+.14*math.cos(v*4+variant)) if u == split else 0
-            joint = (.18+.13*math.sin(u*4-variant)) if v == seam else 0
-            step = (.14 if u > split else 0) + (.09 if v < seam else 0)
-            z = dome*(roll-step-cross-joint)
-            # Continue the flanks below grade so a rigid instance on a mild
-            # slope still has a downhill face. Close the underside below it.
-            vertices.append((x, y, z if dome else -.55))
-            shade = (.79+.12*math.cos(14*v+3*u+variant))*(.50+.50*dome)
-            shades.append(shade * max(.13, 1-2.5*(cross+joint)))
+            # Shear each joint set and scallop the exposed perimeter. A partial
+            # fracture dies out under the unbroken back or at a bedding plane.
+            x = u*(1-.23*v*v) + (1-u*u)*(skew*v + .021*math.sin(9*v+variant))
+            y = v*(1-.29*u*u+.09*math.sin(7*u+variant)+.048*math.cos(13*u))
+            y += (.15*math.sin(3*u+variant) - .13*u)*(1-v*v)
+            fault = 0.
+            if u in joints:
+                reach = (.38-v if u == joints[0] else v+.72)
+                fault = .37*min(1., max(0., reach*1.6))
+            if v == bedding:
+                fault = .42*min(1., max(0., (.35+(-1)**variant*u)*1.8))
+            flank = (1-u*u)**(.39 if variant < 2 else .81)
+            ridge = .96 + .09*math.cos(5*u+variant) + .049*math.sin(11*u+4*v)
+            if (variant == 0 and u < -.55) or (variant == 1 and u > .54):
+                ridge -= .31
+            z = profile[j]*flank*(ridge-fault)
+            vertices.append((x, y, z if 0 < i < cols-1 and 0 < j < rows-1 else -.55))
+            shade = (.89+.085*math.cos(14*v+3*u+variant))*(.48+.52*min(1, 3*z))
+            shades.append(shade * max(.11, 1-2.1*fault))
             if i and j:
                 k = j*cols+i
                 faces.extend([(k-cols-1, k-cols, k), (k-cols-1, k, k-1)])
@@ -538,7 +753,13 @@ def bedrock(mat, variant):
     stone.update()
     rock = bpy.data.objects.new('Slab', stone)
     bpy.context.collection.objects.link(rock)
-    depth = .12*length
+    depth = .105*length
+    # Give the skirt its own depth. Scaling the whole section to the buried
+    # base would sink most of a shallow pavement under the soil.
+    summit = max(v.co.z for v in stone.vertices)
+    for vertex in stone.vertices:
+        vertex.co.z = height*vertex.co.z/summit if vertex.co.z > 0 else -depth
+    stone.update()
     land.fit_mesh(rock, (length, breadth, height+depth), -depth)
     uv = stone.uv_layers.new(name='UVMap')
     color = stone.color_attributes.new(name='CrownAO', type='FLOAT_COLOR', domain='CORNER')
@@ -550,20 +771,40 @@ def bedrock(mat, variant):
             k = stone.loops[li].vertex_index
             p = stone.vertices[k].co
             # Sample different bands of the same granite for adjacent shelves.
-            scale = (.45, -.40, .37)[variant]/length
-            uv.data[li].uv = (.25 + scale*p[a], (.25, .17, .32)[variant] + scale*p[b])
-            color.data[li].color = moss_color(np.array((1., .974, .92)), shades[k])
+            scale = (.45, -.40, .37, -.44, .41)[variant]/length
+            uv.data[li].uv = (.25 + scale*p[a], (.25, .20, .32, .215, .28)[variant] + scale*p[b])
+            # A weathered olive transition where the back meets the soil.
+            exposed = min(1., max(0., p.z/height*3.4))
+            tint = np.array((.52, .59, .24))*(1-exposed) + np.array((1., .974, .92))*exposed
+            color.data[li].color = moss_color(tint, shades[k])
     # Cluster feather moss on the sheltered lip, lichens in smaller raised
     # colonies along the shoulders. Reproject onto each level's actual faces.
     sites = []
-    for i, j, radius in [
-            (10, 3, .11), (11, 4, .094), (10, 5, .069), (12, 8, .14),
-            (13, 9, .089), (11, 8, .076), (7, 9, .085), (5, 5, .089), (4, 5, .068),
-            (3, 8, .055), (4, 9, .073), (5, 9, .034), (6, 3, .049),
-            (12, 3, .057), (13, 4, .042)]:
+    rng = random.Random(729+variant)
+    for k in range(15):
+        u, v = rng.uniform(-.75, .75), rng.uniform(-.68, .69)
+        if k < 5:
+            v = (-.29 if variant == 0 else -.56) + rng.uniform(-.11, .08)
+        elif k < 9:
+            if joints and (k%2 or bedding is None):
+                u = joints[k % len(joints)] + .035
+            else:
+                v = bedding + .045
+        i = min(range(1, cols-1), key=lambda i: abs(us[i]-u))
+        j = min(range(1, rows-1), key=lambda j: abs(vs[j]-v))
         p = stone.vertices[j*cols+i].co.copy()
-        sites.append((p, radius*breadth, 2.4*len(sites)+variant))
-    return capped_pair(rock, sites, mat, name, lichen_start=9)
+        p.x += rng.uniform(-.09, .09)
+        radius = rng.uniform(.071, .125) if k < 9 else rng.uniform(.032, .072)
+        sites.append((p, radius*breadth, 2.4*k+variant))
+    full, lod = capped_pair(rock, sites, mat, name, lichen_start=9)
+    # The low relief is easily lost when coplanar vertices are collapsed.
+    # Preserve the summit height without lifting the buried skirt.
+    ratio = max(v.co.z for v in full.data.vertices) / max(v.co.z for v in lod.data.vertices)
+    for vertex in lod.data.vertices:
+        if vertex.co.z > 0:
+            vertex.co.z *= ratio
+    lod.data.update()
+    return full, lod
 
 
 def fallen_log(mat, variant, reduced):
@@ -679,10 +920,10 @@ def opaque_export(obj, out, stats):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def card_cover(mesh, levels):
-    """Projected leaf union above the duff at the two study scales, averaged over four yaws.
+def projected_cover(mesh, levels=None):
+    """Projected triangle union above the duff at the two study scales, averaged over four yaws.
 
-    Orthographic at the focus distance. Use the converter's actual mip chain, the longest
+    Orthographic at the focus distance. For cards use the converter's mip chain, the longest
     screen derivative for LOD and repeat/trilinear sampling before alpha scissoring.
     """
     def bilinear(level, uv):
@@ -693,7 +934,7 @@ def card_cover(mesh, levels):
         return sum(a[(y+j) % len(a), (x+i) % len(a)] * wx * wy
                    for i, wx in enumerate((1-u, u)) for j, wy in enumerate((1-v, v)))
 
-    triangles = [t for t in mesh.loop_triangles if t.material_index == 1]
+    triangles = [t for t in mesh.loop_triangles if levels is None or t.material_index == 1]
     points = np.array([[mesh.vertices[i].co[:] for i in t.vertices] for t in triangles])
     uv = np.array([[mesh.uv_layers.active.data[i].uv[:] for i in t.loops] for t in triangles])
     uv[..., 1] = 1 - uv[..., 1]
@@ -705,8 +946,9 @@ def card_cover(mesh, levels):
             right = radial(yaw*TAU/4)
             a = math.radians(tilt)
             up = UP*math.cos(a) + UP.cross(right)*math.sin(a)
-            pixels = np.zeros((320, 320), bool)
-            screen = points @ np.array([right[:], up[:]]).T * ppm + 160
+            screen = points @ np.array([right[:], up[:]]).T * ppm
+            screen -= np.floor(screen.min((0, 1)))
+            pixels = np.zeros(tuple(np.ceil(screen.max((0, 1))).astype(int)[::-1]), bool)
             for p, tex, z in zip(screen, uv, points[..., 2]):
                 edges = p[1:] - p[0]
                 if abs(np.linalg.det(edges)) < 1e-8:
@@ -718,6 +960,9 @@ def card_cover(mesh, levels):
                 inside = ((weights >= 0).all(-1) & (weights.sum(-1) <= 1)
                           & (z[0] + weights @ (z[1:] - z[0]) > .01))
                 if not inside.any():
+                    continue
+                if levels is None:
+                    pixels[y[inside], x[inside]] = True
                     continue
                 delta = tex[1:] - tex[0]
                 rho = np.linalg.norm(inv @ delta, axis=1).max() * len(levels[0])
@@ -737,13 +982,20 @@ def build(out):
     for form, builder, count in [('bilberry', bilberry, 4), ('moss', hummock, 3),
                                  ('rock_moss', granite, 6), ('fern', fern, 3),
                                  ('litter', litter, 1), ('log', fallen_log, 1),
-                                 ('bedrock', bedrock, 3)]:
-        plants = form in ('bilberry', 'fern')
+                                 ('bedrock', bedrock, 5), ('duff', duff, 2),
+                                 ('sedge', sedge, 2), ('horsetail', horsetail, 2),
+                                 *((form, cushion_colony, len(spec)) for form, spec in CUSHIONS.items()),
+                                 *((form, dwarf_shrub, 3) for form in SHRUBS)]:
+        plants = form in ('bilberry', 'fern', *SHRUBS)
         if plants:
             alpha = leaf_maps(form, out)
             levels = foliage_levels(read_png(out / f'{form}_foliage.png'))
         for i in range(count):
-            if plants:
+            if form in SHRUBS:
+                pair = [builder(form, out, alpha, i, reduced) for reduced in (False, True)]
+            elif form in CUSHIONS:
+                pair = [builder(form, mat, i, reduced) for reduced in (False, True)]
+            elif plants:
                 pair = [builder(out, alpha, i, reduced) for reduced in (False, True)]
             elif form in ('rock_moss', 'bedrock'):
                 pair = builder(mat, i)
@@ -752,9 +1004,12 @@ def build(out):
             for obj in pair:
                 s = land.measure(obj)
                 if plants:
-                    s['projected_leaf_m2'] = card_cover(obj.data, levels)
+                    s['projected_leaf_m2'] = projected_cover(obj.data, levels)
+                elif form in ('bedrock', 'duff', 'sedge', 'horsetail', *CUSHIONS):
+                    s['projected_opaque_m2'] = projected_cover(obj.data)
                 if form == 'bedrock':
-                    assert -.95 <= s['base_z_m'] <= -.38 and .2 <= s['height_m'] <= 1.2, s
+                    lo, hi = (1.2, 1.8) if i < 2 else (.05, .25)
+                    assert -.95 <= s['base_z_m'] <= -.28 and lo <= s['height_m'] <= hi, s
                 else:
                     assert -.10 <= s['base_z_m'] <= -.05, (obj.name, s)
                 assert min(t.area for t in obj.data.loop_triangles) > 1e-11, obj.name
@@ -767,8 +1022,9 @@ def build(out):
             full, lod = (stats[obj.name]['triangles'] for obj in pair)
             lo, hi = BUDGET[form]
             assert lo <= full <= hi and .20 <= lod/full <= .35, (form, i, full, lod)
-            if plants:
-                near, far = (stats[obj.name]['projected_leaf_m2'] for obj in pair)
+            projection = 'projected_leaf_m2' if plants else 'projected_opaque_m2'
+            if projection in stats[pair[0].name]:
+                near, far = (stats[obj.name][projection] for obj in pair)
                 for view, area in near.items():
                     assert .94*area <= far[view] <= 1.06*area, (form, i, view, near, far)
             for key in ('width_x_m', 'width_y_m', 'height_m'):
