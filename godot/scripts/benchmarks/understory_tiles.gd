@@ -5,9 +5,12 @@
 ## a variant, a quarter turn and a mirror from a hash of its world cell, so the stand does not
 ## repeat on a grid. A plant stands only where trees stand: the stand density, trees within
 ## STAND_RADIUS_M of a 2 m grid, must reach STAND_MIN (jittered, so the edge is not a contour).
-## Until the biome map reaches the CPU, the trees are the forest signal. Plants nearer NEAR_M to
-## `eye` draw in full, the rest at their reduced level. Built once: O(tiles x placements) height
-## queries.
+## Until the biome map reaches the CPU, the trees are the forest signal. The floor's cover ramps
+## over FRINGE around that threshold: there each plant stands by chance, and the grass thins out
+## the other way (grass.gdshader understory_mask), so the floor frays into the meadow. Plants
+## nearer NEAR_M to `eye` draw in full, the rest at their reduced level. The duff sheet under them
+## turns to the floor's lit mean colour with distance, where the reduced plants no longer cover
+## it. Built once: O(tiles x placements) height queries.
 extends Node3D
 
 const TreeSpecies := preload("res://scripts/renderers/tree_species.gd")
@@ -16,10 +19,18 @@ const STAND_GRID_M := 2.0
 const STAND_RADIUS_M := 12.0
 const STAND_MIN := 1.5
 const FLOOR_CELL_M := 1.0
+const FRINGE := 0.6
+const MASK_TEXEL_M := 1.0
+# The duff sheet's colour beyond FAR_BAND_M from the camera, linear: the mean of the moss and
+# bilberry carpet over its duff, which the reduced plants leave showing through.
+const FAR_FLOOR := Color(0.05, 0.07, 0.022)
+const FAR_BAND_M := Vector2(15.0, 45.0)
 const FLOOR_DARK := Color(0.026, 0.012, 0.006)
 const FLOOR_LIGHT := Color(0.123, 0.067, 0.031)
 
 var counts := {}
+## The densest point of the stand, where the study cameras aim.
+var densest := Vector2.ZERO
 var _centre := Vector2.ZERO
 var _half := 0.0
 var _stand: PackedFloat32Array
@@ -37,6 +48,8 @@ func _build(data: Dictionary, centre: Vector2, half_m: float, eye: Vector2, near
 	_centre = centre
 	_half = half_m
 	_measure_stand(sim)
+	if is_nan(eye.x):
+		eye = densest
 	var tile_m := float(data["tile_m"])
 	var tiles: Array = data["tiles"]
 	# Per model and level, the instance transforms.
@@ -62,7 +75,7 @@ func _build(data: Dictionary, centre: Vector2, half_m: float, eye: Vector2, near
 				var xz := tile_centre + local
 				if absf(xz.x - centre.x) > half_m or absf(xz.y - centre.y) > half_m:
 					continue
-				if not _in_stand(xz):
+				if _random(xz) >= _cover(xz):
 					continue
 				var model: String = p["name"]
 				var level := "" if xz.distance_to(eye) < near_m else "_lod1"
@@ -91,6 +104,15 @@ func _build(data: Dictionary, centre: Vector2, half_m: float, eye: Vector2, near
 		add_child(draw)
 		counts[name] = list.size()
 	_add_floor(sim)
+	_mask_grass(sim)
+
+## A Blender-frame point (relative to the densest point, Z up) in the world.
+func world_point(sim: Node, blender: Vector3) -> Vector3:
+	var xz := densest + Vector2(blender.x, -blender.y)
+	return Vector3(xz.x, float(sim.get_world_surface_height(densest)) + blender.z, xz.y)
+
+static func _random(xz: Vector2) -> float:
+	return float(_hash(int(xz.x * 100.0), int(xz.y * 100.0)) % 10007) / 10007.0
 
 static func _hash(x: int, z: int) -> int:
 	var h := (x * 73856093) ^ (z * 19349663)
@@ -117,7 +139,12 @@ func _measure_stand(sim: Node) -> void:
 				var node := _origin() + Vector2(i, j) * STAND_GRID_M
 				if node.distance_squared_to(tree) < r2:
 					_stand[j * _stand_size + i] += 1.0
-	print("UNDERSTORY tiles: %d trees in the square" % trees.size())
+	var best := 0
+	for k in _stand.size():
+		if _stand[k] > _stand[best]:
+			best = k
+	densest = _origin() + Vector2(best % _stand_size, best / _stand_size) * STAND_GRID_M
+	print("UNDERSTORY tiles: %d trees in the square, densest at %s" % [trees.size(), densest])
 
 func _origin() -> Vector2:
 	return _centre - Vector2.ONE * _half
@@ -131,9 +158,32 @@ func _stand_at(xz: Vector2) -> float:
 	var b := lerpf(_stand[(j + 1) * _stand_size + i], _stand[(j + 1) * _stand_size + i + 1], f.x)
 	return lerpf(a, b, f.y)
 
-func _in_stand(xz: Vector2) -> bool:
+## Floor cover, 0 to 1: the stand density against its threshold, jittered so the edge is no contour.
+func _cover(xz: Vector2) -> float:
 	var jitter := sin(xz.x * 0.73 + sin(xz.y * 0.41) * 2.0) * cos(xz.y * 0.67 + sin(xz.x * 0.37) * 2.0)
-	return _stand_at(xz) >= STAND_MIN + 0.6 * jitter
+	return smoothstep(STAND_MIN - FRINGE, STAND_MIN + FRINGE, _stand_at(xz) - 0.6 * jitter)
+
+func _in_stand(xz: Vector2) -> bool:
+	return _cover(xz) > 0.5
+
+# The cover as a texture over the square, for the grass draws to thin under.
+func _mask_grass(sim: Node) -> void:
+	var size := int(2.0 * _half / MASK_TEXEL_M)
+	var image := Image.create(size, size, false, Image.FORMAT_R8)
+	for j in size:
+		for i in size:
+			var c := _cover(_origin() + (Vector2(i, j) + Vector2.ONE * 0.5) * MASK_TEXEL_M)
+			image.set_pixel(i, j, Color(c, 0.0, 0.0))
+	var texture := ImageTexture.create_from_image(image)
+	var bounds := Vector4(_origin().x, _origin().y, 2.0 * _half, 2.0 * _half)
+	var grass: Node = sim.get_node_or_null("../Grass")
+	if grass == null:
+		return
+	for draw in grass.find_children("*", "MultiMeshInstance3D", true, false):
+		var material := (draw as MultiMeshInstance3D).material_override as ShaderMaterial
+		if material != null:
+			material.set_shader_parameter("understory_mask", texture)
+			material.set_shader_parameter("understory_world_bounds", bounds)
 
 # The duff under the stand: one sheet of FLOOR_CELL_M cells, each where its centre is in the stand.
 func _add_floor(sim: Node) -> void:
@@ -145,7 +195,7 @@ func _add_floor(sim: Node) -> void:
 	for j in cells:
 		for i in cells:
 			var corner := _origin() + Vector2(i, j) * FLOOR_CELL_M
-			if not _in_stand(corner + Vector2.ONE * FLOOR_CELL_M * 0.5):
+			if _cover(corner + Vector2.ONE * FLOOR_CELL_M * 0.5) <= 0.0:
 				continue
 			any = true
 			var v := []
@@ -157,7 +207,10 @@ func _add_floor(sim: Node) -> void:
 				v.append(heights[key])
 			for p: Vector3 in [v[0], v[1], v[2], v[2], v[1], v[3]]:
 				surface.set_normal(Vector3.UP)
-				surface.set_color(_duff(p))
+				# The sheet dithers out with the cover, so its edge frays like the plants'.
+				var duff := _duff(p)
+				duff.a = _cover(Vector2(p.x, p.z))
+				surface.set_color(duff)
 				surface.add_vertex(p)
 	if not any:
 		return
@@ -165,7 +218,15 @@ func _add_floor(sim: Node) -> void:
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	material.vertex_color_use_as_albedo = true
 	material.roughness = 1.0
-	surface.set_material(TreeSpecies.WindowMaterials.create(material))
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_HASH
+	var lit := TreeSpecies.WindowMaterials.create(material)
+	var shader := Shader.new()
+	shader.code = lit.shader.code.replace("	base *= COLOR;", "	base *= vec4(mix(COLOR.rgb, far_floor.rgb, smoothstep(far_band.x, far_band.y, length(VERTEX))), COLOR.a);").replace(
+		"void fragment() {", "uniform vec4 far_floor;\nuniform vec2 far_band;\nvoid fragment() {")
+	lit.shader = shader
+	lit.set_shader_parameter("far_floor", FAR_FLOOR)
+	lit.set_shader_parameter("far_band", FAR_BAND_M)
+	surface.set_material(lit)
 	var floor := MeshInstance3D.new()
 	floor.mesh = surface.commit()
 	add_child(floor)

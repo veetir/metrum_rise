@@ -20,6 +20,7 @@ var _sim: SimulationNode
 var _terrain: Node
 var _camera: Camera3D
 var _patch: Node3D
+var _tiles: Node3D
 var _failed := false
 
 func _initialize() -> void:
@@ -53,6 +54,7 @@ func _shoot(shot: Dictionary) -> void:
 		return
 	var records: Array = []
 	_patch = null
+	_tiles = null
 	if shot.has("patch"):
 		# Debug: the modelled forest-floor study patch on the terrain (understory_patch.gd).
 		var spec: Dictionary = shot["patch"]
@@ -64,11 +66,13 @@ func _shoot(shot: Dictionary) -> void:
 		# Debug: the forest floor stamped as tiles over a square (understory_tiles.gd).
 		var spec: Dictionary = shot["tiles"]
 		var built_ms := Time.get_ticks_msec()
-		var tiles: Node3D = preload("res://scripts/benchmarks/understory_tiles.gd").create(
+		# Without an eye, plants near the stand's densest point draw in full.
+		var eye := Vector2(spec["eye"][0], spec["eye"][1]) if spec.has("eye") else Vector2(NAN, NAN)
+		_tiles = preload("res://scripts/benchmarks/understory_tiles.gd").create(
 			str(spec["json"]), Vector2(spec["centre"][0], spec["centre"][1]), float(spec["half"]),
-			Vector2(spec["eye"][0], spec["eye"][1]), float(spec.get("near", 30.0)), _sim)
-		_scene.add_child(tiles)
-		print("STILLS tiles %s in %d ms" % [tiles.counts, Time.get_ticks_msec() - built_ms])
+			eye, float(spec.get("near", 30.0)), _sim)
+		_scene.add_child(_tiles)
+		print("STILLS tiles %s in %d ms" % [_tiles.counts, Time.get_ticks_msec() - built_ms])
 	if shot.has("stand_probe"):
 		# Debug: trees per 50 m cell of a square, to find stands to shoot.
 		var spec: Dictionary = shot["stand_probe"]
@@ -177,12 +181,13 @@ func _aim(view: Dictionary) -> void:
 		return
 	_camera.current = true
 	_camera.fov = float(view.get("fov", _job.get("fov", 60.0)))
-	if view.has("patch_eye") and _patch != null:
+	var anchor: Node3D = _patch if _patch != null else _tiles
+	if view.has("patch_eye") and anchor != null:
 		# Patch-relative Blender-frame camera (understory_patch.gd world_point).
 		var e: Array = view["patch_eye"]
 		var t: Array = view["patch_target"]
-		_camera.position = _patch.world_point(_sim, Vector3(e[0], e[1], e[2]))
-		_camera.look_at(_patch.world_point(_sim, Vector3(t[0], t[1], t[2])), Vector3.UP)
+		_camera.position = anchor.world_point(_sim, Vector3(e[0], e[1], e[2]))
+		_camera.look_at(anchor.world_point(_sim, Vector3(t[0], t[1], t[2])), Vector3.UP)
 		return
 	if not view.has("eye") and view.has("h"):
 		# `metrum-game views` writes the form after the view's name and a colon.

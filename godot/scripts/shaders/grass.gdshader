@@ -39,6 +39,10 @@ uniform vec4 field_overlay_world_bounds;
 uniform sampler2D coal_pit_texture : repeat_disable, filter_linear;
 uniform vec4 coal_pit_overlay_world_bounds;
 uniform sampler2D surface_mask : repeat_disable, filter_linear;
+// The modelled forest floor's cover over its bounds (debug: understory_tiles.gd); the grass
+// thins out where it stands. Zero bounds: none.
+uniform sampler2D understory_mask : repeat_disable, filter_linear;
+uniform vec4 understory_world_bounds = vec4(0.0);
 uniform vec4 mask_world_bounds;
 uniform sampler2D terrain_grain_albedo : source_color, repeat_enable, filter_linear_mipmap;
 uniform float terrain_grain_detail_scale;
@@ -197,6 +201,13 @@ void vertex() {
 			&& dot(surface.yz, surface.yz) < 0.36
 			&& overlay_at(coal_pit_texture, coal_pit_overlay_world_bounds, xz) < 0.01
 			&& cell_random(cell, 197u + part_salt) < mix(1.0, 0.24, forest_cover);
+		if (understory_world_bounds.z > 0.0) {
+			vec2 floor_uv = (xz - understory_world_bounds.xy) / understory_world_bounds.zw;
+			if (all(greaterThanEqual(floor_uv, vec2(0.0))) && all(lessThan(floor_uv, vec2(1.0)))) {
+				keep = keep && cell_random(cell, 331u + part_salt)
+					>= textureLod(understory_mask, floor_uv, 0.0).r;
+			}
+		}
 	}
 	if (keep) {
 		// Grain stands 0.8 to 1 m. Meadow height follows its patch (tall where the meadow is
