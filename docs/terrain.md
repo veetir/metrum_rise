@@ -28383,7 +28383,7 @@ gameplay may later (building cost on mire or bedrock). It describes the authored
 stands on it: a road or building grades the ground and the class under it stays.
 
 Classes (`rust/src/simulation/biome.rs`; the ids are save data, appended, never renumbered): 0
-mesic forest (MT), 1 herb-rich forest (lehto, OMT), 2 dry heath forest (VT, CT), 3 rocky forest
+mesic forest (MT, OMT), 1 herb-rich forest (lehto), 2 dry heath forest (VT, CT), 3 rocky forest
 (bedrock, thin soil), 4 spruce mire (korpi), 5 pine mire (räme), 6 open mire (neva, letto), 7
 lakeshore, 8 meadow (field, pasture, park), 9 esker, 10 clearcut (young regrowth), 11 water.
 
@@ -28427,7 +28427,7 @@ world definition in place, in the DEM importer's sample frame. Layers, each draw
 topographic forested mire (35412, 35422) pine mire, paludified land (35300) spruce mire, open
 forest land (39110) clearcut; Forest Centre stands (subgroup 2/3/4-5 spruce/pine/open mire,
 scrub and waste land on mineral soil rocky; development A0, S0, T1, Y1 clearcut; soil 40 or
-fertility 7-8 rocky; soil 12 esker; fertility 1-2 herb-rich, 3 mesic, 4-6 dry heath); GTK
+fertility 7-8 rocky; soil 12 esker; fertility 1 herb-rich, 2-3 mesic (OMT is a rich heath, not a grove), 4-6 dry heath); GTK
 eskers; topographic open mire (35411, 35421), fields, gardens, meadows, parks, sports grounds and
 cemeteries meadow, sand (34300) esker, rock and boulder fields (34100, 34700) rocky. The stand
 data covers private forest only; state forest and the town are gaps the rules fill. Sources
@@ -28450,10 +28450,18 @@ python3 tools/import_biome_map.py --world <world.sqlite> --centre-e 533000 --cen
 metrum-game biomes <world.sqlite> --png <map.png>   # the resolved map, as a new game makes it
 ```
 
-On the shipped Kuopio (2026-12-13 downloads): 10,143 stands, 7 GTK eskers; 1,857,086 of
-5,313,025 samples from data, then resolved: water 47.8 %, mesic 24.3 %, herb-rich 14.8 %, dry
-heath 4.0 %, lakeshore 2.2 %, meadow 2.1 %, rocky 2.0 %, clearcut 1.3 %, esker 0.7 %, spruce
-and pine mire 0.4 % each, open mire 0.05 %. The layer adds about 5 MB to the world file.
+The shipped Kuopio carries the layer (2026-12-13 downloads; a second import from the old file
+gives the same bytes): 10,143 stands, 7 GTK eskers; 1,857,086 of 5,313,025 samples from data,
+then resolved: water 47.8 %, mesic 38.2 %, dry heath 4.0 %, lakeshore 2.2 %, meadow 2.1 %, rocky
+2.0 %, clearcut 1.3 %, herb-rich 0.9 %, esker 0.7 %, spruce and pine mire 0.4 % each, open mire
+0.05 % (`classes_sha256` 06013f38...3820). The layer adds 4.9 MB to the world file (22.0 to
+26.9 MB). The Kuopio reference save (`benchmarks/fixtures/kuopio-terrain`) went to save format
+135 with an empty `biome_chunks`, so its map is wholly mesic; it is a recorded save, not a new
+game from this world.
+
+Save format 135 and world format 7 were taken on `feat/biome-map` from `dev` at save 134 and
+world 6. If `dev` raises either first, renumber on the merge: the constants, the format checks
+in the tests, the reference save's `save_meta` and its pin, and this section.
 
 Not done: the tree generator does not read the map yet (`VEG-03`: a meadow or open mire still
 grows the stand field's trees, and the real forests' edges are not the generated stands');

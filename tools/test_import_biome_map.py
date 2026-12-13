@@ -32,7 +32,7 @@ class StandBiomeTest(unittest.TestCase):
         cases = [
             # (maingroup, subgroup, fertility, soiltype, development) -> biome
             ((1, 1, 1, 10, "04"), ib.HERB_RICH_FOREST),
-            ((1, 1, 2, 20, "03"), ib.HERB_RICH_FOREST),
+            ((1, 1, 2, 20, "03"), ib.MESIC_FOREST),
             ((1, 1, 3, 10, "04"), ib.MESIC_FOREST),
             ((1, 1, 4, 10, "04"), ib.DRY_HEATH_FOREST),
             ((1, 1, 5, 10, "04"), ib.DRY_HEATH_FOREST),

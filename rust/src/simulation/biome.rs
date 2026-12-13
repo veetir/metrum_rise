@@ -50,9 +50,10 @@ pub(crate) const BIOME_DEBUG_RGB: [[u8; 3]; BIOME_COUNT] = [
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Biome {
-    /// Tuore kangas (MT): bilberry and feather moss under spruce or mixed stands. The default.
+    /// Tuore kangas (MT) and the richer lehtomainen kangas (OMT): bilberry and feather moss
+    /// under spruce or mixed stands. The default.
     MesicForest = 0,
-    /// Lehto and lehtomainen kangas (OMT): ferns, tall herbs, raspberry, broadleaves.
+    /// Lehto (grove): ferns, tall herbs, raspberry, broadleaves.
     HerbRichForest = 1,
     /// Kuivahko and kuiva kangas (VT, CT): lingonberry, heather, lichen under pine.
     DryHeathForest = 2,

@@ -118,9 +118,10 @@ def stand_biome(maingroup, subgroup, fertility, soiltype, development):
         return ESKER
     if fertility is None:
         return None
-    if fertility <= 2:
+    if fertility == 1:
         return HERB_RICH_FOREST
-    if fertility == 3:
+    # OMT (2) is a rich heath forest, not a grove: its dominant biome is mesic.
+    if fertility <= 3:
         return MESIC_FOREST
     return DRY_HEATH_FOREST
 
