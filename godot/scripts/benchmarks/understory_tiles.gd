@@ -103,7 +103,9 @@ func _build(data: Dictionary, centre: Vector2, half_m: float, eye: Vector2, near
 		draw.multimesh = mm
 		add_child(draw)
 		counts[name] = list.size()
-	_add_floor(sim)
+	# Debug: without the duff sheet, to see how much ground the plants cover.
+	if OS.get_environment("METRUM_UNDERSTORY_NO_DUFF").is_empty():
+		_add_floor(sim)
 	_mask_grass(sim)
 
 ## A Blender-frame point (relative to the densest point, Z up) in the world.

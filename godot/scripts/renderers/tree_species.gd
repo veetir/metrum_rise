@@ -846,7 +846,7 @@ static func _understory_opaque(model: String) -> ArrayMesh:
 ## its neighbours hide the sky and the sun. The renderer has no occlusion of its own for it, so
 ## the models carry it in their colour, from FLOOR_FOOT_SHADE at the ground to none at
 ## FLOOR_SHADE_TOP_M. Alpha (the sway weight) is kept.
-const FLOOR_FOOT_SHADE := 0.2
+const FLOOR_FOOT_SHADE := 0.6
 const FLOOR_SHADE_TOP_M := 0.3
 
 static func _floor_contact_shade(color: Color, height_m: float) -> Color:
