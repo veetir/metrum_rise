@@ -1014,6 +1014,33 @@ The session used eight Rayon workers for the 30k city. At 1×, mean frame time w
 control's initial 12.79 ms outlier. At 32×, the mean was 4.032 → 4.043 ms with the
 existing `PERF-17` exception on both builds.
 
+### Birch rebuilt to the photo set (2026-12-13)
+
+The birch read as a lollipop: a bare pole with a dense oval crown, large two-tone leaves on
+the atlas, bark printed as a regular grid of dashes, and three variants of nearly one shape.
+Codex (GPT-6.3 Astra) rebuilt it in `tools/model_trees.py` over four Blender rounds against a
+Finnish silver birch photo set (kept outside the repository). Only the birch changed; spruce,
+pine and aspen rebuild byte-identical.
+
+- Crown: a few irregular ascending limbs with hanging shoots, so the crown is lacy with sky
+  through it and hangs in curtains.
+- Foliage atlas: smaller, irregularly spaced leaves in one yellow-green. Coverage falls from
+  `30.2%` to `27.2%`; the leaf mean rises from `Y 0.312` to `0.340`.
+- Bark: clustered lenticels, branch scars, peeling patches and a fissured dark base.
+- Trunk: wavering and tapered, with broken lower stubs.
+- Variants: `birch_0` forest-grown, `birch_1` a twin-stem clump, `birch_2` an open-grown
+  roadside tree with a long weeping crown.
+
+| Variant | Height | Crown ratio | Triangles full / reduced |
+|---|---:|---:|---:|
+| `birch_0` | `23.3 m` | `64%` | `3782 / 778` |
+| `birch_1` | `21.4 m` | `68%` | `3940 / 908` |
+| `birch_2` | `18.4 m` | `89%` | `3782 / 898` |
+
+The broadleaf impostors are re-baked. `vegetation_appearance_test` passes, and
+`vegetation_level_match_test` passes with no failures. Still wrong, per the report: close up the
+foliage can resolve into separate sprays, and the bark has little relief higher up.
+
 ### Pine rebuilt to the photo set — VEG-18 (2026-10-03)
 
 The authored pine read more like a broadleaf tree: crowns as short tufts on tall poles, an

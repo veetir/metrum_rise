@@ -55,6 +55,9 @@ def atlas(species, out):
     rng = random.Random({'spruce': 817, 'birch': 611, 'pine': 912, 'aspen': 423}[species])
     rgb = np.zeros((SIZE, SIZE, 4), np.float32)
     rgb[..., :3] = (.16, .23, .065) if species == 'spruce' else (.32, .40, .10)
+    if species == 'birch':
+        # Keep the transparent border near the leaf mean when the atlas is filtered.
+        rgb[..., :3] = (.52, .66, .29)
     normals = np.zeros_like(rgb)
     normals[:] = (.5, .5, 1, 1)
     def blade(a, b, width, color, needle=False, stem=False):
@@ -149,25 +152,29 @@ def atlas(species, out):
                         c = rng.uniform(.88, 1.14)
                         blade(pt(*leafbase), pt(*tip), .019, np.array((.61, .68, .30)) * c)
         else:
-            # Connected fine twigs with moderate terminal droop.
-            tops = [(.08 + j * .084 + rng.uniform(-.014, .014),
-                     .92 - .26 * ((j - 4.5) / 4.5) ** 2 + rng.uniform(-.035, .035)) for j in range(11)]
-            for a, b in zip(tops, tops[1:]):
-                line(a, b, .0018)
-            for j, (x, y) in enumerate(tops):
-                length = rng.uniform(.36, .62) * (1 - .25 * abs(j - 5) / 5)
-                sway = rng.uniform(-.05, .05)
-                count = rng.randrange(19, 25)
-                prev = (x, y)
-                for k in range(count):
-                    t = (k + rng.uniform(.65, 1)) / count
-                    at = (x + sway * t * t, y - length * t)
-                    line(prev, at, .00065)
-                    sign = (-1) ** k
-                    tip = (at[0] + sign * rng.uniform(.030, .055), at[1] - rng.uniform(.025, .050))
-                    c = rng.uniform(.88, 1.12)
-                    blade(pt(*at), pt(*tip), rng.uniform(.010, .014), np.array((.60, .72, .30)) * c)
-                    prev = at
+            # Alternate short shoots off a hanging whip. Leave gaps between leaf pairs
+            # and taper to a single tip so overlapping cards don't end in a straight hem.
+            spine = [(.5 + .045 * math.sin(i * .42 + cell), .98 - i * .058) for i in range(17)]
+            for j, (a, b) in enumerate(zip(spine, spine[1:])):
+                line(a, b, .0012 - j * .000045)
+                for sign in (-1, 1):
+                    f = rng.uniform(.05, .86)
+                    start = (a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]))
+                    reach = sign * min(1., (16 - j) / 8) * rng.uniform(.14, .405)
+                    fall = min(start[1] - .05, rng.uniform(.09, .40))
+                    prev = start
+                    count = rng.randrange(6, 14)
+                    for k in range(count):
+                        t = (k + rng.uniform(.35, 1)) / count
+                        at = (start[0] + reach * t, start[1] - fall * t ** 1.55)
+                        line(prev, at, .00048)
+                        prev = at
+                        for side in (-1, 1):
+                            angle = rng.uniform(-1.4, .45) + side * 1.04
+                            size = rng.uniform(.028, .053)
+                            tip = (at[0] + sign * size * math.cos(angle), at[1] + size * math.sin(angle))
+                            tint = np.array((.605, .755, .35)) * rng.uniform(.95, 1.05)
+                            blade(pt(*at), pt(*tip), size * .185, tint)
     if species == 'spruce':
         # The card is attached at V=1: stem root at the top, pointed shoot tip below.
         for row in range(2):
@@ -180,16 +187,52 @@ def atlas(species, out):
     return rgb[..., 3]
 
 
+def birch_bark(x, y, rng, field):
+    # One low band of rough rhytidome, then a longer strip of paper bark.
+    fine = field(100, 100)
+    flakes = field(9, 36) + .35 * field(30, 75)
+    warm = np.clip(field(4, 9) * .5, 0, 1)
+    paper = (.825 + .033 * fine + .035 * flakes - .11 * (flakes < -1.35))
+    paper += .08 * ((flakes > -1.35) & (flakes < -1.1))
+    # Clusters of short, broken horizontal lenticels, with occasional long splits.
+    v = y + .003 * field(4, 6) + .0013 * fine
+    for _ in range(120):
+        cx, cy = rng.random(2)
+        for _ in range(rng.integers(1, 5)):
+            dx = abs((x - cx + rng.normal(0, .04) + .5) % 1 - .5)
+            dy = abs(v - cy + rng.normal(0, .012))
+            mark = dx / rng.uniform(.009, .067) + dy / rng.uniform(.002, .006)
+            paper *= 1 - rng.uniform(.45, .90) * np.clip(2 - 1.5 * mark, 0, 1)
+    # Shed branches leave a black knot with torn wings running down on either side.
+    ragged = .08 * fine + .13 * field(25, 30)
+    for cx, cy, width in [(.15, .41, .12), (.52, .49, .08), (.83, .61, .15),
+                          (.30, .71, .10), (.62, .83, .14), (.04, .91, .08)]:
+        dx = abs((x - cx + .5) % 1 - .5) / width
+        dy = (y - cy) / width + rng.uniform(.09, .29) * dx
+        scar = dx ** 1.6 + abs(dy) * rng.uniform(5., 8.) + ragged
+        paper *= np.where(scar < .93, .20 + .06 * fine, np.where(scar < 1.12, .65, 1.))
+    color = paper[..., None] * np.array((1., .995, .965)) - warm[..., None] * (.01, .065, .088)
+    plates = field(13, 3) + .36 * field(31, 11) + .15 * fine
+    cracks = np.clip(abs(plates) * 3, 0, 1)
+    rough = (.13 + .24 * cracks + .069 * fine + .045 * flakes)[..., None] * (1., .92, .85)
+    fade = np.clip((y - .21 + .054 * plates + .018 * flakes) * 14, 0, 1)[..., None]
+    return rough * (1 - fade) + color * fade
+
+
 def bark_texture(species, out):
     n = 256
     y, x = np.mgrid[:n, :n] / n
     # Integer periodic frequencies make the field tile continuously at UV seams.
     grain = .5 + .22 * np.sin(TAU * (x * 17 + .17 * np.sin(TAU * y * 3))) + .12 * np.sin(TAU * (x * 43 + y * 2))
+    if species in ('birch', 'pine'):
+        rng = np.random.default_rng(6259 if species == 'birch' else 5311)
+        fy, fx = np.meshgrid(np.fft.fftfreq(n) * n, np.fft.fftfreq(n) * n, indexing='ij')
+        def field(scale_x, scale_y):
+            spectrum = np.fft.fft2(rng.standard_normal((n, n)))
+            f = np.real(np.fft.ifft2(spectrum * np.exp(-(fx / scale_x) ** 2 - (fy / scale_y) ** 2)))
+            return (f - f.mean()) / f.std()
     if species == 'birch':
-        value = .72 + .12 * grain
-        marks = (np.sin(TAU * (y * 19 + .055 * np.sin(TAU * x * 3))) > .91) & (np.sin(TAU * (x * 7 + y * 3)) > .15)
-        value[marks] *= .16
-        color = np.stack((value, value * .985, value * .92), -1)
+        color = birch_bark(x, y, rng, field)
     elif species == 'aspen':
         value = .53 + .13 * grain
         scars = (np.sin(TAU * (y * 13 + .09 * np.sin(TAU * x * 4))) > .96) & (np.sin(TAU * x * 9) > .3)
@@ -198,12 +241,6 @@ def bark_texture(species, out):
     elif species == 'pine':
         # U selects a continuous plate-to-flake transition; V repeats local detail.
         # This preserves texel density without a hard boundary between two tiles.
-        rng = np.random.default_rng(5311)
-        fy, fx = np.meshgrid(np.fft.fftfreq(n) * n, np.fft.fftfreq(n) * n, indexing='ij')
-        def field(scale_x, scale_y):
-            spectrum = np.fft.fft2(rng.standard_normal((n, n)))
-            f = np.real(np.fft.ifft2(spectrum * np.exp(-(fx / scale_x) ** 2 - (fy / scale_y) ** 2)))
-            return (f - f.mean()) / f.std()
         def plates(columns, rows):
             # Bounded neighbour search for the nearest two periodic jittered cells.
             u = x * columns + .22*field(20, 12)
@@ -302,8 +339,18 @@ class Tree:
         self.colors.extend(colors)
         self.slots.append(slot)
 
-    def tube(self, path, radius, sides=4):
+    def tube(self, path, radius, sides=4, *, bark_offset=0.):
         path = [Vector(p) for p in path]
+        def bark_v(k):
+            if self.species == 'birch':
+                if path[0].z > 0:
+                    return .38 + .55 * k / (len(path) - 1)
+                # Use the fissured foot once. Reverse only the paper strip at ring seams.
+                if k < 2:
+                    return .01 + k * (.12 if radius > .30 else .22)
+                return .36 + .21 * (3 - abs((k - 2) % 6 - 3))
+            return path[k].z / (2.6 if self.species == 'pine' else 1.4)
+
         rings, radial = [], []
         for j, p in enumerate(path):
             t = j / (len(path) - 1)
@@ -322,21 +369,19 @@ class Tree:
                 points = [rings[k][v] for k, v in ids]
                 colors = []
                 for p in points:
-                    # Birch's fissured dark foot has a spatially explicit vertical fade.
-                    foot = max(0., 1 - p.z / 2.3) if self.species == 'birch' else 0
-                    fissure = .5 + .5 * math.sin(math.atan2(p.y, p.x) * 13 + p.z * 2)
-                    c = 1 - foot * (.60 + .34 * fissure)
                     if self.species == 'pine':
                         # Vertex tint separates the trunk-height colour transition from bark tiling.
                         fade = min(1., max(0., (p.z / self.height - .20) / .38))
                         fade = fade * fade * (3 - 2 * fade)
                         colors.append((.78 + .22 * fade, .90 - .16 * fade, 1 - .45 * fade, 1))
+                    elif self.species == 'birch' and path[0].z > 0:
+                        # Only old scaffold wood is silver. Young shoots are chestnut.
+                        c = min(.69, .08 + 4 * radius)
+                        colors.append((c, .86 * c, .76 * c, 1))
                     else:
-                        colors.append((c, c, c, 1))
-                def bark_v(z):
-                    return z / (2.6 if self.species == 'pine' else 1.4)
-                uv = [(i / sides, bark_v(path[j].z)), ((i + 1) / sides, bark_v(path[j].z)),
-                      ((i + 1) / sides, bark_v(path[j + 1].z)), (i / sides, bark_v(path[j + 1].z))]
+                        colors.append((1., 1., 1., 1))
+                u0, u1 = i / sides + bark_offset, (i + 1) / sides + bark_offset
+                uv = [(u0, bark_v(j)), (u1, bark_v(j)), (u1, bark_v(j + 1)), (u0, bark_v(j + 1))]
                 normals = [radial[k][v] for k, v in ids]
                 self.face(points, uv, normals, colors, 0)
                 if radius >= REDUCED_MIN_RADIUS:
@@ -517,49 +562,104 @@ def build_spruce(out, alpha, revision, variant):
 
 def build_birch(out, alpha, revision, variant):
     rng = random.Random(73911 + variant * 317)
-    height, radius, base, lean = [(22.5, 2.45, 10.6, .20), (20.5, 2.25, 9.4, -.25), (17.5, 3.6, 5.6, .30)][variant]
+    height = (23., 21., 18.)[variant]
     tree = setup_tree('birch', out, alpha, variant, height)
-    trunk = [Vector((lean * (i/8)**1.3, .10 * math.sin(i), height * .94 * i/8)) for i in range(9)]
-    tree.tube(trunk, .25 if variant < 2 else .29, 8)
-    for limb in range(22):
-        t = limb / 21
-        phi = limb * 2.39996323 + rng.uniform(-.35, .35)
-        radial = Vector((math.cos(phi), math.sin(phi), 0)); side = UP.cross(radial)
-        z = base + (height - base) * .70 * t
-        start = sample_path(trunk, z / (height * .94))
-        reach = radius * math.sin(.58 + t * 2.30) * rng.uniform(.85, 1.10)
-        endz = base + (height - base) * (.17 + .80 * t) + rng.uniform(-.25, .25)
-        end = Vector((0, 0, endz)) + radial * reach + Vector((lean, 0, 0))
-        path = [start, start.lerp(end, .48) + UP * .35, end]
-        tree.tube(path, .072 * (1 - t * .65), 5)
-        for j in range(3):
-            root = sample_path(path, .28 + j * .34)
-            sign = (-1)**j
-            offset = radial * rng.uniform(.15, .45) + side * sign * rng.uniform(.30, .65)
-            secondary = [root, root + offset * .5 + UP * .35, root + offset + UP * .70]
-            tree.tube(secondary, .030, 3)
-            for k in range(3):
-                top = sample_path(secondary, .35 + k * .31)
-                length = rng.uniform(.45, 1.05) * (1.2 if variant == 2 else 1.)
-                drift = radial * rng.uniform(.10, .30) + side * rng.uniform(-.20, .20)
-                twig = [top, top + drift*.55 - UP*length*.35, top + drift - UP*length]
-                if k == 1:
-                    tree.tube([twig[0], twig[-1]], .009, 3)
+    yard = variant == 2
+
+    # Each scaffold is (insertion height, azimuth, reach, rise) in metres and radians.
+    # A tall forest leader, two competing stems from a common stool, or a low spreading fork.
+    scaffolds = [
+        [[(9.8, 3.2, 1.6, 2.8), (10.4, .4, 2.1, 3.2), (11., 4.4, 1.5, 2.3),
+          (12.7, 2., 2.2, 3.8), (13.5, 5.8, 2., 3.1), (13.9, 3.7, 1.9, 3.9),
+          (15.6, 1.1, 1.6, 3.5), (16., 4.7, 1.8, 3.), (17.3, 2.9, 1.5, 3.6),
+          (18.7, .2, 1.2, 2.6), (19., 4.1, .9, 2.8)]],
+        [[(7.5, 3.4, 1.6, 3.), (9.1, 1.4, 1.6, 4.1), (10.4, 5., 1.5, 3.6),
+          (12.9, 2.7, 1.5, 3.5), (14.3, 5.2, 1.3, 3.3)],
+         [(8.6, .2, 1.7, 2.7), (9.8, 4.8, 1.8, 4.3), (11.4, 1.8, 1.6, 3.9),
+          (13.2, 5.9, 1.7, 4.5), (15., 3.2, 1.55, 4.)]],
+        [[(3.8, 3.4, 3.5, 3.4), (4.1, .5, 3.9, 3.), (5.4, 5.2, 3.1, 2.8),
+          (6., 2., 3.7, 4.9), (6.3, 3.9, 3.6, 3.8), (7.5, 6., 3.5, 4.6),
+          (8., 2.9, 3.5, 5.6), (9.7, 1., 2.6, 4.1), (10., 4.8, 2.4, 4.6),
+          (11.4, 5.9, 2.2, 4.1), (12., 2.7, 1.8, 3.8)]],
+    ][variant]
+
+    def sprays(path, radial=None, *, phase=0.):
+        leader = radial is None
+        for j in range(5):
+            root = sample_path(path, .24 + .19 * j)
+            if leader:
+                # Fan out around the leader instead of extending one side of the crown.
+                phi = j * 2.4 + phase
+                radial = Vector((math.cos(phi), math.sin(phi), 0))
+            side = UP.cross(radial)
+            spread = (1.48 if yard else 1.) * (1 - .22 * (root.z / height)**3)
+            if leader:
+                spread *= 1 - .095 * j
+            offset = radial * rng.uniform(.26, .72) + side * (-1)**j * rng.uniform(.48, 1.23)
+            tip = root + offset * spread + UP * rng.uniform(.35, 1.15)
+            fork = [root, root.lerp(tip, .54) + UP * .31, tip]
+            tree.tube(fork, .028, 3)
+            if leader:
+                # Short inner shoots bridge the fine leader to its pendulous tips.
+                # Use a full stride here to preserve the reduced sample on every limb.
                 for q in range(5):
-                    at = sample_path(twig, q/5)
-                    axis = drift * (1.5 if q < 2 else .5) + UP * (.6 if q == 0 else -1)
-                    tree.card(at, axis, rng.uniform(.72, .96), rng.uniform(.84, 1.14),
-                              rng.uniform(-1.5, 1.5), rng.randrange(3), root + offset*.5 - UP*1.2)
-    # Short terminal forks retain a light, ascending upper crown.
-    for i in range(5):
-        phi = i * 2.39996323 + variant * .6
-        root = sample_path(trunk, .94 + i * .012)
-        end = Vector((lean + math.cos(phi) * .50, math.sin(phi) * .50, height - .15))
-        tree.tube([root, end], .018, 3)
-        for q in range(8):
-            at = root.lerp(end, (q + .5) / 8)
-            tree.card(at, (math.cos(phi) * .2, math.sin(phi) * .2, -1),
-                      .80, 1.0, phi + q * .85, (i + q) % 4, root - UP)
+                    at = sample_path(fork, .12 + .14 * q)
+                    axis = side * (.52 * (-1)**q) - UP + radial * .18
+                    tree.card(at, axis, .73, 1.16, q * 1.2, (j + q) % 4, root - UP * .6)
+            for k in range(3):
+                top = sample_path(fork, .38 + .31 * k)
+                drift = radial * rng.uniform(.22, .71) + side * rng.uniform(-.62, .62)
+                # The shoot turns outward, then hangs almost vertically under its own weight.
+                drop = rng.uniform(.62, 2.32) * (1.64 if yard else 1.) * (.82 if leader else 1.)
+                if leader and variant == 1:
+                    # Longer whips overlap the lower forks on the two sparse half-crowns.
+                    drop += .75
+                # Leave room for the enlarged reduced cards below the lowest arch.
+                drop = min(drop, top.z - 2.55)
+                if k == 2:
+                    tree.tube([top, top + drift - UP * drop], .011, 3)
+                for q in range(6):
+                    t = q / 6
+                    at = top + drift * (2 * t - t*t) - UP * (drop * t ** 1.3)
+                    axis = drift * (1 - t) + side * rng.uniform(-.43, .43) - UP
+                    if q == 0:
+                        axis = drift + UP * rng.uniform(-.62, .08)
+                    # Wide shoulders, then sparse narrow ends below the branch.
+                    width = rng.uniform(.75, 1.04) * (1.16 - .70 * t*t)
+                    length = rng.uniform(.72, 1.06) + .16 * drop
+                    if q == 0:
+                        length *= .74
+                    tree.card(at, axis, width, length, rng.uniform(-1.5, 1.5),
+                              rng.randrange(4), root - UP * .7)
+
+    for index, limbs in enumerate(scaffolds):
+        stem_height = height - (2.8 if variant == 1 and index == 0 else .9)
+        lean = [(.48, .28), ((-1.44, .48), (1.08, -.68))[index], (.62, -.26)][variant]
+        base_x = (-.075, .075)[index] if variant == 1 else 0.
+        trunk = []
+        for i in range(13):
+            t = i / 12
+            sway = t * (.16 + .28 * t)
+            trunk.append(Vector((base_x + lean[0] * t + sway * math.sin(i * 1.31 + index),
+                                 lean[1] * t + sway * math.sin(i * .83), stem_height * t)))
+        tree.tube(trunk, (.255, .193, .355)[variant], 6 if variant == 1 else 8, bark_offset=.41 * index)
+        for j in range(3):
+            phi = rng.uniform(0, TAU)
+            root = sample_path(trunk, (limbs[0][0] - .65 - j * .81) / stem_height)
+            stub = Vector((math.cos(phi), math.sin(phi), rng.uniform(.1, .6)))
+            end = root + stub * rng.uniform(.27, .45)
+            tree.tube([root, end, end + UP * .072], .055, 3)
+        for z, phi, reach, rise in limbs:
+            radial = Vector((math.cos(phi), math.sin(phi), 0))
+            side = UP.cross(radial)
+            start = sample_path(trunk, z / stem_height)
+            end = start + radial * reach + UP * rise
+            path = [start, start.lerp(end, .31) + UP * .60 + side * rng.uniform(-.32, .32),
+                    start.lerp(end, .68) + UP * .89 + side * rng.uniform(-.39, .39), end]
+            tree.tube(path, (.11 if yard else .092) * (1 - .50 * z / stem_height), 4)
+            sprays(path, radial)
+        # Turn the taller twin's terminal fan away from the competing leader.
+        sprays(trunk[-3:], phase=math.pi * index)
     return tree, tree.finish()
 
 
@@ -1011,9 +1111,9 @@ def report(out, stats, times, elapsed, revision):
               'Blender also shares the species material datablocks during preview rendering.', '',
               'One mesh/node, two primitives, metres, +Y up, base origin, double-sided foliage MASK 0.4. '
               'Foliage CrownAO RGB is equal-channel geometric sky visibility, alpha 1; 32 deterministic rays/card '
-              'traverse the alpha-tested geometry with a 0.60 floor. Bark RGB carries the birch foot and pine upper-trunk tints. '
+              'traverse the alpha-tested geometry with a 0.60 floor. Birch trunks map the fissured foot once and repeat only the pale strip above it. '
               'Normals blend local crown direction and outward card normal with an upward bias; tangent normals model leaf curvature.', '',
-              'Variants 0/1 are forest-grown for spruce, birch and pine; variant 2 is yard/roadside birch, yard spruce or younger edge pine. All aspen variants share a forest-grown habit. '
+              'Variants 0/1 are forest-grown for spruce, birch (single and paired stems) and pine; variant 2 is yard/roadside birch, yard spruce or younger edge pine. All aspen variants share a forest-grown habit. '
               'Width is the larger horizontal mesh bounding-box span. Crown ratio is (height minus lowest foliage-card corner) / height; '
               'transparent card margins are included, so it is a conservative geometric measurement rather than a pixel-derived live-crown estimate.', '',
               'Budget is one-sided geometric card area including transparent pixels, not measured GPU overdraw. '
