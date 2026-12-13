@@ -403,6 +403,29 @@ vec3 terrain_debug_lod_color(float lod_step) {
 	return vec3(1.00, 0.12, 0.08);
 }
 
+// The forest floor's far colour (linear albedo) per biome class, or r < 0 where the class grows
+// no floor. Matches BIOME_SETS and the DUFF far colours in understory_floor.gd.
+vec3 understory_far_color(int id) {
+	if (id == 0 || id == 1 || id == 10) return vec3(0.05, 0.07, 0.022);
+	if (id == 2 || id == 9) return vec3(0.1, 0.1, 0.055);
+	if (id == 3) return vec3(0.09, 0.095, 0.05);
+	if (id == 4 || id == 5) return vec3(0.07, 0.08, 0.02);
+	return vec3(-1.0);
+}
+// The floor's stand ramp over the crown cover's ~40 m mean (STAND_RAMP in understory_floor.gd).
+const vec2 UNDERSTORY_STAND_RAMP = vec2(0.015, 0.07);
+const float UNDERSTORY_FAR_LIFT = 1.8;
+// Crown cover averaged over about 40 m: the texel and four taps 16 m out (two texels).
+float understory_stand(vec2 world_xz, float here, vec2 uv) {
+	vec2 step_uv = vec2(16.0) / max(land_cover_world_bounds.zw, vec2(0.001));
+	float sum = here
+		+ texture(land_cover_texture, uv + vec2(step_uv.x, 0.0)).r
+		+ texture(land_cover_texture, uv - vec2(step_uv.x, 0.0)).r
+		+ texture(land_cover_texture, uv + vec2(0.0, step_uv.y)).r
+		+ texture(land_cover_texture, uv - vec2(0.0, step_uv.y)).r;
+	return sum / 5.0;
+}
+
 // One colour per biome class id, in id order (rust/src/simulation/biome.rs).
 const vec3 BIOME_DEBUG_COLORS[12] = vec3[12](
 	vec3(0.18, 0.48, 0.18), // mesic forest
@@ -1026,6 +1049,17 @@ void fragment() {
 			vec3 luminance_weights = vec3(0.2126, 0.7152, 0.0722);
 			forest_floor *= dot(color, luminance_weights) / dot(forest_floor, luminance_weights);
 			color = mix(color, forest_floor, floor_cover);
+			// The 3D forest floor (understory_floor.gd) grows where the biome map has forest floor
+			// and the stand, crown cover averaged over about 40 m, is closed enough. Past its rings
+			// the ground carries the floor's mean colour, so the floor ends in no edge.
+			vec3 understory_far = understory_far_color(biome_class_at(var_world_pos.xz));
+			if (understory_far.r >= 0.0) {
+				float stand = understory_stand(var_world_pos.xz, land_cover, cover_uv);
+				// The terrain's own canopy shade darkens it further than the floor's duff, which
+				// the plants' light reaches; UNDERSTORY_FAR_LIFT matches the two at the ring edge.
+				color = mix(color, understory_far * UNDERSTORY_FAR_LIFT,
+					smoothstep(UNDERSTORY_STAND_RAMP.x, UNDERSTORY_STAND_RAMP.y, stand));
+			}
 			// Past the cascades there are no tree shadows left to supply it, and the floor of a
 			// closed stand returned to open-meadow brightness while the crowns standing on it kept
 			// their own replacement term. That is the pale far field: lit field with dark specks,

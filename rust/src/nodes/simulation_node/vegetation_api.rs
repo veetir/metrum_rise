@@ -233,6 +233,64 @@ impl SimulationNode {
         )
     }
 
+    /// The forest floor's ground over the `span` metre square at `origin`, on a lattice of
+    /// `step` metres, `n = round(span / step) + 1` points a side, row-major from `origin`:
+    /// `heights` (PackedFloat32Array, the graded ground) and `open` (PackedByteArray, 1 where
+    /// wild ground cover may grow: not a road deck, paving, a building pad, a field or water,
+    /// the predicates `check_site` applies to wild plants). Empty for a bad rect or over 256
+    /// steps a side. O(n^2) surface queries after one gather; main thread, under the core lock.
+    #[func]
+    pub fn get_floor_ground(&self, origin: Vector2, span: f32, step: f32) -> VarDictionary {
+        jobs::count_main_thread_query();
+        if !origin.is_finite()
+            || !span.is_finite()
+            || !step.is_finite()
+            || step < 0.25
+            || span <= 0.0
+            || span / step > 256.0
+        {
+            return VarDictionary::new();
+        }
+        let n = (span / step).round() as usize + 1;
+        let mut core = self.lock_core();
+        core.prepare_site_queries();
+        let world = &*core;
+        let mut heights = Vec::with_capacity(n * n);
+        let mut open = Vec::with_capacity(n * n);
+        world.with_surface(|surface, scratch| {
+            let centre = origin + Vector2::splat(span * 0.5);
+            // Points outside the gather are still answered exactly, by their own query.
+            surface.gather_near(
+                f64::from(centre.x),
+                f64::from(centre.y),
+                f64::from(span) * 0.71 + 1.0,
+                scratch,
+            );
+            for j in 0..n {
+                for i in 0..n {
+                    let p = origin + Vector2::new(i as f32 * step, j as f32 * step);
+                    let (px, pz) = (f64::from(p.x), f64::from(p.y));
+                    let built = !matches!(
+                        surface.mask_near(px, pz, scratch),
+                        GroundClass::Natural | GroundClass::Graded
+                    );
+                    let blocked = built
+                        || !inside_world(world, p.x, p.y)
+                        || world.water_depth(p) > 0.001
+                        || world.roadbed().exposed_height_at(p.x, p.y).is_some()
+                        || world.field_covers(p);
+                    heights.push(surface.ground_height_near(px, pz, scratch) as f32);
+                    open.push(u8::from(!blocked));
+                }
+            }
+        });
+        let mut out = VarDictionary::new();
+        out.set("n", n as i64);
+        out.set("heights", PackedFloat32Array::from(heights.as_slice()));
+        out.set("open", PackedByteArray::from(open.as_slice()));
+        out
+    }
+
     /// What brush preset `option` plants, for its menu thumbnail: a fixed handful of plants
     /// around the origin (one for a single kind, a stand of seven for a mix, four modules in a
     /// row for a hedge), packed 6 floats each like `yard_preview_plants`: x, 0, z, yaw, scale,

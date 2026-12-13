@@ -140,6 +140,11 @@ func _load(save: String, is_world: bool, shot_visual: Dictionary) -> bool:
 	preload("res://scripts/core/mod_pack_config.gd").save_enabled_pack_ids(Array(packs))
 	_scene = load("res://scenes/Main.tscn").instantiate()
 	_scene.set_script(null)
+	# The main script is stripped, so the forest floor it adds is added here, as in the game.
+	if OS.get_environment("METRUM_NO_UNDERSTORY_FLOOR").is_empty():
+		var understory := preload("res://scripts/renderers/understory_floor.gd").new()
+		understory.name = "UnderstoryFloor"
+		_scene.add_child(understory)
 	root.add_child(_scene)
 	current_scene = _scene
 	await process_frame

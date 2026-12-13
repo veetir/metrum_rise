@@ -1,0 +1,506 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+## The forest floor around the camera: seamless 12 m tiles of 3D ground cover
+## (tools/understory_tiles.py, one file per floor set in assets/models/vegetation/understory/tiles)
+## stamped over CHUNK_M chunks wherever the biome map has forest floor and trees stand.
+##
+## Each chunk reads its ground once (get_floor_ground: heights and where wild cover may grow, off
+## roads, paving, pads, fields and water), the biome grid (get_biome_grid, 8 m texels) and the
+## crown cover (get_vegetation_stand_cover). A plant stands where its own set is the biome's
+## (sampled with a jitter of a few metres, so set borders interleave instead of following the
+## texels), the ground is open and the stand is closed enough (a ramp, so the floor frays into
+## meadow). Each 12 m cell picks a tile variant, a quarter turn and a mirror from a hash.
+##
+## Rings: chunks within FULL_M of the camera draw full models; out to REDUCED_M, the reduced
+## level without the litter and duff dressing. Beyond, the terrain colour backs the floor. Chunks
+## build incrementally, BUILD_BUDGET_US per frame, nearest first. The grass thins under the floor
+## through the cover mask (grass.gdshader understory_mask).
+extends Node3D
+
+const TreeSpecies := preload("res://scripts/renderers/tree_species.gd")
+const TILE_DIR := "res://assets/models/vegetation/understory/tiles/"
+const CARD_FORMS := ["bilberry", "fern", "lingonberry", "heather", "crowberry", "bogberry"]
+# Small dressing the reduced ring leaves out: most of a tile's instances, none of its read.
+const NEAR_ONLY := ["litter", "duff"]
+# Opaque forms large enough to be worth a shadow, in the full ring only.
+const SHADOW_FORMS := ["bedrock", "rock", "log"]
+# Biome id (refs/biomes INTERFACE) to floor set; ids without one grow no floor.
+const BIOME_SETS := {
+	0: "mesic", 1: "mesic", 2: "dry_heath", 3: "rocky", 4: "spruce_mire", 5: "spruce_mire",
+	9: "dry_heath", 10: "mesic",
+}
+const SET_NAMES := ["mesic", "dry_heath", "rocky", "spruce_mire"]
+const CHUNK_M := 48.0
+const GROUND_STEP_M := 1.0
+const FULL_M := 36.0
+const REDUCED_M := 90.0
+const BUILD_BUDGET_US := 3000
+# The crown cover's ramp, 0 to 1 of the 40 m average, over which the floor fades in.
+const STAND_RAMP := Vector2(0.015, 0.07)
+const BORDER_JITTER_M := 3.5
+const MASK_TEXEL_M := 1.0
+# Duff colours, linear, per set: near (mottled between dark and light) and far (the carpet's lit
+# mean, which the reduced plants leave showing through).
+const DUFF := {
+	"mesic": [Color(0.026, 0.012, 0.006), Color(0.123, 0.067, 0.031), Color(0.05, 0.07, 0.022)],
+	"dry_heath": [Color(0.06, 0.04, 0.022), Color(0.2, 0.15, 0.09), Color(0.1, 0.1, 0.055)],
+	"rocky": [Color(0.05, 0.035, 0.02), Color(0.17, 0.12, 0.07), Color(0.09, 0.095, 0.05)],
+	"spruce_mire": [Color(0.012, 0.008, 0.005), Color(0.05, 0.035, 0.02), Color(0.07, 0.08, 0.02)],
+}
+const FAR_BAND_M := Vector2(15.0, 45.0)
+
+class Chunk:
+	var key: Vector2i
+	var level := -1
+	var node: Node3D
+	## Cover per GROUND_STEP_M lattice point, 0 to 255, for the grass mask.
+	var cover: PackedByteArray
+
+## Per set: Array of tiles, each a Dictionary of PackedArrays (model, x, z, yaw, size).
+var _sets := {}
+var _models: PackedStringArray = []
+var _meshes := {}
+var _chunks := {}
+var _building: Dictionary = {}
+var _sim: Node
+var _materials := {}
+var _mask_origin := Vector2(INF, INF)
+var _mask_texture: ImageTexture
+var _mask_dirty := false
+## Per-frame build time; METRUM_UNDERSTORY_BUDGET_US raises it for stills.
+var _budget_us := BUILD_BUDGET_US
+var _debug := not OS.get_environment("METRUM_UNDERSTORY_DEBUG").is_empty()
+## Debug counters.
+var chunks_built := 0
+var instances_drawn := 0
+
+func _ready() -> void:
+	_sim = get_parent().get_node_or_null("SimulationNode")
+	if _debug:
+		print("UNDERSTORY floor ready: sim %s" % [_sim != null])
+	var budget := OS.get_environment("METRUM_UNDERSTORY_BUDGET_US")
+	if budget.is_valid_int():
+		_budget_us = int(budget)
+	for set_name in SET_NAMES:
+		var data = JSON.parse_string(FileAccess.get_file_as_string(TILE_DIR + set_name + ".json"))
+		if data == null:
+			push_error("Understory floor: tile set %s did not load" % set_name)
+			continue
+		_sets[set_name] = _pack_tiles(data)
+
+func _pack_tiles(data: Dictionary) -> Array:
+	var tiles := []
+	for tile: Dictionary in data["tiles"]:
+		var model := PackedInt32Array()
+		var x := PackedFloat32Array()
+		var z := PackedFloat32Array()
+		var yaw := PackedFloat32Array()
+		var size := PackedFloat32Array()
+		for p: Dictionary in tile["placements"]:
+			var name: String = p["name"]
+			var index := _models.find(name)
+			if index < 0:
+				index = _models.size()
+				_models.append(name)
+			model.append(index)
+			# Blender plane (x, y) to world (x, -y).
+			x.append(float(p["x"]))
+			z.append(-float(p["y"]))
+			yaw.append(float(p["yaw"]))
+			size.append(float(p["size"]))
+		tiles.append({"model": model, "x": x, "z": z, "yaw": yaw, "size": size})
+	return tiles
+
+func _process(_delta: float) -> void:
+	var camera := get_viewport().get_camera_3d()
+	if _debug and Engine.get_process_frames() % 120 == 0:
+		print("UNDERSTORY frame: camera %s sim %s sets %d chunks %d" % [camera != null, _sim != null, _sets.size(), _chunks.size()])
+	if camera == null or _sim == null or _sets.is_empty():
+		return
+	var eye := Vector2(camera.global_position.x, camera.global_position.z)
+	# The rings follow the ground under the camera; a camera high above sees no floor detail.
+	var height := camera.global_position.y - float(_sim.get_world_surface_height(eye))
+	var wanted := {}
+	if height < REDUCED_M:
+		var reach := ceili(REDUCED_M / CHUNK_M)
+		var at := Vector2i(floori(eye.x / CHUNK_M), floori(eye.y / CHUNK_M))
+		for dz in range(-reach, reach + 1):
+			for dx in range(-reach, reach + 1):
+				var key := at + Vector2i(dx, dz)
+				var d := _chunk_distance(key, eye, height)
+				if d < REDUCED_M:
+					wanted[key] = 0 if d < FULL_M else 1
+	for key: Vector2i in _chunks.keys():
+		if not wanted.has(key):
+			_drop(key)
+	if not _building.is_empty() and wanted.get(_building["key"], -1) != _building["level"]:
+		_building = {}
+	var started := Time.get_ticks_usec()
+	while Time.get_ticks_usec() - started < _budget_us:
+		if _building.is_empty():
+			var next := _next_chunk(wanted, eye, height)
+			if next == Vector2i(1 << 30, 0):
+				break
+			_building = _begin(next, wanted[next])
+		if _step(_building, started):
+			_finish(_building)
+			_building = {}
+	_update_mask(eye)
+
+func _chunk_distance(key: Vector2i, eye: Vector2, height: float) -> float:
+	var lo := Vector2(key) * CHUNK_M
+	var nearest := eye.clamp(lo, lo + Vector2.ONE * CHUNK_M)
+	return Vector2(nearest.distance_to(eye), maxf(height, 0.0)).length()
+
+func _next_chunk(wanted: Dictionary, eye: Vector2, height: float) -> Vector2i:
+	var best := Vector2i(1 << 30, 0)
+	var best_d := INF
+	for key: Vector2i in wanted:
+		var chunk: Chunk = _chunks.get(key)
+		if chunk != null and chunk.level == wanted[key]:
+			continue
+		var d := _chunk_distance(key, eye, height)
+		if d < best_d:
+			best_d = d
+			best = key
+	return best
+
+func _drop(key: Vector2i) -> void:
+	var chunk: Chunk = _chunks[key]
+	if chunk.node != null:
+		chunk.node.queue_free()
+	_chunks.erase(key)
+	_mask_dirty = true
+
+# Reads the chunk's ground, biome and stand; the stamping then runs over its tiles in steps.
+func _begin(key: Vector2i, level: int) -> Dictionary:
+	var origin := Vector2(key) * CHUNK_M
+	var ground: Dictionary = _sim.get_floor_ground(origin, CHUNK_M, GROUND_STEP_M)
+	var pad := BORDER_JITTER_M + 8.0
+	var biome: Dictionary = _sim.get_biome_grid(Rect2(origin - Vector2.ONE * pad,
+		Vector2.ONE * (CHUNK_M + 2.0 * pad)))
+	var stand: Dictionary = _sim.get_vegetation_stand_cover(origin, CHUNK_M)
+	var n := int(ground.get("n", 0))
+	var cover := PackedByteArray()
+	cover.resize(n * n)
+	var build := {"key": key, "level": level, "origin": origin, "ground": ground, "biome": biome,
+		"stand": stand, "n": n, "cover": cover, "tile": 0, "transforms": {}}
+	if n == 0 or biome.is_empty():
+		build["tile"] = 1 << 20
+		return build
+	# The cover lattice first: open ground and stand ramp, for the grass mask and the duff.
+	var open: PackedByteArray = ground["open"]
+	for j in n:
+		for i in n:
+			var xz := origin + Vector2(i, j) * GROUND_STEP_M
+			var c := 0.0
+			if open[j * n + i] == 1 and _set_at(build, xz) != "":
+				c = _stand_ramp(build, xz)
+			cover[j * n + i] = int(c * 255.0)
+	return build
+
+## Stamps tiles until the frame's budget runs out; true when the chunk is done.
+func _step(build: Dictionary, started: int) -> bool:
+	var per_side := int(CHUNK_M / 12.0)
+	var total := per_side * per_side
+	while build["tile"] < total:
+		if Time.get_ticks_usec() - started >= _budget_us:
+			return false
+		var t: int = build["tile"]
+		build["tile"] = t + 1
+		_stamp_tile(build, Vector2i(t % per_side, t / per_side))
+	return true
+
+func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
+	var origin: Vector2 = build["origin"]
+	var tile_m := 12.0
+	var tile_lo := origin + Vector2(cell) * tile_m
+	var tx := floori(tile_lo.x / tile_m)
+	var tz := floori(tile_lo.y / tile_m)
+	var tile_centre := tile_lo + Vector2.ONE * tile_m * 0.5
+	# Which sets reach this tile: the jittered set at its corners and centre.
+	var present := {}
+	for corner in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1), Vector2(0.5, 0.5)]:
+		var s := _set_at(build, tile_lo + corner * tile_m)
+		if s != "":
+			present[s] = true
+	if present.is_empty():
+		return
+	var h := _hash(tx, tz)
+	var turn := (h >> 4) % 4
+	var mirror := ((h >> 6) & 1) == 1
+	var far: bool = build["level"] == 1
+	var transforms: Dictionary = build["transforms"]
+	var c := cos(turn * PI / 2.0)
+	var s_ := sin(turn * PI / 2.0)
+	for set_name: String in present:
+		var tiles: Array = _sets.get(set_name, [])
+		if tiles.is_empty():
+			continue
+		var tile: Dictionary = tiles[h % tiles.size()]
+		var model: PackedInt32Array = tile["model"]
+		var xs: PackedFloat32Array = tile["x"]
+		var zs: PackedFloat32Array = tile["z"]
+		var yaws: PackedFloat32Array = tile["yaw"]
+		var sizes: PackedFloat32Array = tile["size"]
+		for i in model.size():
+			var name := _models[model[i]]
+			if far and _near_only(name):
+				continue
+			var lx := xs[i]
+			var yaw := yaws[i]
+			if mirror:
+				lx = -lx
+				yaw = PI - yaw
+			# local.rotated(-turn * PI / 2)
+			var wx := lx * c + zs[i] * s_
+			var wz := -lx * s_ + zs[i] * c
+			var xz := tile_centre + Vector2(wx, wz)
+			var cover := _cover_at(build, xz)
+			if cover <= 0.0 or _random(xz) >= cover or _set_at(build, xz) != set_name:
+				continue
+			var basis := Basis(Vector3.UP, yaw + turn * PI / 2.0).scaled(Vector3.ONE * sizes[i])
+			var key := name + ("_lod1" if far else "")
+			var list: Array = transforms.get_or_add(key, [])
+			list.append(Transform3D(basis, Vector3(xz.x, _height_at(build, xz), xz.y)))
+
+func _near_only(name: String) -> bool:
+	for prefix: String in NEAR_ONLY:
+		if name.begins_with(prefix):
+			return true
+	return false
+
+func _finish(build: Dictionary) -> void:
+	var key: Vector2i = build["key"]
+	var node := Node3D.new()
+	node.name = "Chunk_%d_%d" % [key.x, key.y]
+	var far: bool = build["level"] == 1
+	var count := 0
+	var transforms: Dictionary = build["transforms"]
+	for name: String in transforms:
+		var list: Array = transforms[name]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = _mesh(name)
+		mm.instance_count = list.size()
+		for i in list.size():
+			mm.set_instance_transform(i, list[i])
+			mm.set_instance_color(i, Color.WHITE)
+		var draw := MultiMeshInstance3D.new()
+		draw.multimesh = mm
+		var form := name.get_slice("_", 0)
+		draw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON \
+			if not far and SHADOW_FORMS.has(form) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		node.add_child(draw)
+		count += list.size()
+	_add_duff(build, node)
+	var chunk: Chunk = _chunks.get(key)
+	if chunk == null:
+		chunk = Chunk.new()
+		chunk.key = key
+		_chunks[key] = chunk
+	if chunk.node != null:
+		chunk.node.queue_free()
+	chunk.node = node
+	chunk.level = build["level"]
+	chunk.cover = build["cover"]
+	add_child(node)
+	if _debug:
+		var stand_bytes: PackedByteArray = build["stand"].get("bytes", PackedByteArray())
+		var biome_bytes: PackedByteArray = build["biome"].get("bytes", PackedByteArray())
+		var cover_bytes: PackedByteArray = build["cover"]
+		var open_bytes: PackedByteArray = build["ground"].get("open", PackedByteArray())
+		var ids := {}
+		for b in biome_bytes:
+			ids[b] = int(ids.get(b, 0)) + 1
+		print("UNDERSTORY chunk %s level %d: %d plants; n %d, open %d, cover max %d, stand max %d, biome %s" % [
+			key, build["level"], count, build["n"], open_bytes.count(1),
+			Array(cover_bytes).max() if cover_bytes.size() > 0 else -1,
+			Array(stand_bytes).max() if stand_bytes.size() > 0 else -1, ids])
+	chunks_built += 1
+	instances_drawn = count
+	_mask_dirty = true
+
+func _mesh(name: String) -> ArrayMesh:
+	if _meshes.has(name):
+		return _meshes[name]
+	var mesh: ArrayMesh
+	if CARD_FORMS.has(name.get_slice("_", 0)):
+		mesh = TreeSpecies._authored_mesh(TreeSpecies.UNDERSTORY_MODEL_DIR, "understory.json",
+			name, TreeSpecies.SHRUB_SWAY_PER_M)
+	else:
+		mesh = TreeSpecies._understory_opaque(name)
+	_meshes[name] = mesh
+	return mesh
+
+# The duff under the floor: GROUND_STEP_M cells over the cover lattice, the colour of the set at
+# each vertex, dithered out with the cover so its edge frays like the plants'.
+func _add_duff(build: Dictionary, node: Node3D) -> void:
+	var n: int = build["n"]
+	if n < 2:
+		return
+	var cover: PackedByteArray = build["cover"]
+	var heights: PackedFloat32Array = build["ground"]["heights"]
+	var origin: Vector2 = build["origin"]
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var any := false
+	for j in n - 1:
+		for i in n - 1:
+			var k := [j * n + i, (j + 1) * n + i, j * n + i + 1, (j + 1) * n + i + 1]
+			if cover[k[0]] == 0 and cover[k[1]] == 0 and cover[k[2]] == 0 and cover[k[3]] == 0:
+				continue
+			any = true
+			for corner in [0, 1, 2, 2, 1, 3]:
+				var idx: int = k[corner]
+				var xz := origin + Vector2(idx % n, idx / n) * GROUND_STEP_M
+				var colours: Array = DUFF.get(_set_at(build, xz), DUFF["mesic"])
+				var duff := _duff(xz, colours)
+				duff.a = cover[idx] / 255.0
+				surface.set_normal(Vector3.UP)
+				surface.set_color(duff)
+				surface.set_uv(Vector2(colours[2].r, colours[2].g))
+				surface.set_uv2(Vector2(colours[2].b, 0.0))
+				surface.add_vertex(Vector3(xz.x, heights[idx] + 0.01, xz.y))
+	if not any:
+		return
+	var draw := MeshInstance3D.new()
+	draw.mesh = surface.commit()
+	draw.material_override = _duff_material()
+	draw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(draw)
+
+func _duff(xz: Vector2, colours: Array) -> Color:
+	var noise := 0.5 + 0.5 * sin(xz.x * 7.1 + sin(xz.y * 5.3) * 2.0) * cos(xz.y * 6.7 + sin(xz.x * 4.1) * 2.0)
+	noise = clampf((noise - 0.2) / 0.6, 0.0, 1.0)
+	var duff: Color = colours[0].lerp(colours[1], noise)
+	var grey := (duff.r + duff.g + duff.b) / 3.0
+	return Color(lerpf(duff.r, grey, 0.35), lerpf(duff.g, grey, 0.35), lerpf(duff.b, grey, 0.35)) * 0.6
+
+# The duff material: the lit window material, its colour turning to the set's far colour (carried
+# in UV and UV2.x) with distance.
+func _duff_material() -> Material:
+	if _materials.has("duff"):
+		return _materials["duff"]
+	var material := StandardMaterial3D.new()
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.vertex_color_use_as_albedo = true
+	material.roughness = 1.0
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_HASH
+	var lit: ShaderMaterial = TreeSpecies.WindowMaterials.create(material)
+	var shader := Shader.new()
+	shader.code = lit.shader.code.replace("	base *= COLOR;",
+		"	base *= vec4(mix(COLOR.rgb, vec3(UV, UV2.x), smoothstep(far_band.x, far_band.y, length(VERTEX))), COLOR.a);").replace(
+		"void fragment() {", "uniform vec2 far_band;\nvoid fragment() {")
+	if shader.code == lit.shader.code:
+		push_error("Understory floor: the duff shader patch no longer applies")
+	lit.shader = shader
+	lit.set_shader_parameter("far_band", FAR_BAND_M)
+	_materials["duff"] = lit
+	return lit
+
+# The floor set at a point: the biome texel under it, sampled through a jitter so borders
+# interleave. "" where the biome has no floor.
+func _set_at(build: Dictionary, xz: Vector2) -> String:
+	var biome: Dictionary = build["biome"]
+	var jitter := Vector2(sin(xz.x * 0.31 + sin(xz.y * 0.23) * 2.0), cos(xz.y * 0.29 + sin(xz.x * 0.19) * 2.0))
+	var p := xz + jitter * BORDER_JITTER_M
+	var o: Vector2 = biome["origin"]
+	var t: float = biome["texel_m"]
+	var w: int = biome["width"]
+	var hh: int = biome["height"]
+	var i := clampi(floori((p.x - o.x) / t), 0, w - 1)
+	var j := clampi(floori((p.y - o.y) / t), 0, hh - 1)
+	var id: int = (biome["bytes"] as PackedByteArray)[j * w + i]
+	return BIOME_SETS.get(id, "")
+
+# The crown cover ramp at a point, 0 to 1, jittered so the stand edge is no contour.
+func _stand_ramp(build: Dictionary, xz: Vector2) -> float:
+	var stand: Dictionary = build["stand"]
+	if stand.is_empty():
+		return 0.0
+	var bounds: Vector4 = stand["world_bounds"]
+	var w: int = stand["width"]
+	var hh: int = stand["height"]
+	var g := Vector2((xz.x - bounds.x) / bounds.z * w - 0.5, (xz.y - bounds.y) / bounds.w * hh - 0.5)
+	g = g.clamp(Vector2.ZERO, Vector2(w - 1.001, hh - 1.001))
+	var i := int(g.x)
+	var j := int(g.y)
+	var f := g - Vector2(i, j)
+	var bytes: PackedByteArray = stand["bytes"]
+	var i1 := mini(i + 1, w - 1)
+	var j1 := mini(j + 1, hh - 1)
+	var a := lerpf(bytes[j * w + i], bytes[j * w + i1], f.x)
+	var b := lerpf(bytes[j1 * w + i], bytes[j1 * w + i1], f.x)
+	var value := lerpf(a, b, f.y) / 255.0
+	var jitter := sin(xz.x * 0.73 + sin(xz.y * 0.41) * 2.0) * cos(xz.y * 0.67 + sin(xz.x * 0.37) * 2.0)
+	return smoothstep(STAND_RAMP.x, STAND_RAMP.y, value - 0.025 * jitter)
+
+# The cover lattice, bilinear.
+func _cover_at(build: Dictionary, xz: Vector2) -> float:
+	var n: int = build["n"]
+	var g: Vector2 = ((xz - (build["origin"] as Vector2)) / GROUND_STEP_M).clamp(Vector2.ZERO, Vector2.ONE * (n - 1.001))
+	var i := int(g.x)
+	var j := int(g.y)
+	var f := g - Vector2(i, j)
+	var cover: PackedByteArray = build["cover"]
+	# The nearest lattice point must be open ground, so plants keep off a road's edge.
+	var open: PackedByteArray = build["ground"]["open"]
+	if open[int(round(g.y)) * n + int(round(g.x))] == 0:
+		return 0.0
+	return lerpf(lerpf(cover[j * n + i], cover[j * n + i + 1], f.x),
+		lerpf(cover[(j + 1) * n + i], cover[(j + 1) * n + i + 1], f.x), f.y) / 255.0
+
+func _height_at(build: Dictionary, xz: Vector2) -> float:
+	var n: int = build["n"]
+	var g: Vector2 = ((xz - (build["origin"] as Vector2)) / GROUND_STEP_M).clamp(Vector2.ZERO, Vector2.ONE * (n - 1.001))
+	var i := int(g.x)
+	var j := int(g.y)
+	var f := g - Vector2(i, j)
+	var heights: PackedFloat32Array = build["ground"]["heights"]
+	return lerpf(lerpf(heights[j * n + i], heights[j * n + i + 1], f.x),
+		lerpf(heights[(j + 1) * n + i], heights[(j + 1) * n + i + 1], f.x), f.y)
+
+static func _random(xz: Vector2) -> float:
+	return float(_hash(int(xz.x * 100.0), int(xz.y * 100.0)) % 10007) / 10007.0
+
+static func _hash(x: int, z: int) -> int:
+	var h := (x * 73856093) ^ (z * 19349663)
+	h = (h ^ (h >> 13)) * 1274126177
+	return absi(h ^ (h >> 16))
+
+# The cover of the built chunks as one R8 texture around the camera, for the grass to thin under.
+func _update_mask(eye: Vector2) -> void:
+	var reach := ceili(REDUCED_M / CHUNK_M) + 1
+	var origin := (Vector2(floori(eye.x / CHUNK_M), floori(eye.y / CHUNK_M)) - Vector2.ONE * reach) * CHUNK_M
+	if origin != _mask_origin:
+		_mask_origin = origin
+		_mask_dirty = true
+	if not _mask_dirty:
+		return
+	_mask_dirty = false
+	var size := int((2 * reach + 1) * CHUNK_M / MASK_TEXEL_M)
+	var image := Image.create(size, size, false, Image.FORMAT_R8)
+	var per := int(CHUNK_M / MASK_TEXEL_M)
+	for key: Vector2i in _chunks:
+		var chunk: Chunk = _chunks[key]
+		var n := int(sqrt(chunk.cover.size()))
+		if n < per:
+			continue
+		var base := Vector2i(((Vector2(key) * CHUNK_M - origin) / MASK_TEXEL_M).round())
+		var piece := Image.create_from_data(n, n, false, Image.FORMAT_R8, chunk.cover)
+		image.blit_rect(piece, Rect2i(0, 0, per, per), base)
+	if _mask_texture == null or _mask_texture.get_size() != Vector2(size, size):
+		_mask_texture = ImageTexture.create_from_image(image)
+	else:
+		_mask_texture.update(image)
+	var bounds := Vector4(origin.x, origin.y, size * MASK_TEXEL_M, size * MASK_TEXEL_M)
+	var grass: Node = get_parent().get_node_or_null("Grass")
+	if grass == null:
+		return
+	for draw in grass.find_children("*", "MultiMeshInstance3D", true, false):
+		var material := (draw as MultiMeshInstance3D).material_override as ShaderMaterial
+		if material != null:
+			material.set_shader_parameter("understory_mask", _mask_texture)
+			material.set_shader_parameter("understory_world_bounds", bounds)

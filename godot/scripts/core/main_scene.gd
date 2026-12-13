@@ -17,6 +17,12 @@ var _new_game_dialog: Window = null
 @onready var input_manager = $InputManager
 
 func _ready() -> void:
+	# The forest floor's 3D ground cover around the camera, in every launch path;
+	# METRUM_NO_UNDERSTORY_FLOOR leaves it out, for comparisons.
+	if has_node("SimulationNode") and OS.get_environment("METRUM_NO_UNDERSTORY_FLOOR").is_empty():
+		var understory := preload("res://scripts/renderers/understory_floor.gd").new()
+		understory.name = "UnderstoryFloor"
+		add_child(understory)
 	if _handle_pending_launch_request():
 		return
 	_attach_top_menu()
