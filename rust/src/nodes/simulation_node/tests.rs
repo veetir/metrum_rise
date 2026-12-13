@@ -200,14 +200,15 @@ fn vegetation_legacy_output_fingerprint() {
             fingerprints.push((records.len(), fingerprint));
         }
     }
-    // Captured from the pre-refactor scatter at b6bf1c40: both layers and two world seeds.
+    // Captured from the pre-refactor scatter at b6bf1c40: both layers and two world seeds. The
+    // ground layer's two values moved when its dwarf shrubs stopped sinking 0.25 m (now 0.03 m).
     assert_eq!(
         fingerprints,
         vec![
             (1746, 11351230337380857993),
-            (19218, 17166373395456776641),
+            (19218, 4616634501928830658),
             (4620, 3667363800515279275),
-            (52008, 17573628694202338401)
+            (52008, 12527001001566391757)
         ]
     );
 }

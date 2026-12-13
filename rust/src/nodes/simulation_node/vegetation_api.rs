@@ -1014,11 +1014,14 @@ fn ground_height(core: &impl VegetationWorld, x: f32, z: f32) -> f32 {
 }
 
 // A tree's root flare covers slopes; a hedge or yard shrub only settles into the lawn.
+// How far a plant's origin sits below the ground. Trunks and rocks go 0.25 m deep so they stay
+// seated on a slope; the ground layer's dwarf shrubs are 6-15 cm tall, so they sit only deep
+// enough to hide their base (a 0.25 m sink buried them whole).
 fn plant_sink(species: u8, variant: u8) -> f32 {
-    if brush::PlantClass::of(species, variant) == brush::PlantClass::Landscape {
-        0.05
-    } else {
-        0.25
+    match brush::PlantClass::of(species, variant) {
+        brush::PlantClass::Landscape => 0.05,
+        brush::PlantClass::Ground => 0.03,
+        brush::PlantClass::Tree | brush::PlantClass::Rock => 0.25,
     }
 }
 
