@@ -28495,13 +28495,13 @@ density choice still sets the grid). Open mire is open either way.
 | Biome, in a forest | Canopy acceptance | Conifer share | Spruce of conifers | Aspen of broadleaves | Shrubs | Rocks | Height |
 |---|---|---|---|---|---|---|---|
 | mesic, meadow (generic) | 0.78 | 0.5 | renderer's choice | renderer's choice | 0.62 | 0.010 | 1 |
-| herb-rich | 0.78 | 0.45 | 0.85 | 0.30 | 0.75 | 0.010 | 1.05 |
-| dry heath | 0.66 | 0.90 | 0.10 | 0.10 | 0.35 | 0.015 | 0.90 |
+| herb-rich | 0.78 | 0.40 | 1 | 1/3 | 0.75 | 0.010 | 1.05 |
+| dry heath | 0.66 | 0.95 | 3/95 | 0 | 0.35 | 0.015 | 0.90 |
 | rocky | 0.40 | 0.90 | 0.05 | 0.10 | 0.25 | 0.080 | 0.70 |
 | spruce mire | 0.70 | 0.75 | 0.85 | 0.05 | 0.55 | 0.002 | 0.90 |
-| pine mire | 0.42 | 0.92 | 0.05 | 0 | 0.45 | 0 | 0.55 |
+| pine mire | 0.42 | 0.94 | 2/94 | 0 | 0.45 | 0 | 0.55 |
 | lakeshore | 0.55 | 0.40 | 0.40 | 0.15 | 0.55 | 0.010 | 0.95 |
-| esker | 0.70 | 0.92 | 0.05 | 0.10 | 0.35 | 0.010 | 1 |
+| esker | 0.70 | 0.95 | 0 | 0 | 0.35 | 0.010 | 1 |
 | clearcut | 0.10 | 0.50 | 0.30 | 0.20 | 0.85 | 0.010 | 0.35 |
 | open mire (forest or not) | 0.03 | 1 | 0 | - | 0.20 | 0 | 0.40 |
 
@@ -28516,8 +28516,21 @@ golden recorder wrote identical files for all 510 uploads from the code before a
 this Mac, 2026-12-13). Cost per candidate: one O(1) sample lookup and a table match;
 not yet timed.
 
-Not done: the world-level northern term of `VEG-03` (lower height and a narrower species set
-for a Lapland world); painting; bedrock outcrop placement.
+The mixes of dry heath, esker, pine mire and herb-rich forest follow the ground concepts' art
+direction (pine / spruce / birch / aspen, percent): dry heath 92 / 3 / 5 / 0, esker 95 / 0 / 5 / 0,
+pine mire 92 / 2 / 6 / 0, herb-rich 0 / 40 / 40 / 20 (the concepts' grey alder is not a species
+in the game); `species_mixes_follow_the_ground_concepts` pins them.
+
+Bedrock needs no placement of its own: the forest floor's rocky tiles carry the outcrops wherever
+the map says rocky forest, and the generator's boulders stay as they are.
+
+Parked: the world-level northern term of `VEG-03`. It would take a world latitude (blank worlds
+at 60 degrees N, the sun's; Kuopio 62.9), ramp a term `n` from 0 at 64 degrees N to 1 at 69,
+scale stem height by `1 - 0.4 n` and fade aspen, then spruce, out of the named mixes (and pin
+pine or birch in the generic one), so every world at or south of 64 degrees N grows the same
+plants bitwise. The sun stays at 60 degrees N regardless. It needs a save-format decision first:
+the latitude must be saved with the world and the game (world definition and save), and no
+format here reads an optional table or column. Also not done: painting.
 
 ## Remaining Planned Deterministic Implementation
 
