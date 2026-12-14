@@ -7,6 +7,7 @@ extends SceneTree
 const Vegetation = preload("res://scripts/renderers/vegetation.gd")
 const MeshExport = preload("res://tests/vegetation_lod_measure.gd")
 const Species = preload("res://scripts/renderers/tree_species.gd")
+const VegetationPack := preload("res://scripts/renderers/vegetation_pack.gd")
 const SPAN = 510.0
 class Terrain extends Node:
 	func get_patch_surface_generation(_key): return 7
@@ -41,6 +42,11 @@ class Simulation extends Node:
 		return true
 func _initialize(): call_deferred("run")
 func run():
+	if not VegetationPack.available():
+		printerr("FAIL %s: set METRUM_VEGETATION_PACK to a pack folder (tools/vegetation_pack.py)"
+			% VegetationPack.refusal())
+		quit(1)
+		return
 	var host := Node3D.new()
 	root.add_child(host)
 	var terrain := Terrain.new()
@@ -347,7 +353,7 @@ func _check_impostors(vegetation: Node3D) -> void:
 	var metadata := Species.impostor_metadata()
 	assert(metadata.frames == 8 and metadata.frame_px == 64)
 	assert(MeshExport.impostor_source_json(vegetation.meshes).sha256_text() == metadata.source_sha256,
-		"Tree impostor bake is stale: re-export and run tools/bake_tree_impostors.py")
+		"Tree impostor bake is stale: run the vegetation repository's tools/rebake_impostors.sh")
 	assert(Species.impostor_mesh() is QuadMesh)
 	assert(vegetation.canopy_near_m() == Species.TREE_CROSSFADE_END_M)
 	for species in [Species.CONIFER, Species.BROADLEAF]:

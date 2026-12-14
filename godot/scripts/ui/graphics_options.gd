@@ -8,6 +8,7 @@ extends VBoxContainer
 
 const GameSettings = preload("res://scripts/core/game_settings.gd")
 const OptionsRows = preload("res://scripts/ui/options_rows.gd")
+const VegetationPack = preload("res://scripts/renderers/vegetation_pack.gd")
 
 signal dirty_changed(has_pending_changes: bool)
 
@@ -57,11 +58,20 @@ func _build_ui() -> void:
 		"Controls when buildings switch to simpler meshes. Does not affect simulation or remove distant buildings.")
 	_add_choice("Terrain relief shading", GameSettings.KEY_TERRAIN_RELIEF, ["Off", "Low", "Normal", "High"],
 		"How strongly the sun and moon shade hills and slopes. Off is the flat look of earlier versions.")
+	_add_choice("Vegetation", GameSettings.KEY_VEGETATION_QUALITY, ["High", "Standard"],
+		_vegetation_hint())
 	# Wording for the user's review (`TERRAIN-41` B2).
 	var memory_labels := TERRAIN_MEMORY_LABELS.duplicate()
 	memory_labels[0] = memory_labels[0] % GameSettings.automatic_terrain_memory_mb()
 	_add_choice("Terrain memory", GameSettings.KEY_TERRAIN_MEMORY, memory_labels,
 		"A target for how much of the map stays loaded around the camera. More keeps places you have left ready to show again. Fast camera moves can go briefly over it.")
+
+## Which installed vegetation pack draws (`VEG-42`), and which one draws now.
+func _vegetation_hint() -> String:
+	var hint := "Which vegetation pack draws the trees, plants and forest floor. Standard uses less memory and draws faster. Takes effect after a restart."
+	if not VegetationPack.available():
+		return hint + "\n" + VegetationPack.refusal() + "."
+	return hint + "\nNow drawn: %s." % VegetationPack.quality().capitalize()
 
 func _add_choice(text: String, key: String, labels: Array, hint: String) -> OptionsRows.Cycler:
 	var cycler := OptionsRows.Cycler.new()
@@ -110,6 +120,7 @@ func reset_defaults() -> void:
 		GameSettings.KEY_BUILDING_LOD_QUALITY: GameSettings.DEFAULT_BUILDING_LOD_QUALITY,
 		GameSettings.KEY_TERRAIN_RELIEF: GameSettings.DEFAULT_TERRAIN_RELIEF,
 		GameSettings.KEY_TERRAIN_MEMORY: GameSettings.DEFAULT_TERRAIN_MEMORY,
+		GameSettings.KEY_VEGETATION_QUALITY: GameSettings.DEFAULT_VEGETATION_QUALITY,
 	}
 	_sync_controls()
 	_emit_dirty_state()
@@ -128,6 +139,7 @@ func _persisted_values() -> Dictionary:
 		GameSettings.KEY_BUILDING_LOD_QUALITY: GameSettings.get_building_lod_quality(),
 		GameSettings.KEY_TERRAIN_RELIEF: GameSettings.get_terrain_relief(),
 		GameSettings.KEY_TERRAIN_MEMORY: GameSettings.get_terrain_memory(),
+		GameSettings.KEY_VEGETATION_QUALITY: GameSettings.get_vegetation_quality(),
 	}
 
 # Option indices are stored directly except for On/Off toggles and values from a choice list.
@@ -145,6 +157,8 @@ func _value_for_index(key: String, index: int) -> Variant:
 			return GameSettings.TERRAIN_RELIEF_CHOICES[index]
 		GameSettings.KEY_TERRAIN_MEMORY:
 			return GameSettings.TERRAIN_MEMORY_CHOICES[index]
+		GameSettings.KEY_VEGETATION_QUALITY:
+			return GameSettings.VEGETATION_QUALITY_CHOICES[index]
 	return index
 
 func _index_for_value(key: String, value: Variant) -> int:
@@ -161,6 +175,8 @@ func _index_for_value(key: String, value: Variant) -> int:
 			return GameSettings.TERRAIN_RELIEF_CHOICES.find(value)
 		GameSettings.KEY_TERRAIN_MEMORY:
 			return GameSettings.TERRAIN_MEMORY_CHOICES.find(value)
+		GameSettings.KEY_VEGETATION_QUALITY:
+			return GameSettings.VEGETATION_QUALITY_CHOICES.find(value)
 	return int(value)
 
 func _set_pending(key: String, value: Variant) -> void:

@@ -122,6 +122,9 @@
 # Godot import cache:
 #   Missing/stale imported resources are repaired once per asset-source state.
 #   METRUM_SKIP_GODOT_IMPORT_REPAIR=1 skips the repair pass.
+#   METRUM_VEGETATION_PACK names the vegetation pack folder the game and the tests draw (VEG-42);
+#   unset, a built ../metrum_vegetation/packs/vegetation-high is used when there is one, else the
+#   game's installed pack, and the tests that read the art fail naming the missing pack.
 #   METRUM_FORCE_GODOT_IMPORT_REPAIR=1 retries even after a previous attempt.
 #
 # Git LFS assets:
@@ -148,6 +151,12 @@ for arg in "$@"; do
     fi
 done
 GODOT_DIR="$PROJECT_ROOT/godot"
+# The vegetation art is a pack built in its own repository (VEG-42, docs/terrain.md).
+if [ -z "${METRUM_VEGETATION_PACK:-}" ] \
+        && [ -f "$PROJECT_ROOT/../metrum_vegetation/packs/vegetation-high/vegetation.toml" ]; then
+    export METRUM_VEGETATION_PACK
+    METRUM_VEGETATION_PACK="$(cd "$PROJECT_ROOT/../metrum_vegetation/packs/vegetation-high" && pwd)"
+fi
 case "$(uname -s)" in
     Linux)
         METRUM_PLATFORM="linux"

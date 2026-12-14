@@ -29,6 +29,7 @@ const KEY_SHADOW_QUALITY := "shadow_quality"
 const KEY_VIEW_DISTANCE := "view_distance"
 const KEY_TERRAIN_RELIEF := "terrain_relief"
 const KEY_TERRAIN_MEMORY := "terrain_memory"
+const KEY_VEGETATION_QUALITY := "vegetation_quality"
 const KEY_UI_SCALE := "ui_scale"
 const KEY_HAS_POSITION := "has_position"
 
@@ -67,6 +68,9 @@ const REDUCED_VIEW_DISTANCE_M := 3000.0
 ## Strengths of the ground's relief light (`RENDER-78`, add form): Off, Low, Normal, High.
 const TERRAIN_RELIEF_CHOICES := [0.0, 0.5, 1.0, 1.5]
 const DEFAULT_TERRAIN_RELIEF := 1.0
+## Which installed vegetation pack draws (`VEG-42`), as its vegetation.toml spells the quality.
+const VEGETATION_QUALITY_CHOICES := ["high", "standard"]
+const DEFAULT_VEGETATION_QUALITY := "high"
 ## The shader global the relief light reads (terrain_relief_light.gdshaderinc).
 const TERRAIN_RELIEF_GLOBAL := "terrain_relief_light"
 ## Terrain memory (`TERRAIN-41`): a target, in megabytes of 10^6 bytes, for the base terrain the
@@ -157,6 +161,10 @@ static func get_shadow_quality() -> int:
 static func get_view_distance() -> int:
 	var value := int(_graphics_value(KEY_VIEW_DISTANCE, DEFAULT_VIEW_DISTANCE))
 	return value if value in [VIEW_DISTANCE_FULL, VIEW_DISTANCE_REDUCED] else DEFAULT_VIEW_DISTANCE
+
+static func get_vegetation_quality() -> String:
+	var value := str(_graphics_value(KEY_VEGETATION_QUALITY, DEFAULT_VEGETATION_QUALITY))
+	return value if value in VEGETATION_QUALITY_CHOICES else DEFAULT_VEGETATION_QUALITY
 
 static func get_terrain_relief() -> float:
 	var value := float(_graphics_value(KEY_TERRAIN_RELIEF, DEFAULT_TERRAIN_RELIEF))

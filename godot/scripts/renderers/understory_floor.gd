@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 ## The forest floor around the camera: seamless 12 m tiles of 3D ground cover
-## (tools/understory_tiles.py, one file per floor set in assets/models/vegetation/understory/tiles)
+## (tools/understory_tiles.py, one file per floor set in the vegetation pack's understory/tiles)
 ## stamped over CHUNK_M chunks wherever the biome map has forest floor and trees stand.
 ##
 ## Each chunk reads its ground once (get_floor_ground: heights and where wild cover may grow, off
@@ -19,7 +19,9 @@
 extends Node3D
 
 const TreeSpecies := preload("res://scripts/renderers/tree_species.gd")
-const TILE_DIR := "res://assets/models/vegetation/understory/tiles/"
+const VegetationPack := preload("res://scripts/renderers/vegetation_pack.gd")
+# Relative to the vegetation pack's vegetation/ folder.
+const TILE_DIR := "understory/tiles/"
 const CARD_FORMS := ["bilberry", "fern", "lingonberry", "heather", "crowberry", "bogberry",
 	"labrador", "gale", "willow"]
 # Small dressing the reduced ring leaves out: most of a tile's instances, none of its read.
@@ -98,7 +100,7 @@ func _ready() -> void:
 	if budget.is_valid_int():
 		_budget_us = int(budget)
 	for set_name in SET_NAMES:
-		var data = JSON.parse_string(FileAccess.get_file_as_string(TILE_DIR + set_name + ".json"))
+		var data = VegetationPack.json(TILE_DIR + set_name + ".json")
 		if data == null:
 			push_error("Understory floor: tile set %s did not load" % set_name)
 			continue

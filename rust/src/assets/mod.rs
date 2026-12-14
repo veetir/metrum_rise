@@ -22,6 +22,7 @@ pub mod lod_policy;
 pub mod pack;
 pub mod registry;
 pub mod scanner;
+pub mod vegetation_pack;
 
 pub use asset::{
     Anchor, AnchorStreet, AnchorType, ArchetypeFamily, AssetClass, AssetManifest, BuildingData, CharacterData,

@@ -24,9 +24,6 @@ under `GPL-3.0-or-later`. Each asset folder has a `credits.txt` with the exact t
 - [Road signs](godot/assets/models/road_signs/credits.txt): sign faces are public domain
   (Republic of Finland, via Wikimedia Commons); the geometry is original.
 - [Street lights](godot/assets/models/street_lights/credits.txt)
-- [Trees](godot/assets/models/vegetation/trees/credits.txt)
-- [Shrubs, hedges and flowers](godot/assets/models/vegetation/landscape/credits.txt)
-- [Rocks](godot/assets/models/vegetation/rocks/credits.txt)
 - [Road textures](godot/assets/textures/road/finnish/credits.txt)
 - [Terrain wall concrete](godot/assets/textures/general/kivijalka_betoni/credits.txt): the
   `kivijalka_betoni` plinth kit's texture set from the Metrum Rise models repository.
@@ -38,7 +35,11 @@ under `GPL-3.0-or-later`. Each asset folder has a `credits.txt` with the exact t
 - Kuopio building pack (`kuopio`, the `.metrum.zip` attached beside each release, pinned in
   [`tools/ci/content_packs.txt`](tools/ci/content_packs.txt)): buildings from the Metrum Rise
   models repository; CC BY 4.0, as its `pack.toml` states.
-- [Tree impostor atlases](godot/assets/textures/vegetation/credits.txt)
+- Vegetation packs (`vegetation-high`, `vegetation-standard`): the trees, shrubs, hedges,
+  flowers, rocks, forest floor and tree impostors, made by the scripts of the Metrum Rise
+  vegetation repository; CC BY 4.0, as its `LICENSE.md` and each `pack.toml` state.
+- [Foliage atlas](godot/assets/textures/vegetation/credits.txt): the procedural
+  bushes' leaf cards, made by `tools/bake_foliage_atlas.py`; CC BY 4.0.
 
 ## Third-party assets
 

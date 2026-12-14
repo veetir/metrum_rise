@@ -1,4 +1,5 @@
-Tree impostor albedo and normal atlases: original work, baked from the models in
-models/vegetation/trees by tools/bake_tree_impostors.py.
+Foliage atlas (foliage_atlas.png, .dds): original work, baked by tools/bake_foliage_atlas.py
+for the procedural bushes' leaf cards. The tree, shrub, rock and forest floor art, with the
+tree impostors, is in the vegetation packs and their own repository.
 Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); credit as
 "<asset name>" from Metrum Rise. The generator scripts are code, GPL-3.0-or-later.

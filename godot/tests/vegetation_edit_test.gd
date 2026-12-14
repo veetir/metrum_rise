@@ -10,9 +10,15 @@ const TerrainPanel := preload("res://scripts/ui/terrain_panel.gd")
 const Vegetation := preload("res://scripts/renderers/vegetation.gd")
 const VegetationPlacements := preload("res://scripts/renderers/vegetation_placements.gd")
 const TreeSpecies := preload("res://scripts/renderers/tree_species.gd")
+const VegetationPack := preload("res://scripts/renderers/vegetation_pack.gd")
 var _failures := 0
 
 func _initialize() -> void:
+	if not VegetationPack.available():
+		printerr("FAIL %s: set METRUM_VEGETATION_PACK to a pack folder (tools/vegetation_pack.py)"
+			% VegetationPack.refusal())
+		quit(1)
+		return
 	call_deferred("_run")
 
 # One ctrl-held wheel notch, which is the tool's radius control.

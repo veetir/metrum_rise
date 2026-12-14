@@ -8,6 +8,7 @@ extends RefCounted
 # global class cache, which a freshly cloned checkout has not built yet.
 const SceneLightingConfig := preload("res://scripts/core/scene_lighting.gd")
 const WindowMaterials := preload("res://scripts/renderers/window_materials.gd")
+const VegetationPack := preload("res://scripts/renderers/vegetation_pack.gd")
 
 # Species ordinals must match vegetation_api.rs.
 const CONIFER := 0
@@ -96,11 +97,14 @@ static var _wind_material: ShaderMaterial
 static var _card_material: ShaderMaterial
 static var _card_texture: Texture2D
 
+# The art and the tools these comments name (tools/model_trees.py and the rest) live in the
+# vegetation repository, which builds the vegetation packs (VEG-42).
 # Canopy trees are authored in Blender by tools/model_trees.py and converted by
-# tools/prepare_tree_models.py. Each species has a major and a minor form: two of each three
+# tools/prepare_tree_models.py into the vegetation pack (vegetation_pack.gd); the folder
+# constants are relative to its vegetation/ folder. Each species has a major and a minor form: two of each three
 # variants take the major one, which matches the order of Finnish growing stock (pine leads
 # spruce, birch leads aspen). Each form has FORM_MODELS models, which its variants cycle through.
-const TREE_MODEL_DIR := "res://assets/models/vegetation/trees/"
+const TREE_MODEL_DIR := "trees/"
 const CANOPY_FORMS := [["pine", "spruce"], ["birch", "aspen"]]
 # Share of its texture-mean leaf albedo each form keeps. The texture means came from bright
 # photo foliage and put a lone pine or birch above the meadow under it: from the air a closed
@@ -119,7 +123,7 @@ const TRUNK_TOP_WEIGHT := 0.16
 # LANDSCAPE_FIRST_VARIANT on, in the order of the named brush presets in vegetation_api/brush.rs.
 # Then three clipped hedge modules, one metre long, which a line lays end to end, and the yard
 # flowers from tools/model_flowers.py.
-const LANDSCAPE_MODEL_DIR := "res://assets/models/vegetation/landscape/"
+const LANDSCAPE_MODEL_DIR := "landscape/"
 const LANDSCAPE_FORMS := ["lilac", "spirea", "rose", "cotoneaster", "mugo", "juniper",
 	"hedge_low", "hedge_mid", "hedge_tall",
 	"peony", "lupine", "phlox", "hydrangea", "rhododendron", "summer_flowers"]
@@ -140,16 +144,18 @@ static var _hedge_run_meshes: Array[BoxMesh] = []
 # The authored material of each hedge run; the meshes draw its cloud-lit conversion.
 static var _hedge_run_sources: Array[StandardMaterial3D] = []
 # Granite boulders from tools/model_landscape.py, on one tiled stone texture.
-const ROCK_MODEL_DIR := "res://assets/models/vegetation/rocks/"
+const ROCK_MODEL_DIR := "rocks/"
 # The forest floor from tools/model_understory.py. Card plants (bilberry, fern) convert like the
 # trees; moss, mossy granite, litter and logs are opaque on one shared atlas. They are drawn as
 # composed patches (scripts/benchmarks/understory_patch.gd), never one by one in the plant pool.
-const UNDERSTORY_MODEL_DIR := "res://assets/models/vegetation/understory/"
+const UNDERSTORY_MODEL_DIR := "understory/"
+const IMPOSTOR_DIR := "impostors/"
 static var _understory_material: ShaderMaterial
 static var _understory_solid_material: ShaderMaterial
 
 # Per model directory, the converter's measured means of each form.
 static var _model_info: Dictionary = {}
+static var _empty_mesh: ArrayMesh
 static var _rock_material: ShaderMaterial
 static var _form_meshes: Dictionary = {}
 # Per form, and per form plus "_lod1" for the reduced level: [wood, cards]. Every one of them is
@@ -224,6 +230,13 @@ static func _landscape_plant(variant: int) -> ArrayMesh:
 		LANDSCAPE_FORMS[variant - LANDSCAPE_FIRST_VARIANT] + "_0",
 		HEDGE_SWAY_PER_M if is_hedge(BUSH, variant) else SHRUB_SWAY_PER_M)
 
+## Without a vegetation pack every authored plant draws this: a mesh with no surfaces, so the
+## catalogue and the plants stay as they are and nothing of them is drawn.
+static func _no_pack_mesh() -> ArrayMesh:
+	if _empty_mesh == null:
+		_empty_mesh = ArrayMesh.new()
+	return _empty_mesh
+
 ## Loads one converted model once and gives it the form's wind materials. `sway_per_m` below
 ## zero weights sway as a tree's: the trunk top takes TRUNK_TOP_WEIGHT and everything farther
 ## out takes the rest by its reach. Otherwise the weight grows with height above the ground.
@@ -232,9 +245,9 @@ static func _authored_mesh(directory: String, info_file: String, model: String,
 		sway_per_m: float) -> ArrayMesh:
 	if _form_meshes.has(model):
 		return _form_meshes[model]
-	var scene: Node = (load(directory + model + ".glb") as PackedScene).instantiate()
-	var source: Mesh = (scene.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D).mesh
-	scene.free()
+	if not VegetationPack.available():
+		return _no_pack_mesh()
+	var source := VegetationPack.mesh(directory + model + ".glb")
 	# The form is the model name without its level suffix and its index.
 	var base := model.trim_suffix("_lod1")
 	var form := base.substr(0, base.rfind("_"))
@@ -273,7 +286,7 @@ static func _authored_mesh(directory: String, info_file: String, model: String,
 
 static func _form_info(directory: String, info_file: String) -> Dictionary:
 	if not _model_info.has(directory):
-		_model_info[directory] = JSON.parse_string(FileAccess.get_file_as_string(directory + info_file))
+		_model_info[directory] = VegetationPack.json(directory + info_file)
 	return _model_info[directory]
 
 ## One wood and one card material per form and level, shared by its models and by every patch.
@@ -284,11 +297,11 @@ static func _form_material_pair(directory: String, info_file: String, form: Stri
 		var info: Dictionary = _form_info(directory, info_file)[form]
 		var wood := ShaderMaterial.new()
 		wood.shader = preload("res://scripts/shaders/vegetation_wind.gdshader")
-		wood.set_shader_parameter("bark_albedo", load(directory + form + "_bark.png"))
+		wood.set_shader_parameter("bark_albedo", VegetationPack.texture(directory + form + "_bark.png"))
 		wood.set_shader_parameter("bark_mean", Vector3(info.bark_mean[0], info.bark_mean[1], info.bark_mean[2]))
 		var cards := ShaderMaterial.new()
 		cards.shader = preload("res://scripts/shaders/vegetation_wind_cards.gdshader")
-		cards.set_shader_parameter("foliage_mask", load(directory + form + "_foliage.dds"))
+		cards.set_shader_parameter("foliage_mask", VegetationPack.texture(directory + form + "_foliage.dds"))
 		cards.set_shader_parameter("leaf_mean", Vector3(info.leaf_mean[0], info.leaf_mean[1], info.leaf_mean[2]))
 		cards.set_shader_parameter("leaf_depth_mean", info.leaf_depth_mean)
 		if directory == UNDERSTORY_MODEL_DIR:
@@ -332,7 +345,10 @@ static func impostor_form(species: int, variant: int) -> String:
 	return "%s_%02d" % [IMPOSTOR_SPECIES_NAMES[species], variant]
 
 ## One quad shared by every form; the shader reconstructs its object-space vertices.
-static func impostor_mesh() -> QuadMesh:
+## Without a vegetation pack, the mesh with no surfaces: the distant trees are not drawn either.
+static func impostor_mesh() -> Mesh:
+	if not VegetationPack.available():
+		return _no_pack_mesh()
 	if _impostor_quad == null:
 		_impostor_quad = QuadMesh.new()
 	return _impostor_quad
@@ -340,21 +356,27 @@ static func impostor_mesh() -> QuadMesh:
 ## Baked bounds and source digest, loaded once alongside the texture arrays.
 static func impostor_metadata() -> Dictionary:
 	if _impostor_metadata.is_empty():
-		_impostor_metadata = JSON.parse_string(FileAccess.get_file_as_string(
-			"res://assets/textures/vegetation/tree_impostors.json"))
+		_impostor_metadata = VegetationPack.json(IMPOSTOR_DIR + "tree_impostors.json")
 	return _impostor_metadata
 
 ## Each species shares two texture arrays and one material across all resident patches. The
 ## array layer is the near variant.
 static func impostor_material(species: int) -> ShaderMaterial:
 	if _impostor_materials[species] == null:
-		var metadata := impostor_metadata()
 		var material := ShaderMaterial.new()
 		material.shader = preload("res://scripts/shaders/vegetation_impostor.gdshader")
+		_impostor_materials[species] = material
+		# Nothing draws it without a pack (impostor_mesh): no textures, and no baked forms for
+		# the product catalogue to bound.
+		if not VegetationPack.available():
+			material.set_shader_parameter("bounds_centre", PackedVector3Array())
+			material.set_shader_parameter("bounds_size", PackedFloat32Array())
+			return material
+		var metadata := impostor_metadata()
 		for channel in ["albedo", "normal"]:
 			var images: Array[Image] = []
 			for variant in range(VARIANT_COUNTS[species]):
-				var texture: Texture2D = load("res://assets/textures/vegetation/tree_impostor_%s_%s.dds"
+				var texture := VegetationPack.texture(IMPOSTOR_DIR + "tree_impostor_%s_%s.dds"
 					% [impostor_form(species, variant), channel])
 				images.append(texture.get_image())
 			var array := Texture2DArray.new()
@@ -385,7 +407,6 @@ static func impostor_material(species: int) -> ShaderMaterial:
 		material.set_shader_parameter("crown_growth_end_m", growth_begin + CROWN_GROWTH_SPAN_M)
 		_apply_canopy_shading(material)
 		_apply_far(material, TREE_FAR_M)
-		_impostor_materials[species] = material
 	return _impostor_materials[species]
 
 ## Each baked view's coverage rectangle, one texel per view and one row per form; the impostor
@@ -795,7 +816,7 @@ static func _bush_fern(variant: int) -> ArrayMesh:
 ## facing away from the sun, which drew the rocks and the bedrock dark and blotchy from 30 m on.
 ## A normal map's mips are renormalised. Startup only: O(texels), once per tile.
 static func _mipmapped(path: String, normal: bool) -> Texture2D:
-	var texture: Texture2D = load(path)
+	var texture := VegetationPack.texture(path)
 	var image := texture.get_image()
 	if image == null or image.has_mipmaps() or image.is_compressed():
 		return texture
@@ -805,6 +826,8 @@ static func _mipmapped(path: String, normal: bool) -> Texture2D:
 ## One granite boulder. The shared stone tile carries the surface; vertex colour carries the
 ## lichen, the moss at the foot and the occlusion under it. Startup only.
 static func _rock(variant: int) -> ArrayMesh:
+	if not VegetationPack.available():
+		return _no_pack_mesh()
 	if _rock_material == null:
 		var source := StandardMaterial3D.new()
 		source.vertex_color_use_as_albedo = true
@@ -813,9 +836,7 @@ static func _rock(variant: int) -> ArrayMesh:
 		source.normal_texture = _mipmapped(ROCK_MODEL_DIR + "rock_normal.png", true)
 		source.roughness = 0.9
 		_rock_material = WindowMaterials.create(source)
-	var scene: Node = (load(ROCK_MODEL_DIR + "rock_%d.glb" % variant) as PackedScene).instantiate()
-	var source: Mesh = (scene.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D).mesh
-	scene.free()
+	var source := VegetationPack.mesh(ROCK_MODEL_DIR + "rock_%d.glb" % variant)
 	# The normal map needs tangents, which the exported model does not carry.
 	var surface := SurfaceTool.new()
 	surface.create_from(source, 0)
@@ -831,6 +852,8 @@ static func _rock(variant: int) -> ArrayMesh:
 static func _understory_opaque(model: String, fades := true) -> ArrayMesh:
 	if _form_meshes.has(model):
 		return _form_meshes[model]
+	if not VegetationPack.available():
+		return _no_pack_mesh()
 	if _understory_material == null:
 		var source := StandardMaterial3D.new()
 		source.vertex_color_use_as_albedo = true
@@ -841,9 +864,7 @@ static func _understory_opaque(model: String, fades := true) -> ArrayMesh:
 		_understory_material = WindowMaterials.create(source, false, WindowMaterials.DEFAULT_BRIGHTNESS,
 			Vector2.ZERO, false, true)
 		_understory_solid_material = WindowMaterials.create(source)
-	var scene: Node = (load(UNDERSTORY_MODEL_DIR + model + ".glb") as PackedScene).instantiate()
-	var source_mesh: Mesh = (scene.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D).mesh
-	scene.free()
+	var source_mesh := VegetationPack.mesh(UNDERSTORY_MODEL_DIR + model + ".glb")
 	var surface := SurfaceTool.new()
 	surface.create_from(source_mesh, 0)
 	var arrays := surface.commit_to_arrays()

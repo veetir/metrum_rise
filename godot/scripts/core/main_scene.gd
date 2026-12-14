@@ -18,8 +18,9 @@ var _new_game_dialog: Window = null
 
 func _ready() -> void:
 	# The forest floor's 3D ground cover around the camera, in every launch path;
-	# METRUM_NO_UNDERSTORY_FLOOR leaves it out, for comparisons.
-	if has_node("SimulationNode") and OS.get_environment("METRUM_NO_UNDERSTORY_FLOOR").is_empty():
+	# METRUM_NO_UNDERSTORY_FLOOR leaves it out, for comparisons. It needs a vegetation pack.
+	if has_node("SimulationNode") and OS.get_environment("METRUM_NO_UNDERSTORY_FLOOR").is_empty() \
+			and preload("res://scripts/renderers/vegetation_pack.gd").available():
 		var understory := preload("res://scripts/renderers/understory_floor.gd").new()
 		understory.name = "UnderstoryFloor"
 		add_child(understory)

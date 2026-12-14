@@ -5,8 +5,14 @@
 extends SceneTree
 
 const Species = preload("res://scripts/renderers/tree_species.gd")
+const VegetationPack := preload("res://scripts/renderers/vegetation_pack.gd")
 
 func _initialize() -> void:
+	if not VegetationPack.available():
+		printerr("FAIL %s: set METRUM_VEGETATION_PACK to a pack folder (tools/vegetation_pack.py)"
+			% VegetationPack.refusal())
+		quit(1)
+		return
 	var args := OS.get_cmdline_user_args()
 	if args.size() != 1:
 		quit(2)
@@ -61,8 +67,9 @@ static func export_mesh(mesh: ArrayMesh, species: int, variant: int, lod: int) -
 				if value is float or value is int:
 					data.parameters[uniform.name] = value
 				elif value is Texture2D:
-					# The bake reads alpha from the same file the card samples.
-					data.parameters[uniform.name] = (value as Texture2D).resource_path
+					# The bake reads alpha from the same file the card samples, named in the pack.
+					data.parameters[uniform.name] = VegetationPack.portable(
+						(value as Texture2D).resource_path)
 		surfaces.append(data)
 	var bounds := mesh.get_aabb()
 	var centre := bounds.get_center()

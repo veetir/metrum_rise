@@ -347,6 +347,88 @@ kerbed grass median matches open ground (`plot_material_lighting_test`).
   quiet machine; one earlier run failed in `terrain_memory_setting_test` (a frame's install
   ledger over its budget, 3,161 us, nothing the grass touches), which passed on the rerun.
 
+## Vegetation packs — VEG-42
+
+**Design (2026-12-14, branch `feat/vegetation-pack`).** The vegetation's art leaves the game
+repository for content packs, as the buildings did (`TOOLS-32`). The art is large (about 140 MB
+of models and textures today) and each art round rewrites much of it, so it bloats the code
+repository and lands in code merges. It also improves whenever the modelling does, on its own
+schedule. Where plants grow stays in the game: species, biome mixes, placement and every product
+the simulation or a save reads. The pack only changes how they look, so a game with another
+vegetation pack, or none, grows the same plants in the same places.
+
+- **What moves.** The trees, yard plants, rocks and forest floor (`assets/models/vegetation/`),
+  the tree impostors (`assets/textures/vegetation/tree_impostor_*`, `tree_impostors.json`), and
+  the tools that make them (`tools/model_trees.py`, `model_landscape.py`, `model_flowers.py`,
+  `model_understory.py`, `understory_tiles.py`, `prepare_tree_models.py`,
+  `bake_tree_impostors.py`) with their reference photos, into one source repository that builds
+  the packs, as the building models have theirs.
+- **What stays.** The renderers, shaders, fades and levels; the brush icons
+  (`assets/ui/vegetation/`); the procedural bushes and their foliage atlas
+  (`assets/textures/vegetation/foliage_atlas.*`, 1 MB).
+- **Layout.** A vegetation pack is a pack folder like any other: `pack.toml`, `checksums.sha256`,
+  and a `vegetation.toml` in place of `assets/`. Its `vegetation/` folder holds `trees/`,
+  `landscape/`, `rocks/`, `understory/` (with `tiles/`) and `impostors/`, with the converters'
+  metadata files (`trees.json`, `landscape.json`, `understory.json`, `tree_impostors.json`)
+  unchanged. `vegetation.toml` carries the layout's `format` (the game loads only its own) and
+  the pack's `quality`.
+- **Two qualities.** Each release attaches two packs from the same sources: `vegetation-high`
+  (today's art) and `vegetation-standard`, with fewer triangles, smaller textures and fewer
+  look-alike forest-floor models. Each is complete on its own, so a player downloads one.
+  Options → Graphics picks among the installed ones. The choice is a graphics setting, never
+  part of a world or a save.
+- **Loading.** The game reads the chosen pack's files at run time, as it reads building packs:
+  GLB through `GLTFDocument` (5 to 10 ms per tree model, measured), DDS through `load` on the
+  absolute path, PNG through `Image.load_from_file` with generated mipmaps. Loading stays lazy,
+  per form, as today.
+- **No pack.** The plants are still placed, saved and queried, but none is drawn except the
+  procedural bushes. The ground keeps its forest and floor colours, as a city without a building
+  pack keeps its lots. Options names the missing pack in one line. No placeholder trees: the
+  procedural trees are gone, and a stand-in would be art of its own to keep.
+- **Development and tests.** `METRUM_VEGETATION_PACK` names a pack folder for tests, stills and
+  tools in place of the installed one. CI fetches the pinned packs from `tools/ci/content_packs.txt`
+  (`TOOLS-59`). Tests that read the art name the missing pack and fail, rather than pass on
+  nothing.
+- **Order.** First the loader and the move (round 1, below), then the standard quality, then
+  the pinned release packs.
+
+**Round 1 as built (2026-12-14, branch `feat/vegetation-pack`).**
+
+- **The vegetation repository** (`metrum_vegetation`, local for now) holds `art/vegetation/` in
+  the pack layout and the tools, which write into it. `tools/build_pack.py` builds
+  `packs/vegetation-high` with its `checksums.sha256`. The bake shares
+  `bake_foliage_atlas.py` and `vegetation_lod_measure.py` with a game checkout (`METRUM_GAME`)
+  and exports meshes through its Godot project (`tools/rebake_impostors.sh`).
+- **This repository** keeps no tree, shrub, rock or floor art and none of their tools; the
+  foliage atlas of the procedural bushes stays (`assets/textures/vegetation/credits.txt`).
+- **Manifest.** `assets/vegetation_pack.rs` reads `vegetation.toml` (`format`, `quality`, no
+  other key) and refuses a pack without one of the four metadata files the renderers read first.
+  `AssetAuthoringFiles.vegetation_packs` lists the mods folder's vegetation packs, each read or
+  refused with its reason.
+- **Loading.** `vegetation_pack.gd` resolves the pack once: `METRUM_VEGETATION_PACK`, else the
+  installed pack of the Graphics choice (Vegetation: High or Standard, applied at the next
+  start), else any installed one, high first. `tree_species.gd` and `understory_floor.gd` load
+  every model, texture and metadata file through it.
+- **The impostors are re-baked from what the game loads.** Godot's importer stored the models'
+  vertices compressed (16-bit positions, packed normals and UVs) and reordered; a model loaded at
+  run time keeps the GLB's full floats, so the stale-bake digest no longer held. The re-bake from
+  run-time meshes is within 1/255 of the old one everywhere but about 0.01% of two pine forms'
+  pixels. The digest names a texture by its path in the pack (`pack://trees/...`), so it holds
+  wherever the pack is installed; two re-bakes from different pack folders give the same bytes.
+- **No pack.** Every authored plant and the impostor quad draw a mesh with no surfaces, and the
+  impostor material carries empty baked bounds, so the catalogue, the products and the plants
+  are unchanged and nothing of them draws; the forest floor is not created. Tests that read the
+  art (`vegetation_appearance_test`, `vegetation_edit_test`, `vegetation_level_match_test`,
+  `vegetation_lod_measure.gd`) fail at once, naming the missing pack.
+- **The gate and the game** take a built `../metrum_vegetation/packs/vegetation-high` when
+  `METRUM_VEGETATION_PACK` is unset (`run.sh`).
+- **Sharing.** A pack with `vegetation.toml` exports its whole `vegetation/` folder in the share
+  archive (`assets/archive.rs`), so Options → Mods → Import pack installs it. Its export holds
+  the art in memory (144 MB), as the files that sort after `checksums.sha256` always were. The
+  Mods list shows it with its city checkbox disabled: it is chosen in Graphics.
+- **Not yet.** The standard quality; hosting and pinning the packs (`tools/ci/content_packs.txt`)
+  and fetching one for CI's Godot tests; refusing to remove the drawn pack while the game runs.
+
 ## Local vegetation experiment (V01)
 
 Vegetation adds cosmetic trees to loaded worlds.
