@@ -543,7 +543,14 @@ tracing:
   patches carry the brush footprint and the zoning overlay the ground and grass draw
   (`vegetation_brush.gdshaderinc`, `zoning_ground.gdshaderinc`), which they had hidden: a plant
   takes the zone colour at its foot, as a grass blade takes its root's, and a patch the colour
-  at the ground under each pixel, so the cell lines stay sharp. Water edits do not move the revision.
+  at the ground under each pixel, so the cell lines stay sharp. The revision sums the water's
+  render patch revisions too, and the land cover epoch moves with them: a fill edit, which
+  replaces the water whole, continues the old water's revisions (`WaterSystem::succeed`) rather
+  than restarting them, so a flooded or drained floor rebuilds.
+- **Lying forms (2026-12-14).** Bedrock slabs and logs tilt onto the ground's slope, read over
+  1.5 m either side (`understory_floor.gd` `LIES_FLAT`); rocks stand upright. Set level at their
+  centre's height, slabs on a hillside sank their uphill half and lifted their downhill edge,
+  which showed the near-black skirt the model keeps under the soil as black bars.
 - **Next.** Floor shade from canopy density (the trees' shadows end with the shadow cascades);
   sharper pictures (texel size in metres, normal spread in lighting, baked occlusion, compressed
   plant and tree atlases); a picture-against-mesh audit of the floor at 24, 40, 80 and 160 m.

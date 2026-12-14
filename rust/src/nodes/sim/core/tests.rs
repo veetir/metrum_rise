@@ -3383,9 +3383,51 @@ fn floor_revision_follows_the_patches_under_it() {
 
     core.bump_terrain_payload_patch_generations(&[(2, 2)]);
     core.refresh_frame_queries();
-    assert_eq!(core.frame_queries().floor_revision(min, max), before, "a patch away");
+    assert_eq!(
+        core.frame_queries().floor_revision(min, max),
+        before,
+        "a patch away"
+    );
 
     core.bump_terrain_payload_patch_generations(&[(0, 0)]);
     core.refresh_frame_queries();
-    assert_ne!(core.frame_queries().floor_revision(min, max), before, "the patch under it");
+    assert_ne!(
+        core.frame_queries().floor_revision(min, max),
+        before,
+        "the patch under it"
+    );
+}
+
+// A water fill edit replaces the water whole (`VEG-43`): each replacement moves the floor
+// revision over the water and the epoch the floor polls, never back to an earlier value.
+#[test]
+fn floor_revision_follows_water_replacements() {
+    let mut core = test_core();
+    core.refresh_frame_queries();
+    let (min_x, min_z, max_x, max_z) = core
+        .heightmap
+        .render_patch_world_bounds(0, 0)
+        .expect("patch (0, 0) exists");
+    let min = godot::prelude::Vector2::new(min_x, min_z);
+    let max = godot::prelude::Vector2::new(max_x, max_z);
+    let read = |core: &SimCore| {
+        let queries = core.frame_queries();
+        (queries.floor_revision(min, max), queries.land_cover_epoch)
+    };
+    let mut seen = vec![read(&core)];
+    for _ in 0..3 {
+        core.rebuild_authored_water_preview_internal()
+            .expect("the water rebuilds");
+        core.refresh_frame_queries();
+        let now = read(&core);
+        assert!(
+            seen.iter().all(|s| s.0 != now.0),
+            "floor revision repeated: {seen:?} {now:?}"
+        );
+        assert!(
+            seen.iter().all(|s| s.1 != now.1),
+            "epoch repeated: {seen:?} {now:?}"
+        );
+        seen.push(now);
+    }
 }

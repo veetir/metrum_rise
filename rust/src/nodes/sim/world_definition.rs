@@ -405,7 +405,7 @@ impl SimCore {
     }
 
     /// Rebuilds the runtime water preview from authored water records: the full solve, which
-    /// replaces the water whole (a new render generation count, every patch dirty). A load and
+    /// replaces the water whole (its render generations continued, every patch dirty). A load and
     /// every fill edit run it; a terrain change updates the water in place instead
     /// ([`Self::refresh_authored_water_after_terrain_change`]) from the book this solve keeps
     /// when no preview is active.
@@ -418,6 +418,7 @@ impl SimCore {
     /// no fill allocates, clears or scans a world-sized buffer.
     pub(crate) fn rebuild_authored_water_preview_internal(&mut self) -> Result<(), String> {
         let mut water = WaterSystem::from_world_config(&self.config);
+        water.succeed(&self.watermap);
         self.authored_water_book = None;
         if self.world_lake_fills.is_empty()
             && self.world_open_water_fills.is_empty()

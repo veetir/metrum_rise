@@ -169,8 +169,9 @@ impl FrameQueries {
 
     /// The forest floor's revision over the world rect `min..max`
     /// (`SimulationNode::get_floor_revision`): the sum, over the terrain render patches the rect
-    /// touches, of their terrain payload and vegetation revisions. Both only grow, so the sum
-    /// moves exactly when a road, pad, field, grading or vegetation edit lands in one of them.
+    /// touches, of their terrain payload, water and vegetation revisions. All only grow, so the
+    /// sum moves exactly when a road, pad, field, grading, water or vegetation edit lands in one
+    /// of them. Water render patches share the terrain's grid.
     /// O(patches touched); 0 before the first publication.
     pub(crate) fn floor_revision(&self, min: Vector2, max: Vector2) -> i64 {
         let Some(surface) = &self.surface else {
@@ -192,7 +193,10 @@ impl FrameQueries {
                 .get(&pack_patch_key(x as i32, z as i32))
                 .copied()
                 .unwrap_or(0);
-            sum.wrapping_add(terrain).wrapping_add(vegetation)
+            let water = surface.water.render_patch_generation(x, z);
+            sum.wrapping_add(terrain)
+                .wrapping_add(water)
+                .wrapping_add(vegetation)
         }) as i64
     }
 }
@@ -280,8 +284,9 @@ impl SimCore {
     }
 
     /// The key a water copy is current for: the world epoch, the water's render generation and
-    /// the surface stamp. A fill edit or a load replaces the water whole and restarts its render
-    /// generation, so the key holds the surface stamp every water edit bumps too (`ROAD-114`); a
+    /// the surface stamp. A load replaces the water whole and restarts its render generation
+    /// (a fill edit continues it), so the key holds the surface stamp every water edit bumps too
+    /// (`ROAD-114`); a
     /// terrain edit updates the water in place and advances the generation when any depth
     /// changed (`TERRAIN-38`).
     pub(crate) fn water_copy_key(&self) -> (u64, u64, u64) {
@@ -347,7 +352,8 @@ impl SimCore {
         }
         queries.land_cover_epoch = self
             .terrain_payload_generation_counter
-            .wrapping_add(self.vegetation_edits.epoch());
+            .wrapping_add(self.vegetation_edits.epoch())
+            .wrapping_add(self.watermap.render_generation());
         queries.coal_pit_overlay_revision = key.coal_pit_overlay_revision;
         queries.site_rows = Arc::clone(self.site_rows.published());
         if surface {

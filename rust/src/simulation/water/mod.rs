@@ -189,6 +189,15 @@ impl WaterSystem {
         Ok(())
     }
 
+    /// Takes over `previous`'s render generations, as a whole replacement of it, and marks every
+    /// render patch dirty under a newer one: a patch generation never repeats across a fill
+    /// edit's replacement, so a reader holding one (the forest floor, `VEG-43`) sees the change.
+    /// O(render patches).
+    pub(crate) fn succeed(&mut self, previous: &WaterSystem) {
+        self.render_generation_counter = previous.render_generation_counter;
+        self.mark_all_render_patches_dirty();
+    }
+
     /// Replaces the baseline water depth buffer from a dense row-major snapshot.
     pub(crate) fn replace_baseline_depth_from_dense(
         &mut self,

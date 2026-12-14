@@ -173,10 +173,10 @@ impl SimulationNode {
             .stand_grid(STAND_RADIUS_TEXELS)
     }
 
-    /// Advances whenever any terrain payload generation or vegetation patch generation does, so
-    /// a renderer can skip its per-patch currency checks while it is unchanged. O(1), from the
+    /// Advances whenever any terrain payload, water or vegetation patch generation does, so a
+    /// renderer can skip its per-patch currency checks while it is unchanged. O(1), from the
     /// published per-frame values (`CODE-26`): never the core lock. Only comparable within one
-    /// loaded world: a load restarts both counters.
+    /// loaded world: a load restarts the counters.
     #[func]
     pub fn get_land_cover_epoch(&self) -> i64 {
         self.frame_queries().land_cover_epoch as i64

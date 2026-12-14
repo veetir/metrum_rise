@@ -40,6 +40,11 @@ const CARD_FORMS := ["bilberry", "fern", "lingonberry", "heather", "crowberry", 
 	"labrador", "gale", "willow"]
 # Opaque forms large enough to be worth a shadow, in the full ring only.
 const SHADOW_FORMS := ["bedrock", "rock", "log"]
+# Forms that lie along the ground and tilt with its slope. A slab set level on a hillside sank
+# its uphill half and lifted its downhill edge, showing the dark skirt meant to stay buried.
+const LIES_FLAT := ["bedrock", "log"]
+# The span, either side, over which a lying form reads the ground's slope.
+const TILT_REACH_M := 1.5
 # Biome id (refs/biomes INTERFACE) to floor set; ids without one grow no floor.
 const BIOME_SETS := {
 	0: "mesic", 1: "herb_rich", 2: "dry_heath", 3: "rocky", 4: "spruce_mire", 5: "pine_mire",
@@ -118,6 +123,8 @@ class Chunk:
 ## Per set: Array of tiles, each a Dictionary of PackedArrays (model, x, z, yaw, size).
 var _sets := {}
 var _models: PackedStringArray = []
+# Per model index, 1 for a form that lies along the ground (LIES_FLAT) rather than stands up.
+var _lies_flat := PackedByteArray()
 # Whether the near chunks show (the camera is under REDUCED_M) and the far ones (under
 # PATCH_END_M); hidden, they are kept for the camera's return.
 var _near_shown := true
@@ -238,6 +245,7 @@ func _pack_tiles(data: Dictionary) -> Array:
 			if index < 0:
 				index = _models.size()
 				_models.append(name)
+				_lies_flat.append(int(LIES_FLAT.has(name.get_slice("_", 0))))
 			if SHADOW_FORMS.has(name.get_slice("_", 0)):
 				shadow.append(model.size())
 			model.append(index)
@@ -696,6 +704,8 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 			if cover <= 0.0 or _random(xz) >= cover or _set_at(build, xz) != set_name:
 				continue
 			var basis := Basis(Vector3.UP, yaw + turn * PI / 2.0).scaled(Vector3.ONE * sizes[i])
+			if _lies_flat[model[i]] == 1:
+				basis = _ground_tilt(build, xz) * basis
 			var at := Transform3D(basis, Vector3(xz.x, _height_at(build, xz), xz.y))
 			for key: String in keys:
 				# A level that ends at a set distance draws per tile, so it ends by tile (_finish).
@@ -992,6 +1002,13 @@ func _cover_at(build: Dictionary, xz: Vector2) -> float:
 		return 0.0
 	return lerpf(lerpf(cover[j * n + i], cover[j * n + i + 1], f.x),
 		lerpf(cover[(j + 1) * n + i], cover[(j + 1) * n + i + 1], f.x), f.y) / 255.0
+
+# The rotation that turns up onto the ground's normal at xz, read over TILT_REACH_M either side.
+func _ground_tilt(build: Dictionary, xz: Vector2) -> Basis:
+	var dx := _height_at(build, xz + Vector2(TILT_REACH_M, 0.0)) - _height_at(build, xz - Vector2(TILT_REACH_M, 0.0))
+	var dz := _height_at(build, xz + Vector2(0.0, TILT_REACH_M)) - _height_at(build, xz - Vector2(0.0, TILT_REACH_M))
+	var normal := Vector3(-dx, 2.0 * TILT_REACH_M, -dz).normalized()
+	return Basis(Quaternion(Vector3.UP, normal))
 
 func _height_at(build: Dictionary, xz: Vector2) -> float:
 	var n: int = build["n"]
