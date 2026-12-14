@@ -14,7 +14,9 @@
 ## Levels: each plant draws its full model out to its own switch distance (_switch_m: SMALL_SWITCH_M
 ## for the low cover, LARGE_SWITCH_M for rocks and logs) and its reduced model beyond, handing over
 ## plant by plant over SWITCH_BAND_M (floor_fade.gdshaderinc); the litter and duff dressing has no
-## reduced model and ends at its switch. Out to REDUCED_M plants and duff thin out over
+## reduced model and ends at its switch. Past IMPOSTOR_SWITCH_M a plant with a baked impostor
+## (impostor_models; the vegetation pack's impostors/floor_impostors.json) draws that instead, one
+## quad, handing over the same way. Out to REDUCED_M plants and duff thin out over
 ## FLOOR_FADE_M by their distance from the camera. Beyond, the terrain colour backs the floor.
 ## A chunk carries the levels its plants can show from its nearest point (its band), so a chunk
 ## that straddles a switch carries both and the shader keeps one per plant. Chunks build
@@ -52,8 +54,12 @@ const GROUND_STEP_M := 1.0
 const SMALL_SWITCH_M := 12.0
 const LARGE_SWITCH_M := 36.0
 const SWITCH_BAND_M := 3.0
-# Chunk bands: a chunk whose nearest point lies beyond a switch draws no full model of that size.
-const BANDS_M := [SMALL_SWITCH_M, LARGE_SWITCH_M]
+# Past this a plant with an impostor draws it instead of its reduced model.
+const IMPOSTOR_SWITCH_M := 24.0
+const IMPOSTOR_KEY := "@impostor"
+const IMPOSTOR_FILE := "impostors/floor_impostors.json"
+# Chunk bands: a chunk whose nearest point lies beyond a switch draws no level that ends there.
+const BANDS_M := [SMALL_SWITCH_M, IMPOSTOR_SWITCH_M, LARGE_SWITCH_M]
 const REDUCED_M := 90.0
 # The band over which the plants and the duff thin out by their distance from the camera, ending
 # inside REDUCED_M, so the ring ends in a fray rather than the chunks' straight sides
@@ -93,6 +99,10 @@ var _building: Dictionary = {}
 var _sim: Node
 var _terrain: Node
 var _materials := {}
+## Impostor array layer per floor model; empty when the pack has no floor bake.
+var _impostor_layers := {}
+var _impostor_material: ShaderMaterial
+var _impostor_quad: QuadMesh
 var _mask_origin := Vector2(INF, INF)
 var _mask_texture: ImageTexture
 var _mask_dirty := false
@@ -118,6 +128,26 @@ func _ready() -> void:
 			push_error("Understory floor: tile set %s did not load" % set_name)
 			continue
 		_sets[set_name] = _pack_tiles(data)
+	_load_impostors()
+
+## The floor models that become impostors past IMPOSTOR_SWITCH_M: every model a tile set places,
+## less the dressing (no reduced level) and the rocks and logs (which keep their reduced model to
+## the ring's end), sorted; an impostor layer per model in this order. Reads the pack's tiles.
+static func impostor_models() -> PackedStringArray:
+	var names := {}
+	for set_name in SET_NAMES:
+		var data = VegetationPack.json(TILE_DIR + set_name + ".json")
+		if data == null:
+			continue
+		for tile: Dictionary in data["tiles"]:
+			for p: Dictionary in tile["placements"]:
+				names[p["name"]] = true
+	var models := PackedStringArray()
+	for name: String in names:
+		if not _near_only_name(name) and not SHADOW_FORMS.has(name.get_slice("_", 0)):
+			models.append(name)
+	models.sort()
+	return models
 
 func _pack_tiles(data: Dictionary) -> Array:
 	var tiles := []
@@ -197,15 +227,62 @@ static func _switch_m(name: String) -> float:
 	return LARGE_SWITCH_M if SHADOW_FORMS.has(name.get_slice("_", 0)) else SMALL_SWITCH_M
 
 # The levels a plant draws in a chunk of `band`: the full model while the chunk's nearest point
-# lies inside its switch, the reduced one unless it has none.
+# lies inside its switch, the reduced one unless it has none or its impostor has taken over, and
+# its impostor if it has one.
 func _level_keys(name: String, band: int) -> Array:
 	var keys := []
 	var nearest: float = 0.0 if band == 0 else BANDS_M[band - 1]
 	if nearest < _switch_m(name):
 		keys.append(name)
-	if not _near_only(name):
+	if _near_only(name):
+		return keys
+	var impostor := _impostor_layers.has(name)
+	if not impostor or nearest < IMPOSTOR_SWITCH_M:
 		keys.append(name + "_lod1")
+	if impostor:
+		keys.append(IMPOSTOR_KEY)
 	return keys
+
+# The floor bake's texture arrays, bounds and views; none when the pack has no floor bake.
+func _load_impostors() -> void:
+	if not FileAccess.file_exists(VegetationPack.path(IMPOSTOR_FILE)):
+		return
+	var metadata: Dictionary = VegetationPack.json(IMPOSTOR_FILE)
+	var layers: Array = metadata["layers"]
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://scripts/shaders/floor_impostor.gdshader")
+	for channel in ["albedo", "normal"]:
+		var images: Array[Image] = []
+		for model: String in layers:
+			images.append(VegetationPack.texture("impostors/floor_impostor_%s_%s.dds"
+				% [model, channel]).get_image())
+		var array := Texture2DArray.new()
+		if array.create_from_images(images) != OK:
+			push_error("Understory floor: the floor impostor %s array did not build" % channel)
+			return
+		material.set_shader_parameter(channel + "_atlas", array)
+	# Row per layer: 64 view rectangles, the bounds centre and diameter, and the source material's
+	# specular, roughness and backlight (floor_impostor.gdshader layer_data).
+	var data := Image.create(66, layers.size(), false, Image.FORMAT_RGBAF)
+	for row in layers.size():
+		var model: Dictionary = metadata["models"][layers[row]]
+		for view in 64:
+			var rect: Array = model["frame_bounds"][view]
+			data.set_pixel(view, row, Color(rect[0], rect[1], rect[2], rect[3]))
+		var centre: Array = model["centre"]
+		data.set_pixel(64, row, Color(centre[0], centre[1], centre[2], model["size"]))
+		var cards := CARD_FORMS.has(String(layers[row]).get_slice("_", 0))
+		data.set_pixel(65, row, Color(0.0, 1.0, 1.0) if cards else Color(0.5, 0.92, 0.0))
+	material.set_shader_parameter("layer_data", ImageTexture.create_from_image(data))
+	material.set_shader_parameter("floor_fade_in_m",
+		Vector2(IMPOSTOR_SWITCH_M - SWITCH_BAND_M, IMPOSTOR_SWITCH_M))
+	material.set_shader_parameter("floor_fade_m", FLOOR_FADE_M)
+	_impostor_material = material
+	# The shader places the quad's corners; the mesh's size only bounds the plants for culling.
+	_impostor_quad = QuadMesh.new()
+	_impostor_quad.size = Vector2(3.0, 3.0)
+	for row in layers.size():
+		_impostor_layers[layers[row]] = row
 
 func _chunk_distance(key: Vector2i, eye: Vector2, height: float) -> float:
 	var lo := Vector2(key) * CHUNK_M
@@ -245,7 +322,7 @@ func _begin(key: Vector2i, level: int) -> Dictionary:
 	var cover := PackedByteArray()
 	cover.resize(n * n)
 	var build := {"key": key, "level": level, "origin": origin, "ground": ground, "biome": biome,
-		"stand": stand, "n": n, "cover": cover, "tile": 0, "transforms": {}}
+		"stand": stand, "n": n, "cover": cover, "tile": 0, "transforms": {}, "impostor_layers": []}
 	if n == 0 or biome.is_empty():
 		build["tile"] = 1 << 20
 		return build
@@ -399,8 +476,29 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 			var at := Transform3D(basis, Vector3(xz.x, _height_at(build, xz), xz.y))
 			for key: String in keys:
 				(transforms.get_or_add(key, []) as Array).append(at)
+				if key == IMPOSTOR_KEY:
+					(build["impostor_layers"] as Array).append(_impostor_layers[name])
+
+# The chunk's impostors: one MultiMesh over every model, the array layer in its custom data.
+func _impostor_draw(list: Array, layers: Array) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = _impostor_quad
+	mm.instance_count = list.size()
+	for i in list.size():
+		mm.set_instance_transform(i, list[i])
+		mm.set_instance_custom_data(i, Color(layers[i], 0.0, 0.0, 0.0))
+	var draw := MultiMeshInstance3D.new()
+	draw.multimesh = mm
+	draw.material_override = _impostor_material
+	draw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return draw
 
 func _near_only(name: String) -> bool:
+	return _near_only_name(name)
+
+static func _near_only_name(name: String) -> bool:
 	for prefix: String in NEAR_ONLY:
 		if name.begins_with(prefix):
 			return true
@@ -414,6 +512,10 @@ func _finish(build: Dictionary) -> void:
 	var transforms: Dictionary = build["transforms"]
 	for name: String in transforms:
 		var list: Array = transforms[name]
+		if name == IMPOSTOR_KEY:
+			node.add_child(_impostor_draw(list, build["impostor_layers"]))
+			count += list.size()
+			continue
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = true
@@ -482,8 +584,12 @@ func _mesh(name: String) -> ArrayMesh:
 			material.set_shader_parameter("floor_fade_m", band)
 			continue
 		material.set_shader_parameter("floor_fade_in_m", band)
-		if thins:
-			material.set_shader_parameter("floor_fade_m", FLOOR_FADE_M)
+		if not thins:
+			continue
+		# A reduced model with an impostor ends where the impostor takes over.
+		var base := name.trim_suffix("_lod1")
+		material.set_shader_parameter("floor_fade_m", Vector2(IMPOSTOR_SWITCH_M - SWITCH_BAND_M,
+			IMPOSTOR_SWITCH_M) if _impostor_layers.has(base) else FLOOR_FADE_M)
 	_meshes[name] = mesh
 	return mesh
 

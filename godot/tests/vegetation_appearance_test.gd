@@ -6,6 +6,8 @@
 extends SceneTree
 const Vegetation = preload("res://scripts/renderers/vegetation.gd")
 const MeshExport = preload("res://tests/vegetation_lod_measure.gd")
+const FloorExport = preload("res://tests/floor_impostor_export.gd")
+const Floor = preload("res://scripts/renderers/understory_floor.gd")
 const Species = preload("res://scripts/renderers/tree_species.gd")
 const VegetationPack := preload("res://scripts/renderers/vegetation_pack.gd")
 const SPAN = 510.0
@@ -354,6 +356,12 @@ func _check_impostors(vegetation: Node3D) -> void:
 	assert(metadata.frames == 8 and metadata.frame_px == 64)
 	assert(MeshExport.impostor_source_json(vegetation.meshes).sha256_text() == metadata.source_sha256,
 		"Tree impostor bake is stale: run the vegetation repository's tools/rebake_impostors.sh")
+	# The forest floor's bake: one layer per impostor model, in order, from today's reduced models.
+	var floor_metadata: Dictionary = VegetationPack.json(Floor.IMPOSTOR_FILE)
+	assert(floor_metadata.frames == 8 and floor_metadata.frame_px == 32)
+	assert(PackedStringArray(floor_metadata.layers) == Floor.impostor_models())
+	assert(FloorExport.source_json().sha256_text() == floor_metadata.source_sha256,
+		"Floor impostor bake is stale: run the vegetation repository's tools/rebake_impostors.sh")
 	assert(Species.impostor_mesh() is QuadMesh)
 	assert(vegetation.canopy_near_m() == Species.TREE_CROSSFADE_END_M)
 	for species in [Species.CONIFER, Species.BROADLEAF]:

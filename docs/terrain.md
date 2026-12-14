@@ -462,9 +462,26 @@ tracing:
   show from its nearest point (its band), so a chunk that straddles a switch carries both. The opaque
   floor models have a material per level (`tree_species.gd` `_understory_materials`), sharing one
   atlas.
-- **Step 2, floor impostors (next).** Past about 24 m each floor plant becomes a baked hemi-octahedral
-  impostor (one quad) from the tree impostor bake, and the ring ends in a dissolve rather than at
-  88 m.
+- **Step 2, floor impostors (2026-12-14).** Past `IMPOSTOR_SWITCH_M` (24 m) each floor plant with
+  a reduced level, less rocks, bedrock and logs (61 models: `understory_floor.gd`
+  `impostor_models`), draws a baked impostor: one camera-facing quad cropped to its views, three
+  of the 8x8 hemi-octahedral views blended (`floor_impostor.gdshader`, sharing
+  `vegetation_impostor.gdshaderinc`, whose `IMPOSTOR_FRAME_PX` the floor sets to 32). Its reduced
+  model hands over over 21-24 m by the same per-plant hash. A chunk draws all its impostors in
+  one MultiMesh, the array layer in the custom data. The bake is the vegetation repository's
+  `tools/bake_floor_impostors.py` over the game's `tests/floor_impostor_export.gd` (the reduced
+  models as the game builds them), with the tree bake's rasterizer, which samples the shared floor
+  atlas's colour for the opaque mats; `tools/rebake_impostors.sh` bakes trees and floor together.
+  61 layers at 256² with mips are 41 MB uncompressed in the pack and on the GPU.
+  `vegetation_appearance_test` refuses a stale floor bake by its source digest. The impostor is lit
+  as the floor's cards are (canopy shade, cloud sun, a wrap from the baked normal spread), with
+  each layer's source material's specular, roughness and backlight (`layer_data` texel 65): the
+  opaque mats reflect sky and transmit nothing, which a card-lit impostor drew too olive.
+- **Next.** Litter and duff end at 12 m, so past it the ground between the plants reads grey-olive
+  where the original drew brown dressing to 36 m: impostors for them too, rather than a colour.
+  Then the ring's end: a dissolve rather than the cut at 88 m, and a cover past it. The full and
+  reduced models of a chunk that straddles a switch are submitted whole and collapsed per plant,
+  which the triangle counts include: smaller near chunks would cut that. Compressed atlases.
 
 Step 1, measured with the stills tool's per-view cost (`stills_capture.gd`, mean of 30 frames after
 each still, vsync off, 1800x1000 window, the M2 Pro; the five-view floor job on the Kuopio world with
@@ -481,6 +498,19 @@ Stills runs are not timing runs; the frames compare between these two runs only.
 
 The stills of the two runs differ by a mean 2-3 of 255 at eye level (5 from 18 m up, mostly the
 trees' wind phase). The GPU render time reads 0 on Metal, so the frame time is wall time.
+
+Step 2, the same job and window, against the same "before" run:
+
+| View | Triangles before | after | Frame before | after |
+|---|---:|---:|---:|---:|
+| herb-rich, eye | 28.6 M | 10.5 M | 52.1 ms | 23.7 ms |
+| herb-rich, 18 m up | 29.6 M | 6.7 M | 60.0 ms | 21.2 ms |
+| spruce mire, eye | 24.1 M | 8.1 M | 46.3 ms | 21.3 ms |
+| dry heath, eye | 26.9 M | 10.1 M | 50.9 ms | 23.5 ms |
+| forest, 60 m up | 3.8 M | 2.2 M | 18.3 ms | 15.8 ms |
+
+Against the original stills the mean difference is 2-3 of 255 at eye level and 5-7 from 18 m up,
+where the impostors read softer and the brown dressing is missing past 12 m.
 
 ## Local vegetation experiment (V01)
 
