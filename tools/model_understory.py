@@ -40,11 +40,14 @@ def radial(a):
 # Shoot colour, maximum spread, crown height, number of rooted sprays.
 SHRUBS = {
     'lingonberry': ((.355, .456, .171), 1.36, .218, 13),
-    'heather': ((.34, .374, .137), 1.09, .279, 15),
+    'heather': ((.222, .301, .106), 1.02, .44, 18),
     'crowberry': ((.254, .336, .144), 1.52, .159, 14),
     'bogberry': ((.336, .481, .342), 1.39, .468, 14),
+    'labrador': ((.377, .461, .203), 1.17, .624, 14),
+    'gale': ((.334, .443, .195), 1.36, .76, 14),
+    'willow': ((.386, .508, .315), 1.63, 1.12, 14),
 }
-BUDGET.update({form: (180, 400 if form == 'heather' else 320) for form in SHRUBS})
+BUDGET.update({form: (180, 400 if form in ('heather', 'labrador') else 320) for form in SHRUBS})
 
 
 def leaf_maps(form, out):
@@ -105,6 +108,19 @@ def leaf_maps(form, out):
                     blade((.5, y), (.5 + sign*reach, y + rng.uniform(.060, .11)*(1-.55*t)),
                           .023*(1-.48*t), base*rng.uniform(.72, 1.18))
             blade((.5, .94), (.5, .995), .032, base)
+        elif form in ('labrador', 'gale', 'willow'):
+            # Upright leathery leaves, flared gale tips and long willow blades.
+            width, reach = {'labrador': (.048, .255), 'gale': (.072, .244),
+                            'willow': (.044, .314)}[form]
+            for j in range(5):
+                sign = (-1)**(j+tile)
+                root = np.array((.5, .04+.131*j))
+                tip = root + (sign*(.227-.017*j), .245)
+                blade(root, tip, .009, stem, True)
+                for k in range(7):
+                    p = root+(tip-root)*(.13+.14*k)
+                    end = p+(sign*reach*rng.uniform(.63, 1.), .067+(-1)**k*.103)
+                    blade(p, np.clip(end, .018, .982), width, base*rng.uniform(.79, 1.22))
         elif form in ('heather', 'crowberry'):
             # Woody, ascending spires with tiny opposite leaves. Only some
             # heather spires carry a terminal raceme of pink bells.
@@ -143,6 +159,8 @@ def leaf_maps(form, out):
     if not fern:
         # A tiny bloom-blue swatch for solid berries in the same opaque primitive.
         bark[112:144, 200:232, :3] = (.84, .07, .048) if form == "lingonberry" else (.21, .29, .46)
+    if form == 'labrador':
+        bark[112:144, 200:232, :3] = (1., .974, .841)
     trees.png(out / f'{form}_bark.png', bark)
     return image[..., 3]
 
@@ -168,12 +186,12 @@ def shoot(mesh, a, b, radius):
                   [m, n, (m+n).normalized()], [(1, 1, 1, 1)]*3, 0)
 
 
-def berry(mesh, p):
+def berry(mesh, p, radius=.011):
     ring = [radial(i*TAU/4) for i in range(4)]
     for i, n in enumerate(ring):
         for pole, a, b in [(UP, ring[i-1], n), (-UP, n, ring[i-1])]:
             normals = [pole, a, b]
-            mesh.face([p + v*.011 for v in normals], [(.84, .5)]*3, normals,
+            mesh.face([p + v*radius for v in normals], [(.84, .5)]*3, normals,
                       [(1, 1, 1, 1)]*3, 0)
 
 
@@ -225,29 +243,33 @@ def dwarf_shrub(form, out, alpha, variant, reduced):
     mesh = trees.Tree(form, out, alpha)
     rng = random.Random(7731 + 47*variant + count)
     upright = form == 'heather'
-    lean = (.57 if reduced else .46) if upright else 1.08
-    spray_width = (.505 if upright else .436) if reduced else .192
+    lean = (.24 if reduced else .31) if upright else 1.08
+    spray_width = ((.11, .106, .11)[variant] if reduced else .083) if upright else (.436 if reduced else .192)
     for i in range(count):
         a = i*2.399963 + rng.uniform(-.27, .27)
         r = (i/count)**.63
         h = (1-.48*r*r)*rng.uniform(.81, 1.12)
         root = radial(a)*r*(.32 if upright else .46) + UP*FOOT
-        fork = root + radial(a)*.045 + UP*(.054*h - FOOT)
+        fork = root + radial(a)*.045 + UP*((.094 if upright else .054)*h - FOOT)
         shoot(mesh, root, fork, .009)
         for j in (-1, 1):
             phi = a + j*rng.uniform(.82, 1.36)
-            end = fork + radial(phi)*.082 + UP*.07*h
+            end = fork + radial(phi)*.082 + UP*(.185 if upright else .07)*h
             if not reduced:
                 shoot(mesh, fork, end, .005)
                 if form == 'lingonberry' and i in (2, 6, 9) and j == 1:
                     berry(mesh, end)
-            # Retain two lateral sprays on the narrow, upright heather.
-            extra = upright and variant == 1 and j == 1 and i in (4, 9)
-            for k in range(1 + int(extra) if reduced else 3):
+            if form == 'labrador' and i in (0, 3, 5, 8) and j == 1:
+                head = fork + (radial(phi)*lean + UP*h).normalized()*(.361 if reduced else .235)*h**.38
+                berry(mesh, head, .042 if reduced else .032)
+                if not reduced:
+                    berry(mesh, head+radial(a)*.033+UP*.009, .026)
+                    berry(mesh, head-radial(a)*.03, .026)
+            for k in range(1 if reduced else 3):
                 start = fork.lerp(end, (0., .51, .93)[k])
                 angle = phi + (0., 1.18, -.82)[k]
                 axis = (radial(angle)*lean + UP*h).normalized()
-                length = (.368 if reduced else .235)*h**.38
+                length = ((.345 if reduced else .175) if upright else (.368 if reduced else .235))*h**.38
                 width = spray_width*h**.24
                 mesh.card(start + axis*length, -axis, width, length,
                           .34*math.sin(3*i+j+k), (i+j+k)%4, fork-UP*.28)
@@ -387,11 +409,10 @@ def moss_color(tint, value):
 # Dimensions and linear vertex tints on the shared fibrous atlas. The
 # sphagnum grades from wet peat at the foot to chartreuse and rust at the tips.
 CUSHIONS = {
-    'lichen': [(1.26, .94, .124, (.72, .75, .48)), (.91, .77, .098, (.54, .62, .43)),
-               (1.55, .91, .15, (.68, .69, .41))],
     'drymoss': [(1.47, 1.12, .063, (.29, .29, .057)), (1.17, .88, .076, (.23, .266, .048))],
-    'sphagnum': [(1.56, 1.25, .26, (.27, .33, .044)), (1.95, 1.53, .355, (.37, .393, .052)),
-                 (1.09, .92, .18, (.42, .189, .05)), (1.65, 1.29, .114, (.124, .217, .045))],
+    'sphagnum': [(1.56, 1.25, .26, (.22, .45, .046)), (1.95, 1.53, .355, (.413, .565, .058)),
+                 (1.09, .92, .18, (.53, .091, .037)), (1.65, 1.29, .114, (.245, .419, .065)),
+                 (1.57, 1.24, .106, (.438, .53, .125))],
 }
 BUDGET.update({form: (100, 220) for form in CUSHIONS})
 
@@ -402,7 +423,8 @@ def cushion_colony(form, mat, variant, reduced):
     # Overlapping heads and a trailing smaller lobe. Keep the same crest
     # and footprint on the coarse mesh, merging the fine rim into the skirt.
     for i in range(4):
-        a = variant*1.76 + 2.4*i
+        # The pale lawn shares the wet lawn's profile.
+        a = (3 if form == 'sphagnum' and variant == 4 else variant)*1.76 + 2.4*i
         c = radial(a)*(.0, .39, .46, .57)[i]
         radius = (.51, .41, .34, .247)[i]
         h = height*(1., .84, .74, .55)[i]
@@ -429,6 +451,84 @@ def cushion_colony(form, mat, variant, reduced):
                              (crest, n, moss_color(tint, 1.32)))
         mesh.cushion(peak, top, *([] if reduced else [rim]), skirt)
     return assemble(mesh, f'{form}_{variant}' + ('_lod1' if reduced else ''), (width, depth, height))
+
+
+BUDGET.update(lichen=(180, 220), pool=(100, 160))
+
+
+def lichen(mat, variant, reduced):
+    # Five separate heads, pinched back under the rim. Short forked tips
+    # stand proud of each crown, with a much darker stem in the gaps.
+    mesh = Opaque(mat)
+    tint = np.array([(.74, .79, .64), (.55, .68, .565), (.68, .72, .51)][variant])
+    count = 5 if reduced else 6
+    for i in range(5):
+        a = variant*1.95 + 2.4*i
+        c = radial(a)*(.0, .246, .278, .319, .351)[i]*(.90 if reduced else 1.)
+        radius = (.17, .156, .132, .105, .122)[i]
+        h = (.101, .088, .073, .062, .081)[i]
+        peak = (c+UP*h, UP, moss_color(tint, 1.23))
+        top, rim, foot = [], [], []
+        for j in range(count):
+            angle = a + TAU*j/count
+            d = radial(angle)
+            r = radius*(1+.11*math.sin(3*angle+i))
+            n = (UP+d*.78).normalized()
+            p = c+d*r*.68+UP*h*(.86+.12*math.sin(4*angle))
+            top.append((p, n, moss_color(tint, 1+.17*math.sin(4*j+i))))
+            rim.append((c+d*r+UP*h*.43, d, moss_color(tint, .41)))
+            foot.append((c+d*r*.54+UP*(FOOT if j == 0 else -.006), d, moss_color(tint, .052)))
+            if not reduced:
+                side = UP.cross(d)*.016
+                for sign in (-1, 1):
+                    end = p+d*.012+UP*.024+side*sign
+                    mesh.surface((p-side-UP*.011, n, moss_color(tint, .59)),
+                                 (p+side-UP*.011, n, moss_color(tint, .71)),
+                                 (end, n, moss_color(tint, 1.32)))
+        if reduced:
+            mesh.cushion(peak, rim, foot)
+        else:
+            mesh.cushion(peak, top, rim, foot)
+        if not reduced:
+            for j in (0, 3):
+                p, n, color = top[j]
+                mesh.surface(peak, top[j], (p.lerp(c, .4)+UP*.061, n, color))
+    return assemble(mesh, f'lichen_{variant}' + ('_lod1' if reduced else ''),
+                    [(.94, .76, .12), (.76, .68, .105), (1.12, .73, .118)][variant])
+
+
+def smooth_surface(mesh, scale=.00062):
+    # Neutral, low-relief texels in the fibrous atlas. Keep a nonzero
+    # gradient for tangent generation without projecting moss onto leaves.
+    mesh.uv = [(.67651+scale*x, .05493+scale*y) for x, y, _ in mesh.vertices]
+
+
+def pool(mat, variant, reduced):
+    # A level meniscus above the peat. Compress UVs to a smooth part of
+    # the atlas and shade down towards a submerged, scalloped lip.
+    wet = bpy.data.materials.get('peat_water')
+    if not wet:
+        wet = mat.copy()
+        wet.name = 'peat_water'
+        nodes = wet.node_tree.nodes
+        nodes.get('Principled BSDF').inputs['Roughness'].default_value = .24
+        nodes.get('Normal Map').inputs['Strength'].default_value = .04
+    mesh = Opaque(wet)
+    rim, bank, skirt = [], [], []
+    count = 9 if reduced else 28
+    for j in range(count):
+        a = TAU*j/count
+        r = .61+.123*math.sin(3*a+variant)+.075*math.cos(5*a+2*variant)+.037*math.sin(8*a)
+        p = radial(a)*r
+        rim.append((p+UP*.043, UP, (.032, .062, .069, 1)))
+        moss = .5+.5*math.sin(7*a+variant)
+        lip = p+radial(a)*(.034+.023*moss)+UP*(.055+.027*moss)
+        bank.append((lip, UP, (.056+.14*moss, .04+.19*moss, .021, 1)))
+        skirt.append((p*1.27+UP*FOOT, UP, (.023, .017, .008, 1)))
+    mesh.cushion((UP*.043, UP, (.062, .101, .132, 1)), rim, bank, skirt)
+    smooth_surface(mesh)
+    return assemble(mesh, f'pool_{variant}' + ('_lod1' if reduced else ''),
+                    [(1.78, 1.32, .082), (1.42, 1.08, .08)][variant])
 
 
 def duff(mat, variant, reduced):
@@ -464,20 +564,78 @@ def duff(mat, variant, reduced):
                     (1.13, .93, .039) if not wet else (1.42, 1.24, .035))
 
 
-BUDGET.update(duff=(100, 220), sedge=(80, 150), horsetail=(80, 150))
+BUDGET.update(duff=(100, 220), sedge=(80, 150), horsetail=(160, 240),
+              cotton=(200, 320), tussock=(140, 180))
+
+
+def stalk(mesh, start, end, radius):
+    shoot(mesh, start, end, radius)
+    mesh.uv[-9:] = [(.62, .04), (.65, .04), (.64, .44)]*3
+    mesh.colors[-9:] = [(.21, .29, .039, 1)]*9
+
+
+def flower(mesh, centre, radius, height, tint, sides, lobes=False):
+    # Closed head with scalloped petals on open flowers and a smooth rim on tufts.
+    ring = []
+    for j in range(sides):
+        d = radial(TAU*j/sides)
+        edge = 1-.33*(j%2) if lobes else 1.
+        p = centre + d*(radius*edge) + UP*height*(.24*math.sin(5*j))
+        ring.append((p, (d+UP*.54).normalized(), moss_color(tint, .93+.12*math.sin(4*j))))
+    for j in range(sides):
+        mesh.surface((centre+UP*height, UP, moss_color(tint, 1.)), ring[j-1], ring[j])
+        mesh.surface((centre-UP*height, -UP, moss_color(tint, .56)), ring[j], ring[j-1])
+
+
+def cotton(mat, variant, reduced):
+    mesh = blades(mat, variant, reduced, (.013, .01595)[variant], (.423, .54, .094))
+    for j in range(4):
+        d = radial(2.4*j+variant)
+        root = d*.053+UP*FOOT
+        tip = d*(.08+.042*j)+UP*(.649-.062*j+.033*math.sin(variant+j))
+        stalk(mesh, root, tip, .009)
+        # Rounded cotton tufts with loose, uneven shoulders.
+        if reduced:
+            flower(mesh, tip, .034, .042, np.array((1., 1., .86)), 4)
+            continue
+        top, bottom = [], []
+        for k in range(8):
+            axis = radial(TAU*k/8)
+            offset = axis*(.026+.003*math.sin(5*k+j))
+            top.append((tip+offset+UP*(.018+.006*math.cos(3*k)),
+                        (axis+UP).normalized(), (1., 1., .91, 1)))
+            bottom.append((tip+offset-UP*.014, axis, (.84, .83, .72, 1)))
+        mesh.cushion((tip+UP*.039, UP, (1., 1., .96, 1)), top, bottom)
+        for k in range(8):
+            mesh.surface((tip-UP*.036, -UP, (.69, .65, .56, 1)), bottom[k], bottom[k-1])
+    smooth_surface(mesh)
+    return assemble(mesh, f'cotton_{variant}' + ('_lod1' if reduced else ''),
+                    [(.65, .59, .68), (.71, .66, .55)][variant])
+
+
+def tussock(mat, variant, reduced):
+    mesh = blades(mat, variant, reduced, (.0132, .0136)[variant], (.495, .548, .137), stool=.132)
+    return assemble(mesh, f'tussock_{variant}' + ('_lod1' if reduced else ''),
+                    [(.95, .84, .76), (1.12, .98, .93)][variant])
 
 
 def sedge(mat, variant, reduced):
+    mesh = blades(mat, variant, reduced, (.01355, .0139)[variant], (.36, .511, .064))
+    return assemble(mesh, f'sedge_{variant}' + ('_lod1' if reduced else ''),
+                    [(.62, .53, .42), (.78, .65, .56)][variant])
+
+
+def blades(mat, variant, reduced, coarse_width, color, stool=.053):
     """Arching blades from a tight stool. Keep both upright and trailing leaves."""
     mesh = Opaque(mat)
     for i in range(15 if reduced else 28):
         angle = i*2.399963 + variant
         d = radial(angle)
         r = (i*11 % 28)/28
-        side = UP.cross(d)*((.01355, .0139)[variant] if reduced else .008)
-        base = d*.053*r + UP*FOOT
+        side = UP.cross(d)*(coarse_width if reduced else .008)
+        base = d*stool*r + UP*FOOT
         h = (.44+.073*math.sin(5*i+variant))*(1-.46*r)
-        tint = np.array((.36, .511, .064))*(.84+.16*math.cos(3*i))
+        tint = np.array(color)*(.84+.16*math.cos(3*i))
         prev = None
         for t in ((0, .56, 1) if reduced else (0, .36, .72, 1)):
             p = base + d*(.047+.30*r)*t*t + UP*h*t*(1.73-(.61+.62*r)*t)
@@ -490,32 +648,139 @@ def sedge(mat, variant, reduced):
             elif prev:
                 mesh.surface(*prev, pair[1], pair[0])
             prev = pair
-    return assemble(mesh, f'sedge_{variant}' + ('_lod1' if reduced else ''),
-                    [(.62, .53, .42), (.78, .65, .56)][variant])
+    return mesh
 
 
 def horsetail(mat, variant, reduced):
     """Tapered jointed stems with stacked radial whorls above the wet gaps."""
     mesh = Opaque(mat)
-    for i in range(5):
+    for i in range(9):
         d = radial(2.4*i+variant)
-        root = d*(.064*i) + UP*FOOT
-        end = root + d*.041 + UP*(.75-.067*i+.045*math.sin(7*i+variant))
-        shoot(mesh, root, end, .008 if reduced else .007)
-        mesh.uv[-9:] = [(.62, .04), (.65, .04), (.64, .44)]*3
-        mesh.colors[-9:] = [(.21, .29, .039, 1)]*9
-        for j in ((0, 2, 4) if reduced else range(5)):
+        root = d*(.095*math.sqrt(i)) + UP*FOOT
+        end = root + d*.025 + UP*(.78-.028*i+.062*math.sin(5*i+variant))
+        stalk(mesh, root, end, .014 if reduced else .013)
+        for j in ((0, 3) if reduced else range(5)):
             p = root.lerp(end, .42+.12*j)
-            count = 2 if reduced else 5
+            count = 2 if reduced else 4
             for k in range(count):
                 axis = radial(i + j*1.1 + TAU*k/count)
                 tip = p + axis*(.143-.017*j) + UP*(.013+.011*j)
-                side = UP.cross(axis)*(.012 if reduced else .004)
+                side = UP.cross(axis)*((.0144, .0206)[variant] if reduced else .006)
                 n = (UP-axis*.3).normalized()
                 mesh.surface((p-side, n, (.23, .36, .038, 1)), (tip, n, (.57, .71, .103, 1)),
                              (p+side, n, (.29, .42, .05, 1)))
     return assemble(mesh, f'horsetail_{variant}' + ('_lod1' if reduced else ''),
-                    [(.71, .58, .69), (.56, .48, .47)][variant])
+                    [(.76, .64, .79), (.64, .57, .62)][variant])
+
+
+# Colony span, height, shoots, leaves per shoot and linear colour.
+HERBS = {
+    'cranesbill': (1.12, .53, 6, 3, (.172, .39, .041)),
+    'valleylily': (.91, .30, 6, 2, (.236, .49, .067)),
+    'anemone': (.89, .225, 6, 3, (.247, .443, .061)),
+    'maylily': (.83, .192, 7, 2, (.188, .359, .055)),
+    'meadowsweet': (1.03, 1.04, 4, 5, (.229, .38, .048)),
+}
+BUDGET.update({form: (250, 560) for form in HERBS})
+
+
+def herb_leaf(mesh, form, base, angle, reach, rise, tint, reduced):
+    # A folded midrib with independently scalloped margins. The reduced
+    # blade keeps the arch, the broad shoulders and the pointed end.
+    d = radial(angle)
+    across = UP.cross(d)
+    lobed = form in ('cranesbill', 'anemone')
+    width = {'cranesbill': .65, 'anemone': .54, 'valleylily': .26,
+             'maylily': .47, 'meadowsweet': .38}[form]
+    if reduced:
+        profile = (.94, .94)
+    elif lobed:
+        profile = (.58, .98, .72, 1., .55, .61)
+    elif form == 'maylily':
+        profile = (.95, 1., .76, .46)
+    else:
+        profile = (.59, .93, 1., .65)
+    left = right = mid = (base, UP, moss_color(tint, .41))
+    for j, w in enumerate((*profile, 0)):
+        t = (j+1)/(len(profile)+1)
+        p = base+d*reach*t + UP*(rise*t+reach*.34*math.sin(math.pi*t))
+        n = (UP-d*(rise/reach+1.07*math.cos(math.pi*t))).normalized()
+        centre = (p, n, moss_color(tint, .96+.53*t))
+        if not w:
+            if reduced:
+                mesh.surface(right, centre, left)
+            else:
+                mesh.surface(right, centre, mid)
+                mesh.surface(mid, centre, left)
+            break
+        edge = across*reach*width*w
+        if reduced and lobed:
+            edge *= .974
+        if form == 'maylily' and j == 0:
+            p -= d*.15*reach
+        # Fold around a lighter vein, twisting the two margins as the blade opens.
+        p += n*(.13*reach*w*math.sin(math.pi*t))
+        edge += n*(.11*reach*w*math.sin(angle+3*t))
+        l = (p+edge, (n-across*.32).normalized(), moss_color(tint, .51+.33*t))
+        r = (p-edge, (n+across*.32).normalized(), moss_color(tint, .46+.34*t))
+        if reduced:
+            if j:
+                mesh.surface(right, r, l, left)
+            else:
+                mesh.surface(mid, r, l)
+        elif j:
+            mesh.surface(right, r, centre, mid)
+            mesh.surface(mid, centre, l, left)
+        else:
+            mesh.surface(mid, r, centre)
+            mesh.surface(mid, centre, l)
+        left, right, mid = l, r, centre
+
+
+def herb(form, mat, variant, reduced):
+    span, height, count, leaves, color = HERBS[form]
+    mesh = Opaque(mat)
+    rng = random.Random(6811+variant+count)
+    tall = form == 'meadowsweet'
+    lily = form == 'valleylily'
+    for i in range(count):
+        a = i*2.399963+variant+rng.uniform(-.24, .24)
+        root = radial(a)*(.39*math.sqrt(i/count))+UP*FOOT
+        h = height*rng.uniform(.72, 1.03)
+        tip = root + radial(a)*.078 + UP*(h-FOOT)
+        flowering = i%3 == variant
+        end = tip if flowering else root.lerp(tip, .69 if not lily else .32)
+        stalk(mesh, root, end, .009)
+        for j in range(leaves):
+            t = (.26+j*.10 if tall else .23+j*.06 if lily else .47+j*.09)
+            angle = a+j*2.65+rng.uniform(-.25, .25)
+            reach = rng.uniform(.151, .245)*(.82 if form == 'maylily' else 1.)
+            rise = h*(.63 if lily else rng.uniform(.06, .23))
+            herb_leaf(mesh, form, root.lerp(tip, t), angle, reach, rise,
+                      np.array(color)*rng.uniform(.76, 1.21), reduced)
+        if not flowering:
+            continue
+        tint = np.array((.64, .264, .97) if form == 'cranesbill' else (1., .985, .81))
+        if tall or lily:
+            for j in range(5 if not reduced else 2):
+                d = radial(a+2.4*j)
+                node = tip.lerp(root, .023*j*(2 if reduced else 1)/(h-FOOT))
+                if tall:
+                    p = node+d*(.035*math.sqrt(j))
+                    if j:
+                        stalk(mesh, node.lerp(root, .068), p, .005)
+                    flower(mesh, p, .058 if reduced else .036, .021, tint, 4 if reduced else 7)
+                    if not reduced:
+                        flower(mesh, p+UP*.015+d*.017, .021, .017, tint, 3)
+                else:
+                    flower(mesh, node+d*.008, .019 if reduced else .013, .017,
+                           tint, 4 if reduced else 7)
+        else:
+            radius = .019 if form == 'maylily' else .043
+            flower(mesh, tip, radius, .013, tint, 4 if reduced else 12, True)
+    smooth_surface(mesh, .009)
+    return assemble(mesh, f'{form}_{variant}' + ('_lod1' if reduced else ''),
+                    (span*(.94+.06*variant), span*(.85-.12*variant), height*(.86+.14*variant)))
 
 
 def hummock(mat, variant, reduced):
@@ -914,7 +1179,7 @@ def opaque_export(obj, out, stats):
                                  len(payload), 0x4E4F534A) + payload + tail)
     prim, = doc['meshes'][0]['primitives']
     mat = doc['materials'][prim['material']]
-    assert mat['name'] == 'rock_stone' and mat.get('alphaMode', 'OPAQUE') == 'OPAQUE'
+    assert mat['name'] == ('peat_water' if obj.name.startswith('pool_') else 'rock_stone') and mat.get('alphaMode', 'OPAQUE') == 'OPAQUE'
     assert {'POSITION', 'NORMAL', 'COLOR_0', 'TEXCOORD_0'} <= prim['attributes'].keys()
     assert doc['accessors'][prim['indices']]['count'] == stats['triangles']*3
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -976,7 +1241,13 @@ def projected_cover(mesh, levels=None):
     return result
 
 
-def build(out):
+def study_tiles(shot, job_path):
+    root = job_path.resolve().parent
+    path = shot['tiles']['json'].replace('@G@', str(root/'game')).replace('@P@', str(root))
+    return json.loads(Path(path).read_text())
+
+
+def build(out, forms=None):
     objects, stats = {}, {}
     mat = surface_material(out)
     for form, builder, count in [('bilberry', bilberry, 4), ('moss', hummock, 3),
@@ -984,8 +1255,13 @@ def build(out):
                                  ('litter', litter, 1), ('log', fallen_log, 1),
                                  ('bedrock', bedrock, 5), ('duff', duff, 2),
                                  ('sedge', sedge, 2), ('horsetail', horsetail, 2),
+                                 ('lichen', lichen, 3), ('pool', pool, 2),
+                                 ('cotton', cotton, 2), ('tussock', tussock, 2),
+                                 *((form, herb, 2) for form in HERBS),
                                  *((form, cushion_colony, len(spec)) for form, spec in CUSHIONS.items()),
                                  *((form, dwarf_shrub, 3) for form in SHRUBS)]:
+        if forms is not None and form not in forms:
+            continue
         plants = form in ('bilberry', 'fern', *SHRUBS)
         if plants:
             alpha = leaf_maps(form, out)
@@ -993,7 +1269,7 @@ def build(out):
         for i in range(count):
             if form in SHRUBS:
                 pair = [builder(form, out, alpha, i, reduced) for reduced in (False, True)]
-            elif form in CUSHIONS:
+            elif form in CUSHIONS or form in HERBS:
                 pair = [builder(form, mat, i, reduced) for reduced in (False, True)]
             elif plants:
                 pair = [builder(out, alpha, i, reduced) for reduced in (False, True)]
@@ -1005,7 +1281,7 @@ def build(out):
                 s = land.measure(obj)
                 if plants:
                     s['projected_leaf_m2'] = projected_cover(obj.data, levels)
-                elif form in ('bedrock', 'duff', 'sedge', 'horsetail', *CUSHIONS):
+                elif form in ('bedrock', 'duff', 'sedge', 'horsetail', 'lichen', 'pool', 'cotton', 'tussock', *CUSHIONS, *HERBS):
                     s['projected_opaque_m2'] = projected_cover(obj.data)
                 if form == 'bedrock':
                     lo, hi = (1.2, 1.8) if i < 2 else (.05, .25)
@@ -1047,7 +1323,11 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     bpy.ops.object.select_all(action='SELECT')
     bpy.ops.object.delete(use_global=False)
-    objects, stats = build(out)
+    forms = None
+    if args.study_job:
+        forms = {p['name'].rsplit('_', 1)[0] for shot in json.loads(args.study_job.read_text())['shots']
+                 for tile in study_tiles(shot, args.study_job)['tiles'] for p in tile['placements']}
+    objects, stats = build(out, forms)
     metrics = dict(blender=bpy.app.version_string, models=stats,
                    script_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
     if not args.skip_previews:
@@ -1323,10 +1603,10 @@ def previews(objects, out, job_path, anchor):
         job = json.loads(job_path.read_text())
         w, h = job['size']
         for shot in job['shots']:
-            path = Path(shot['tiles']['json'].replace('@G@', str(job_path.resolve().parent/'game')))
             plants = []
-            for name, x, y, size, yaw in study_placements(json.loads(path.read_text()), anchor):
-                if math.hypot(x, y) >= shot['tiles']['near']:
+            ex, ey, _ = shot['views'][0]['patch_eye']
+            for name, x, y, size, yaw in study_placements(study_tiles(shot, job_path), anchor):
+                if math.hypot(x-ex, y-ey) >= shot['tiles']['near']:
                     name += '_lod1'
                 plants.append(instance(objects[name], x, y, size, yaw))
             for view in shot['views']:

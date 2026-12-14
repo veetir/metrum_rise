@@ -9,7 +9,8 @@
 extends Node3D
 
 const TreeSpecies := preload("res://scripts/renderers/tree_species.gd")
-const CARD_FORMS := ["bilberry", "fern", "lingonberry", "heather", "crowberry", "bogberry"]
+const CARD_FORMS := ["bilberry", "fern", "lingonberry", "heather", "crowberry", "bogberry",
+	"labrador", "gale", "willow"]
 # The study render's duff ramp, linear, mottled per vertex (Blender noise ramp .35 to .65).
 const FLOOR_DARK := Color(0.026, 0.012, 0.006)
 const FLOOR_LIGHT := Color(0.123, 0.067, 0.031)

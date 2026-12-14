@@ -406,16 +406,19 @@ vec3 terrain_debug_lod_color(float lod_step) {
 // The forest floor's far colour (linear albedo) per biome class, or r < 0 where the class grows
 // no floor. Matches BIOME_SETS and the DUFF far colours in understory_floor.gd.
 vec3 understory_far_color(int id) {
-	if (id == 0 || id == 1 || id == 10) return vec3(0.05, 0.07, 0.025);
+	if (id == 0 || id == 10) return vec3(0.05, 0.07, 0.025);
+	if (id == 1) return vec3(0.044, 0.073, 0.016);
 	if (id == 2 || id == 9) return vec3(0.08, 0.086, 0.052);
 	if (id == 3) return vec3(0.079, 0.085, 0.054);
-	if (id == 4 || id == 5) return vec3(0.07, 0.08, 0.03);
+	if (id == 4) return vec3(0.10, 0.15, 0.028);
+	if (id == 5) return vec3(0.122, 0.168, 0.044);
+	if (id == 7) return vec3(0.047, 0.069, 0.017);
 	return vec3(-1.0);
 }
-// Dry heath, esker and rocky forest grow their floor without the stand ramp (OPEN_CANOPY_SETS in
-// understory_floor.gd).
+// Dry heath, esker, rocky forest, pine mire and lakeshore grow their floor without the stand ramp
+// (OPEN_CANOPY_SETS in understory_floor.gd).
 bool understory_open_canopy(int id) {
-	return id == 2 || id == 3 || id == 9;
+	return id == 2 || id == 3 || id == 5 || id == 7 || id == 9;
 }
 // The share of open-canopy classes over the stand's 3 x 3 taps. Taking the class at the pixel
 // alone switched the ramp off at each 8 m class texel's edge, and a rocky block in a sparse mesic

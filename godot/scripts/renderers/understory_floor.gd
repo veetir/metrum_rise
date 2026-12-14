@@ -20,21 +20,22 @@ extends Node3D
 
 const TreeSpecies := preload("res://scripts/renderers/tree_species.gd")
 const TILE_DIR := "res://assets/models/vegetation/understory/tiles/"
-const CARD_FORMS := ["bilberry", "fern", "lingonberry", "heather", "crowberry", "bogberry"]
+const CARD_FORMS := ["bilberry", "fern", "lingonberry", "heather", "crowberry", "bogberry",
+	"labrador", "gale", "willow"]
 # Small dressing the reduced ring leaves out: most of a tile's instances, none of its read.
 const NEAR_ONLY := ["litter", "duff"]
 # Opaque forms large enough to be worth a shadow, in the full ring only.
 const SHADOW_FORMS := ["bedrock", "rock", "log"]
 # Biome id (refs/biomes INTERFACE) to floor set; ids without one grow no floor.
 const BIOME_SETS := {
-	0: "mesic", 1: "mesic", 2: "dry_heath", 3: "rocky", 4: "spruce_mire", 5: "spruce_mire",
-	9: "dry_heath", 10: "mesic",
+	0: "mesic", 1: "herb_rich", 2: "dry_heath", 3: "rocky", 4: "spruce_mire", 5: "pine_mire",
+	7: "lakeshore", 9: "dry_heath", 10: "mesic",
 }
-const SET_NAMES := ["mesic", "dry_heath", "rocky", "spruce_mire"]
-# Sets of open-canopy site types: heath and rock ground stays heath and rock under a few pines,
-# so they grow wherever their biome is, without the crown cover ramp the closed-stand sets take
-# (terrain_surface.gdshaderinc understory_open_canopy matches).
-const OPEN_CANOPY_SETS := ["dry_heath", "rocky"]
+const SET_NAMES := ["mesic", "dry_heath", "rocky", "spruce_mire", "pine_mire", "herb_rich", "lakeshore"]
+# Sets of open-canopy site types: heath, rock, open bog and shore stay what they are under a few
+# trees or none, so they grow wherever their biome is, without the crown cover ramp the
+# closed-stand sets take (terrain_surface.gdshaderinc understory_open_canopy matches).
+const OPEN_CANOPY_SETS := ["dry_heath", "rocky", "pine_mire", "lakeshore"]
 const CHUNK_M := 48.0
 const GROUND_STEP_M := 1.0
 const FULL_M := 36.0
@@ -54,7 +55,10 @@ const DUFF := {
 	"mesic": [Color(0.026, 0.012, 0.006), Color(0.123, 0.067, 0.031), Color(0.05, 0.07, 0.025)],
 	"dry_heath": [Color(0.06, 0.04, 0.022), Color(0.2, 0.15, 0.09), Color(0.08, 0.086, 0.052)],
 	"rocky": [Color(0.05, 0.035, 0.02), Color(0.17, 0.12, 0.07), Color(0.079, 0.085, 0.054)],
-	"spruce_mire": [Color(0.012, 0.008, 0.005), Color(0.05, 0.035, 0.02), Color(0.07, 0.08, 0.03)],
+	"spruce_mire": [Color(0.012, 0.008, 0.005), Color(0.05, 0.035, 0.02), Color(0.10, 0.15, 0.028)],
+	"pine_mire": [Color(0.018, 0.012, 0.006), Color(0.075, 0.054, 0.02), Color(0.122, 0.168, 0.044)],
+	"herb_rich": [Color(0.022, 0.012, 0.006), Color(0.103, 0.058, 0.023), Color(0.044, 0.073, 0.016)],
+	"lakeshore": [Color(0.023, 0.018, 0.009), Color(0.112, 0.086, 0.041), Color(0.047, 0.069, 0.017)],
 }
 const FAR_BAND_M := Vector2(15.0, 45.0)
 
