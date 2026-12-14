@@ -15,6 +15,8 @@
 ## A shot may name a `world` (a world definition, started as a new game with the default
 ## vegetation) instead of a `save`. `visual` ({mode: value}, in the shot or the job) switches
 ## debug visual modes through the debug console after the load, as the `visual` command does.
+## `biome_paint` ([{at: [x, z], radius, class}], in the shot) paints the biome map after the load,
+## one brush stroke a disc (`paint_biome`, `VEG-41`); a refused disc fails the shot.
 extends SceneTree
 
 var _job: Dictionary
@@ -59,6 +61,15 @@ func _shoot(shot: Dictionary) -> void:
 	var records: Array = []
 	_patch = null
 	_tiles = null
+	for i in shot.get("biome_paint", []).size():
+		var paint: Dictionary = shot["biome_paint"][i]
+		var at := Vector2(paint["at"][0], paint["at"][1])
+		var result: Dictionary = _sim.paint_biome(at, float(paint["radius"]), int(paint["class"]), i + 1, true)
+		_sim.end_biome_stroke()
+		print("STILLS biome paint %s r %s class %s: %s" % [at, paint["radius"], paint["class"], result])
+		if int(result.get("refusal", 0)) != 0 or int(result.get("changed", 0)) == 0:
+			_failed = true
+			push_error("STILLS: the biome paint at %s changed nothing: %s" % [at, result])
 	if shot.has("patch"):
 		# Debug: the modelled forest-floor study patch on the terrain (understory_patch.gd).
 		var spec: Dictionary = shot["patch"]
