@@ -28518,8 +28518,9 @@ crown cover; the closed-stand sets keep the `40 m` stand ramp, and both the floo
 blend the two by the open-canopy share over about `24 m` of biome texels, so a class edge is no
 step. The terrain's stand takes a 3 x 3 grid of taps `12 m` apart. The floor's ground follows the
 triangles the terrain draws (`terrain.gd drawn_ground`; the ungraded query is bilinear), so low
-plants no longer sink into half of each cell. Open: past the fade, a dry heath or rocky area
-among sparse mesic stand shows as a block of its far colour along the `8 m` class texels.
+plants no longer sink into half of each cell. The terrain reads the class through the floor's
+`3.5 m` border jitter, so past the fade a dry heath or rocky area among sparse mesic stand shows
+as an irregular patch of its far colour rather than a block of `8 m` texels.
 
 The same classes on the CPU: `get_biome_grid(rect)` gives the bytes of the smallest grid of those
 8 m texels covering a world rectangle, with its `origin` (a multiple of 8 m), `texel_m`, size and

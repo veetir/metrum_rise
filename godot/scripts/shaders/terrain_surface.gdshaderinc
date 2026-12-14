@@ -417,6 +417,14 @@ vec3 understory_far_color(int id) {
 bool understory_open_canopy(int id) {
 	return id == 2 || id == 3 || id == 9;
 }
+// The class at a point with the floor's border jitter (understory_floor.gd _set_at,
+// BORDER_JITTER_M), so the terrain's class edges wander with the floor's instead of following
+// the 8 m texels in straight steps.
+int understory_class_at(vec2 world_xz) {
+	vec2 jitter = vec2(sin(world_xz.x * 0.31 + sin(world_xz.y * 0.23) * 2.0),
+		cos(world_xz.y * 0.29 + sin(world_xz.x * 0.19) * 2.0));
+	return biome_class_at(world_xz + jitter * 3.5);
+}
 // The share of open-canopy classes over the stand's 3 x 3 taps. Taking the class at the pixel
 // alone switched the ramp off at each 8 m class texel's edge, and a rocky block in a sparse mesic
 // stand drew as a hard-edged square of floor colour.
@@ -424,7 +432,7 @@ float understory_open_share(vec2 world_xz) {
 	float open = 0.0;
 	for (int j = -1; j <= 1; j++) {
 		for (int i = -1; i <= 1; i++) {
-			open += understory_open_canopy(biome_class_at(world_xz + vec2(float(i), float(j)) * 12.0))
+			open += understory_open_canopy(understory_class_at(world_xz + vec2(float(i), float(j)) * 12.0))
 				? 1.0 : 0.0;
 		}
 	}
@@ -1076,7 +1084,7 @@ void fragment() {
 			// The 3D forest floor (understory_floor.gd) grows where the biome map has forest floor
 			// and the stand, crown cover averaged over about 40 m, is closed enough. Past its rings
 			// the ground carries the floor's mean colour, so the floor ends in no edge.
-			int understory_class = biome_class_at(var_world_pos.xz);
+			int understory_class = understory_class_at(var_world_pos.xz);
 			vec3 understory_far = understory_far_color(understory_class);
 			if (understory_far.r >= 0.0) {
 				float stand = mix(understory_stand(var_world_pos.xz, land_cover, cover_uv), 1.0,
