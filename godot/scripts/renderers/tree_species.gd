@@ -150,8 +150,10 @@ const ROCK_MODEL_DIR := "rocks/"
 # composed patches (scripts/benchmarks/understory_patch.gd), never one by one in the plant pool.
 const UNDERSTORY_MODEL_DIR := "understory/"
 const IMPOSTOR_DIR := "impostors/"
-static var _understory_material: ShaderMaterial
-static var _understory_solid_material: ShaderMaterial
+# The opaque floor models' materials by "fade"/"solid" and level ("_lod1" for the reduced one):
+# understory_floor.gd sets each level its own hand-over band.
+static var _understory_materials := {}
+static var _understory_source: StandardMaterial3D
 
 # Per model directory, the converter's measured means of each form.
 static var _model_info: Dictionary = {}
@@ -846,24 +848,26 @@ static func _rock(variant: int) -> ArrayMesh:
 
 ## One opaque forest-floor model on the shared understory atlas: vertex colour tints the atlas,
 ## as the rock material does. A model that fades (floor_fade.gdshaderinc) thins out with the
-## carpet; a large one (bedrock, a log) keeps to its ring, because the ground it covers has no
-## far colour of its own and showed through as the bedrock's square texels. Startup only:
-## O(vertices) for the tangents.
+## carpet; a large one (bedrock, a log) keeps to its ring without thinning, because the ground it
+## covers has no far colour of its own and showed through as the bedrock's square texels. Each
+## level has its own material, so a full model and its reduced one hand over by distance.
+## Startup only: O(vertices) for the tangents.
 static func _understory_opaque(model: String, fades := true) -> ArrayMesh:
 	if _form_meshes.has(model):
 		return _form_meshes[model]
 	if not VegetationPack.available():
 		return _no_pack_mesh()
-	if _understory_material == null:
-		var source := StandardMaterial3D.new()
-		source.vertex_color_use_as_albedo = true
-		source.albedo_texture = _mipmapped(UNDERSTORY_MODEL_DIR + "understory_albedo.png", false)
-		source.normal_enabled = true
-		source.normal_texture = _mipmapped(UNDERSTORY_MODEL_DIR + "understory_normal.png", true)
-		source.roughness = 0.92
-		_understory_material = WindowMaterials.create(source, false, WindowMaterials.DEFAULT_BRIGHTNESS,
-			Vector2.ZERO, false, true)
-		_understory_solid_material = WindowMaterials.create(source)
+	var material_key := ("fade" if fades else "solid") + ("_lod1" if model.ends_with("_lod1") else "")
+	if _understory_source == null:
+		_understory_source = StandardMaterial3D.new()
+		_understory_source.vertex_color_use_as_albedo = true
+		_understory_source.albedo_texture = _mipmapped(UNDERSTORY_MODEL_DIR + "understory_albedo.png", false)
+		_understory_source.normal_enabled = true
+		_understory_source.normal_texture = _mipmapped(UNDERSTORY_MODEL_DIR + "understory_normal.png", true)
+		_understory_source.roughness = 0.92
+	if not _understory_materials.has(material_key):
+		_understory_materials[material_key] = WindowMaterials.create(_understory_source, false,
+			WindowMaterials.DEFAULT_BRIGHTNESS, Vector2.ZERO, false, true)
 	var source_mesh := VegetationPack.mesh(UNDERSTORY_MODEL_DIR + model + ".glb")
 	var surface := SurfaceTool.new()
 	surface.create_from(source_mesh, 0)
@@ -876,7 +880,7 @@ static func _understory_opaque(model: String, fades := true) -> ArrayMesh:
 	surface = SurfaceTool.new()
 	surface.create_from_arrays(arrays)
 	surface.generate_tangents()
-	surface.set_material(_understory_material if fades else _understory_solid_material)
+	surface.set_material(_understory_materials[material_key])
 	var mesh := surface.commit()
 	_form_meshes[model] = mesh
 	return mesh

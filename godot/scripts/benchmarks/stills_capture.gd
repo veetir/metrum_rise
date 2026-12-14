@@ -11,13 +11,18 @@
 ## (the rounds' form: heights above the drawn ground at the eye's and target's plan points), or
 ## {name: "saved"} for the camera the save restored. Each image is <out>/<view>[_h<hour>][_plain].png: the hour suffix
 ## when the job has several hours, `_plain` for the walls' flat colour when `walls` is "both".
-## <out>/capture.json lists every image with whether the terrain settled before it was taken.
+## <out>/capture.json lists every image with whether the terrain settled before it was taken, and
+## the view's cost over the COST_FRAMES after it: mean triangles and draw calls a frame, and the mean
+## frame and GPU render times with vsync off. Stills runs are not timing runs: compare costs between runs of one machine only.
 ## A shot may name a `world` (a world definition, started as a new game with the default
 ## vegetation) instead of a `save`. `visual` ({mode: value}, in the shot or the job) switches
 ## debug visual modes through the debug console after the load, as the `visual` command does.
 ## `biome_paint` ([{at: [x, z], radius, class}], in the shot) paints the biome map after the load,
 ## one brush stroke a disc (`paint_biome`, `VEG-41`); a refused disc fails the shot.
 extends SceneTree
+
+# Frames over which each view's cost is averaged after its still.
+const COST_FRAMES := 30
 
 var _job: Dictionary
 var _scene: Node3D
@@ -132,10 +137,13 @@ func _shoot(shot: Dictionary) -> void:
 				var path := out.path_join(label + ".png")
 				var saved := root.get_texture().get_image().save_png(path) == OK
 				_failed = _failed or not saved
+				var cost := await _view_cost()
 				records.append({"image": label + ".png", "view": view["name"], "hour": float(hour),
 					"textured": textured, "settled": settled, "saved": saved,
-					"camera": _vector(get_root().get_camera_3d().global_position)})
+					"camera": _vector(get_root().get_camera_3d().global_position), "cost": cost})
 				print("STILL %s settled %s saved %s" % [path, settled, saved])
+				print("STILL COST %s triangles %.2fM draws %d frame %.2f ms gpu %.2f ms" % [label,
+					cost["triangles"] / 1.0e6, cost["draws"], cost["frame_ms"], cost["gpu_ms"]])
 	var record := {"v": 1, "save": source, "images": records,
 		"seconds": float(Time.get_ticks_msec() - started) / 1000.0}
 	var file := FileAccess.open(out.path_join("capture.json"), FileAccess.WRITE)
@@ -233,6 +241,29 @@ func _aim(view: Dictionary) -> void:
 	var target: Array = view["target"]
 	_camera.position = Vector3(eye[0], eye[1], eye[2])
 	_camera.look_at(Vector3(target[0], target[1], target[2]), Vector3.UP)
+
+# The held view's mean triangles, draw calls, wall frame time and GPU render time a frame over
+# COST_FRAMES, vsync off for them (the GPU time reads 0 where the driver has no timestamps).
+func _view_cost() -> Dictionary:
+	var viewport := root.get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(viewport, true)
+	var vsync := DisplayServer.window_get_vsync_mode()
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	for frame in 10:
+		await process_frame
+	var triangles := 0.0
+	var draws := 0.0
+	var gpu_ms := 0.0
+	var started := Time.get_ticks_usec()
+	for frame in COST_FRAMES:
+		await process_frame
+		triangles += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+		draws += RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
+		gpu_ms += RenderingServer.viewport_get_measured_render_time_gpu(viewport)
+	var frame_ms := float(Time.get_ticks_usec() - started) / 1000.0 / COST_FRAMES
+	DisplayServer.window_set_vsync_mode(vsync)
+	return {"triangles": triangles / COST_FRAMES, "draws": draws / COST_FRAMES,
+		"frame_ms": frame_ms, "gpu_ms": gpu_ms / COST_FRAMES}
 
 # Until the terrain is clean and settled three frames running (at most 60 s), then 60 frames more.
 func _settle() -> bool:

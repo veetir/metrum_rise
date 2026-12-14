@@ -439,6 +439,49 @@ vegetation pack, or none, grows the same plants in the same places.
   impostors), chosen against stills; hosting and pinning the packs (`tools/ci/content_packs.txt`)
   and fetching one for CI's Godot tests; refusing to remove the drawn pack while the game runs.
 
+## Forest floor detail by distance — VEG-43
+
+The 3D forest floor (`understory_floor.gd`) cost most of an eye-level forest frame. Counted from the
+pack's tiles, a floor set holds 8-9 plants a square metre at 1,700-2,100 triangles a square metre in
+full models and 350-400 in reduced ones; the models themselves are lean (140-500 triangles, a
+boulder 700, the reduced level about a third), so a simplifier would buy little. The cost was reach:
+full models were chosen per 48 m chunk by the chunk's nearest point, so the "36 m" full ring was a
+square of about 20,000 m² drawing some 40 million triangles before the cover thins them.
+
+The method follows plant LOD in large vegetation renderers (the switch distance scales with the
+plant's size, and every boundary dissolves per plant rather than per block), without their ray
+tracing:
+
+- **Step 1, per-plant switch (2026-12-14).** Each plant draws its full model out to its own switch
+  distance and its reduced model beyond, handing over plant by plant over `SWITCH_BAND_M` (3 m):
+  the hand-high cover at `SMALL_SWITCH_M` (12 m), rocks, bedrock and logs at `LARGE_SWITCH_M`
+  (36 m); litter and duff have no reduced model and end at the small switch. The hand-over is the
+  floor fade's hash (`floor_fade.gdshaderinc`): a full model's material keeps a plant while
+  `hash < 1 - ramp(d)` and its reduced model's while `hash >= 1 - ramp(d)` (`floor_fade_in_m`), so
+  exactly one of the two draws each plant. Chunks are 24 m; a chunk carries the levels its plants can
+  show from its nearest point (its band), so a chunk that straddles a switch carries both. The opaque
+  floor models have a material per level (`tree_species.gd` `_understory_materials`), sharing one
+  atlas.
+- **Step 2, floor impostors (next).** Past about 24 m each floor plant becomes a baked hemi-octahedral
+  impostor (one quad) from the tree impostor bake, and the ring ends in a dissolve rather than at
+  88 m.
+
+Step 1, measured with the stills tool's per-view cost (`stills_capture.gd`, mean of 30 frames after
+each still, vsync off, 1800x1000 window, the M2 Pro; the five-view floor job on the Kuopio world with
+painted biomes, the `vegetation-high` pack; before = the branch head without the change, same job).
+Stills runs are not timing runs; the frames compare between these two runs only.
+
+| View | Triangles before | after | Frame before | after |
+|---|---:|---:|---:|---:|
+| herb-rich, eye | 28.6 M | 14.0 M | 52.1 ms | 30.3 ms |
+| herb-rich, 18 m up | 29.6 M | 10.7 M | 60.0 ms | 30.2 ms |
+| spruce mire, eye | 24.1 M | 11.7 M | 46.3 ms | 27.8 ms |
+| dry heath, eye | 26.9 M | 13.8 M | 50.9 ms | 30.8 ms |
+| forest, 60 m up | 3.8 M | 2.7 M | 18.3 ms | 16.5 ms |
+
+The stills of the two runs differ by a mean 2-3 of 255 at eye level (5 from 18 m up, mostly the
+trees' wind phase). The GPU render time reads 0 on Metal, so the frame time is wall time.
+
 ## Local vegetation experiment (V01)
 
 Vegetation adds cosmetic trees to loaded worlds.

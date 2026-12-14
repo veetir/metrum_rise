@@ -11,10 +11,14 @@
 ## texels), the ground is open and the stand is closed enough (a ramp, so the floor frays into
 ## meadow). Each 12 m cell picks a tile variant, a quarter turn and a mirror from a hash.
 ##
-## Rings: chunks within FULL_M of the camera draw full models; out to REDUCED_M, the reduced
-## level without the litter and duff dressing; plants and duff thin out over FLOOR_FADE_M by
-## their distance from the camera. Beyond, the terrain colour backs the floor. Chunks
-## build incrementally, BUILD_BUDGET_US per frame, nearest first. The grass thins under the floor
+## Levels: each plant draws its full model out to its own switch distance (_switch_m: SMALL_SWITCH_M
+## for the low cover, LARGE_SWITCH_M for rocks and logs) and its reduced model beyond, handing over
+## plant by plant over SWITCH_BAND_M (floor_fade.gdshaderinc); the litter and duff dressing has no
+## reduced model and ends at its switch. Out to REDUCED_M plants and duff thin out over
+## FLOOR_FADE_M by their distance from the camera. Beyond, the terrain colour backs the floor.
+## A chunk carries the levels its plants can show from its nearest point (its band), so a chunk
+## that straddles a switch carries both and the shader keeps one per plant. Chunks build
+## incrementally, BUILD_BUDGET_US per frame, nearest first. The grass thins under the floor
 ## through the cover mask (grass.gdshader understory_mask).
 extends Node3D
 
@@ -24,7 +28,8 @@ const VegetationPack := preload("res://scripts/renderers/vegetation_pack.gd")
 const TILE_DIR := "understory/tiles/"
 const CARD_FORMS := ["bilberry", "fern", "lingonberry", "heather", "crowberry", "bogberry",
 	"labrador", "gale", "willow"]
-# Small dressing the reduced ring leaves out: most of a tile's instances, none of its read.
+# Small dressing with no reduced level: most of a tile's instances, none of its read past the
+# small switch.
 const NEAR_ONLY := ["litter", "duff"]
 # Opaque forms large enough to be worth a shadow, in the full ring only.
 const SHADOW_FORMS := ["bedrock", "rock", "log"]
@@ -38,9 +43,17 @@ const SET_NAMES := ["mesic", "dry_heath", "rocky", "spruce_mire", "pine_mire", "
 # trees or none, so they grow wherever their biome is, without the crown cover ramp the
 # closed-stand sets take (terrain_surface.gdshaderinc understory_open_canopy matches).
 const OPEN_CANOPY_SETS := ["dry_heath", "rocky", "pine_mire", "lakeshore"]
-const CHUNK_M := 48.0
+# A whole number of the 12 m tiles. Small, so the full models' share of a chunk that straddles
+# the small switch stays small.
+const CHUNK_M := 24.0
 const GROUND_STEP_M := 1.0
-const FULL_M := 36.0
+# Switch distances from full to reduced models, scaled by size as plant LOD is (a fern switches
+# near, a boulder far): the hand-high cover at SMALL_SWITCH_M, rocks and logs at LARGE_SWITCH_M.
+const SMALL_SWITCH_M := 12.0
+const LARGE_SWITCH_M := 36.0
+const SWITCH_BAND_M := 3.0
+# Chunk bands: a chunk whose nearest point lies beyond a switch draws no full model of that size.
+const BANDS_M := [SMALL_SWITCH_M, LARGE_SWITCH_M]
 const REDUCED_M := 90.0
 # The band over which the plants and the duff thin out by their distance from the camera, ending
 # inside REDUCED_M, so the ring ends in a fray rather than the chunks' straight sides
@@ -154,7 +167,7 @@ func _process(_delta: float) -> void:
 				var key := at + Vector2i(dx, dz)
 				var d := _chunk_distance(key, eye, height)
 				if d < REDUCED_M:
-					wanted[key] = 0 if d < FULL_M else 1
+					wanted[key] = _band(d)
 	for key: Vector2i in _chunks.keys():
 		if not wanted.has(key):
 			_drop(key)
@@ -171,6 +184,28 @@ func _process(_delta: float) -> void:
 			_finish(_building)
 			_building = {}
 	_update_mask(eye)
+
+static func _band(d: float) -> int:
+	var band := 0
+	for limit: float in BANDS_M:
+		if d >= limit:
+			band += 1
+	return band
+
+# The plant's switch from full to reduced model.
+static func _switch_m(name: String) -> float:
+	return LARGE_SWITCH_M if SHADOW_FORMS.has(name.get_slice("_", 0)) else SMALL_SWITCH_M
+
+# The levels a plant draws in a chunk of `band`: the full model while the chunk's nearest point
+# lies inside its switch, the reduced one unless it has none.
+func _level_keys(name: String, band: int) -> Array:
+	var keys := []
+	var nearest: float = 0.0 if band == 0 else BANDS_M[band - 1]
+	if nearest < _switch_m(name):
+		keys.append(name)
+	if not _near_only(name):
+		keys.append(name + "_lod1")
+	return keys
 
 func _chunk_distance(key: Vector2i, eye: Vector2, height: float) -> float:
 	var lo := Vector2(key) * CHUNK_M
@@ -329,7 +364,7 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 	var h := _hash(tx, tz)
 	var turn := (h >> 4) % 4
 	var mirror := ((h >> 6) & 1) == 1
-	var far: bool = build["level"] == 1
+	var band: int = build["level"]
 	var transforms: Dictionary = build["transforms"]
 	var c := cos(turn * PI / 2.0)
 	var s_ := sin(turn * PI / 2.0)
@@ -345,7 +380,8 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 		var sizes: PackedFloat32Array = tile["size"]
 		for i in model.size():
 			var name := _models[model[i]]
-			if far and _near_only(name):
+			var keys := _level_keys(name, band)
+			if keys.is_empty():
 				continue
 			var lx := xs[i]
 			var yaw := yaws[i]
@@ -360,9 +396,9 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 			if cover <= 0.0 or _random(xz) >= cover or _set_at(build, xz) != set_name:
 				continue
 			var basis := Basis(Vector3.UP, yaw + turn * PI / 2.0).scaled(Vector3.ONE * sizes[i])
-			var key := name + ("_lod1" if far else "")
-			var list: Array = transforms.get_or_add(key, [])
-			list.append(Transform3D(basis, Vector3(xz.x, _height_at(build, xz), xz.y)))
+			var at := Transform3D(basis, Vector3(xz.x, _height_at(build, xz), xz.y))
+			for key: String in keys:
+				(transforms.get_or_add(key, []) as Array).append(at)
 
 func _near_only(name: String) -> bool:
 	for prefix: String in NEAR_ONLY:
@@ -374,7 +410,6 @@ func _finish(build: Dictionary) -> void:
 	var key: Vector2i = build["key"]
 	var node := Node3D.new()
 	node.name = "Chunk_%d_%d" % [key.x, key.y]
-	var far: bool = build["level"] == 1
 	var count := 0
 	var transforms: Dictionary = build["transforms"]
 	for name: String in transforms:
@@ -391,7 +426,8 @@ func _finish(build: Dictionary) -> void:
 		draw.multimesh = mm
 		var form := name.get_slice("_", 0)
 		draw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON \
-			if not far and SHADOW_FORMS.has(form) else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if not name.ends_with("_lod1") and SHADOW_FORMS.has(form) \
+			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(draw)
 		count += list.size()
 	_add_duff(build, node)
@@ -431,10 +467,22 @@ func _mesh(name: String) -> ArrayMesh:
 			name, TreeSpecies.SHRUB_SWAY_PER_M)
 	else:
 		mesh = TreeSpecies._understory_opaque(name, not SHADOW_FORMS.has(name.get_slice("_", 0)))
-	# The floor's own materials: no other drawing shares them.
+	# The floor's own materials, one per form (or opaque kind) and level: no other drawing shares
+	# them, and the models sharing one share their switch. A full model ends over its switch band
+	# and its reduced model starts there; a reduced rock or log keeps to the ring unthinned.
+	var reduced := name.ends_with("_lod1")
+	var switch := _switch_m(name)
+	var band := Vector2(switch - SWITCH_BAND_M, switch)
+	var thins := not SHADOW_FORMS.has(name.get_slice("_", 0))
 	for surface in mesh.get_surface_count():
 		var material := mesh.surface_get_material(surface) as ShaderMaterial
-		if material != null:
+		if material == null:
+			continue
+		if not reduced:
+			material.set_shader_parameter("floor_fade_m", band)
+			continue
+		material.set_shader_parameter("floor_fade_in_m", band)
+		if thins:
 			material.set_shader_parameter("floor_fade_m", FLOOR_FADE_M)
 	_meshes[name] = mesh
 	return mesh

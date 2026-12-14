@@ -7,11 +7,18 @@
 
 // Materials outside the floor keep the default band, which drops nothing.
 uniform vec2 floor_fade_m = vec2(1.0e9, 2.0e9);
+// The band over which a reduced model takes over from its full one (understory_floor.gd
+// _switch_m): the full model's floor_fade_m is this band, and its reduced model's floor_fade_in_m.
+// A plant kept by one is dropped by the other, as both read the same hash of the same origin.
+// The default keeps every plant.
+uniform vec2 floor_fade_in_m = vec2(-2.0, -1.0);
 
 // Whether the floor plant at `origin` is drawn from `main_camera`. Call from vertex(), where
 // MODEL_MATRIX includes the MultiMesh instance's transform.
 bool floor_fade_keeps(vec3 origin, vec3 main_camera) {
-	float share = 1.0 - smoothstep(floor_fade_m.x, floor_fade_m.y, distance(origin, main_camera));
+	float d = distance(origin, main_camera);
+	float share = 1.0 - smoothstep(floor_fade_m.x, floor_fade_m.y, d);
+	float taken = 1.0 - smoothstep(floor_fade_in_m.x, floor_fade_in_m.y, d);
 	// An integer hash of the plant's centimetre position: float sine hashes lose their bits at
 	// world coordinates of kilometres.
 	uvec2 p = uvec2(ivec2(floor(origin.xz * 100.0)));
@@ -19,5 +26,6 @@ bool floor_fade_keeps(vec3 origin, vec3 main_camera) {
 	h ^= h >> 16u;
 	h *= 0x7feb352du;
 	h ^= h >> 15u;
-	return float(h & 0xffffu) / 65536.0 < share;
+	float u = float(h & 0xffffu) / 65536.0;
+	return u < share && u >= taken;
 }
