@@ -54,10 +54,12 @@ ROCKS = 6
 # Forest-floor forms from tools/model_understory.py and their model counts: card plants, then the
 # opaque forms on the shared understory atlas.
 UNDERSTORY_PLANTS = (("bilberry", 4), ("fern", 3), ("lingonberry", 3), ("heather", 3),
-                     ("crowberry", 3), ("bogberry", 3))
+                     ("crowberry", 3), ("bogberry", 3), ("labrador", 3), ("gale", 3), ("willow", 3))
 UNDERSTORY_OPAQUE = (("moss", 3), ("rock_moss", 6), ("litter", 1), ("log", 1), ("bedrock", 5),
-                     ("lichen", 3), ("drymoss", 2), ("duff", 2), ("sphagnum", 4),
-                     ("sedge", 2), ("horsetail", 2))
+                     ("lichen", 3), ("drymoss", 2), ("duff", 2), ("sphagnum", 5),
+                     ("sedge", 2), ("horsetail", 2), ("pool", 2), ("cotton", 2), ("tussock", 2),
+                     ("cranesbill", 2), ("valleylily", 2), ("anemone", 2), ("maylily", 2),
+                     ("meadowsweet", 2))
 SIZE = 512
 THRESHOLD = 0.4
 # The card shader samples mip 4 for its depth term; see vegetation_wind_cards.gdshader.

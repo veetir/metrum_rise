@@ -5,10 +5,11 @@
 The mesic set uses the study patch's colonies and glades. The rocky and dry heath sets
 share low shrub and lichen bands, with exposed stone measured from the converted meshes.
 Dry heath (site 2) occupies even tiles and the sandier esker (site 9) odd tiles. Spruce
-mire (site 4) follows raised banks around dark peat channels. Coordinates are Blender's
+and pine mire (sites 4 and 5) follow raised banks around dark peat channels.
+Herb-rich (site 1) and lakeshore (site 7) alternate tall drifts with lower openings. Coordinates are Blender's
 x east, y north in metres from the centre of a 12 m square, wrapping at its edges.
 
-blender -b --factory-startup --python tools/understory_tiles.py -- <out.json> [--set mesic|rocky|dry_heath|spruce_mire]
+blender -b --factory-startup --python tools/understory_tiles.py -- <out.json> [--set mesic|rocky|dry_heath|spruce_mire|pine_mire|herb_rich|lakeshore]
 
 Blender only for its numpy; reads the model footprints from the converted GLBs.
 """
@@ -144,24 +145,49 @@ def heath(rng, index, rocky, place, stone, cell):
         else:
             name = f'drymoss_{rng.randrange(2)}'
         size = rng.uniform(.48, 1.07) * (.77 if esker else 1)
+        if not rocky and name.startswith('heather'):
+            size = min(1.02, max(.66, size))
+        if not rocky and name.startswith('lichen'):
+            size = min(1., .57+.43*size)
         place(name, x, y, size)
         if rng.random() < .18:
             place(f'drymoss_{rng.randrange(2)}', x+.19, y-.16, rng.uniform(.42, .81))
 
 
-def mire(rng, index, place):
+def mire(rng, index, place, pine):
     # A sinuous channel, with horsetails just inside its banks and a skirt
     # of sedges outside. Only the raised shoulders support dwarf shrubs.
     a, b = rng.random()*TAU, rng.random()*TAU
-    for x, y in lattice(rng, 23, .18):
+    for x, y in lattice(rng, 22 if pine else 23, .18):
         place('duff_1', x, y, rng.uniform(.72, 1.16))
-    for x, y in lattice(rng, 21, .24):
+    pools = []
+    for x, y in lattice(rng, 22 if pine else 21, .24):
         u, v = TAU*x/TILE_M, TAU*y/TILE_M
         bank = (math.sin(2*u+v+a+.8*math.sin(2*v+b)) + .61*math.cos(3*v-u+b)
                 + .23*math.sin(5*u+4*v))
-        if bank < -.73:
-            if bank > -1.11 and rng.random() < .69:
-                place(f'horsetail_{rng.randrange(2)}', x, y, rng.uniform(.67, 1.04))
+        # Keep individual pools apart, even across a wrap. Fewer open
+        # channels in pine mire, with cotton grass on low, saturated lawns.
+        if bank < (-1.24 if pine else -.73):
+            if bank < -1.05 and all(math.hypot(wrap(x-px), wrap(y-py)) > 1.38 for px, py in pools):
+                place(f'pool_{rng.randrange(2)}', x, y, rng.uniform(.93, 1.15))
+                pools.append((x, y))
+            elif not pine and bank > -1.16 and rng.random() < .83:
+                place(f'horsetail_{rng.randrange(2)}', x, y, rng.uniform(.83, 1.08))
+            continue
+        if pine:
+            drift = math.sin(3*u-v+b) + math.cos(2*v+a)
+            if bank < .28:
+                place('sphagnum_4' if drift > -.74 else 'sphagnum_3', x, y, rng.uniform(.62, .94))
+                if rng.random() < .48:
+                    form = 'cotton' if drift > .21 else 'sedge'
+                    place(f'{form}_{rng.randrange(2)}', x, y, rng.uniform(.77, 1.16))
+            else:
+                i = 2 if drift > 1.36 else int(bank > .97)
+                place(f'sphagnum_{i}', x, y, rng.uniform(.59, .87))
+                if rng.random() < .84:
+                    form = ('labrador' if drift > .94 else 'heather' if drift > .02
+                            else 'bogberry' if drift > -.96 else 'crowberry')
+                    place(f'{form}_{rng.randrange(3)}', x+.19, y-.16, rng.uniform(.85, 1.02))
             continue
         if bank < -.22:
             place('sphagnum_3', x, y, rng.uniform(.43, .76))
@@ -176,9 +202,70 @@ def mire(rng, index, place):
                 place(name, x+.137, y-.122, rng.uniform(.76, 1.03))
             if rng.random() < .39:
                 place('sphagnum_3', x-.26, y+.21, rng.uniform(.54, .82))
+    if pine:
+        if index % 4 == 1:
+            place('log_0', 1.1, -2.7, .87)
+        return
     for j in range(3+index%2):
         place('log_0', rng.uniform(-4, 4), (j-1)*2.65+rng.uniform(-.72, .72),
               rng.uniform(1.11, 1.58), rng.uniform(-1., 1.))
+
+
+def grove(rng, place):
+    # Low carpets spill between the taller banks of fern and cranesbill.
+    a, b = rng.random()*TAU, rng.random()*TAU
+    for x, y in lattice(rng, 22, .21):
+        place('litter_0', x, y, rng.uniform(.72, 1.14))
+    for x, y in lattice(rng, 22, .24):
+        u, v = TAU*x/TILE_M, TAU*y/TILE_M
+        bank = math.sin(2*u+v+a) + .67*math.cos(3*v-u+b) + .33*math.sin(5*u+4*v)
+        drift = math.sin(u-2*v+b) + .51*math.cos(4*u+v+a)
+        if bank > .82:
+            place(f'fern_{rng.choice((1, 2, 2))}', x, y, rng.uniform(.99, 1.16))
+        elif bank < -1.17:
+            place(f'tussock_{rng.randrange(2)}', x, y, rng.uniform(.41, .67))
+        else:
+            form = ('cranesbill' if drift > .72 else 'valleylily' if drift > -.11
+                    else 'anemone' if drift > -.76 else 'maylily')
+            place(f'{form}_{rng.randrange(2)}', x, y, rng.uniform(.93, 1.32))
+        if rng.random() < .41:
+            if bank > .17 and drift < .43:
+                name = f'fern_{rng.randrange(3)}'
+            elif bank < -.65:
+                name = 'moss_0'
+            else:
+                name = f'sedge_{rng.randrange(2)}'
+            place(name, x+.23, y-.21, rng.uniform(.74, 1.13))
+
+
+def shore(rng, place, stone, cell):
+    # The biome already bounds the 16 m band. Local swales run through
+    # tussocks, interrupted by drift stone and islands of taller scrub.
+    a, b = rng.random()*TAU, rng.random()*TAU
+    for _ in range(4):
+        x, y = rng.uniform(-6, 6), rng.uniform(-6, 6)
+        for i in range(3):
+            place(f'rock_moss_{rng.randrange(6)}', x+rng.gauss(0, .35), y+rng.gauss(0, .31),
+                  rng.uniform(.31, .55) if i == 0 else rng.uniform(.092, .19))
+    for x, y in lattice(rng, 21, .22):
+        place('duff_1', x, y, rng.uniform(.61, 1.07))
+    for x, y in lattice(rng, 23, .23):
+        if stone[cell(x, y)]:
+            continue
+        u, v = TAU*x/TILE_M, TAU*y/TILE_M
+        bank = math.cos(2*u-v+a+.75*math.sin(3*v)) + .66*math.sin(3*v+u+b)
+        drift = math.sin(2*v+u+b) + .48*math.cos(3*u+2*v+a)
+        if bank > 1.14:
+            name = f'willow_{rng.randrange(3)}' if drift > .63 else f'gale_{rng.randrange(3)}'
+        elif bank > .35 and drift < -.35:
+            name = f'meadowsweet_{rng.randrange(2)}'
+        elif bank > -.47:
+            name = f'tussock_{rng.randrange(2)}'
+        else:
+            name = f'sedge_{rng.randrange(2)}'
+        place(name, x, y, rng.uniform(.71, 1.06))
+        if rng.random() < .49:
+            place('sphagnum_3' if bank < .56 else 'moss_0', x-.175, y+.16, rng.uniform(.47, .83))
 
 
 def lattice(rng, n, jitter):
@@ -205,7 +292,7 @@ def tile(seed, habitat):
         px, py = wrap(px), wrap(py)
         if habitat != 'mesic' and name.startswith(('bedrock', 'rock_moss')):
             stamp_stone(stone, name, px, py, size, yaw)
-        elif name not in ('duff_0', 'duff_1', 'litter_0', 'log_0'):
+        elif name not in ('duff_0', 'duff_1', 'litter_0', 'log_0', 'pool_0', 'pool_1'):
             w, d = footprint(name)
             # Nearest-image offsets, so a footprint crossing an edge marks the far side too.
             dx, dy = wrap(x-px), wrap(y-py)
@@ -219,8 +306,12 @@ def tile(seed, habitat):
                            py if py < TILE_M/2 else -TILE_M/2, round(size, 3), round(yaw, 4)))
 
     if habitat != 'mesic':
-        if habitat == 'spruce_mire':
-            mire(rng, seed-1000, place)
+        if habitat == 'herb_rich':
+            grove(rng, place)
+        elif habitat == 'lakeshore':
+            shore(rng, place, stone, cell)
+        elif habitat in ('spruce_mire', 'pine_mire'):
+            mire(rng, seed-1000, place, habitat == 'pine_mire')
         else:
             heath(rng, seed-1000, habitat == 'rocky', place, stone, cell)
         return placements, dict(rock=round(float(stone.mean()), 4),
@@ -282,7 +373,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('out', type=Path)
     parser.add_argument('--tiles', type=int, default=4)
-    parser.add_argument('--set', choices=['mesic', 'rocky', 'dry_heath', 'spruce_mire'], default='mesic')
+    parser.add_argument('--set', choices=['mesic', 'rocky', 'dry_heath', 'spruce_mire',
+                                         'pine_mire', 'herb_rich', 'lakeshore'], default='mesic')
     args = parser.parse_args(sys.argv[sys.argv.index('--')+1:])
     tiles = []
     for seed in range(args.tiles):
