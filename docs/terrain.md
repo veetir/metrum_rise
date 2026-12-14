@@ -426,7 +426,17 @@ vegetation pack, or none, grows the same plants in the same places.
   archive (`assets/archive.rs`), so Options → Mods → Import pack installs it. Its export holds
   the art in memory (144 MB), as the files that sort after `checksums.sha256` always were. The
   Mods list shows it with its city checkbox disabled: it is chosen in Graphics.
-- **Not yet.** The standard quality; hosting and pinning the packs (`tools/ci/content_packs.txt`)
+- **Standard quality, first cut.** Every texture but the impostors at half size (a DDS drops
+  its top mip, a PNG is resampled, a normal map renormalised): 96.8 MB against 144 MB. The card
+  shader's depth term reads the 32-texel level of any atlas size (`log2(width) - 5`), so the
+  calibrated means hold; the backlit near brightness of the level match is 0.2406 against
+  0.2407. Stills at eye level and 30 m over five floor classes differ from high by 0.2 to 1.2 of
+  255 on average. It saves memory, not drawing. Cutting each floor family to one model was
+  tried and rejected: the variants differ in colour and size, and the floor lost its large ferns
+  and the sphagnum's reds and yellows. The impostors stay full size until their shaders stop
+  assuming 64-texel frames.
+- **Not yet.** A standard quality that draws less (fewer triangles, sparser floor, smaller
+  impostors), chosen against stills; hosting and pinning the packs (`tools/ci/content_packs.txt`)
   and fetching one for CI's Godot tests; refusing to remove the drawn pack while the game runs.
 
 ## Local vegetation experiment (V01)
