@@ -492,9 +492,37 @@ tracing:
   pixel for pixel the same; eye-level triangles fell from 11.3 M to 7.0 M (herb-rich), 8.7 M to
   5.4 M (spruce mire) and 10.9 M to 6.9 M (dry heath), frames from 25 to 18-20 ms, for about a
   hundred more draws.
-- **Next.** The ring's end: a dissolve rather than the cut at 88 m, and a cover past it. The full and
-  reduced models of a chunk that straddles a switch are submitted whole and collapsed per plant,
-  which the triangle counts include: smaller near chunks would cut that. Compressed atlases.
+- **Patches past 40 m (2026-12-14).** Large vegetation renderers stop drawing floor cover plant
+  by plant at a distance and draw it as patches of cover; ours had dissolved the floor at 88 m
+  into the terrain's flat colour. Each set's 12 m tiles are cut into six 3 m squares
+  (`PATCH_M`, `understory_floor.gd` `patch_layouts`), and the bake (`bake_floor_impostors.py`)
+  renders each square's plants, rocks and logs excepted, as one impostor at 64 px a view
+  (`floor_patch_impostor.gdshader`, `IMPOSTOR_FRAME_PX` 64; 42 layers). Past `PATCH_SWITCH_M`
+  (40 m) the per-plant levels end and 96 m far chunks lay the patches on a 3 m lattice, a set
+  per cell from the biome map, a variant and quarter turn from the cell's hash, out to
+  `PATCH_END_M` (dissolving over 216-270 m: the 220 m-plus-height rule for hand-high cover). The
+  hand-over is by cell: past 32 m a plant's fade-out reads the hash and distance of its 3 m
+  cell's centre (`floor_fade_out_cell_m`), which is the patch's origin, so each cell draws its
+  plants or its patch, never neither. A patch keeps the plants' gaps: each far chunk carries an
+  R8 cover lattice at 1.5 m (open ground, stand ramp and open share, as the plants are kept),
+  and the patch shader discards a pixel where a hash of its 0.3 m ground cell lies over that
+  cover, so the floor frays into meadow and stops at roads at a plant's grain. Patches are flat:
+  every corner of the quad slides along the view onto the plane through its foot at the ground's
+  slope (in the instance's custom data), then 0.15 m plus 0.3% of its distance nearer: on a
+  level plane, rising ground cut it along its contours. Patches take the trees' shadows and,
+  past them, the canopy shade the tree impostors take.
+- **Textured ground behind the cover (2026-12-14).** The terrain's far floor colour was one
+  tuned colour per set. The bake now also renders each set's first tile top-down over 12 m
+  at 512 px (with its neighbours' wrap, so it tiles), fills its few bare texels with the mean,
+  scales it to a mean luminance of 0.25, and writes it with mips (`floor_ground_<set>.dds`);
+  `understory_floor.gd` loads the seven into the `understory_ground` shader global. The terrain
+  (`terrain_surface.gdshaderinc` `understory_ground_detail`) hex-tiles it with three turned and
+  offset taps, divides by its last mip, and multiplies the tuned far colour by that ratio, so
+  the far colour keeps its mean and gains the floor's pattern. The patch and ground textures are
+  BC3 (`tools/bc3.py` in the vegetation repository): the 42 patch layers' colour and normal and the 7 grounds take 31 MB.
+- **Next.** Floor shade from canopy density (the trees' shadows end with the shadow cascades);
+  sharper pictures (texel size in metres, normal spread in lighting, baked occlusion, compressed
+  plant and tree atlases); a picture-against-mesh audit of the floor at 24, 40, 80 and 160 m.
 
 Step 1, measured with the stills tool's per-view cost (`stills_capture.gd`, mean of 30 frames after
 each still, vsync off, 1800x1000 window, the M2 Pro; the five-view floor job on the Kuopio world with
@@ -524,6 +552,13 @@ Step 2, the same job and window, against the same "before" run:
 
 Against the original stills the mean difference is 2-3 of 255 at eye level and 5-7 from 18 m up,
 where the impostors read softer and the brown dressing is missing past 12 m.
+
+Patches and textured ground, the same job, against the levels-by-tile run: triangles and frames
+are within the run-to-run spread at every view (eye level 5.4-6.9 M and 17-19 ms; forest from
+60 m up 2.2 M and 16 ms), as a far chunk is one MultiMesh of 2-triangle patches. From 60 m up the
+floor between the trees now shows cover, duff and tree shadows to 270 m where it was flat colour
+past 88 m; its mean is darker and browner than the flat colour (56, 69, 37 against 60, 74, 35),
+which is the baked floor's own duff. The eye-level views change only at the horizon band.
 
 ## Local vegetation experiment (V01)
 

@@ -360,8 +360,18 @@ func _check_impostors(vegetation: Node3D) -> void:
 	var floor_metadata: Dictionary = VegetationPack.json(Floor.IMPOSTOR_FILE)
 	assert(floor_metadata.frames == 8 and floor_metadata.frame_px == 32)
 	assert(PackedStringArray(floor_metadata.layers) == Floor.impostor_models())
-	assert(FloorExport.source_json().sha256_text() == floor_metadata.source_sha256,
+	var floor_digest := FloorExport.source_json().sha256_text()
+	assert(floor_digest == floor_metadata.source_sha256,
 		"Floor impostor bake is stale: run the vegetation repository's tools/rebake_impostors.sh")
+	# Its patches: one layer per patch layout, from the same export.
+	var patch_metadata: Dictionary = VegetationPack.json(Floor.PATCH_FILE)
+	assert(patch_metadata.frames == 8 and patch_metadata.frame_px == 64)
+	var patch_names := PackedStringArray()
+	for layout: Dictionary in Floor.patch_layouts():
+		patch_names.append(layout["name"])
+	assert(PackedStringArray(patch_metadata.layers) == patch_names)
+	assert(patch_metadata.source_sha256 == floor_digest,
+		"Floor patch bake is stale: run the vegetation repository's tools/rebake_impostors.sh")
 	assert(Species.impostor_mesh() is QuadMesh)
 	assert(vegetation.canopy_near_m() == Species.TREE_CROSSFADE_END_M)
 	for species in [Species.CONIFER, Species.BROADLEAF]:

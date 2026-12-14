@@ -415,6 +415,59 @@ vec3 understory_far_color(int id) {
 	if (id == 7) return vec3(0.047, 0.069, 0.017);
 	return vec3(-1.0);
 }
+// The floor seen from above (VEG-43): one layer per floor set in understory_floor.gd SET_NAMES
+// order, its first tile baked straight down over its 12 m (the vegetation repository's
+// tools/bake_floor_impostors.py). Set by understory_floor.gd; unset, the floor keeps its flat
+// far colour.
+global uniform sampler2DArray understory_ground : source_color, filter_linear_mipmap_anisotropic,
+	repeat_enable;
+const float UNDERSTORY_TILE_M = 12.0;
+int understory_ground_layer(int id) {
+	if (id == 0 || id == 10) return 0;
+	if (id == 2 || id == 9) return 1;
+	if (id == 3) return 2;
+	if (id == 4) return 3;
+	if (id == 5) return 4;
+	if (id == 1) return 5;
+	if (id == 7) return 6;
+	return -1;
+}
+// The floor's structure at a point as a factor on its far colour: the baked texel over the
+// texture's mean (its last mip), so the far colour keeps its mean. Hex-tiled (three lookups, each
+// hexagon's own turn and offset, after Mikkelsen's hex-tiling and a scanned-forest renderer's
+// ground) so the 12 m tile does not repeat visibly. `uv_dx`, `uv_dy`: the derivatives of
+// xz / UNDERSTORY_TILE_M, taken outside any branch.
+vec3 understory_ground_detail(int id, vec2 xz, vec2 uv_dx, vec2 uv_dy) {
+	int layer = understory_ground_layer(id);
+	if (layer < 0 || textureSize(understory_ground, 0).z <= layer) {
+		return vec3(1.0);
+	}
+	vec3 mean = textureLod(understory_ground, vec3(0.5, 0.5, float(layer)), 12.0).rgb;
+	if (dot(mean, vec3(1.0)) < 1.0e-4) {
+		return vec3(1.0);
+	}
+	vec2 uv = xz / UNDERSTORY_TILE_M;
+	vec2 st = uv * 1.6;
+	vec2 skewed = vec2(st.x, -0.57735027 * st.x + 1.15470054 * st.y);
+	vec2 base = floor(skewed);
+	vec3 t = vec3(fract(skewed), 0.0);
+	t.z = 1.0 - t.x - t.y;
+	float s = step(0.0, -t.z);
+	float s2 = 2.0 * s - 1.0;
+	vec3 w = vec3(-t.z * s2, s - t.y * s2, s - t.x * s2);
+	vec2 corners[3] = vec2[3](base + vec2(s, s), base + vec2(s, 1.0 - s), base + vec2(1.0 - s, s));
+	vec3 sum = vec3(0.0);
+	vec3 weights = w * w * w;
+	weights /= max(weights.x + weights.y + weights.z, 1.0e-6);
+	for (int i = 0; i < 3; i++) {
+		float angle = hash12(corners[i] + vec2(17.0, 3.0)) * 6.2831853;
+		vec2 offset = vec2(hash12(corners[i] + vec2(5.0, 41.0)), hash12(corners[i] + vec2(29.0, 11.0)));
+		mat2 turn = mat2(vec2(cos(angle), sin(angle)), vec2(-sin(angle), cos(angle)));
+		sum += textureGrad(understory_ground, vec3(turn * uv + offset * 7.0, float(layer)),
+			turn * uv_dx, turn * uv_dy).rgb * weights[i];
+	}
+	return sum / mean;
+}
 // Dry heath, esker, rocky forest, pine mire and lakeshore grow their floor without the stand ramp
 // (OPEN_CANOPY_SETS in understory_floor.gd).
 bool understory_open_canopy(int id) {
@@ -1087,9 +1140,14 @@ void fragment() {
 			// The 3D forest floor (understory_floor.gd) grows where the biome map has forest floor
 			// and the stand, crown cover averaged over about 40 m, is closed enough. Past its rings
 			// the ground carries the floor's mean colour, so the floor ends in no edge.
+			vec2 understory_uv = var_world_pos.xz / UNDERSTORY_TILE_M;
+			vec2 understory_dx = dFdx(understory_uv);
+			vec2 understory_dy = dFdy(understory_uv);
 			int understory_class = understory_class_at(var_world_pos.xz);
 			vec3 understory_far = understory_far_color(understory_class);
 			if (understory_far.r >= 0.0) {
+				understory_far *= understory_ground_detail(understory_class, var_world_pos.xz,
+					understory_dx, understory_dy);
 				float stand = mix(understory_stand(var_world_pos.xz, land_cover, cover_uv), 1.0,
 					understory_open_share(var_world_pos.xz));
 				// The terrain's own canopy shade darkens it further than the floor's duff, which

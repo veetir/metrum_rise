@@ -142,6 +142,10 @@ weather_gust_map={
 "type": "sampler2D",
 "value": ""
 }
+understory_ground={
+"type": "sampler2DArray",
+"value": ""
+}
 weather_clouds={
 "type": "vec4",
 "value": Vector4(0, 0, 0.45, 1.2)

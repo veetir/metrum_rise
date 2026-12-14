@@ -16,14 +16,18 @@
 ## plant by plant over SWITCH_BAND_M (floor_fade.gdshaderinc). Past IMPOSTOR_SWITCH_M a plant with
 ## a baked impostor
 ## (impostor_models; the vegetation pack's impostors/floor_impostors.json) draws that instead, one
-## quad, handing over the same way. Out to REDUCED_M plants and duff thin out over
-## FLOOR_FADE_M by their distance from the camera. Beyond, the terrain colour backs the floor.
+## quad, handing over the same way. Past PATCH_SWITCH_M the plants give way to patches
+## (patch_layouts): PATCH_M squares cut from the tiles, each baked as one impostor
+## (impostors/floor_patches.json), laid on a PATCH_M grid over FAR_CHUNK_M chunks out to
+## PATCH_END_M, where they dissolve by their distance from the camera into the ground the terrain
+## draws (understory_ground). Rocks and logs keep their reduced model to REDUCED_M, and the duff
+## thins out over FLOOR_FADE_M. Without a patch bake the plants' impostors last to FLOOR_FADE_M.
 ## A chunk carries the levels its plants can show from its nearest point (its band), so a chunk
 ## that straddles a switch carries both and the shader keeps one per plant. A level that ends at a
 ## set distance (_level_end_m) draws per 12 m tile, each hidden by its visibility range once all
 ## its plants lie past the end, so the full models drawn follow the switch's disc rather than the
 ## chunks that touch it. Chunks build
-## incrementally, BUILD_BUDGET_US per frame, nearest first. The grass thins under the floor
+## incrementally, BUILD_BUDGET_US per frame, nearest first, the near chunks before the far. The grass thins under the floor
 ## through the cover mask (grass.gdshader understory_mask).
 extends Node3D
 
@@ -58,8 +62,25 @@ const SWITCH_BAND_M := 3.0
 const IMPOSTOR_SWITCH_M := 24.0
 const IMPOSTOR_KEY := "@impostor"
 const IMPOSTOR_FILE := "impostors/floor_impostors.json"
+# Past this a plant gives way to its patch (rocks and logs excepted), handing over by distance
+# over the PATCH_BAND_M before it.
+const PATCH_SWITCH_M := 40.0
+const PATCH_BAND_M := 8.0
+# A patch: a PATCH_M square of a tile's plants. PATCHES_PER_SET squares of each set, at
+# PATCH_SQUARES of the tile's 4 x 4 (row-major from the tile's -x, -z corner), from its tiles in
+# turn: spread over the tiles so the patches differ.
+const PATCH_M := 3.0
+const PATCHES_PER_SET := 6
+const PATCH_SQUARES := [5, 10, 3, 12, 6, 9]
+# Where the patches dissolve, as the scatter of a scanned-forest renderer draws its sub-2 m plants
+# to 220 m plus 130 m per metre of height, the last fifth dissolving: the floor's patches stand
+# under 0.4 m.
+const PATCH_END_M := Vector2(216.0, 270.0)
+const FAR_CHUNK_M := 96.0
+const FAR_STEP_M := 1.5
+const PATCH_FILE := "impostors/floor_patches.json"
 # Chunk bands: a chunk whose nearest point lies beyond a switch draws no level that ends there.
-const BANDS_M := [SMALL_SWITCH_M, IMPOSTOR_SWITCH_M, LARGE_SWITCH_M]
+const BANDS_M := [SMALL_SWITCH_M, IMPOSTOR_SWITCH_M, LARGE_SWITCH_M, PATCH_SWITCH_M]
 const REDUCED_M := 90.0
 # The band over which the plants and the duff thin out by their distance from the camera, ending
 # inside REDUCED_M, so the ring ends in a fray rather than the chunks' straight sides
@@ -103,6 +124,15 @@ var _materials := {}
 var _impostor_layers := {}
 var _impostor_material: ShaderMaterial
 var _impostor_quad: QuadMesh
+## Patch array layers per floor set; empty when the pack has no patch bake.
+var _patch_sets := {}
+var _patch_material: ShaderMaterial
+var _patch_quad: QuadMesh
+## The floor seen from above per set, for the terrain (global understory_ground).
+var _ground: Texture2DArray
+## Far chunks by key: {"node": MultiMeshInstance3D or null, "revision": biome revision built at}.
+var _far := {}
+var _far_building: Dictionary = {}
 var _mask_origin := Vector2(INF, INF)
 var _mask_texture: ImageTexture
 var _mask_dirty := false
@@ -129,6 +159,7 @@ func _ready() -> void:
 			continue
 		_sets[set_name] = _pack_tiles(data)
 	_load_impostors()
+	_load_patches()
 
 ## The floor models that become impostors past IMPOSTOR_SWITCH_M: every model a tile set places,
 ## less the rocks and logs (which keep their reduced model to the ring's end), sorted; an impostor
@@ -148,6 +179,35 @@ static func impostor_models() -> PackedStringArray:
 			models.append(name)
 	models.sort()
 	return models
+
+## The floor's patches, PATCHES_PER_SET per set in SET_NAMES order, an impostor layer each in this
+## order: {"name", "set", "placements": [{"name", "x", "z", "yaw", "size"}]}, positions relative to
+## the patch's centre in world axes. A patch takes the plants whose foot lies in its square, less
+## the rocks and logs. Reads the pack's tiles.
+static func patch_layouts() -> Array:
+	var layouts := []
+	for set_name in SET_NAMES:
+		var data = VegetationPack.json(TILE_DIR + set_name + ".json")
+		if data == null:
+			continue
+		var tiles: Array = data["tiles"]
+		for k in PATCHES_PER_SET:
+			var square: int = PATCH_SQUARES[k]
+			var lo := Vector2(square % 4, square / 4) * PATCH_M - Vector2.ONE * 6.0
+			var centre := lo + Vector2.ONE * PATCH_M * 0.5
+			var placements := []
+			for p: Dictionary in (tiles[k % tiles.size()] as Dictionary)["placements"]:
+				var name: String = p["name"]
+				# Blender plane (x, y) to world (x, -y), as _pack_tiles.
+				var xz := Vector2(float(p["x"]), -float(p["y"]))
+				if SHADOW_FORMS.has(name.get_slice("_", 0)) or xz.x < lo.x or xz.y < lo.y \
+						or xz.x >= lo.x + PATCH_M or xz.y >= lo.y + PATCH_M:
+					continue
+				placements.append({"name": name, "x": xz.x - centre.x, "z": xz.y - centre.y,
+					"yaw": float(p["yaw"]), "size": float(p["size"])})
+			layouts.append({"name": "%s_%d" % [set_name, k], "set": set_name,
+				"placements": placements})
+	return layouts
 
 func _pack_tiles(data: Dictionary) -> Array:
 	var tiles := []
@@ -185,6 +245,7 @@ func _process(_delta: float) -> void:
 		for key: Vector2i in _chunks.keys():
 			(_chunks[key] as Chunk).level = -1
 		_building = {}
+		_far_building = {}
 	var eye := Vector2(camera.global_position.x, camera.global_position.z)
 	# The rings follow the ground under the camera; a camera high above sees no floor detail.
 	var height := camera.global_position.y - float(_sim.get_world_surface_height(eye))
@@ -213,6 +274,7 @@ func _process(_delta: float) -> void:
 		if _step(_building, started):
 			_finish(_building)
 			_building = {}
+	_update_far(eye, height, started)
 	_update_mask(eye)
 
 static func _band(d: float) -> int:
@@ -232,6 +294,9 @@ static func _switch_m(name: String) -> float:
 func _level_keys(name: String, band: int) -> Array:
 	var keys := []
 	var nearest: float = 0.0 if band == 0 else BANDS_M[band - 1]
+	var shadow_form := SHADOW_FORMS.has(name.get_slice("_", 0))
+	if nearest >= PATCH_SWITCH_M and not shadow_form and not _patch_sets.is_empty():
+		return keys
 	if nearest < _switch_m(name):
 		keys.append(name)
 	var impostor := _impostor_layers.has(name)
@@ -282,9 +347,78 @@ func _load_impostors() -> void:
 	for row in layers.size():
 		_impostor_layers[layers[row]] = row
 
-func _chunk_distance(key: Vector2i, eye: Vector2, height: float) -> float:
-	var lo := Vector2(key) * CHUNK_M
-	var nearest := eye.clamp(lo, lo + Vector2.ONE * CHUNK_M)
+# The patch bake's texture arrays, bounds and views; none when the pack has no patch bake. With
+# one, the plants' impostors end where the patches take over.
+func _load_patches() -> void:
+	if _impostor_material == null or not FileAccess.file_exists(VegetationPack.path(PATCH_FILE)):
+		return
+	var metadata: Dictionary = VegetationPack.json(PATCH_FILE)
+	var layers: Array = metadata["layers"]
+	var layouts := {}
+	for layout: Dictionary in patch_layouts():
+		layouts[layout["name"]] = layout
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://scripts/shaders/floor_patch_impostor.gdshader")
+	for channel in ["albedo", "normal"]:
+		var images: Array[Image] = []
+		for patch: String in layers:
+			images.append(VegetationPack.texture("impostors/floor_patch_%s_%s.dds"
+				% [patch, channel]).get_image())
+		var array := Texture2DArray.new()
+		if array.create_from_images(images) != OK:
+			push_error("Understory floor: the floor patch %s array did not build" % channel)
+			return
+		material.set_shader_parameter(channel + "_atlas", array)
+	var data := Image.create(66, layers.size(), false, Image.FORMAT_RGBAF)
+	for row in layers.size():
+		var patch: Dictionary = metadata["patches"][layers[row]]
+		for view in 64:
+			var rect: Array = patch["frame_bounds"][view]
+			data.set_pixel(view, row, Color(rect[0], rect[1], rect[2], rect[3]))
+		var centre: Array = patch["centre"]
+		data.set_pixel(64, row, Color(centre[0], centre[1], centre[2], patch["size"]))
+		# The response of its plants' materials (see _load_impostors), by their share of cards.
+		var layout: Dictionary = layouts.get(layers[row], {})
+		var placements: Array = layout.get("placements", [])
+		var cards := 0.0
+		for p: Dictionary in placements:
+			if CARD_FORMS.has(String(p["name"]).get_slice("_", 0)):
+				cards += 1.0
+		var share := cards / maxf(placements.size(), 1.0)
+		data.set_pixel(65, row, Color(0.5, 0.92, 0.0).lerp(Color(0.0, 1.0, 1.0), share))
+		(_patch_sets.get_or_add(layout.get("set", ""), []) as Array).append(row)
+	material.set_shader_parameter("layer_data", ImageTexture.create_from_image(data))
+	material.set_shader_parameter("floor_fade_in_m", Vector2(PATCH_SWITCH_M - PATCH_BAND_M,
+		PATCH_SWITCH_M))
+	material.set_shader_parameter("floor_fade_m", PATCH_END_M)
+	# Patches reach past the near shadow cascades: they take the trees' shadows and, past them,
+	# the canopy shade the trees' impostors take (tree_species.gd _apply_canopy_shading).
+	var receive_end := TreeSpecies.SceneLightingConfig.shadow_max_distance_m() \
+		- TreeSpecies.TREE_RECEIVE_MARGIN_M
+	material.set_shader_parameter("tree_receive_begin_m", receive_end - TreeSpecies.TREE_RECEIVE_FADE_M)
+	material.set_shader_parameter("tree_receive_end_m", receive_end)
+	material.set_shader_parameter("canopy_shade",
+		TreeSpecies.SceneLightingConfig.canopy_shade_strength())
+	_patch_material = material
+	_patch_quad = QuadMesh.new()
+	_patch_quad.size = Vector2(4.0, 4.0)
+	_impostor_material.set_shader_parameter("floor_fade_m", Vector2(PATCH_SWITCH_M - PATCH_BAND_M,
+		PATCH_SWITCH_M))
+	_impostor_material.set_shader_parameter("floor_fade_out_cell_m", PATCH_M)
+	# The ground under the floor, one layer per set (terrain_surface.gdshaderinc
+	# understory_ground_detail).
+	var grounds: Array[Image] = []
+	for set_name: String in SET_NAMES:
+		grounds.append(VegetationPack.texture("impostors/floor_ground_%s.dds" % set_name).get_image())
+	_ground = Texture2DArray.new()
+	if _ground.create_from_images(grounds) != OK:
+		push_error("Understory floor: the floor ground array did not build")
+		return
+	RenderingServer.global_shader_parameter_set(&"understory_ground", _ground)
+
+func _chunk_distance(key: Vector2i, eye: Vector2, height: float, size := CHUNK_M) -> float:
+	var lo := Vector2(key) * size
+	var nearest := eye.clamp(lo, lo + Vector2.ONE * size)
 	return Vector2(nearest.distance_to(eye), maxf(height, 0.0)).length()
 
 func _next_chunk(wanted: Dictionary, eye: Vector2, height: float) -> Vector2i:
@@ -490,18 +624,21 @@ func _level_end_m(key: String) -> float:
 	return IMPOSTOR_SWITCH_M if _impostor_layers.has(key.trim_suffix("_lod1")) else 0.0
 
 # The chunk's impostors: one MultiMesh over every model, the array layer in its custom data.
-func _impostor_draw(list: Array, layers: Array) -> MultiMeshInstance3D:
+func _impostor_draw(list: Array, layers: Array, material: ShaderMaterial = null,
+		quad: QuadMesh = null) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
-	mm.mesh = _impostor_quad
+	mm.mesh = quad if quad != null else _impostor_quad
 	mm.instance_count = list.size()
 	for i in list.size():
 		mm.set_instance_transform(i, list[i])
-		mm.set_instance_custom_data(i, Color(layers[i], 0.0, 0.0, 0.0))
+		# An array layer, or a whole custom datum (a patch's layer and slope).
+		mm.set_instance_custom_data(i, layers[i] if layers[i] is Color
+			else Color(layers[i], 0.0, 0.0, 0.0))
 	var draw := MultiMeshInstance3D.new()
 	draw.multimesh = mm
-	draw.material_override = _impostor_material
+	draw.material_override = material if material != null else _impostor_material
 	draw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return draw
 
@@ -765,13 +902,152 @@ func _cover_at(build: Dictionary, xz: Vector2) -> float:
 
 func _height_at(build: Dictionary, xz: Vector2) -> float:
 	var n: int = build["n"]
-	var g: Vector2 = ((xz - (build["origin"] as Vector2)) / GROUND_STEP_M).clamp(Vector2.ZERO, Vector2.ONE * (n - 1.001))
+	var step: float = build.get("step", GROUND_STEP_M)
+	var g: Vector2 = ((xz - (build["origin"] as Vector2)) / step).clamp(Vector2.ZERO, Vector2.ONE * (n - 1.001))
 	var i := int(g.x)
 	var j := int(g.y)
 	var f := g - Vector2(i, j)
 	var heights: PackedFloat32Array = build["ground"]["heights"]
 	return lerpf(lerpf(heights[j * n + i], heights[j * n + i + 1], f.x),
 		lerpf(heights[(j + 1) * n + i], heights[(j + 1) * n + i + 1], f.x), f.y)
+
+# The far chunks out to PATCH_END_M: wanted, dropped and built after the near ones, with what
+# is left of the frame's budget.
+func _update_far(eye: Vector2, height: float, started: int) -> void:
+	var wanted := {}
+	if height < PATCH_END_M.y and not _patch_sets.is_empty():
+		var reach := ceili(PATCH_END_M.y / FAR_CHUNK_M)
+		var at := Vector2i(floori(eye.x / FAR_CHUNK_M), floori(eye.y / FAR_CHUNK_M))
+		for dz in range(-reach, reach + 1):
+			for dx in range(-reach, reach + 1):
+				var key := at + Vector2i(dx, dz)
+				var d := _chunk_distance(key, eye, height, FAR_CHUNK_M)
+				if d < PATCH_END_M.y:
+					wanted[key] = d
+	for key: Vector2i in _far.keys():
+		if not wanted.has(key):
+			var node: Node = _far[key]["node"]
+			if node != null:
+				node.queue_free()
+			_far.erase(key)
+	if not _far_building.is_empty() and not wanted.has(_far_building["key"]):
+		_far_building = {}
+	while Time.get_ticks_usec() - started < _budget_us:
+		if _far_building.is_empty():
+			var best := Vector2i(1 << 30, 0)
+			var best_d := INF
+			for key: Vector2i in wanted:
+				if int(_far.get(key, {}).get("revision", -1)) == _biome_revision:
+					continue
+				if wanted[key] < best_d:
+					best_d = wanted[key]
+					best = key
+			if best_d == INF:
+				return
+			_far_building = _begin_far(best)
+		if _step_far(_far_building, started):
+			_finish_far(_far_building)
+			_far_building = {}
+
+# A far chunk reads its ground at FAR_STEP_M, its biome grid and stand; its patch cells then lay
+# out in rows.
+func _begin_far(key: Vector2i) -> Dictionary:
+	var origin := Vector2(key) * FAR_CHUNK_M
+	var ground: Dictionary = _sim.get_floor_ground(origin, FAR_CHUNK_M, FAR_STEP_M)
+	var pad := BORDER_JITTER_M + 8.0
+	var biome: Dictionary = _sim.get_biome_grid(Rect2(origin - Vector2.ONE * pad,
+		Vector2.ONE * (FAR_CHUNK_M + 2.0 * pad)))
+	var build := {"key": key, "origin": origin, "ground": ground, "biome": biome,
+		"stand": _sim.get_vegetation_stand_cover(origin, FAR_CHUNK_M), "n": int(ground.get("n", 0)),
+		"step": FAR_STEP_M, "row": 0, "transforms": [], "layers": [], "revision": _biome_revision}
+	var n: int = build["n"]
+	var cover := PackedByteArray()
+	cover.resize(n * n)
+	build["cover"] = cover
+	if n == 0 or biome.is_empty():
+		build["row"] = 1 << 20
+	else:
+		build["open_share"] = _open_shares(biome)
+	return build
+
+# The cover lattice's rows first (FAR_STEP_M, as a near chunk's cover at GROUND_STEP_M), then the
+# patch cells' rows.
+func _step_far(build: Dictionary, started: int) -> bool:
+	var n: int = build["n"]
+	var cells := int(FAR_CHUNK_M / PATCH_M)
+	while build["row"] < n + cells:
+		if Time.get_ticks_usec() - started >= _budget_us:
+			return false
+		var j: int = build["row"]
+		build["row"] = j + 1
+		if j < n:
+			_far_cover_row(build, j)
+			continue
+		for i in cells:
+			_place_patch(build, Vector2i(i, j - n))
+	return true
+
+func _far_cover_row(build: Dictionary, j: int) -> void:
+	var n: int = build["n"]
+	var origin: Vector2 = build["origin"]
+	var open: PackedByteArray = build["ground"]["open"]
+	var cover: PackedByteArray = build["cover"]
+	for i in n:
+		var xz := origin + Vector2(i, j) * FAR_STEP_M
+		if open[j * n + i] == 1 and _set_at(build, xz) != "":
+			cover[j * n + i] = int(lerpf(_stand_ramp(build, xz), 1.0, _open_share(build, xz)) * 255.0)
+
+# One PATCH_M cell: a patch of the set at its centre wherever the cover lattice under it has
+# any, its variant and quarter turn from the cell's hash; the shader frays it by the lattice.
+# Quarter turns keep the squares edge to edge.
+func _place_patch(build: Dictionary, cell: Vector2i) -> void:
+	var xz: Vector2 = (build["origin"] as Vector2) + (Vector2(cell) + Vector2(0.5, 0.5)) * PATCH_M
+	var layers: Array = _patch_sets.get(_set_at(build, xz), [])
+	if layers.is_empty():
+		return
+	var n: int = build["n"]
+	var cover: PackedByteArray = build["cover"]
+	var per := int(PATCH_M / FAR_STEP_M)
+	var any := false
+	for dj in per + 1:
+		for di in per + 1:
+			var i := mini(cell.x * per + di, n - 1)
+			var j := mini(cell.y * per + dj, n - 1)
+			any = any or cover[j * n + i] > 0
+	if not any:
+		return
+	var h := _hash(floori(xz.x / PATCH_M), floori(xz.y / PATCH_M))
+	var turn := ((h >> 4) % 4) * PI / 2.0
+	(build["transforms"] as Array).append(Transform3D(Basis(Vector3.UP, turn),
+		Vector3(xz.x, _height_at(build, xz), xz.y)))
+	# The ground's slope across the cell, turned into the patch's own frame (its basis turns
+	# world x, z by `turn`), for the shader's ground plane.
+	var half := PATCH_M * 0.5
+	var slope := Vector2(_height_at(build, xz + Vector2(half, 0.0)) - _height_at(build, xz - Vector2(half, 0.0)),
+		_height_at(build, xz + Vector2(0.0, half)) - _height_at(build, xz - Vector2(0.0, half))) / PATCH_M
+	(build["layers"] as Array).append(Color(layers[h % layers.size()],
+		cos(turn) * slope.x - sin(turn) * slope.y, sin(turn) * slope.x + cos(turn) * slope.y, 0.0))
+
+func _finish_far(build: Dictionary) -> void:
+	var key: Vector2i = build["key"]
+	var old: Node = _far.get(key, {}).get("node")
+	if old != null:
+		old.queue_free()
+	var node: MultiMeshInstance3D = null
+	var list: Array = build["transforms"]
+	if not list.is_empty():
+		# The chunk's own material: the patch material with its cover lattice.
+		var material := _patch_material.duplicate() as ShaderMaterial
+		var n: int = build["n"]
+		material.set_shader_parameter("patch_cover", ImageTexture.create_from_image(
+			Image.create_from_data(n, n, false, Image.FORMAT_R8, build["cover"])))
+		var origin: Vector2 = build["origin"]
+		material.set_shader_parameter("patch_cover_bounds", Vector4(origin.x - 0.5 * FAR_STEP_M,
+			origin.y - 0.5 * FAR_STEP_M, n * FAR_STEP_M, n * FAR_STEP_M))
+		node = _impostor_draw(list, build["layers"], material, _patch_quad)
+		node.name = "Far_%d_%d" % [key.x, key.y]
+		add_child(node)
+	_far[key] = {"node": node, "revision": build["revision"]}
 
 static func _random(xz: Vector2) -> float:
 	return float(_hash(int(xz.x * 100.0), int(xz.y * 100.0)) % 10007) / 10007.0
