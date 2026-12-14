@@ -10,6 +10,7 @@
 #include "res://scripts/shaders/terrain_stroke_change.gdshaderinc"
 #include "res://scripts/shaders/floor_fade.gdshaderinc"
 #include "res://scripts/shaders/vegetation_brush.gdshaderinc"
+#include "res://scripts/shaders/zoning_ground.gdshaderinc"
 
 uniform sampler2DArray albedo_atlas : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2DArray normal_atlas : filter_linear_mipmap, repeat_disable;
@@ -38,6 +39,9 @@ varying vec3 patch_ground;
 
 // World XZ of the quad's point, where a brush footprint is drawn as on the ground under it.
 varying vec2 brush_xz;
+// Where the zoning overlay is read: a plant's foot (one colour a plant, as grass takes its root's)
+// or, on a patch, the ground point under each pixel.
+varying vec3 zoning_at;
 // Frame UVs 0 (xy) and 1 (zw).
 varying vec4 frame_uv01;
 // Frame UV 2 (xy), the array layer (z) and the shadow keep (w).
@@ -120,6 +124,11 @@ void vertex() {
 	normal_to_view = mat3(VIEW_MATRIX) * MODEL_NORMAL_MATRIX;
 	brush_xz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
 #ifdef FLOOR_IMPOSTOR_FLAT
+	zoning_at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+#else
+	zoning_at = MODEL_MATRIX[3].xyz;
+#endif
+#ifdef FLOOR_IMPOSTOR_FLAT
 	patch_ground = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 #endif
 	frame_uv01 = vec4(project_frame(offset, cell0), project_frame(offset, cell1));
@@ -184,8 +193,11 @@ void fragment() {
 	volume_wrap = clamp(volume_wrap_gain * spread, 0.0, 1.0);
 	ALPHA = albedo.a;
 	ALPHA_SCISSOR_THRESHOLD = 0.4;
-	// The brush footprint the ground and grass draw (vegetation_brush.gdshaderinc): the floor
-	// covers the ground, so it carries the footprint too.
+	// The zoning overlay and brush footprint the ground and grass draw: the floor covers the
+	// ground, so it carries them too.
+	if (zoning_mask_enabled) {
+		apply_zoning_ground(zoning_at, CAMERA_POSITION_WORLD, ALBEDO, EMISSION);
+	}
 	if (vegetation_brush_enabled) {
 		apply_vegetation_brush(brush_xz, ALBEDO, EMISSION);
 	}

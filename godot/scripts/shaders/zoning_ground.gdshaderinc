@@ -72,10 +72,10 @@ vec4 zoning_ground(vec3 world, vec3 eye) {
 	return zoning_layer(layers.x, point, pixel_m, distance_m);
 }
 
-void apply_zoning_ground(vec3 world, vec3 eye, inout vec3 albedo, inout vec3 emission) {
+void apply_zoning_ground(vec3 world, vec3 eye, inout vec3 zone_albedo, inout vec3 zone_emission) {
 	vec4 zone = zoning_ground(world, eye);
-	albedo = mix(albedo, zone.rgb, zone.a);
+	zone_albedo = mix(zone_albedo, zone.rgb, zone.a);
 	// Map annotation remains readable at night; physical objects still occlude it normally.
-	emission = mix(emission, zone.rgb * 0.6, zone.a);
+	zone_emission = mix(zone_emission, zone.rgb * 0.6, zone.a);
 }
 #endif

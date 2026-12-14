@@ -52,6 +52,9 @@ varying flat float draw_fade;
 // carry the brush footprint the ground under them draws.
 #include "res://scripts/shaders/floor_fade.gdshaderinc"
 #include "res://scripts/shaders/vegetation_brush.gdshaderinc"
+#include "res://scripts/shaders/zoning_ground.gdshaderinc"
+// The plant's foot, where it reads the zoning overlay: one colour a plant, as grass takes its root's.
+varying vec3 floor_root;
 #endif
 // Distant hedge runs only (window_materials.gd `create`'s `follows_ground`, `TERRAIN-74`).
 #ifdef WINDOW_FOLLOWS_GROUND
@@ -82,6 +85,7 @@ void vertex() {
 	if (!floor_fade_keeps(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz)) {
 		VERTEX = vec3(0.0);
 	}
+	floor_root = MODEL_MATRIX[3].xyz;
 #endif
 #ifdef AGENT_DRAW_FADE
 	draw_fade = agent_draw_fade(MODEL_MATRIX, MAIN_CAM_INV_VIEW_MATRIX, draw_fade_m);
@@ -157,6 +161,9 @@ void fragment() {
 			NORMAL_MAP, NORMAL_MAP_DEPTH, INV_VIEW_MATRIX, CAMERA_POSITION_WORLD);
 	}
 #ifdef WINDOW_FLOOR_FADE
+	if (zoning_mask_enabled) {
+		apply_zoning_ground(floor_root, CAMERA_POSITION_WORLD, ALBEDO, EMISSION);
+	}
 	if (vegetation_brush_enabled) {
 		apply_vegetation_brush((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xz, ALBEDO, EMISSION);
 	}

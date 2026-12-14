@@ -540,8 +540,10 @@ tracing:
   began at, and when the land cover epoch moves the floor rebuilds the chunks whose value moved,
   in place. Patches take their cover from the nearest lattice point, as plants do, rather than
   blending it, which let them reach up to 0.75 m onto a road. The floor's plants, impostors and
-  patches carry the brush footprint the ground and grass draw (`vegetation_brush.gdshaderinc`),
-  which they had hidden. Water edits do not move the revision.
+  patches carry the brush footprint and the zoning overlay the ground and grass draw
+  (`vegetation_brush.gdshaderinc`, `zoning_ground.gdshaderinc`), which they had hidden: a plant
+  takes the zone colour at its foot, as a grass blade takes its root's, and a patch the colour
+  at the ground under each pixel, so the cell lines stay sharp. Water edits do not move the revision.
 - **Next.** Floor shade from canopy density (the trees' shadows end with the shadow cascades);
   sharper pictures (texel size in metres, normal spread in lighting, baked occlusion, compressed
   plant and tree atlases); a picture-against-mesh audit of the floor at 24, 40, 80 and 160 m.
