@@ -9,7 +9,8 @@
 ##
 ## A view is {name, eye: [x, y, z], target: [x, y, z]} in world metres, {name, h: "cx,cz,eye,tx,tz,at"}
 ## (the rounds' form: heights above the drawn ground at the eye's and target's plan points), or
-## {name: "saved"} for the camera the save restored. Each image is <out>/<view>[_h<hour>][_plain].png: the hour suffix
+## {name: "saved"} for the camera the save restored. A view's `settle_frames` overrides the job's, so a
+## run of views shoots what streams in after a camera move (a view a few frames after a far one). Each image is <out>/<view>[_h<hour>][_plain].png: the hour suffix
 ## when the job has several hours, `_plain` for the walls' flat colour when `walls` is "both".
 ## <out>/capture.json lists every image with whether the terrain settled before it was taken, and
 ## the view's cost over the COST_FRAMES after it: mean triangles and draw calls a frame, and the mean
@@ -127,7 +128,7 @@ func _shoot(shot: Dictionary) -> void:
 				var material := _wall_material()
 				if material != null and walls != "textured":
 					material.set_shader_parameter(&"textured", textured)
-				var settled := await _settle()
+				var settled := await _settle(int(view.get("settle_frames", _job.get("settle_frames", 60))))
 				await RenderingServer.frame_post_draw
 				var label := str(view["name"])
 				if hours.size() > 1:
@@ -265,14 +266,14 @@ func _view_cost() -> Dictionary:
 	return {"triangles": triangles / COST_FRAMES, "draws": draws / COST_FRAMES,
 		"frame_ms": frame_ms, "gpu_ms": gpu_ms / COST_FRAMES}
 
-# Until the terrain is clean and settled three frames running (at most 60 s), then 60 frames more.
-func _settle() -> bool:
+# Until the terrain is clean and settled three frames running (at most 60 s), then `frames` more.
+func _settle(frames: int) -> bool:
 	var deadline := Time.get_ticks_msec() + 60000
 	var stable := 0
 	while stable < 3 and Time.get_ticks_msec() < deadline:
 		await process_frame
 		stable = stable + 1 if (not _sim.is_terrain_dirty() and _terrain.is_render_settled()) else 0
-	for frame in int(_job.get("settle_frames", 60)):
+	for frame in frames:
 		await process_frame
 	return stable >= 3
 

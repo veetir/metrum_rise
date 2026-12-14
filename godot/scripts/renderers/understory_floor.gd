@@ -26,9 +26,10 @@
 ## that straddles a switch carries both and the shader keeps one per plant. A level that ends at a
 ## set distance (_level_end_m) draws per 12 m tile, each hidden by its visibility range once all
 ## its plants lie past the end, so the full models drawn follow the switch's disc rather than the
-## chunks that touch it. Chunks build
-## incrementally, BUILD_BUDGET_US per frame, nearest first, the near chunks before the far. The grass thins under the floor
-## through the cover mask (grass.gdshader understory_mask).
+## chunks that touch it. Near and far chunks build incrementally from one queue, nearest first,
+## BUILD_BUDGET_US per frame (CATCH_UP_BUDGET_US while plants inside the patch switch are
+## missing). Above their range the chunks hide rather than go, so a zoom back in shows them at
+## once. The grass thins under the floor through the cover mask (grass.gdshader understory_mask).
 extends Node3D
 
 const TreeSpecies := preload("res://scripts/renderers/tree_species.gd")
@@ -87,6 +88,7 @@ const REDUCED_M := 90.0
 # (floor_fade.gdshaderinc).
 const FLOOR_FADE_M := Vector2(74.0, 88.0)
 const BUILD_BUDGET_US := 3000
+const CATCH_UP_BUDGET_US := 9000
 # The crown cover's ramp, 0 to 1 of the 40 m average, over which the floor fades in.
 const STAND_RAMP := Vector2(0.015, 0.07)
 const BORDER_JITTER_M := 3.5
@@ -114,6 +116,12 @@ class Chunk:
 ## Per set: Array of tiles, each a Dictionary of PackedArrays (model, x, z, yaw, size).
 var _sets := {}
 var _models: PackedStringArray = []
+# Whether the near chunks show (the camera is under REDUCED_M) and the far ones (under
+# PATCH_END_M); hidden, they are kept for the camera's return.
+var _near_shown := true
+var _far_shown := true
+# Per band, per model index, its level keys (_band_keys).
+var _keys_by_band: Array = []
 var _meshes := {}
 var _chunks := {}
 var _building: Dictionary = {}
@@ -138,6 +146,8 @@ var _mask_texture: ImageTexture
 var _mask_dirty := false
 ## Per-frame build time; METRUM_UNDERSTORY_BUDGET_US raises it for stills.
 var _budget_us := BUILD_BUDGET_US
+# This frame's budget: _budget_us, or the catch-up budget (_process).
+var _frame_budget_us := BUILD_BUDGET_US
 var _biome_revision := -1
 var _debug := not OS.get_environment("METRUM_UNDERSTORY_DEBUG").is_empty()
 ## Debug counters.
@@ -217,19 +227,23 @@ func _pack_tiles(data: Dictionary) -> Array:
 		var z := PackedFloat32Array()
 		var yaw := PackedFloat32Array()
 		var size := PackedFloat32Array()
+		var shadow := PackedInt32Array()
 		for p: Dictionary in tile["placements"]:
 			var name: String = p["name"]
 			var index := _models.find(name)
 			if index < 0:
 				index = _models.size()
 				_models.append(name)
+			if SHADOW_FORMS.has(name.get_slice("_", 0)):
+				shadow.append(model.size())
 			model.append(index)
 			# Blender plane (x, y) to world (x, -y).
 			x.append(float(p["x"]))
 			z.append(-float(p["y"]))
 			yaw.append(float(p["yaw"]))
 			size.append(float(p["size"]))
-		tiles.append({"model": model, "x": x, "z": z, "yaw": yaw, "size": size})
+		# "shadow": the placements of rocks, bedrock and logs, all a chunk past the patches draws.
+		tiles.append({"model": model, "x": x, "z": z, "yaw": yaw, "size": size, "shadow": shadow})
 	return tiles
 
 func _process(_delta: float) -> void:
@@ -250,6 +264,9 @@ func _process(_delta: float) -> void:
 	# The rings follow the ground under the camera; a camera high above sees no floor detail.
 	var height := camera.global_position.y - float(_sim.get_world_surface_height(eye))
 	var wanted := {}
+	# Above the rings the chunks hide rather than go: a zoom back in over the same ground then
+	# shows them at once and rebuilds only those whose band changed, each in place.
+	_show_near(height < REDUCED_M)
 	if height < REDUCED_M:
 		var reach := ceili(REDUCED_M / CHUNK_M)
 		var at := Vector2i(floori(eye.x / CHUNK_M), floori(eye.y / CHUNK_M))
@@ -260,21 +277,40 @@ func _process(_delta: float) -> void:
 				if d < REDUCED_M:
 					wanted[key] = _band(d)
 	for key: Vector2i in _chunks.keys():
-		if not wanted.has(key):
+		if not wanted.has(key) and _near_shown:
 			_drop(key)
 	if not _building.is_empty() and wanted.get(_building["key"], -1) != _building["level"]:
 		_building = {}
+	var far_wanted := _far_wanted(eye, height)
+	# Near chunks and far chunks share the budget nearest first. A near chunk past the patch
+	# switch thins the grass for the patches, so the far chunk under it (whose nearest point is
+	# no farther) lands first; the near queue first starved the far one, which left bare ground
+	# past the plants for seconds after a zoom in.
+	# While plants within the patch switch are missing (a zoom in, a jump), the floor takes
+	# CATCH_UP_BUDGET_US a frame, then its steady budget for the rocks and the patches.
+	var first := _next_chunk(wanted, eye, height)
+	_frame_budget_us = maxi(_budget_us, CATCH_UP_BUDGET_US) if wanted.has(first) \
+		and _chunk_distance(first, eye, height) < PATCH_SWITCH_M else _budget_us
 	var started := Time.get_ticks_usec()
-	while Time.get_ticks_usec() - started < _budget_us:
-		if _building.is_empty():
+	while Time.get_ticks_usec() - started < _frame_budget_us:
+		if _building.is_empty() and _far_building.is_empty():
 			var next := _next_chunk(wanted, eye, height)
-			if next == Vector2i(1 << 30, 0):
+			var near_d := _chunk_distance(next, eye, height) if wanted.has(next) else INF
+			var far_next := _next_far(far_wanted)
+			var far_d: float = far_wanted.get(far_next, INF)
+			if near_d == INF and far_d == INF:
 				break
-			_building = _begin(next, wanted[next])
-		if _step(_building, started):
-			_finish(_building)
-			_building = {}
-	_update_far(eye, height, started)
+			if near_d <= far_d:
+				_building = _begin(next, wanted[next])
+			else:
+				_far_building = _begin_far(far_next)
+		if not _building.is_empty():
+			if _step(_building, started):
+				_finish(_building)
+				_building = {}
+		elif _step_far(_far_building, started):
+			_finish_far(_far_building)
+			_far_building = {}
 	_update_mask(eye)
 
 static func _band(d: float) -> int:
@@ -291,6 +327,17 @@ static func _switch_m(name: String) -> float:
 # The levels a plant draws in a chunk of `band`: the full model while the chunk's nearest point
 # lies inside its switch, the reduced one unless its impostor has taken over, and its impostor if
 # it has one.
+# _level_keys per model index for one band, built once: the stamp asks for every placement.
+func _band_keys(band: int) -> Array:
+	while _keys_by_band.size() <= band:
+		_keys_by_band.append([])
+	var keys: Array = _keys_by_band[band]
+	if keys.size() != _models.size():
+		keys.clear()
+		for name in _models:
+			keys.append(_level_keys(name, band))
+	return keys
+
 func _level_keys(name: String, band: int) -> Array:
 	var keys := []
 	var nearest: float = 0.0 if band == 0 else BANDS_M[band - 1]
@@ -434,6 +481,15 @@ func _next_chunk(wanted: Dictionary, eye: Vector2, height: float) -> Vector2i:
 			best = key
 	return best
 
+func _show_near(shown: bool) -> void:
+	if shown == _near_shown:
+		return
+	_near_shown = shown
+	for chunk: Chunk in _chunks.values():
+		if chunk.node != null:
+			chunk.node.visible = shown
+	_mask_dirty = true
+
 func _drop(key: Vector2i) -> void:
 	var chunk: Chunk = _chunks[key]
 	if chunk.node != null:
@@ -548,7 +604,7 @@ func _step(build: Dictionary, started: int) -> bool:
 	var per_side := int(CHUNK_M / 12.0)
 	var total := per_side * per_side
 	while build["tile"] < total:
-		if Time.get_ticks_usec() - started >= _budget_us:
+		if Time.get_ticks_usec() - started >= _frame_budget_us:
 			return false
 		var t: int = build["tile"]
 		build["tile"] = t + 1
@@ -577,6 +633,9 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 	var transforms: Dictionary = build["transforms"]
 	var c := cos(turn * PI / 2.0)
 	var s_ := sin(turn * PI / 2.0)
+	var band_keys := _band_keys(band)
+	# Past the patch switch only rocks, bedrock and logs draw: walk just those.
+	var only_shadow: bool = band > 0 and BANDS_M[band - 1] >= PATCH_SWITCH_M and not _patch_sets.is_empty()
 	for set_name: String in present:
 		var tiles: Array = _sets.get(set_name, [])
 		if tiles.is_empty():
@@ -587,9 +646,10 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 		var zs: PackedFloat32Array = tile["z"]
 		var yaws: PackedFloat32Array = tile["yaw"]
 		var sizes: PackedFloat32Array = tile["size"]
-		for i in model.size():
-			var name := _models[model[i]]
-			var keys := _level_keys(name, band)
+		var indices: PackedInt32Array = tile["shadow"] if only_shadow else PackedInt32Array()
+		for n in (indices.size() if only_shadow else model.size()):
+			var i: int = indices[n] if only_shadow else n
+			var keys: Array = band_keys[model[i]]
 			if keys.is_empty():
 				continue
 			var lx := xs[i]
@@ -611,7 +671,7 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 				var group := key if _level_end_m(key) <= 0.0 else "%s#%d,%d" % [key, cell.x, cell.y]
 				(transforms.get_or_add(group, []) as Array).append(at)
 				if key == IMPOSTOR_KEY:
-					(build["impostor_layers"] as Array).append(_impostor_layers[name])
+					(build["impostor_layers"] as Array).append(_impostor_layers[_models[model[i]]])
 
 # The camera distance past which a level keeps none of its plants (floor_fade.gdshaderinc): the
 # full model's switch, and a reduced model's impostor switch; 0 for the levels that last to the
@@ -693,6 +753,7 @@ func _finish(build: Dictionary) -> void:
 	chunk.node = node
 	chunk.level = build["level"]
 	chunk.cover = build["cover"]
+	node.visible = _near_shown
 	add_child(node)
 	if _debug:
 		var stand_bytes: PackedByteArray = build["stand"].get("bytes", PackedByteArray())
@@ -702,8 +763,8 @@ func _finish(build: Dictionary) -> void:
 		var ids := {}
 		for b in biome_bytes:
 			ids[b] = int(ids.get(b, 0)) + 1
-		print("UNDERSTORY chunk %s level %d: %d plants; n %d, open %d, cover max %d, stand max %d, biome %s" % [
-			key, build["level"], count, build["n"], open_bytes.count(1),
+		print("UNDERSTORY frame %d chunk %s level %d: %d plants; n %d, open %d, cover max %d, stand max %d, biome %s" % [
+			Engine.get_process_frames(), key, build["level"], count, build["n"], open_bytes.count(1),
 			Array(cover_bytes).max() if cover_bytes.size() > 0 else -1,
 			Array(stand_bytes).max() if stand_bytes.size() > 0 else -1, ids])
 	chunks_built += 1
@@ -913,9 +974,19 @@ func _height_at(build: Dictionary, xz: Vector2) -> float:
 
 # The far chunks out to PATCH_END_M: wanted, dropped and built after the near ones, with what
 # is left of the frame's budget.
-func _update_far(eye: Vector2, height: float, started: int) -> void:
+# The far chunks the camera wants, each with its nearest distance; drops the others.
+func _far_wanted(eye: Vector2, height: float) -> Dictionary:
 	var wanted := {}
-	if height < PATCH_END_M.y and not _patch_sets.is_empty():
+	var shown := height < PATCH_END_M.y
+	if shown != _far_shown:
+		_far_shown = shown
+		for entry: Dictionary in _far.values():
+			var far_node: Node3D = entry["node"]
+			if far_node != null:
+				far_node.visible = shown
+	if not shown:
+		return wanted
+	if not _patch_sets.is_empty():
 		var reach := ceili(PATCH_END_M.y / FAR_CHUNK_M)
 		var at := Vector2i(floori(eye.x / FAR_CHUNK_M), floori(eye.y / FAR_CHUNK_M))
 		for dz in range(-reach, reach + 1):
@@ -932,22 +1003,19 @@ func _update_far(eye: Vector2, height: float, started: int) -> void:
 			_far.erase(key)
 	if not _far_building.is_empty() and not wanted.has(_far_building["key"]):
 		_far_building = {}
-	while Time.get_ticks_usec() - started < _budget_us:
-		if _far_building.is_empty():
-			var best := Vector2i(1 << 30, 0)
-			var best_d := INF
-			for key: Vector2i in wanted:
-				if int(_far.get(key, {}).get("revision", -1)) == _biome_revision:
-					continue
-				if wanted[key] < best_d:
-					best_d = wanted[key]
-					best = key
-			if best_d == INF:
-				return
-			_far_building = _begin_far(best)
-		if _step_far(_far_building, started):
-			_finish_far(_far_building)
-			_far_building = {}
+	return wanted
+
+# The nearest wanted far chunk not built for the current biome map, or an unwanted key.
+func _next_far(wanted: Dictionary) -> Vector2i:
+	var best := Vector2i(1 << 30, 0)
+	var best_d := INF
+	for key: Vector2i in wanted:
+		if int(_far.get(key, {}).get("revision", -1)) == _biome_revision:
+			continue
+		if wanted[key] < best_d:
+			best_d = wanted[key]
+			best = key
+	return best
 
 # A far chunk reads its ground at FAR_STEP_M, its biome grid and stand; its patch cells then lay
 # out in rows.
@@ -976,7 +1044,7 @@ func _step_far(build: Dictionary, started: int) -> bool:
 	var n: int = build["n"]
 	var cells := int(FAR_CHUNK_M / PATCH_M)
 	while build["row"] < n + cells:
-		if Time.get_ticks_usec() - started >= _budget_us:
+		if Time.get_ticks_usec() - started >= _frame_budget_us:
 			return false
 		var j: int = build["row"]
 		build["row"] = j + 1
@@ -1045,9 +1113,12 @@ func _finish_far(build: Dictionary) -> void:
 		material.set_shader_parameter("patch_cover_bounds", Vector4(origin.x - 0.5 * FAR_STEP_M,
 			origin.y - 0.5 * FAR_STEP_M, n * FAR_STEP_M, n * FAR_STEP_M))
 		node = _impostor_draw(list, build["layers"], material, _patch_quad)
+		node.visible = _far_shown
 		node.name = "Far_%d_%d" % [key.x, key.y]
 		add_child(node)
 	_far[key] = {"node": node, "revision": build["revision"]}
+	if _debug:
+		print("UNDERSTORY frame %d far %s" % [Engine.get_process_frames(), key])
 
 static func _random(xz: Vector2) -> float:
 	return float(_hash(int(xz.x * 100.0), int(xz.y * 100.0)) % 10007) / 10007.0
@@ -1070,7 +1141,8 @@ func _update_mask(eye: Vector2) -> void:
 	var size := int((2 * reach + 1) * CHUNK_M / MASK_TEXEL_M)
 	var image := Image.create(size, size, false, Image.FORMAT_R8)
 	var per := int(CHUNK_M / MASK_TEXEL_M)
-	for key: Vector2i in _chunks:
+	# Hidden chunks thin no grass.
+	for key: Vector2i in (_chunks if _near_shown else {}):
 		var chunk: Chunk = _chunks[key]
 		var n := int(sqrt(chunk.cover.size()))
 		if n < per:

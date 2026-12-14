@@ -520,6 +520,18 @@ tracing:
   offset taps, divides by its last mip, and multiplies the tuned far colour by that ratio, so
   the far colour keeps its mean and gains the floor's pattern. The patch and ground textures are
   BC3 (`tools/bc3.py` in the vegetation repository): the 42 patch layers' colour and normal and the 7 grounds take 31 MB.
+- **Loading after a zoom in (2026-12-14).** Near and far chunks had separate queues on one
+  3 ms budget, the near first. After a zoom in, some 50 near chunks past 40 m (rocks and logs
+  only, the patches carry the rest) thinned the grass before any patch under them was built,
+  which showed bare ground past the plants for seconds; and a zoom out above `REDUCED_M` freed
+  every chunk, so a zoom back in over the same ground rebuilt all of them. Now one queue builds
+  near and far chunks nearest first; chunks above their range hide rather than go; the level
+  keys are cached per band and a chunk past the patch switch walks only its rocks and logs; and
+  while plants inside the patch switch are missing the floor takes 9 ms a frame
+  (`CATCH_UP_BUDGET_US`). In stills (an 8 m camera dropped from 400 m): over the same ground the
+  floor is there on the first frame; on new ground the plants inside 40 m land in 44 frames
+  (100 before), the near ring in 140 (195) and the patches in 300 (360), at about 26 ms a frame
+  while catching up against 20 ms.
 - **Next.** Floor shade from canopy density (the trees' shadows end with the shadow cascades);
   sharper pictures (texel size in metres, normal spread in lighting, baked occlusion, compressed
   plant and tree atlases); a picture-against-mesh audit of the floor at 24, 40, 80 and 160 m.

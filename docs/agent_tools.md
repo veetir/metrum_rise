@@ -453,7 +453,9 @@ script is written by hand. A job file names the builds, the pack copy, the light
   res://scripts/benchmarks/stills_capture.gd`, with a window. A shot's `world` starts a new game
   on that world definition with the default vegetation; `visual` (`{"terrain_visual": "biome"}`,
   in the job or a shot) switches debug visual modes through the debug console after the load.
-  `stills shoot` does not write these two keys yet.
+  A view's `settle_frames` overrides the job's, so a run of views can shoot what streams in after
+  a camera move (a view at 400 m, then the same ground at 2, 60 and 150 frames).
+  `stills shoot` does not write these keys yet.
 - **Safety.** Only through an isolated profile (`godot_isolated.create`) holding a copy of the
   job's packs (a player path is refused, exit 4), gamescope headless at `size`, the P-cores,
   eight workers, `.run.lock` then `.timing.lock` exclusive; the player's Godot profile is
