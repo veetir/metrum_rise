@@ -456,7 +456,8 @@ script is written by hand. A job file names the builds, the pack copy, the light
   A view's `settle_frames` overrides the job's, so a run of views can shoot what streams in after
   a camera move (a view at 400 m, then the same ground at 2, 60 and 150 frames). A view's
   `remove` (`{"at": [x, z], "radius": r}`) clears the plants in a disc before it is shot, as the
-  vegetation tool's Remove does, and `brush` (the same, or `false`) shows the brush footprint.
+  vegetation tool's Remove does, `brush` (the same, or `false`) shows the brush footprint, and
+  `road` (`{"from": [x, z], "to": [x, z]}`) builds a two-lane road on the ground between them.
   `stills shoot` does not write these keys yet.
 - **Safety.** Only through an isolated profile (`godot_isolated.create`) holding a copy of the
   job's packs (a player path is refused, exit 4), gamescope headless at `size`, the P-cores,

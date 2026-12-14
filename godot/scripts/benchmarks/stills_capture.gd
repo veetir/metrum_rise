@@ -11,7 +11,7 @@
 ## (the rounds' form: heights above the drawn ground at the eye's and target's plan points), or
 ## {name: "saved"} for the camera the save restored. A view's `settle_frames` overrides the job's, so a
 ## run of views shoots what streams in after a camera move (a view a few frames after a far one).
-## A view's `remove` and `brush` edit the world before it is shot (`_view_edits`). Each image is <out>/<view>[_h<hour>][_plain].png: the hour suffix
+## A view's `road`, `remove` and `brush` edit the world before it is shot (`_view_edits`). Each image is <out>/<view>[_h<hour>][_plain].png: the hour suffix
 ## when the job has several hours, `_plain` for the walls' flat colour when `walls` is "both".
 ## <out>/capture.json lists every image with whether the terrain settled before it was taken, and
 ## the view's cost over the COST_FRAMES after it: mean triangles and draw calls a frame, and the mean
@@ -119,7 +119,7 @@ func _shoot(shot: Dictionary) -> void:
 	for hour in hours:
 		_scene.get_node("SceneLighting").pin_hour_of_day(float(hour))
 		for view: Dictionary in shot.get("views", []):
-			_view_edits(view)
+			await _view_edits(view)
 			_aim(view)
 			var variants: Array = [true]
 			if walls == "both" and _wall_material() != null:
@@ -273,6 +273,21 @@ func _view_cost() -> Dictionary:
 # does, and `brush` ({at: [x, z], radius}, or false) shows or hides the brush footprint the
 # vegetation and biome tools draw on the ground.
 func _view_edits(view: Dictionary) -> void:
+	if view.has("road"):
+		# A two-lane road on the ground between two world points, waited for until the network
+		# publishes it (at most 30 s); the view's settle then waits for the terrain under it.
+		var road: Dictionary = view["road"]
+		var generation: int = _sim.get_network_render_generation()
+		var points := PackedVector3Array()
+		for at: Array in [road["from"], road["to"]]:
+			var xz := Vector2(at[0], at[1])
+			points.append(Vector3(xz.x, float(_sim.get_world_surface_height(xz)), xz.y))
+		_sim.add_road(points, 1, 1)
+		var deadline := Time.get_ticks_msec() + 30000
+		while _sim.get_network_render_generation() == generation and Time.get_ticks_msec() < deadline:
+			await process_frame
+		print("STILLS road %s to %s: %s" % [road["from"], road["to"],
+			"published" if _sim.get_network_render_generation() != generation else "not published"])
 	if view.has("remove"):
 		var remove: Dictionary = view["remove"]
 		var at := Vector2(remove["at"][0], remove["at"][1])
