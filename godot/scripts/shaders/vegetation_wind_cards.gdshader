@@ -83,7 +83,9 @@ void fragment() {
 	// A coarse mip of the mask measures how deep a texel sits inside its cluster: the leaves
 	// at the ragged rim catch light, and the packed middle is shaded by the leaves around it.
 	// leaf_depth_mean is the mean depth over the opaque texels, so the term averages one.
-	float depth = textureLod(foliage_mask, UV, 4.0).a;
+	// The level of a 32-texel atlas: mip 4 of the 512-texel atlases the means were measured on,
+	// the same texels in a smaller pack's atlas (VEG-42).
+	float depth = textureLod(foliage_mask, UV, log2(float(textureSize(foliage_mask, 0).x)) - 5.0).a;
 	vec4 leaf = texture(foliage_mask, UV);
 	// Dividing the atlas colour by its mean varies the colour inside a cluster without moving it.
 	vec3 leaf_colour = COLOR.rgb * leaf_albedo_scale;
