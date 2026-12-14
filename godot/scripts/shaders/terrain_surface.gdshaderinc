@@ -406,24 +406,48 @@ vec3 terrain_debug_lod_color(float lod_step) {
 // The forest floor's far colour (linear albedo) per biome class, or r < 0 where the class grows
 // no floor. Matches BIOME_SETS and the DUFF far colours in understory_floor.gd.
 vec3 understory_far_color(int id) {
-	if (id == 0 || id == 1 || id == 10) return vec3(0.05, 0.07, 0.022);
-	if (id == 2 || id == 9) return vec3(0.1, 0.1, 0.055);
-	if (id == 3) return vec3(0.09, 0.095, 0.05);
-	if (id == 4 || id == 5) return vec3(0.07, 0.08, 0.02);
+	if (id == 0 || id == 1 || id == 10) return vec3(0.05, 0.07, 0.025);
+	if (id == 2 || id == 9) return vec3(0.08, 0.086, 0.052);
+	if (id == 3) return vec3(0.079, 0.085, 0.054);
+	if (id == 4 || id == 5) return vec3(0.07, 0.08, 0.03);
 	return vec3(-1.0);
+}
+// Dry heath, esker and rocky forest grow their floor without the stand ramp (OPEN_CANOPY_SETS in
+// understory_floor.gd).
+bool understory_open_canopy(int id) {
+	return id == 2 || id == 3 || id == 9;
+}
+// The share of open-canopy classes over the stand's 3 x 3 taps. Taking the class at the pixel
+// alone switched the ramp off at each 8 m class texel's edge, and a rocky block in a sparse mesic
+// stand drew as a hard-edged square of floor colour.
+float understory_open_share(vec2 world_xz) {
+	float open = 0.0;
+	for (int j = -1; j <= 1; j++) {
+		for (int i = -1; i <= 1; i++) {
+			open += understory_open_canopy(biome_class_at(world_xz + vec2(float(i), float(j)) * 12.0))
+				? 1.0 : 0.0;
+		}
+	}
+	return open / 9.0;
 }
 // The floor's stand ramp over the crown cover's ~40 m mean (STAND_RAMP in understory_floor.gd).
 const vec2 UNDERSTORY_STAND_RAMP = vec2(0.015, 0.07);
 const float UNDERSTORY_FAR_LIFT = 1.8;
-// Crown cover averaged over about 40 m: the texel and four taps 16 m out (two texels).
+// Crown cover averaged over about 40 m, as the floor's stand grid averages the 5 x 5 texels around
+// its own (get_vegetation_stand_cover): a 3 x 3 grid of bilinear taps 12 m (1.5 texels) apart,
+// whose support is those 5 x 5 texels, tent-weighted. A sparse plus of taps two texels out dipped
+// wherever one tap fell in a gap between crowns, and the ground there lost the floor's colour.
 float understory_stand(vec2 world_xz, float here, vec2 uv) {
-	vec2 step_uv = vec2(16.0) / max(land_cover_world_bounds.zw, vec2(0.001));
-	float sum = here
-		+ texture(land_cover_texture, uv + vec2(step_uv.x, 0.0)).r
-		+ texture(land_cover_texture, uv - vec2(step_uv.x, 0.0)).r
-		+ texture(land_cover_texture, uv + vec2(0.0, step_uv.y)).r
-		+ texture(land_cover_texture, uv - vec2(0.0, step_uv.y)).r;
-	return sum / 5.0;
+	vec2 step_uv = vec2(12.0) / max(land_cover_world_bounds.zw, vec2(0.001));
+	float sum = here;
+	for (int j = -1; j <= 1; j++) {
+		for (int i = -1; i <= 1; i++) {
+			if (i != 0 || j != 0) {
+				sum += texture(land_cover_texture, uv + vec2(float(i), float(j)) * step_uv).r;
+			}
+		}
+	}
+	return sum / 9.0;
 }
 
 // One colour per biome class id, in id order (rust/src/simulation/biome.rs).
@@ -1052,9 +1076,11 @@ void fragment() {
 			// The 3D forest floor (understory_floor.gd) grows where the biome map has forest floor
 			// and the stand, crown cover averaged over about 40 m, is closed enough. Past its rings
 			// the ground carries the floor's mean colour, so the floor ends in no edge.
-			vec3 understory_far = understory_far_color(biome_class_at(var_world_pos.xz));
+			int understory_class = biome_class_at(var_world_pos.xz);
+			vec3 understory_far = understory_far_color(understory_class);
 			if (understory_far.r >= 0.0) {
-				float stand = understory_stand(var_world_pos.xz, land_cover, cover_uv);
+				float stand = mix(understory_stand(var_world_pos.xz, land_cover, cover_uv), 1.0,
+					understory_open_share(var_world_pos.xz));
 				// The terrain's own canopy shade darkens it further than the floor's duff, which
 				// the plants' light reaches; UNDERSTORY_FAR_LIFT matches the two at the ring edge.
 				color = mix(color, understory_far * UNDERSTORY_FAR_LIFT,

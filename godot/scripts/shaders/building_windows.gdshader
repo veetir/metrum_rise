@@ -47,6 +47,10 @@ instance uniform bool water_reflection_proxy = false;
 uniform vec2 draw_fade_m = vec2(1.0e9, 2.0e9);
 varying flat float draw_fade;
 #endif
+#ifdef WINDOW_FLOOR_FADE
+// The forest floor's opaque plants (window_materials.gd `create`'s `floor_fade`).
+#include "res://scripts/shaders/floor_fade.gdshaderinc"
+#endif
 // Distant hedge runs only (window_materials.gd `create`'s `follows_ground`, `TERRAIN-74`).
 #ifdef WINDOW_FOLLOWS_GROUND
 #include "res://scripts/shaders/terrain_stroke_change.gdshaderinc"
@@ -71,6 +75,12 @@ void vertex() {
 			VERTEX = (inverse(MODEL_MATRIX) * vec4(world, 1.0)).xyz;
 		}
 	}
+#ifdef WINDOW_FLOOR_FADE
+	// Past the floor's ring: every triangle collapses to the origin and rasterizes nothing.
+	if (!floor_fade_keeps(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz)) {
+		VERTEX = vec3(0.0);
+	}
+#endif
 #ifdef AGENT_DRAW_FADE
 	draw_fade = agent_draw_fade(MODEL_MATRIX, MAIN_CAM_INV_VIEW_MATRIX, draw_fade_m);
 	// Faded out: every triangle collapses to the origin and rasterizes nothing.

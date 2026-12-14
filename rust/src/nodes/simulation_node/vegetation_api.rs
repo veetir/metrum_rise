@@ -239,6 +239,13 @@ impl SimulationNode {
     /// wild ground cover may grow: not a road deck, paving, a building pad, a field or water,
     /// the predicates `check_site` applies to wild plants). Empty for a bad rect or over 256
     /// steps a side. O(n^2) surface queries after one gather; main thread, under the core lock.
+    ///
+    /// The heights are the graded ground, which on ungraded ground is the bilinear source; the
+    /// terrain draws that ground as triangles over the source samples, on a diagonal and at a
+    /// step only its renderer knows. So the source samples under the square come too, on the
+    /// 64 m tile lattice around it: `base` (PackedFloat32Array, row-major), `base_first` (the
+    /// first sample's grid index, Vector2i), `base_size` (Vector2i) and `cell_m`, the sample
+    /// spacing, with which the floor puts its ground on the drawn triangles. O(samples).
     #[func]
     pub fn get_floor_ground(&self, origin: Vector2, span: f32, step: f32) -> VarDictionary {
         jobs::count_main_thread_query();
@@ -288,6 +295,7 @@ impl SimulationNode {
         out.set("n", n as i64);
         out.set("heights", PackedFloat32Array::from(heights.as_slice()));
         out.set("open", PackedByteArray::from(open.as_slice()));
+        floor_base_samples(&world.heightmap, origin, span, &mut out);
         out
     }
 
@@ -1358,3 +1366,34 @@ fn check_site(
 mod snapshot_tests;
 #[cfg(test)]
 mod tests;
+
+// The source samples under `span` at `origin` for [`SimulationNode::get_floor_ground`], widened to
+// whole 64 m tiles (the coarsest drawn cell the forest floor's rings meet), clamped to the map.
+fn floor_base_samples(
+    terrain: &crate::simulation::terrain::TerrainSystem,
+    origin: Vector2,
+    span: f32,
+    out: &mut VarDictionary,
+) {
+    let cell = terrain.cell_size_m();
+    let tile = ((64.0 / cell).round() as usize).max(1);
+    let (lo_x, lo_z) = terrain.world_to_grid_coords(origin.x, origin.y);
+    let (hi_x, hi_z) = terrain.world_to_grid_coords(origin.x + span, origin.y + span);
+    let first = |g: f32| ((g.max(0.0) as usize) / tile) * tile;
+    let last = |g: f32, size: usize| (((g.max(0.0) as usize) / tile + 1) * tile).min(size - 1);
+    let (x0, z0) = (first(lo_x), first(lo_z));
+    let (x1, z1) = (last(hi_x, terrain.width), last(hi_z, terrain.height));
+    let mut base = Vec::with_capacity((x1 + 1 - x0) * (z1 + 1 - z0));
+    for z in z0..=z1 {
+        for x in x0..=x1 {
+            base.push(terrain.get_height(x, z));
+        }
+    }
+    out.set("base", PackedFloat32Array::from(base.as_slice()));
+    out.set("base_first", Vector2i::new(x0 as i32, z0 as i32));
+    out.set(
+        "base_size",
+        Vector2i::new((x1 + 1 - x0) as i32, (z1 + 1 - z0) as i32),
+    );
+    out.set("cell_m", cell);
+}

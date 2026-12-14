@@ -3,6 +3,7 @@ render_mode world_vertex_coords, cull_disabled;
 
 #include "res://scripts/shaders/vegetation_wind.gdshaderinc"
 #include "res://scripts/shaders/terrain_stroke_change.gdshaderinc"
+#include "res://scripts/shaders/floor_fade.gdshaderinc"
 
 uniform sampler2D foliage_mask : source_color, filter_linear_mipmap, repeat_enable;
 // Mean linear shade the atlas bake scales each cell's opaque texels to; see
@@ -63,8 +64,9 @@ void vertex() {
 			|| vegetation_branched_casts(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz, reduced)
 			? vec2(0.0, 2.0) : vec2(1.0, 1.0))
 		: vegetation_level_keeps(crossfade, reduced);
-	// A tree this level keeps no pixel of collapses to a point and is never rasterised.
-	if (dither.x >= min(dither.y, 1.0)) {
+	// A tree this level keeps no pixel of collapses to a point and is never rasterised, and so
+	// does a floor plant past the floor's ring.
+	if (dither.x >= min(dither.y, 1.0) || !floor_fade_keeps(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz)) {
 		VERTEX = MODEL_MATRIX[3].xyz;
 	} else if (shadow_pass && hands_over > 0.5) {
 		VERTEX = vegetation_caster_setback(VERTEX, MODEL_MATRIX[3].xyz, length(MODEL_MATRIX[1].xyz),

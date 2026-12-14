@@ -1,0 +1,23 @@
+// The forest floor's ring edge (understory_floor.gd FLOOR_FADE_M). The floor is stamped over square
+// chunks out to a ring around the camera, so its outer edge would be the chunks' straight sides.
+// Instead a floor plant is drawn while a hash of its position lies under the share a band leaves at
+// its distance from the main camera: inside the band every plant, beyond it none, and between a
+// thinning that frays the edge plant by plant. Whole plants, decided per instance in vertex(), so
+// it costs no fragment discard. The shadow passes keep the main camera's distance.
+
+// Materials outside the floor keep the default band, which drops nothing.
+uniform vec2 floor_fade_m = vec2(1.0e9, 2.0e9);
+
+// Whether the floor plant at `origin` is drawn from `main_camera`. Call from vertex(), where
+// MODEL_MATRIX includes the MultiMesh instance's transform.
+bool floor_fade_keeps(vec3 origin, vec3 main_camera) {
+	float share = 1.0 - smoothstep(floor_fade_m.x, floor_fade_m.y, distance(origin, main_camera));
+	// An integer hash of the plant's centimetre position: float sine hashes lose their bits at
+	// world coordinates of kilometres.
+	uvec2 p = uvec2(ivec2(floor(origin.xz * 100.0)));
+	uint h = p.x * 1664525u ^ (p.y * 1013904223u + 0x9e3779b9u);
+	h ^= h >> 16u;
+	h *= 0x7feb352du;
+	h ^= h >> 15u;
+	return float(h & 0xffffu) / 65536.0 < share;
+}

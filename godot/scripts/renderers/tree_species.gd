@@ -146,6 +146,7 @@ const ROCK_MODEL_DIR := "res://assets/models/vegetation/rocks/"
 # composed patches (scripts/benchmarks/understory_patch.gd), never one by one in the plant pool.
 const UNDERSTORY_MODEL_DIR := "res://assets/models/vegetation/understory/"
 static var _understory_material: ShaderMaterial
+static var _understory_solid_material: ShaderMaterial
 
 # Per model directory, the converter's measured means of each form.
 static var _model_info: Dictionary = {}
@@ -789,15 +790,27 @@ static func _bush_fern(variant: int) -> ArrayMesh:
 	leaves.index()
 	return leaves.commit(mesh)
 
+## A stone or floor tile with mipmaps. These import without them, so past a few metres every pixel
+## point-sampled the full tile: the albedo shimmered and the normals came out as noise, much of it
+## facing away from the sun, which drew the rocks and the bedrock dark and blotchy from 30 m on.
+## A normal map's mips are renormalised. Startup only: O(texels), once per tile.
+static func _mipmapped(path: String, normal: bool) -> Texture2D:
+	var texture: Texture2D = load(path)
+	var image := texture.get_image()
+	if image == null or image.has_mipmaps() or image.is_compressed():
+		return texture
+	image.generate_mipmaps(normal)
+	return ImageTexture.create_from_image(image)
+
 ## One granite boulder. The shared stone tile carries the surface; vertex colour carries the
 ## lichen, the moss at the foot and the occlusion under it. Startup only.
 static func _rock(variant: int) -> ArrayMesh:
 	if _rock_material == null:
 		var source := StandardMaterial3D.new()
 		source.vertex_color_use_as_albedo = true
-		source.albedo_texture = load(ROCK_MODEL_DIR + "rock_albedo.png")
+		source.albedo_texture = _mipmapped(ROCK_MODEL_DIR + "rock_albedo.png", false)
 		source.normal_enabled = true
-		source.normal_texture = load(ROCK_MODEL_DIR + "rock_normal.png")
+		source.normal_texture = _mipmapped(ROCK_MODEL_DIR + "rock_normal.png", true)
 		source.roughness = 0.9
 		_rock_material = WindowMaterials.create(source)
 	var scene: Node = (load(ROCK_MODEL_DIR + "rock_%d.glb" % variant) as PackedScene).instantiate()
@@ -811,18 +824,23 @@ static func _rock(variant: int) -> ArrayMesh:
 	return surface.commit()
 
 ## One opaque forest-floor model on the shared understory atlas: vertex colour tints the atlas,
-## as the rock material does. Startup only: O(vertices) for the tangents.
-static func _understory_opaque(model: String) -> ArrayMesh:
+## as the rock material does. A model that fades (floor_fade.gdshaderinc) thins out with the
+## carpet; a large one (bedrock, a log) keeps to its ring, because the ground it covers has no
+## far colour of its own and showed through as the bedrock's square texels. Startup only:
+## O(vertices) for the tangents.
+static func _understory_opaque(model: String, fades := true) -> ArrayMesh:
 	if _form_meshes.has(model):
 		return _form_meshes[model]
 	if _understory_material == null:
 		var source := StandardMaterial3D.new()
 		source.vertex_color_use_as_albedo = true
-		source.albedo_texture = load(UNDERSTORY_MODEL_DIR + "understory_albedo.png")
+		source.albedo_texture = _mipmapped(UNDERSTORY_MODEL_DIR + "understory_albedo.png", false)
 		source.normal_enabled = true
-		source.normal_texture = load(UNDERSTORY_MODEL_DIR + "understory_normal.png")
+		source.normal_texture = _mipmapped(UNDERSTORY_MODEL_DIR + "understory_normal.png", true)
 		source.roughness = 0.92
-		_understory_material = WindowMaterials.create(source)
+		_understory_material = WindowMaterials.create(source, false, WindowMaterials.DEFAULT_BRIGHTNESS,
+			Vector2.ZERO, false, true)
+		_understory_solid_material = WindowMaterials.create(source)
 	var scene: Node = (load(UNDERSTORY_MODEL_DIR + model + ".glb") as PackedScene).instantiate()
 	var source_mesh: Mesh = (scene.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D).mesh
 	scene.free()
@@ -837,7 +855,7 @@ static func _understory_opaque(model: String) -> ArrayMesh:
 	surface = SurfaceTool.new()
 	surface.create_from_arrays(arrays)
 	surface.generate_tangents()
-	surface.set_material(_understory_material)
+	surface.set_material(_understory_material if fades else _understory_solid_material)
 	var mesh := surface.commit()
 	_form_meshes[model] = mesh
 	return mesh

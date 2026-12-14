@@ -733,6 +733,23 @@ func get_visibility_cull_far_m(camera: Camera3D) -> float:
 func get_render_patch_span_m() -> float:
 	return patch_span_m
 
+## The patch key under a world point, counted from the world's low corner as Rust counts it.
+func patch_key_at(world_xz: Vector2) -> Vector2i:
+	var from_edge := world_xz + terrain_world_size * 0.5
+	return Vector2i(floori(from_edge.x / patch_span_m), floori(from_edge.y / patch_span_m))
+
+## How patch `key` draws its ungraded ground, for ground cover standing on it (understory_floor.gd):
+## `step`, the drawn cell in source samples; `cells`, true when its graded cells draw it (each
+## source cell split on its (0, 0)-(1, 1) diagonal) rather than its PlaneMesh (split on (1, 0)-(0, 1));
+## `graded`, the tiles (Vector2i, TILE_M from the world edge) its graded levels draw instead, where
+## the graded ground query is the drawn ground. A patch not resident answers its finest PlaneMesh.
+func drawn_ground(key: Vector2i) -> Dictionary:
+	var patch: Dictionary = patches.get(key, {})
+	var cells: Dictionary = graded_tiles.drawn_cells(key) if graded_tiles != null else {}
+	if not cells.is_empty():
+		return {"step": int(cells["step"]), "cells": true, "graded": cells["tiles"]}
+	return {"step": int(patch.get("lod_step", 1)), "cells": false, "graded": []}
+
 ## Advances whenever any patch commits a payload, so a consumer of get_patch_surface_generation
 ## can skip its per-patch comparison while this is unchanged. Never reset: an old value can
 ## only cause one redundant comparison, never a missed one.

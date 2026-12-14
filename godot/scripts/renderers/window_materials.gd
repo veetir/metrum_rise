@@ -21,9 +21,11 @@ static func channel(index: int) -> Vector4:
 
 # `draw_fade_m`, when set, is a car's draw distance fade band from the camera in metres
 # (agents.gd, parked_cars.gd; `RENDER-28`, `RENDER-48`): the material dithers the car out over it.
+# `floor_fade` drops whole forest-floor plants past the floor's ring (floor_fade.gdshaderinc).
 static func create(source: BaseMaterial3D, preview: bool = false, brightness: float = DEFAULT_BRIGHTNESS,
-		draw_fade_m := Vector2.ZERO, follows_ground := false) -> ShaderMaterial:
+		draw_fade_m := Vector2.ZERO, follows_ground := false, floor_fade := false) -> ShaderMaterial:
 	var flags := ""
+	if floor_fade: flags += "#define WINDOW_FLOOR_FADE\n"
 	if draw_fade_m != Vector2.ZERO: flags += "#define AGENT_DRAW_FADE\n"
 	# A yard's hedge run stands on a held terrain stroke's live ground (`TERRAIN-74`).
 	if follows_ground: flags += "#define WINDOW_FOLLOWS_GROUND\n"

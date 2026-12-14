@@ -3,6 +3,7 @@ render_mode world_vertex_coords;
 
 #include "res://scripts/shaders/vegetation_wind.gdshaderinc"
 #include "res://scripts/shaders/terrain_stroke_change.gdshaderinc"
+#include "res://scripts/shaders/floor_fade.gdshaderinc"
 
 varying float canopy_light;
 varying float shadow_keep;
@@ -51,7 +52,8 @@ void vertex() {
 		? hands_over < 0.5
 			|| vegetation_branched_casts(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz, reduced)
 		: crossfade < 0.5 && (reduced >= 0.5) == reduced_level;
-	if (!keeps) {
+	// A floor plant past the floor's ring is dropped as well.
+	if (!keeps || !floor_fade_keeps(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz)) {
 		VERTEX = MODEL_MATRIX[3].xyz;
 	} else if (shadow_pass && hands_over > 0.5) {
 		VERTEX = vegetation_caster_setback(VERTEX, MODEL_MATRIX[3].xyz, length(MODEL_MATRIX[1].xyz),

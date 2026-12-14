@@ -43,6 +43,8 @@ uniform sampler2D surface_mask : repeat_disable, filter_linear;
 // thins out where it stands. Zero bounds: none.
 uniform sampler2D understory_mask : repeat_disable, filter_linear;
 uniform vec4 understory_world_bounds = vec4(0.0);
+// The floor's ring fade (understory_floor.gd FLOOR_FADE_M): the grass thins under the floor's share.
+uniform vec2 understory_fade_m = vec2(1.0e9, 2.0e9);
 uniform vec4 mask_world_bounds;
 uniform sampler2D terrain_grain_albedo : source_color, repeat_enable, filter_linear_mipmap;
 uniform float terrain_grain_detail_scale;
@@ -205,8 +207,10 @@ void vertex() {
 		if (understory_world_bounds.z > 0.0) {
 			vec2 floor_uv = (xz - understory_world_bounds.xy) / understory_world_bounds.zw;
 			if (all(greaterThanEqual(floor_uv, vec2(0.0))) && all(lessThan(floor_uv, vec2(1.0)))) {
+				float floor_share = 1.0 - smoothstep(understory_fade_m.x, understory_fade_m.y,
+					distance(root_position, MAIN_CAM_INV_VIEW_MATRIX[3].xyz));
 				keep = keep && cell_random(cell, 331u + part_salt)
-					>= textureLod(understory_mask, floor_uv, 0.0).r;
+					>= textureLod(understory_mask, floor_uv, 0.0).r * floor_share;
 			}
 		}
 	}

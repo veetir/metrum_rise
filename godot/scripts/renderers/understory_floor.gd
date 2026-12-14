@@ -12,7 +12,8 @@
 ## meadow). Each 12 m cell picks a tile variant, a quarter turn and a mirror from a hash.
 ##
 ## Rings: chunks within FULL_M of the camera draw full models; out to REDUCED_M, the reduced
-## level without the litter and duff dressing. Beyond, the terrain colour backs the floor. Chunks
+## level without the litter and duff dressing; plants and duff thin out over FLOOR_FADE_M by
+## their distance from the camera. Beyond, the terrain colour backs the floor. Chunks
 ## build incrementally, BUILD_BUDGET_US per frame, nearest first. The grass thins under the floor
 ## through the cover mask (grass.gdshader understory_mask).
 extends Node3D
@@ -30,10 +31,18 @@ const BIOME_SETS := {
 	9: "dry_heath", 10: "mesic",
 }
 const SET_NAMES := ["mesic", "dry_heath", "rocky", "spruce_mire"]
+# Sets of open-canopy site types: heath and rock ground stays heath and rock under a few pines,
+# so they grow wherever their biome is, without the crown cover ramp the closed-stand sets take
+# (terrain_surface.gdshaderinc understory_open_canopy matches).
+const OPEN_CANOPY_SETS := ["dry_heath", "rocky"]
 const CHUNK_M := 48.0
 const GROUND_STEP_M := 1.0
 const FULL_M := 36.0
 const REDUCED_M := 90.0
+# The band over which the plants and the duff thin out by their distance from the camera, ending
+# inside REDUCED_M, so the ring ends in a fray rather than the chunks' straight sides
+# (floor_fade.gdshaderinc).
+const FLOOR_FADE_M := Vector2(74.0, 88.0)
 const BUILD_BUDGET_US := 3000
 # The crown cover's ramp, 0 to 1 of the 40 m average, over which the floor fades in.
 const STAND_RAMP := Vector2(0.015, 0.07)
@@ -42,10 +51,10 @@ const MASK_TEXEL_M := 1.0
 # Duff colours, linear, per set: near (mottled between dark and light) and far (the carpet's lit
 # mean, which the reduced plants leave showing through).
 const DUFF := {
-	"mesic": [Color(0.026, 0.012, 0.006), Color(0.123, 0.067, 0.031), Color(0.05, 0.07, 0.022)],
-	"dry_heath": [Color(0.06, 0.04, 0.022), Color(0.2, 0.15, 0.09), Color(0.1, 0.1, 0.055)],
-	"rocky": [Color(0.05, 0.035, 0.02), Color(0.17, 0.12, 0.07), Color(0.09, 0.095, 0.05)],
-	"spruce_mire": [Color(0.012, 0.008, 0.005), Color(0.05, 0.035, 0.02), Color(0.07, 0.08, 0.02)],
+	"mesic": [Color(0.026, 0.012, 0.006), Color(0.123, 0.067, 0.031), Color(0.05, 0.07, 0.025)],
+	"dry_heath": [Color(0.06, 0.04, 0.022), Color(0.2, 0.15, 0.09), Color(0.08, 0.086, 0.052)],
+	"rocky": [Color(0.05, 0.035, 0.02), Color(0.17, 0.12, 0.07), Color(0.079, 0.085, 0.054)],
+	"spruce_mire": [Color(0.012, 0.008, 0.005), Color(0.05, 0.035, 0.02), Color(0.07, 0.08, 0.03)],
 }
 const FAR_BAND_M := Vector2(15.0, 45.0)
 
@@ -63,6 +72,7 @@ var _meshes := {}
 var _chunks := {}
 var _building: Dictionary = {}
 var _sim: Node
+var _terrain: Node
 var _materials := {}
 var _mask_origin := Vector2(INF, INF)
 var _mask_texture: ImageTexture
@@ -77,6 +87,7 @@ var instances_drawn := 0
 
 func _ready() -> void:
 	_sim = get_parent().get_node_or_null("SimulationNode")
+	_terrain = get_parent().get_node_or_null("Terrain")
 	if _debug:
 		print("UNDERSTORY floor ready: sim %s" % [_sim != null])
 	var budget := OS.get_environment("METRUM_UNDERSTORY_BUDGET_US")
@@ -184,6 +195,7 @@ func _drop(key: Vector2i) -> void:
 func _begin(key: Vector2i, level: int) -> Dictionary:
 	var origin := Vector2(key) * CHUNK_M
 	var ground: Dictionary = _sim.get_floor_ground(origin, CHUNK_M, GROUND_STEP_M)
+	_drape(ground, origin)
 	var pad := BORDER_JITTER_M + 8.0
 	var biome: Dictionary = _sim.get_biome_grid(Rect2(origin - Vector2.ONE * pad,
 		Vector2.ONE * (CHUNK_M + 2.0 * pad)))
@@ -198,14 +210,88 @@ func _begin(key: Vector2i, level: int) -> Dictionary:
 		return build
 	# The cover lattice first: open ground and stand ramp, for the grass mask and the duff.
 	var open: PackedByteArray = ground["open"]
+	build["open_share"] = _open_shares(biome)
 	for j in n:
 		for i in n:
 			var xz := origin + Vector2(i, j) * GROUND_STEP_M
 			var c := 0.0
-			if open[j * n + i] == 1 and _set_at(build, xz) != "":
-				c = _stand_ramp(build, xz)
+			var set_name := _set_at(build, xz) if open[j * n + i] == 1 else ""
+			if set_name != "":
+				c = lerpf(_stand_ramp(build, xz), 1.0, _open_share(build, xz))
 			cover[j * n + i] = int(c * 255.0)
 	return build
+
+# Puts the ground lattice on the ground as the terrain draws it. On ungraded ground the graded
+# query answers the bilinear source over its cells, but the terrain draws triangles over cells of
+# its patch's step, split on the diagonal its patch uses (terrain.gd drawn_ground); in a twisted
+# cell the two part by up to a quarter of the twist, enough to bury a hand-high carpet in one
+# triangle and float it over the other. A tile drawn by graded cells keeps the query's ground.
+# O(n^2), one drawn_ground per patch the chunk meets.
+func _drape(ground: Dictionary, origin: Vector2) -> void:
+	if not ground.has("base") or _terrain == null or not _terrain.has_method("drawn_ground"):
+		return
+	var base: PackedFloat32Array = ground["base"]
+	var first: Vector2i = ground["base_first"]
+	var size: Vector2i = ground["base_size"]
+	var cell: float = ground["cell_m"]
+	var heights: PackedFloat32Array = ground["heights"]
+	var n: int = ground["n"]
+	var half: Vector2 = _terrain.terrain_world_size * 0.5
+	var tile_samples := maxi(1, roundi(64.0 / cell))
+	var draws := {}
+	for j in n:
+		for i in n:
+			var xz := origin + Vector2(i, j) * GROUND_STEP_M
+			var key: Vector2i = _terrain.patch_key_at(xz)
+			if not draws.has(key):
+				draws[key] = _terrain.drawn_ground(key)
+			var draw: Dictionary = draws[key]
+			var from_edge := xz + half
+			var cells: bool = draw["cells"]
+			if cells and (draw["graded"] as Array).has(Vector2i(floori(from_edge.x / 64.0), floori(from_edge.y / 64.0))):
+				continue
+			var g := from_edge / cell
+			var fine := _bilinear(base, first, size, g, 1)
+			var drawn := _triangle(base, first, size, g, clampi(int(draw["step"]), 1, tile_samples), cells)
+			if is_nan(fine) or is_nan(drawn):
+				continue
+			heights[j * n + i] += drawn - fine
+	ground["heights"] = heights
+
+# The source at grid point `g` bilinear over cells of `step` samples; NAN outside the samples.
+static func _bilinear(base: PackedFloat32Array, first: Vector2i, size: Vector2i, g: Vector2, step: int) -> float:
+	var c := _corners(base, first, size, g, step)
+	if c.is_empty():
+		return NAN
+	var f: Vector2 = c[4]
+	return lerpf(lerpf(c[0], c[1], f.x), lerpf(c[2], c[3], f.x), f.y)
+
+# The source at `g` on the triangles over cells of `step` samples: split on the (0, 0)-(1, 1)
+# diagonal for graded cells, on (1, 0)-(0, 1) for a PlaneMesh.
+static func _triangle(base: PackedFloat32Array, first: Vector2i, size: Vector2i, g: Vector2, step: int,
+		cells: bool) -> float:
+	var c := _corners(base, first, size, g, step)
+	if c.is_empty():
+		return NAN
+	var f: Vector2 = c[4]
+	if cells:
+		return c[0] + f.x * (c[1] - c[0]) + f.y * (c[3] - c[1]) if f.x >= f.y \
+			else c[0] + f.y * (c[2] - c[0]) + f.x * (c[3] - c[2])
+	return c[0] + f.x * (c[1] - c[0]) + f.y * (c[2] - c[0]) if f.x + f.y <= 1.0 \
+		else c[3] - (1.0 - f.x) * (c[3] - c[2]) - (1.0 - f.y) * (c[3] - c[1])
+
+# The four corners (00, 10, 01, 11) of the `step`-sample cell around grid point `g` and the
+# fraction in it; empty where the cell leaves the samples. Cells of a step start on the world's
+# grid, whose index 0 is the world edge, as a patch's drawn cells do.
+static func _corners(base: PackedFloat32Array, first: Vector2i, size: Vector2i, g: Vector2, step: int) -> Array:
+	var cell := Vector2i(floori(g.x / step), floori(g.y / step)) * step
+	var at := cell - first
+	if at.x < 0 or at.y < 0 or at.x + step >= size.x or at.y + step >= size.y:
+		return []
+	var row := at.y * size.x
+	var next := (at.y + step) * size.x
+	return [base[row + at.x], base[row + at.x + step], base[next + at.x], base[next + at.x + step],
+		(g - Vector2(cell)) / float(step)]
 
 ## Stamps tiles until the frame's budget runs out; true when the chunk is done.
 func _step(build: Dictionary, started: int) -> bool:
@@ -338,7 +424,12 @@ func _mesh(name: String) -> ArrayMesh:
 		mesh = TreeSpecies._authored_mesh(TreeSpecies.UNDERSTORY_MODEL_DIR, "understory.json",
 			name, TreeSpecies.SHRUB_SWAY_PER_M)
 	else:
-		mesh = TreeSpecies._understory_opaque(name)
+		mesh = TreeSpecies._understory_opaque(name, not SHADOW_FORMS.has(name.get_slice("_", 0)))
+	# The floor's own materials: no other drawing shares them.
+	for surface in mesh.get_surface_count():
+		var material := mesh.surface_get_material(surface) as ShaderMaterial
+		if material != null:
+			material.set_shader_parameter("floor_fade_m", FLOOR_FADE_M)
 	_meshes[name] = mesh
 	return mesh
 
@@ -399,12 +490,14 @@ func _duff_material() -> Material:
 	var lit: ShaderMaterial = TreeSpecies.WindowMaterials.create(material)
 	var shader := Shader.new()
 	shader.code = lit.shader.code.replace("	base *= COLOR;",
-		"	base *= vec4(mix(COLOR.rgb, vec3(UV, UV2.x), smoothstep(far_band.x, far_band.y, length(VERTEX))), COLOR.a);").replace(
-		"void fragment() {", "uniform vec2 far_band;\nvoid fragment() {")
+		"	base *= vec4(mix(COLOR.rgb, vec3(UV, UV2.x), smoothstep(far_band.x, far_band.y, length(VERTEX))),"
+		+ " COLOR.a * (1.0 - smoothstep(floor_fade.x, floor_fade.y, length(VERTEX))));").replace(
+		"void fragment() {", "uniform vec2 far_band;\nuniform vec2 floor_fade;\nvoid fragment() {")
 	if shader.code == lit.shader.code:
 		push_error("Understory floor: the duff shader patch no longer applies")
 	lit.shader = shader
 	lit.set_shader_parameter("far_band", FAR_BAND_M)
+	lit.set_shader_parameter("floor_fade", FLOOR_FADE_M)
 	_materials["duff"] = lit
 	return lit
 
@@ -422,6 +515,43 @@ func _set_at(build: Dictionary, xz: Vector2) -> String:
 	var j := clampi(floori((p.y - o.y) / t), 0, hh - 1)
 	var id: int = (biome["bytes"] as PackedByteArray)[j * w + i]
 	return BIOME_SETS.get(id, "")
+
+# The share of open-canopy sets over each biome texel and its eight neighbours, about the span of
+# the terrain's understory_open_share taps. Switching the ramp off by the set at the point alone
+# gave a rocky block in a sparse mesic stand a hard-edged square of duff and grass gap.
+static func _open_shares(biome: Dictionary) -> PackedFloat32Array:
+	var w: int = biome["width"]
+	var hh: int = biome["height"]
+	var bytes: PackedByteArray = biome["bytes"]
+	var shares := PackedFloat32Array()
+	shares.resize(w * hh)
+	for j in hh:
+		for i in w:
+			var open := 0.0
+			for dj in range(-1, 2):
+				for di in range(-1, 2):
+					var id := bytes[clampi(j + dj, 0, hh - 1) * w + clampi(i + di, 0, w - 1)]
+					if OPEN_CANOPY_SETS.has(BIOME_SETS.get(id, "")):
+						open += 1.0
+			shares[j * w + i] = open / 9.0
+	return shares
+
+# The open-canopy share at a point, bilinear over the biome texels' shares.
+static func _open_share(build: Dictionary, xz: Vector2) -> float:
+	var biome: Dictionary = build["biome"]
+	var shares: PackedFloat32Array = build["open_share"]
+	var o: Vector2 = biome["origin"]
+	var t: float = biome["texel_m"]
+	var w: int = biome["width"]
+	var hh: int = biome["height"]
+	var g := ((xz - o) / t - Vector2(0.5, 0.5)).clamp(Vector2.ZERO, Vector2(w - 1.001, hh - 1.001))
+	var i := int(g.x)
+	var j := int(g.y)
+	var f := g - Vector2(i, j)
+	var i1 := mini(i + 1, w - 1)
+	var j1 := mini(j + 1, hh - 1)
+	return lerpf(lerpf(shares[j * w + i], shares[j * w + i1], f.x),
+		lerpf(shares[j1 * w + i], shares[j1 * w + i1], f.x), f.y)
 
 # The crown cover ramp at a point, 0 to 1, jittered so the stand edge is no contour.
 func _stand_ramp(build: Dictionary, xz: Vector2) -> float:
@@ -512,3 +642,4 @@ func _update_mask(eye: Vector2) -> void:
 		if material != null:
 			material.set_shader_parameter("understory_mask", _mask_texture)
 			material.set_shader_parameter("understory_world_bounds", bounds)
+			material.set_shader_parameter("understory_fade_m", FLOOR_FADE_M)
