@@ -2263,3 +2263,14 @@ fn the_cpu_biome_grid_gives_the_rules_classes_on_the_textures_texels() {
         assert_eq!(rect_texel_grid(bad), None, "{bad:?}");
     }
 }
+
+// A floor chunk wholly past the map's far edge (a zoomed-out camera over a small map) asked for a
+// start past the clamped end, and the sample count wrapped to a capacity overflow.
+#[test]
+fn floor_base_range_stays_on_the_map() {
+    // 16 samples a tile, a 101-sample axis: inside, straddling the edge, wholly past it, before it.
+    assert_eq!(super::floor_base_range(20.0, 40.0, 16, 101), (16, 48));
+    assert_eq!(super::floor_base_range(90.0, 130.0, 16, 101), (80, 100));
+    assert_eq!(super::floor_base_range(150.0, 190.0, 16, 101), (100, 100));
+    assert_eq!(super::floor_base_range(-60.0, -20.0, 16, 101), (0, 16));
+}

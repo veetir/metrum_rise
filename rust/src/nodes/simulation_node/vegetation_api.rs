@@ -1362,6 +1362,17 @@ fn check_site(
     })
 }
 
+// The first and last grid samples, inclusive, of one axis of [`floor_base_samples`]: the grid
+// span `lo..hi` widened to whole tiles and clamped to the `size` samples. A span wholly past the
+// far edge keeps the edge sample (the floor's ground clamps there), so `first <= last` always;
+// unclamped, its start passed the clamped end and the sample count wrapped.
+fn floor_base_range(lo: f32, hi: f32, tile: usize, size: usize) -> (usize, usize) {
+    let edge = size - 1;
+    let first = (((lo.max(0.0) as usize) / tile) * tile).min(edge);
+    let last = (((hi.max(0.0) as usize) / tile + 1) * tile).min(edge);
+    (first, last)
+}
+
 #[cfg(test)]
 mod snapshot_tests;
 #[cfg(test)]
@@ -1379,10 +1390,8 @@ fn floor_base_samples(
     let tile = ((64.0 / cell).round() as usize).max(1);
     let (lo_x, lo_z) = terrain.world_to_grid_coords(origin.x, origin.y);
     let (hi_x, hi_z) = terrain.world_to_grid_coords(origin.x + span, origin.y + span);
-    let first = |g: f32| ((g.max(0.0) as usize) / tile) * tile;
-    let last = |g: f32, size: usize| (((g.max(0.0) as usize) / tile + 1) * tile).min(size - 1);
-    let (x0, z0) = (first(lo_x), first(lo_z));
-    let (x1, z1) = (last(hi_x, terrain.width), last(hi_z, terrain.height));
+    let (x0, x1) = floor_base_range(lo_x, hi_x, tile, terrain.width);
+    let (z0, z1) = floor_base_range(lo_z, hi_z, tile, terrain.height);
     let mut base = Vec::with_capacity((x1 + 1 - x0) * (z1 + 1 - z0));
     for z in z0..=z1 {
         for x in x0..=x1 {
