@@ -24,6 +24,8 @@ uniform sampler2D layer_data : filter_nearest, repeat_disable;
 // Wrap of the diffuse term by how far the baked normals under a texel disagree; see the trees'
 // volume_wrap_gain.
 uniform float volume_wrap_gain = 1.0;
+// The height, in the plant's own frame, below which a quad corner would stand in the ground.
+const float FOOT_Y = 0.02;
 
 // Frame UVs 0 (xy) and 1 (zw).
 varying vec4 frame_uv01;
@@ -38,6 +40,7 @@ varying float volume_wrap;
 varying flat float cloud_sun;
 // The layer's specular (x), roughness (y) and backlight share (z).
 varying flat vec3 response;
+
 // Baked object-space normals to view space, for this instance (the fragment stage of a MultiMesh
 // sees the node's normal matrix, not the instance's).
 varying flat mat3 normal_to_view;
@@ -79,6 +82,15 @@ void vertex() {
 	}
 	vec3 offset = impostor_crop_offset(crop, right, up, UV);
 	VERTEX = centre + offset * size;
+	// A floor plant's centre lies at the ground, so the quad's lower half sank into the terrain and a
+	// mat drew half its cover. A corner under the plant's foot slides toward the camera along the
+	// view until it stands on it: the views are orthographic along the view, so it samples the same
+	// texels, and the quad tilts out of the ground. The slide is bounded by the bounds, which leaves
+	// a grazing view's lower edge in the ground. Writing each pixel's baked depth instead cost the
+	// early depth test and doubled an eye-level forest frame.
+	if (VERTEX.y < FOOT_Y) {
+		VERTEX += view * min((FOOT_Y - VERTEX.y) / max(view.y, 0.001), size);
+	}
 	NORMAL = view;
 	normal_to_view = mat3(VIEW_MATRIX) * MODEL_NORMAL_MATRIX;
 	frame_uv01 = vec4(project_frame(offset, cell0), project_frame(offset, cell1));

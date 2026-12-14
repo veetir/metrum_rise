@@ -477,9 +477,14 @@ tracing:
   as the floor's cards are (canopy shade, cloud sun, a wrap from the baked normal spread), with
   each layer's source material's specular, roughness and backlight (`layer_data` texel 65): the
   opaque mats reflect sky and transmit nothing, which a card-lit impostor drew too olive.
-- **Next.** Litter and duff end at 12 m, so past it the ground between the plants reads grey-olive
-  where the original drew brown dressing to 36 m: impostors for them too, rather than a colour.
-  Then the ring's end: a dissolve rather than the cut at 88 m, and a cover past it. The full and
+- **Litter and duff impostors (2026-12-14).** The dressing has reduced models too, so it now takes
+  the same levels as the plants (64 layers). An impostor quad's corners that would stand under its
+  plant's foot slide toward the camera along the view until they stand on it (`FOOT_Y`), which
+  keeps the same texels and tilts the quad out of the ground: through the plant's centre its lower
+  half sank into the terrain. Writing each pixel's baked depth instead was tried and dropped: it
+  cost the early depth test and doubled an eye-level forest frame (25 to 45-52 ms). The floor's
+  mean colour from 18 m up now matches the original within 4 of 255; what remains is softness.
+- **Next.** The ring's end: a dissolve rather than the cut at 88 m, and a cover past it. The full and
   reduced models of a chunk that straddles a switch are submitted whole and collapsed per plant,
   which the triangle counts include: smaller near chunks would cut that. Compressed atlases.
 

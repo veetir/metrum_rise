@@ -13,8 +13,8 @@
 ##
 ## Levels: each plant draws its full model out to its own switch distance (_switch_m: SMALL_SWITCH_M
 ## for the low cover, LARGE_SWITCH_M for rocks and logs) and its reduced model beyond, handing over
-## plant by plant over SWITCH_BAND_M (floor_fade.gdshaderinc); the litter and duff dressing has no
-## reduced model and ends at its switch. Past IMPOSTOR_SWITCH_M a plant with a baked impostor
+## plant by plant over SWITCH_BAND_M (floor_fade.gdshaderinc). Past IMPOSTOR_SWITCH_M a plant with
+## a baked impostor
 ## (impostor_models; the vegetation pack's impostors/floor_impostors.json) draws that instead, one
 ## quad, handing over the same way. Out to REDUCED_M plants and duff thin out over
 ## FLOOR_FADE_M by their distance from the camera. Beyond, the terrain colour backs the floor.
@@ -30,9 +30,6 @@ const VegetationPack := preload("res://scripts/renderers/vegetation_pack.gd")
 const TILE_DIR := "understory/tiles/"
 const CARD_FORMS := ["bilberry", "fern", "lingonberry", "heather", "crowberry", "bogberry",
 	"labrador", "gale", "willow"]
-# Small dressing with no reduced level: most of a tile's instances, none of its read past the
-# small switch.
-const NEAR_ONLY := ["litter", "duff"]
 # Opaque forms large enough to be worth a shadow, in the full ring only.
 const SHADOW_FORMS := ["bedrock", "rock", "log"]
 # Biome id (refs/biomes INTERFACE) to floor set; ids without one grow no floor.
@@ -131,8 +128,8 @@ func _ready() -> void:
 	_load_impostors()
 
 ## The floor models that become impostors past IMPOSTOR_SWITCH_M: every model a tile set places,
-## less the dressing (no reduced level) and the rocks and logs (which keep their reduced model to
-## the ring's end), sorted; an impostor layer per model in this order. Reads the pack's tiles.
+## less the rocks and logs (which keep their reduced model to the ring's end), sorted; an impostor
+## layer per model in this order. Reads the pack's tiles.
 static func impostor_models() -> PackedStringArray:
 	var names := {}
 	for set_name in SET_NAMES:
@@ -144,7 +141,7 @@ static func impostor_models() -> PackedStringArray:
 				names[p["name"]] = true
 	var models := PackedStringArray()
 	for name: String in names:
-		if not _near_only_name(name) and not SHADOW_FORMS.has(name.get_slice("_", 0)):
+		if not SHADOW_FORMS.has(name.get_slice("_", 0)):
 			models.append(name)
 	models.sort()
 	return models
@@ -227,15 +224,13 @@ static func _switch_m(name: String) -> float:
 	return LARGE_SWITCH_M if SHADOW_FORMS.has(name.get_slice("_", 0)) else SMALL_SWITCH_M
 
 # The levels a plant draws in a chunk of `band`: the full model while the chunk's nearest point
-# lies inside its switch, the reduced one unless it has none or its impostor has taken over, and
-# its impostor if it has one.
+# lies inside its switch, the reduced one unless its impostor has taken over, and its impostor if
+# it has one.
 func _level_keys(name: String, band: int) -> Array:
 	var keys := []
 	var nearest: float = 0.0 if band == 0 else BANDS_M[band - 1]
 	if nearest < _switch_m(name):
 		keys.append(name)
-	if _near_only(name):
-		return keys
 	var impostor := _impostor_layers.has(name)
 	if not impostor or nearest < IMPOSTOR_SWITCH_M:
 		keys.append(name + "_lod1")
@@ -495,14 +490,6 @@ func _impostor_draw(list: Array, layers: Array) -> MultiMeshInstance3D:
 	draw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return draw
 
-func _near_only(name: String) -> bool:
-	return _near_only_name(name)
-
-static func _near_only_name(name: String) -> bool:
-	for prefix: String in NEAR_ONLY:
-		if name.begins_with(prefix):
-			return true
-	return false
 
 func _finish(build: Dictionary) -> void:
 	var key: Vector2i = build["key"]
