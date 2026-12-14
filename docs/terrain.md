@@ -484,6 +484,14 @@ tracing:
   half sank into the terrain. Writing each pixel's baked depth instead was tried and dropped: it
   cost the early depth test and doubled an eye-level forest frame (25 to 45-52 ms). The floor's
   mean colour from 18 m up now matches the original within 4 of 255; what remains is softness.
+- **Levels end by tile (2026-12-14).** A chunk that straddles a switch submitted its full models
+  over all 576 m², up to nine chunks about the camera for a 12 m disc. A level that ends at a set
+  distance (the full models, and a reduced model with an impostor) now draws per 12 m tile, each
+  with `visibility_range_end` at that end plus the distance from the draw's bounds centre to its
+  farthest plant, so a tile hides only once the fade has taken all its plants. The stills are
+  pixel for pixel the same; eye-level triangles fell from 11.3 M to 7.0 M (herb-rich), 8.7 M to
+  5.4 M (spruce mire) and 10.9 M to 6.9 M (dry heath), frames from 25 to 18-20 ms, for about a
+  hundred more draws.
 - **Next.** The ring's end: a dissolve rather than the cut at 88 m, and a cover past it. The full and
   reduced models of a chunk that straddles a switch are submitted whole and collapsed per plant,
   which the triangle counts include: smaller near chunks would cut that. Compressed atlases.

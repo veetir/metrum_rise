@@ -19,7 +19,10 @@
 ## quad, handing over the same way. Out to REDUCED_M plants and duff thin out over
 ## FLOOR_FADE_M by their distance from the camera. Beyond, the terrain colour backs the floor.
 ## A chunk carries the levels its plants can show from its nearest point (its band), so a chunk
-## that straddles a switch carries both and the shader keeps one per plant. Chunks build
+## that straddles a switch carries both and the shader keeps one per plant. A level that ends at a
+## set distance (_level_end_m) draws per 12 m tile, each hidden by its visibility range once all
+## its plants lie past the end, so the full models drawn follow the switch's disc rather than the
+## chunks that touch it. Chunks build
 ## incrementally, BUILD_BUDGET_US per frame, nearest first. The grass thins under the floor
 ## through the cover mask (grass.gdshader understory_mask).
 extends Node3D
@@ -470,9 +473,21 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 			var basis := Basis(Vector3.UP, yaw + turn * PI / 2.0).scaled(Vector3.ONE * sizes[i])
 			var at := Transform3D(basis, Vector3(xz.x, _height_at(build, xz), xz.y))
 			for key: String in keys:
-				(transforms.get_or_add(key, []) as Array).append(at)
+				# A level that ends at a set distance draws per tile, so it ends by tile (_finish).
+				var group := key if _level_end_m(key) <= 0.0 else "%s#%d,%d" % [key, cell.x, cell.y]
+				(transforms.get_or_add(group, []) as Array).append(at)
 				if key == IMPOSTOR_KEY:
 					(build["impostor_layers"] as Array).append(_impostor_layers[name])
+
+# The camera distance past which a level keeps none of its plants (floor_fade.gdshaderinc): the
+# full model's switch, and a reduced model's impostor switch; 0 for the levels that last to the
+# ring's end.
+func _level_end_m(key: String) -> float:
+	if key == IMPOSTOR_KEY:
+		return 0.0
+	if not key.ends_with("_lod1"):
+		return _switch_m(key)
+	return IMPOSTOR_SWITCH_M if _impostor_layers.has(key.trim_suffix("_lod1")) else 0.0
 
 # The chunk's impostors: one MultiMesh over every model, the array layer in its custom data.
 func _impostor_draw(list: Array, layers: Array) -> MultiMeshInstance3D:
@@ -497,8 +512,9 @@ func _finish(build: Dictionary) -> void:
 	node.name = "Chunk_%d_%d" % [key.x, key.y]
 	var count := 0
 	var transforms: Dictionary = build["transforms"]
-	for name: String in transforms:
-		var list: Array = transforms[name]
+	for group: String in transforms:
+		var list: Array = transforms[group]
+		var name := group.get_slice("#", 0)
 		if name == IMPOSTOR_KEY:
 			node.add_child(_impostor_draw(list, build["impostor_layers"]))
 			count += list.size()
@@ -513,6 +529,16 @@ func _finish(build: Dictionary) -> void:
 			mm.set_instance_color(i, Color.WHITE)
 		var draw := MultiMeshInstance3D.new()
 		draw.multimesh = mm
+		# A tile's draw of a level that ends hides once every plant in it lies past the end. The
+		# visibility range measures to the draw's bounds centre, so the end reaches out by the
+		# plant farthest from it: the cut then removes only plants the fade has already taken.
+		var end_m := _level_end_m(name)
+		if end_m > 0.0:
+			var centre := mm.get_aabb().get_center()
+			var radius := 0.0
+			for at: Transform3D in list:
+				radius = maxf(radius, at.origin.distance_to(centre))
+			draw.visibility_range_end = end_m + radius
 		var form := name.get_slice("_", 0)
 		draw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON \
 			if not name.ends_with("_lod1") and SHADOW_FORMS.has(form) \
