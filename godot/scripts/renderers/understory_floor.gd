@@ -112,6 +112,8 @@ class Chunk:
 	var node: Node3D
 	## Cover per GROUND_STEP_M lattice point, 0 to 255, for the grass mask.
 	var cover: PackedByteArray
+	## get_floor_revision over the chunk when its build began.
+	var ground_revision := 0
 
 ## Per set: Array of tiles, each a Dictionary of PackedArrays (model, x, z, yaw, size).
 var _sets := {}
@@ -149,6 +151,8 @@ var _budget_us := BUILD_BUDGET_US
 # This frame's budget: _budget_us, or the catch-up budget (_process).
 var _frame_budget_us := BUILD_BUDGET_US
 var _biome_revision := -1
+# get_land_cover_epoch when the chunks were last checked against their ground.
+var _land_cover_epoch := -1
 var _debug := not OS.get_environment("METRUM_UNDERSTORY_DEBUG").is_empty()
 ## Debug counters.
 var chunks_built := 0
@@ -260,6 +264,7 @@ func _process(_delta: float) -> void:
 			(_chunks[key] as Chunk).level = -1
 		_building = {}
 		_far_building = {}
+	_check_ground()
 	var eye := Vector2(camera.global_position.x, camera.global_position.z)
 	# The rings follow the ground under the camera; a camera high above sees no floor detail.
 	var height := camera.global_position.y - float(_sim.get_world_surface_height(eye))
@@ -481,6 +486,31 @@ func _next_chunk(wanted: Dictionary, eye: Vector2, height: float) -> Vector2i:
 			best = key
 	return best
 
+# A road, pad, field, grading or vegetation edit moves the land cover epoch (O(1) to read). Then
+# each chunk compares its ground's revision with the one it was built at, and one whose ground
+# changed is rebuilt in place: its old draw stays until the new one replaces it. A build under
+# way restarts, as its ground may have changed after it began.
+func _check_ground() -> void:
+	var epoch := int(_sim.get_land_cover_epoch())
+	if epoch == _land_cover_epoch:
+		return
+	_land_cover_epoch = epoch
+	_building = {}
+	_far_building = {}
+	for chunk: Chunk in _chunks.values():
+		if chunk.ground_revision != _ground_revision(Vector2(chunk.key) * CHUNK_M, CHUNK_M):
+			chunk.level = -1
+	for key: Vector2i in _far:
+		var entry: Dictionary = _far[key]
+		if int(entry.get("ground", 0)) != _ground_revision(Vector2(key) * FAR_CHUNK_M, FAR_CHUNK_M):
+			entry["revision"] = -1
+
+# The floor revision of a chunk's square, padded by the reach of the stand ramp (a crown edit
+# next door changes the stand inside) and the biome jitter.
+func _ground_revision(origin: Vector2, size: float) -> int:
+	var pad := BORDER_JITTER_M + 24.0
+	return int(_sim.get_floor_revision(origin - Vector2.ONE * pad, size + 2.0 * pad))
+
 func _show_near(shown: bool) -> void:
 	if shown == _near_shown:
 		return
@@ -510,7 +540,8 @@ func _begin(key: Vector2i, level: int) -> Dictionary:
 	var cover := PackedByteArray()
 	cover.resize(n * n)
 	var build := {"key": key, "level": level, "origin": origin, "ground": ground, "biome": biome,
-		"stand": stand, "n": n, "cover": cover, "tile": 0, "transforms": {}, "impostor_layers": []}
+		"stand": stand, "n": n, "cover": cover, "tile": 0, "transforms": {}, "impostor_layers": [],
+		"ground_revision": _ground_revision(origin, CHUNK_M)}
 	if n == 0 or biome.is_empty():
 		build["tile"] = 1 << 20
 		return build
@@ -753,6 +784,7 @@ func _finish(build: Dictionary) -> void:
 	chunk.node = node
 	chunk.level = build["level"]
 	chunk.cover = build["cover"]
+	chunk.ground_revision = build["ground_revision"]
 	node.visible = _near_shown
 	add_child(node)
 	if _debug:
@@ -1027,7 +1059,8 @@ func _begin_far(key: Vector2i) -> Dictionary:
 		Vector2.ONE * (FAR_CHUNK_M + 2.0 * pad)))
 	var build := {"key": key, "origin": origin, "ground": ground, "biome": biome,
 		"stand": _sim.get_vegetation_stand_cover(origin, FAR_CHUNK_M), "n": int(ground.get("n", 0)),
-		"step": FAR_STEP_M, "row": 0, "transforms": [], "layers": [], "revision": _biome_revision}
+		"step": FAR_STEP_M, "row": 0, "transforms": [], "layers": [], "revision": _biome_revision,
+		"ground_revision": _ground_revision(origin, FAR_CHUNK_M)}
 	var n: int = build["n"]
 	var cover := PackedByteArray()
 	cover.resize(n * n)
@@ -1116,7 +1149,7 @@ func _finish_far(build: Dictionary) -> void:
 		node.visible = _far_shown
 		node.name = "Far_%d_%d" % [key.x, key.y]
 		add_child(node)
-	_far[key] = {"node": node, "revision": build["revision"]}
+	_far[key] = {"node": node, "revision": build["revision"], "ground": build["ground_revision"]}
 	if _debug:
 		print("UNDERSTORY frame %d far %s" % [Engine.get_process_frames(), key])
 

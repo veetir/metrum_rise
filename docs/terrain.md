@@ -532,6 +532,16 @@ tracing:
   floor is there on the first frame; on new ground the plants inside 40 m land in 44 frames
   (100 before), the near ring in 140 (195) and the patches in 300 (360), at about 26 ms a frame
   while catching up against 20 ms.
+- **Edits under a built floor (2026-12-14).** The floor rebuilt a chunk only for a biome edit, so
+  a road, pad, field, grading or vegetation edit after it was built left plants and patches over
+  the road or the clearing. `get_floor_revision` sums, over the terrain render patches a square
+  touches, the terrain payload and vegetation revisions the land cover already rebuilds by (read
+  from the per-frame publication, never the core lock); each chunk keeps the value its build
+  began at, and when the land cover epoch moves the floor rebuilds the chunks whose value moved,
+  in place. Patches take their cover from the nearest lattice point, as plants do, rather than
+  blending it, which let them reach up to 0.75 m onto a road. The floor's plants, impostors and
+  patches carry the brush footprint the ground and grass draw (`vegetation_brush.gdshaderinc`),
+  which they had hidden. Water edits do not move the revision.
 - **Next.** Floor shade from canopy density (the trees' shadows end with the shadow cascades);
   sharper pictures (texel size in metres, normal spread in lighting, baked occlusion, compressed
   plant and tree atlases); a picture-against-mesh audit of the floor at 24, 40, 80 and 160 m.

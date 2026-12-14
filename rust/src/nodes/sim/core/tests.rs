@@ -3364,3 +3364,28 @@ fn a_saved_building_whose_asset_changed_its_lot_is_cleared_by_the_days_cleanup()
         lot.map(|parcel| parcel.occupied_building())
     );
 }
+
+// The forest floor's revision over a square (`VEG-43`) moves when a terrain patch it touches is
+// bumped, as a road, pad or grading edit bumps it, and not for a patch it does not touch.
+#[test]
+fn floor_revision_follows_the_patches_under_it() {
+    let mut core = test_core();
+    core.refresh_frame_queries();
+    let (min_x, min_z, max_x, max_z) = core
+        .heightmap
+        .render_patch_world_bounds(0, 0)
+        .expect("patch (0, 0) exists");
+    // Well inside patch (0, 0), clear of its neighbours' shared edges.
+    let inset = (max_x - min_x) * 0.25;
+    let min = godot::prelude::Vector2::new(min_x + inset, min_z + inset);
+    let max = godot::prelude::Vector2::new(max_x - inset, max_z - inset);
+    let before = core.frame_queries().floor_revision(min, max);
+
+    core.bump_terrain_payload_patch_generations(&[(2, 2)]);
+    core.refresh_frame_queries();
+    assert_eq!(core.frame_queries().floor_revision(min, max), before, "a patch away");
+
+    core.bump_terrain_payload_patch_generations(&[(0, 0)]);
+    core.refresh_frame_queries();
+    assert_ne!(core.frame_queries().floor_revision(min, max), before, "the patch under it");
+}

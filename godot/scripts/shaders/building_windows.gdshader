@@ -48,8 +48,10 @@ uniform vec2 draw_fade_m = vec2(1.0e9, 2.0e9);
 varying flat float draw_fade;
 #endif
 #ifdef WINDOW_FLOOR_FADE
-// The forest floor's opaque plants (window_materials.gd `create`'s `floor_fade`).
+// The forest floor's opaque plants (window_materials.gd `create`'s `floor_fade`), which also
+// carry the brush footprint the ground under them draws.
 #include "res://scripts/shaders/floor_fade.gdshaderinc"
+#include "res://scripts/shaders/vegetation_brush.gdshaderinc"
 #endif
 // Distant hedge runs only (window_materials.gd `create`'s `follows_ground`, `TERRAIN-74`).
 #ifdef WINDOW_FOLLOWS_GROUND
@@ -154,4 +156,9 @@ void fragment() {
 		EMISSION += ALBEDO * (1.0 - METALLIC) * mix(1.0, AO, AO_LIGHT_AFFECT) * street_lamp_surface(VERTEX, NORMAL, TANGENT, BINORMAL,
 			NORMAL_MAP, NORMAL_MAP_DEPTH, INV_VIEW_MATRIX, CAMERA_POSITION_WORLD);
 	}
+#ifdef WINDOW_FLOOR_FADE
+	if (vegetation_brush_enabled) {
+		apply_vegetation_brush((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xz, ALBEDO, EMISSION);
+	}
+#endif
 }

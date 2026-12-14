@@ -201,6 +201,20 @@ impl SimulationNode {
         generations.as_slice() == self.frame_queries().land_cover_generations(key)
     }
 
+    /// The forest floor's revision over the `span` metre square at `origin`, from the per-frame
+    /// publication (never the core lock): it moves when a road, pad, field, grading or
+    /// vegetation edit lands in a terrain render patch the square touches, the revisions the
+    /// land cover already rebuilds by (`VEG-43`). The floor rebuilds a chunk whose revision
+    /// moved. O(patches touched); 0 for a bad rect.
+    #[func]
+    pub fn get_floor_revision(&self, origin: Vector2, span: f32) -> i64 {
+        if !origin.is_finite() || !span.is_finite() || span <= 0.0 {
+            return 0;
+        }
+        self.frame_queries()
+            .floor_revision(origin, origin + Vector2::splat(span))
+    }
+
     /// Returns scatter records `[x, height, z, yaw, scale, species]` for a patch, in world
     /// coordinates. The renderer draws one plant from patches of more than one size, and its
     /// cosmetic seed is keyed on the position it receives here; a position relative to the patch

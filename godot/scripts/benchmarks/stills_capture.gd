@@ -10,7 +10,8 @@
 ## A view is {name, eye: [x, y, z], target: [x, y, z]} in world metres, {name, h: "cx,cz,eye,tx,tz,at"}
 ## (the rounds' form: heights above the drawn ground at the eye's and target's plan points), or
 ## {name: "saved"} for the camera the save restored. A view's `settle_frames` overrides the job's, so a
-## run of views shoots what streams in after a camera move (a view a few frames after a far one). Each image is <out>/<view>[_h<hour>][_plain].png: the hour suffix
+## run of views shoots what streams in after a camera move (a view a few frames after a far one).
+## A view's `remove` and `brush` edit the world before it is shot (`_view_edits`). Each image is <out>/<view>[_h<hour>][_plain].png: the hour suffix
 ## when the job has several hours, `_plain` for the walls' flat colour when `walls` is "both".
 ## <out>/capture.json lists every image with whether the terrain settled before it was taken, and
 ## the view's cost over the COST_FRAMES after it: mean triangles and draw calls a frame, and the mean
@@ -118,6 +119,7 @@ func _shoot(shot: Dictionary) -> void:
 	for hour in hours:
 		_scene.get_node("SceneLighting").pin_hour_of_day(float(hour))
 		for view: Dictionary in shot.get("views", []):
+			_view_edits(view)
 			_aim(view)
 			var variants: Array = [true]
 			if walls == "both" and _wall_material() != null:
@@ -265,6 +267,25 @@ func _view_cost() -> Dictionary:
 	DisplayServer.window_set_vsync_mode(vsync)
 	return {"triangles": triangles / COST_FRAMES, "draws": draws / COST_FRAMES,
 		"frame_ms": frame_ms, "gpu_ms": gpu_ms / COST_FRAMES}
+
+# A view's edits before it is shot, so a run of views can show the world before and after one:
+# `remove` ({at: [x, z], radius}) clears the plants in a disc as the vegetation tool's Remove
+# does, and `brush` ({at: [x, z], radius}, or false) shows or hides the brush footprint the
+# vegetation and biome tools draw on the ground.
+func _view_edits(view: Dictionary) -> void:
+	if view.has("remove"):
+		var remove: Dictionary = view["remove"]
+		var at := Vector2(remove["at"][0], remove["at"][1])
+		var removed: int = _sim.remove_vegetation_at(at, float(remove["radius"]), 0)
+		print("STILLS remove %s r %s: %d plants" % [at, remove["radius"], removed])
+	if view.has("brush"):
+		var brush = view["brush"]
+		if brush is Dictionary:
+			RenderingServer.global_shader_parameter_set("vegetation_brush_footprint",
+				Vector3(brush["at"][0], brush["at"][1], float(brush["radius"])))
+			RenderingServer.global_shader_parameter_set("vegetation_brush_color",
+				Color(0.95, 0.35, 0.25, 1.0))
+		RenderingServer.global_shader_parameter_set("vegetation_brush_enabled", brush is Dictionary)
 
 # Until the terrain is clean and settled three frames running (at most 60 s), then `frames` more.
 func _settle(frames: int) -> bool:

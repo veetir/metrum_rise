@@ -166,6 +166,35 @@ impl FrameQueries {
         }
         result
     }
+
+    /// The forest floor's revision over the world rect `min..max`
+    /// (`SimulationNode::get_floor_revision`): the sum, over the terrain render patches the rect
+    /// touches, of their terrain payload and vegetation revisions. Both only grow, so the sum
+    /// moves exactly when a road, pad, field, grading or vegetation edit lands in one of them.
+    /// O(patches touched); 0 before the first publication.
+    pub(crate) fn floor_revision(&self, min: Vector2, max: Vector2) -> i64 {
+        let Some(surface) = &self.surface else {
+            return 0;
+        };
+        let mut keys = Vec::new();
+        surface
+            .terrain
+            .append_render_patch_keys_for_world_bounds(min.x, min.y, max.x, max.y, &mut keys);
+        keys.iter().fold(0u64, |sum, &(x, z)| {
+            let terrain = self
+                .terrain_payload_patch_generations
+                .get(&(x, z))
+                .copied()
+                .unwrap_or(0)
+                .max(self.terrain_payload_global_generation);
+            let vegetation = self
+                .vegetation_patch_generations
+                .get(&pack_patch_key(x as i32, z as i32))
+                .copied()
+                .unwrap_or(0);
+            sum.wrapping_add(terrain).wrapping_add(vegetation)
+        }) as i64
+    }
 }
 
 // Everything a publication reads from the core, compared before anything is rebuilt.

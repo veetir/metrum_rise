@@ -9,6 +9,7 @@
 #include "res://scripts/shaders/vegetation_impostor.gdshaderinc"
 #include "res://scripts/shaders/terrain_stroke_change.gdshaderinc"
 #include "res://scripts/shaders/floor_fade.gdshaderinc"
+#include "res://scripts/shaders/vegetation_brush.gdshaderinc"
 
 uniform sampler2DArray albedo_atlas : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2DArray normal_atlas : filter_linear_mipmap, repeat_disable;
@@ -27,7 +28,7 @@ const float FOOT_Y = 0.02;
 // and the stand ramp, 0 to 1) and its bounds (origin xz, size xz). A patch draws a pixel where a
 // hash of its ground point's PATCH_FRAY_M cell lies under the cover there, so the floor frays
 // into meadow and keeps off roads at about a plant's grain, as the plants do, not by its squares.
-uniform sampler2D patch_cover : filter_linear, repeat_disable;
+uniform sampler2D patch_cover : filter_nearest, repeat_disable;
 uniform vec4 patch_cover_bounds = vec4(0.0, 0.0, 1.0, 1.0);
 const float PATCH_FRAY_M = 0.3;
 // Metres the quad stands nearer along the view: a base, and a share of its distance.
@@ -35,6 +36,8 @@ const vec2 PATCH_PULL = vec2(0.15, 0.003);
 varying vec3 patch_ground;
 #endif
 
+// World XZ of the quad's point, where a brush footprint is drawn as on the ground under it.
+varying vec2 brush_xz;
 // Frame UVs 0 (xy) and 1 (zw).
 varying vec4 frame_uv01;
 // Frame UV 2 (xy), the array layer (z) and the shadow keep (w).
@@ -115,6 +118,7 @@ void vertex() {
 #endif
 	NORMAL = view;
 	normal_to_view = mat3(VIEW_MATRIX) * MODEL_NORMAL_MATRIX;
+	brush_xz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
 #ifdef FLOOR_IMPOSTOR_FLAT
 	patch_ground = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 #endif
@@ -180,6 +184,11 @@ void fragment() {
 	volume_wrap = clamp(volume_wrap_gain * spread, 0.0, 1.0);
 	ALPHA = albedo.a;
 	ALPHA_SCISSOR_THRESHOLD = 0.4;
+	// The brush footprint the ground and grass draw (vegetation_brush.gdshaderinc): the floor
+	// covers the ground, so it carries the footprint too.
+	if (vegetation_brush_enabled) {
+		apply_vegetation_brush(brush_xz, ALBEDO, EMISSION);
+	}
 }
 
 void light() {
