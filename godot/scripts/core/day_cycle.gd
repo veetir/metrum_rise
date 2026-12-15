@@ -66,19 +66,21 @@ const SUN_ENERGY_PEAK := 1.65
 const SUN_INDIRECT_ENERGY_PEAK := 0.35
 
 # Shadow fill (`RENDER-86`): a share of the sun moved into the sky fill while the sun keys the
-# scene, so a shadow keeps about 0.3 of the sunlit light instead of 0.21, where a sunlit boreal
-# heath photographed from the air keeps about 0.3. Both terms scale with KEY_ENERGY_SCALE, so
-# night and twilight are untouched. Each kind of surface gets back exactly what its sun lost,
-# so lit ground keeps its brightness and colour at noon (42 degrees):
-# - environment-lit materials (plants, trees, impostors, buildings) had ambient 0.28 against a
-#   flat-ground sun of 1.06 and get 0.42 against 0.92;
+# scene, so a shadow on the ground reads at about 0.3 of the sunlit ground on screen, as in an
+# aerial photo of a sunlit boreal heath. Both terms scale with KEY_ENERGY_SCALE, so night and
+# twilight are untouched. The AgX tonemap darkens a ratio on screen to about its 1.33rd power
+# (paired shots 2026-12-15: a radiance ratio of 0.21 read 0.13 and 0.31 read 0.20), so 0.3 on
+# screen needs about 0.40 in radiance. Each kind of surface gets back what its sun lost, so lit
+# ground keeps its brightness and colour at noon (42 degrees):
+# - environment-lit materials (plants, floor impostors, trees, buildings) had ambient 0.28
+#   against a flat-ground sun of 1.06 and get 0.54 against 0.80;
 # - the ground shaders that emit their own ambient floor (terrain, grass, site ground, water)
 #   already keep about half their light in shadow: a paired noon shot put their sun term at
 #   GROUND_SUN_PER_AMBIENT of their ambient floor. A flat +64% there washed lit grass out by
-#   30% (2026-12-15), so the floor gains only what the sun lost, (1 - scale) * that ratio.
-const SHADOW_FILL_SUN_SCALE := 0.87
+#   30%, so the floor gains only what the sun lost, (1 - scale) * that ratio.
+const SHADOW_FILL_SUN_SCALE := 0.76
 # Gain of the environment ambient at full key scale.
-const SHADOW_FILL_AMBIENT := 0.49
+const SHADOW_FILL_AMBIENT := 0.91
 # The ground shaders' noon sun term per unit of their ambient floor, measured from the lit
 # open-grass change between the old balance and a +64% floor (+26% green, +33% red).
 const GROUND_SUN_PER_AMBIENT := 0.83

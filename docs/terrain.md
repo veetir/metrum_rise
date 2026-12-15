@@ -132,16 +132,23 @@ by design (`CANOPY_FLOOR_SKY_TRANSMISSION`).
 While the sun keys the scene a share of it now moves into the sky fill, in proportion to
 `KEY_ENERGY_SCALE`, so night and twilight are unchanged. Each kind of surface gets back what
 its sun lost, so lit ground keeps its brightness and colour at noon: the sun is scaled by
-`SHADOW_FILL_SUN_SCALE` (0.87), the environment ambient gains `SHADOW_FILL_AMBIENT` (0.49), and
+`SHADOW_FILL_SUN_SCALE` (0.76), the environment ambient gains `SHADOW_FILL_AMBIENT` (0.91), and
 the ground shaders' ambient floor (`scene_ambient_light`) gains `SHADOW_FILL_GROUND`, which is
-`(1 - 0.87) * GROUND_SUN_PER_AMBIENT` (0.11). The ground's sun term at noon is only about 0.83 of
+`(1 - 0.76) * GROUND_SUN_PER_AMBIENT` (0.20). The ground's sun term at noon is only about 0.83 of
 its ambient floor (measured from a paired shot), so those shaders already kept about half their
 light in shade; a first version raised their floor by a flat 64% and washed lit open grass out
-by 30% and toward grey-blue. Expected at noon: environment-lit materials (plants, trees,
-impostors, buildings) go from a shadow ratio of 0.21 to 0.31, open ground from about 0.55 to
-0.6, lit ground of both kinds unchanged. Under closed crowns the floor's sky share
-(`CANOPY_FLOOR_SKY_TRANSMISSION`) still darkens the terrain. `METRUM_SHADOW_FILL=0` restores the
-old balance for a paired look.
+by 30% and toward grey-blue.
+
+The target is a ratio on screen, and the AgX tonemap darkens a ratio to about its 1.33rd power:
+paired shots put a radiance ratio of 0.21 at 0.13 on screen and 0.31 at 0.20 (tree shadow on
+heath ground at 100 m, green channel). Nothing heath-specific darkens the shade of an open
+stand: at about 30 stems/ha the floor's sky share stays above 0.9 and the canopy shade terms act
+only past the cascades. So environment-lit materials go from a radiance ratio of 0.21 to 0.40,
+about 0.30 on screen, open ground from about 0.55 to 0.65, and lit ground of both kinds is
+unchanged at noon for a surface facing the sun as flat ground does; one facing it more squarely
+loses a few percent and one facing it less gains a few. Under closed crowns the floor's sky
+share (`CANOPY_FLOOR_SKY_TRANSMISSION`) still darkens the terrain. `METRUM_SHADOW_FILL=0`
+restores the old balance for a paired look.
 
 ## Window light reception — RENDER-10
 
