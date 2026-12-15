@@ -28896,8 +28896,19 @@ at 18, 60, 150 and 400 m on the shipped Kuopio): the yellow-green spruce and pin
 the herb-rich floor are gone, painted spruce mire and herb-rich ground draws the mesic floor and
 pine mire the brown dry heath; from 150 and 400 m forest reads as one green, with open ground
 (meadow, open mire, fields) as lighter grass in soft-edged clearings. Still off: the dry heath
-and rocky far colour reads pink-brown from above (`VEG-46` and `VEG-49` calibrate it), and road
-verges under trees still grow forest floor.
+and rocky far colour reads pink-brown from above (`VEG-46` and `VEG-49` calibrate it).
+
+Road verges (2026-12-15): `get_floor_ground` closes every lattice point within `FLOOR_VERGE_M`
+(`4 m`, one width for every road for now) of a road deck or exposed roadbed, reading a lattice
+widened by the verge so a road just outside the square still clears its side. Every level of
+the floor reads that lattice (plants, the duff, the grass mask and the far chunks' patch cover),
+so the grass shows along the road and a patch, at most half its `1.5 m` cover texel plus its
+pull toward the camera (under `1 m` at `270 m`) past the open ground, stays off the asphalt. The
+floor's revision already reads `27.5 m` around a chunk, so a new road beside a chunk rebuilds
+it. Cost: the lattice's `(n + 2k)^2` surface queries for `n^2` (`k = 4` near, `3` far: about
+`+74 %` for a near `24 m` chunk, `+19 %` for a far `96 m` one), then `O(n^2 k^2)` for the verge.
+Before and after from the same cameras on a road through mesic forest at `50`, `120` and
+`200 m` and along it: a grass strip runs either side of the asphalt. Ditches are later.
 
 Order: the table and grass by default (`VEG-45`), the forest floor finished as one set against
 the birch concept, including the open `VEG-43` faults (`VEG-46`), the shore (`VEG-47`), rocks

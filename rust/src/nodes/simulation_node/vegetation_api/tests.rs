@@ -2267,6 +2267,32 @@ fn the_cpu_biome_grid_gives_the_rules_classes_on_the_textures_texels() {
 // A floor chunk wholly past the map's far edge (a zoomed-out camera over a small map) asked for a
 // start past the clamped end, and the sample count wrapped to a capacity overflow.
 #[test]
+fn the_floor_keeps_a_verge_off_roads() {
+    // A 9-point lattice at 1 m widened by the verge's 4 points a side, a road along the
+    // widened lattice's first row, 4 m outside the square, and a pond inside it.
+    let (n, step) = (9, 1.0);
+    let k = (super::FLOOR_VERGE_M / step).ceil() as usize;
+    let side = n + 2 * k;
+    let mut road = vec![false; side * side];
+    road[..side].fill(true);
+    let mut blocked = road.clone();
+    blocked[(k + 6) * side + k + 6] = true;
+    let open = super::floor_open(&blocked, &road, n, k, step);
+    // The road lies 4 m off the square's first row: within the verge.
+    assert!(open[..n].iter().all(|&o| o == 0));
+    assert!(
+        open[n..]
+            .iter()
+            .enumerate()
+            .all(|(at, &o)| (o == 0) == (at + n == 6 * n + 6))
+    );
+    // Without the road only the pond is closed.
+    blocked[..side].fill(false);
+    let open = super::floor_open(&blocked, &vec![false; side * side], n, k, step);
+    assert_eq!(open.iter().filter(|&&o| o == 0).count(), 1);
+}
+
+#[test]
 fn floor_base_range_stays_on_the_map() {
     // 16 samples a tile, a 101-sample axis: inside, straddling the edge, wholly past it, before it.
     assert_eq!(super::floor_base_range(20.0, 40.0, 16, 101), (16, 48));
