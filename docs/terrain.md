@@ -28910,6 +28910,22 @@ it. Cost: the lattice's `(n + 2k)^2` surface queries for `n^2` (`k = 4` near, `3
 Before and after from the same cameras on a road through mesic forest at `50`, `120` and
 `200 m` and along it: a grass strip runs either side of the asphalt. Ditches are later.
 
+Calibration, first measure (`VEG-46`, 2026-12-15): stills' `measure` regions
+([agent tools](agent_tools.md)) took the mean colour of one 40 m square of ground, straight
+down from `40`, `100`, `250` and `500 m`, on a `250 m` painted disc of each look on the shipped
+Kuopio at noon. sRGB means at 40 m and the spread to 500 m: forest floor `(0.258, 0.293, 0.150)`,
+linear green within `-8 %` to `+19 %`; rock heath `(0.358, 0.324, 0.210)`, turning greyer far
+out (linear blue `+68 %` at 500 m, the baked ground's pale lichen); grass `(0.394, 0.452,
+0.190)`, within `+10 %`. So each look now keeps its colour with distance; the jumps the user saw
+were the mire sets the looks dropped. Against the concepts: the dry heath concept's ground is
+itself a warm brown-grey (`0.377, 0.357, 0.239` over the whole ground picture), close to the
+heath's mean, and the forest floor sits near the birch concept's ground (`0.293, 0.308, 0.155`,
+a different camera, as the concepts record none). The one same-camera pair with matching ground,
+the rock slope's meadow, puts the game's grass at `(0.406, 0.452, 0.232)` against the concept's
+`(0.376, 0.391, 0.173)`: lime where the concept is olive. What reads wrong from above is then
+pattern, not mean colour: the heath's lichen rosettes repeat on a visible lattice at 40 to
+100 m and speckle grey further out, and the heath's sparse pines leave its ground uncovered.
+
 Order: the table and grass by default (`VEG-45`), the forest floor finished as one set against
 the birch concept, including the open `VEG-43` faults (`VEG-46`), the shore (`VEG-47`), rocks
 (`VEG-48`), then rock heath (`VEG-49`). A road verge is grass by the same table. Where the art

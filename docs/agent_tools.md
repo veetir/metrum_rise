@@ -458,6 +458,9 @@ script is written by hand. A job file names the builds, the pack copy, the light
   `remove` (`{"at": [x, z], "radius": r}`) clears the plants in a disc before it is shot, as the
   vegetation tool's Remove does, `brush` (the same, or `false`) shows the brush footprint, and
   `road` (`{"from": [x, z], "to": [x, z]}`) builds a two-lane road on the ground between them.
+  A view's `measure` (`[{"name": n, "rect": [x0, y0, x1, y1]}]`, fractions of the image) records
+  each region's mean colour, linear and sRGB, in `capture.json` and as `STILL MEASURE` log lines:
+  the same ground from several heights should keep one colour (`VEG-46`).
   `stills shoot` does not write these keys yet.
 - **Safety.** Only through an isolated profile (`godot_isolated.create`) holding a copy of the
   job's packs (a player path is refused, exit 4), gamescope headless at `size`, the P-cores,

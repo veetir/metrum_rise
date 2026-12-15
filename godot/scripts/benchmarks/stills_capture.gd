@@ -11,7 +11,9 @@
 ## (the rounds' form: heights above the drawn ground at the eye's and target's plan points), or
 ## {name: "saved"} for the camera the save restored. A view's `settle_frames` overrides the job's, so a
 ## run of views shoots what streams in after a camera move (a view a few frames after a far one).
-## A view's `road`, `remove` and `brush` edit the world before it is shot (`_view_edits`). Each image is <out>/<view>[_h<hour>][_plain].png: the hour suffix
+## A view's `road`, `remove` and `brush` edit the world before it is shot (`_view_edits`). A view's
+## `measure` ([{name, rect: [x0, y0, x1, y1]}], fractions of the image) records each region's mean
+## colour (linear and sRGB) in capture.json and the log (`_measure`). Each image is <out>/<view>[_h<hour>][_plain].png: the hour suffix
 ## when the job has several hours, `_plain` for the walls' flat colour when `walls` is "both".
 ## <out>/capture.json lists every image with whether the terrain settled before it was taken, and
 ## the view's cost over the COST_FRAMES after it: mean triangles and draw calls a frame, and the mean
@@ -25,6 +27,8 @@ extends SceneTree
 
 # Frames over which each view's cost is averaged after its still.
 const COST_FRAMES := 30
+# Pixel stride each way of a view's `measure` regions.
+const MEASURE_STRIDE := 3
 
 var _job: Dictionary
 var _scene: Node3D
@@ -138,13 +142,19 @@ func _shoot(shot: Dictionary) -> void:
 				if not textured and walls == "both":
 					label += "_plain"
 				var path := out.path_join(label + ".png")
-				var saved := root.get_texture().get_image().save_png(path) == OK
+				var image := root.get_texture().get_image()
+				var saved := image.save_png(path) == OK
 				_failed = _failed or not saved
+				var measured := _measure(image, view.get("measure", []))
 				var cost := await _view_cost()
 				records.append({"image": label + ".png", "view": view["name"], "hour": float(hour),
 					"textured": textured, "settled": settled, "saved": saved,
-					"camera": _vector(get_root().get_camera_3d().global_position), "cost": cost})
+					"camera": _vector(get_root().get_camera_3d().global_position), "cost": cost,
+					"measure": measured})
 				print("STILL %s settled %s saved %s" % [path, settled, saved])
+				for region: String in measured:
+					var m: Dictionary = measured[region]
+					print("STILL MEASURE %s %s srgb %s linear %s" % [label, region, m["srgb"], m["linear"]])
 				print("STILL COST %s triangles %.2fM draws %d frame %.2f ms gpu %.2f ms" % [label,
 					cost["triangles"] / 1.0e6, cost["draws"], cost["frame_ms"], cost["gpu_ms"]])
 	var record := {"v": 1, "save": source, "images": records,
@@ -153,6 +163,32 @@ func _shoot(shot: Dictionary) -> void:
 	file.store_string(JSON.stringify(record, " ", true))
 	file.close()
 	await _free_scene()
+
+# The mean colour of each of a view's `measure` regions ({name, rect: [x0, y0, x1, y1]}, fractions
+# of the image), on every MEASURE_STRIDE-th pixel each way: `linear` the mean of the pixels'
+# linear colours, `srgb` that mean encoded back, both 0-1 rounded to 4 places. A rect outside
+# the image fails the shot.
+func _measure(image: Image, regions: Array) -> Dictionary:
+	var out := {}
+	var size := image.get_size()
+	for region: Dictionary in regions:
+		var r: Array = region["rect"]
+		var from := Vector2i(int(float(r[0]) * size.x), int(float(r[1]) * size.y))
+		var to := Vector2i(int(float(r[2]) * size.x), int(float(r[3]) * size.y))
+		if from.x < 0 or from.y < 0 or to.x > size.x or to.y > size.y or to.x <= from.x or to.y <= from.y:
+			_failed = true
+			push_error("STILLS: measure rect %s is outside the image" % [r])
+			continue
+		var sum := Color(0, 0, 0, 0)
+		var count := 0
+		for y in range(from.y, to.y, MEASURE_STRIDE):
+			for x in range(from.x, to.x, MEASURE_STRIDE):
+				sum += image.get_pixel(x, y).srgb_to_linear()
+				count += 1
+		var mean := sum / float(count)
+		var round4 := func(c: Color) -> Array: return [snappedf(c.r, 1.0e-4), snappedf(c.g, 1.0e-4), snappedf(c.b, 1.0e-4)]
+		out[str(region["name"])] = {"linear": round4.call(mean), "srgb": round4.call(mean.linear_to_srgb())}
+	return out
 
 # The rounds' load sequence (BUILD-05 L1's capture): the packs, the save, the input manager's world
 # refresh, the packs again; input, the game camera and the UI off; the weather pinned, parking
