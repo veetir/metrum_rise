@@ -125,20 +125,23 @@ same.
 Measured 2026-12-15 from overhead stills of the rock heath: a shadow kept 0.09-0.12 of the
 sunlit ground's light in linear terms (0.08 on a forest floor under crowns), where a sunlit
 boreal pine heath photographed from the air keeps about 0.3. The sun and sky balance in
-`day_cycle.gd` caused it, not any one biome: at the noon stop an environment-lit material
-(plants, trees, impostors, buildings) took ambient 0.28 against sun 1.06, and the ground
-shaders that emit their own ambient floor (terrain, grass, site ground, water) took
-`GROUND_SHADOW_AMBIENT` 0.5 against a sun term of about 2.4.
+`day_cycle.gd` caused most of it: at the noon stop an environment-lit material (plants, trees,
+impostors, buildings) took ambient 0.28 against sun 1.06. The floor under crowns loses its sky
+by design (`CANOPY_FLOOR_SKY_TRANSMISSION`).
 
 While the sun keys the scene a share of it now moves into the sky fill, in proportion to
-`KEY_ENERGY_SCALE`, so night and twilight are unchanged: the sun is scaled by
-`SHADOW_FILL_SUN_SCALE` (0.87), the environment ambient gains `SHADOW_FILL_AMBIENT` (0.49) and
-the ground shaders' ambient floor (`scene_ambient_light`) gains `SHADOW_FILL_GROUND` (0.64).
-The three are fitted so lit flat ground at noon keeps its brightness, and they move every lit
-material the same way because all of them read the same sample. The expected shadow ratio at
-noon is 0.31 for environment-lit materials and 0.28 for the ground; under closed crowns the
-floor's sky share (`CANOPY_FLOOR_SKY_TRANSMISSION`) still darkens it. `METRUM_SHADOW_FILL=0`
-restores the old balance for a paired look. Not yet confirmed by a paired in-game measurement.
+`KEY_ENERGY_SCALE`, so night and twilight are unchanged. Each kind of surface gets back what
+its sun lost, so lit ground keeps its brightness and colour at noon: the sun is scaled by
+`SHADOW_FILL_SUN_SCALE` (0.87), the environment ambient gains `SHADOW_FILL_AMBIENT` (0.49), and
+the ground shaders' ambient floor (`scene_ambient_light`) gains `SHADOW_FILL_GROUND`, which is
+`(1 - 0.87) * GROUND_SUN_PER_AMBIENT` (0.11). The ground's sun term at noon is only about 0.83 of
+its ambient floor (measured from a paired shot), so those shaders already kept about half their
+light in shade; a first version raised their floor by a flat 64% and washed lit open grass out
+by 30% and toward grey-blue. Expected at noon: environment-lit materials (plants, trees,
+impostors, buildings) go from a shadow ratio of 0.21 to 0.31, open ground from about 0.55 to
+0.6, lit ground of both kinds unchanged. Under closed crowns the floor's sky share
+(`CANOPY_FLOOR_SKY_TRANSMISSION`) still darkens the terrain. `METRUM_SHADOW_FILL=0` restores the
+old balance for a paired look.
 
 ## Window light reception — RENDER-10
 

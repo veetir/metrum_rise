@@ -66,18 +66,24 @@ const SUN_ENERGY_PEAK := 1.65
 const SUN_INDIRECT_ENERGY_PEAK := 0.35
 
 # Shadow fill (`RENDER-86`): a share of the sun moved into the sky fill while the sun keys the
-# scene, so a shadow keeps about 0.28 of the sunlit ground's light instead of 0.12-0.17 (a
-# shaded floor under crowns kept 0.08), where a sunlit boreal heath photographed from the air
-# keeps about 0.3. Both terms scale with KEY_ENERGY_SCALE, so night and twilight are untouched.
-# Fitted at the noon stop (42 degrees, N.L 0.67 on flat ground) so lit flat ground keeps its
-# brightness: an environment-lit material had ambient 0.28 and sun 1.06 (shadow ratio 0.21)
-# and gets 0.42 and 0.92 (0.31); the terrain's own ambient floor (GROUND_SHADOW_AMBIENT 0.5,
-# sun 2.43) gets 0.82 and 2.11 (0.28).
+# scene, so a shadow keeps about 0.3 of the sunlit light instead of 0.21, where a sunlit boreal
+# heath photographed from the air keeps about 0.3. Both terms scale with KEY_ENERGY_SCALE, so
+# night and twilight are untouched. Each kind of surface gets back exactly what its sun lost,
+# so lit ground keeps its brightness and colour at noon (42 degrees):
+# - environment-lit materials (plants, trees, impostors, buildings) had ambient 0.28 against a
+#   flat-ground sun of 1.06 and get 0.42 against 0.92;
+# - the ground shaders that emit their own ambient floor (terrain, grass, site ground, water)
+#   already keep about half their light in shadow: a paired noon shot put their sun term at
+#   GROUND_SUN_PER_AMBIENT of their ambient floor. A flat +64% there washed lit grass out by
+#   30% (2026-12-15), so the floor gains only what the sun lost, (1 - scale) * that ratio.
 const SHADOW_FILL_SUN_SCALE := 0.87
 # Gain of the environment ambient at full key scale.
 const SHADOW_FILL_AMBIENT := 0.49
-# Gain of the ambient floor the terrain, grass, water and site ground emit themselves.
-const SHADOW_FILL_GROUND := 0.64
+# The ground shaders' noon sun term per unit of their ambient floor, measured from the lit
+# open-grass change between the old balance and a +64% floor (+26% green, +33% red).
+const GROUND_SUN_PER_AMBIENT := 0.83
+# Gain of the ambient floor the ground shaders emit themselves: energy-preserving at noon.
+const SHADOW_FILL_GROUND := (1.0 - SHADOW_FILL_SUN_SCALE) * GROUND_SUN_PER_AMBIENT
 # 1 for the fill, 0 for the old balance: METRUM_SHADOW_FILL=0 for a paired look. Read once.
 static var _shadow_fill := -1.0
 
@@ -455,7 +461,10 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0) -> void:
 		var fill := key_scale * shadow_fill()
 		out.key_energy = sun_energy * lerpf(1.0, SHADOW_FILL_SUN_SCALE, fill)
 		out.ambient_energy *= 1.0 + SHADOW_FILL_AMBIENT * fill
-		out.ambient_light_scale *= 1.0 + SHADOW_FILL_GROUND * fill
+		var ground_gain := 1.0 + SHADOW_FILL_GROUND * fill
+		out.ambient_light_scale.r *= ground_gain
+		out.ambient_light_scale.g *= ground_gain
+		out.ambient_light_scale.b *= ground_gain
 		out.key_indirect_energy = (
 			_float_at(KEY_ENERGY_SCALE, at) * SUN_INDIRECT_ENERGY_PEAK
 		)
