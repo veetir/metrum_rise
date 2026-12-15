@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::nodes::sim::core::VegetationEditUndo;
+use crate::simulation::network::roadbed::PieceId;
 use crate::simulation::terrain::graded::GroundClass;
 use crate::simulation::vegetation::edits::{
     AuthoredPlant as Plant, FIXED_LOOK, VARIANT_COUNTS, VARIANT_FROM_SEED, VegetationCell,
@@ -251,14 +252,15 @@ impl SimulationNode {
     /// `step` metres, `n = round(span / step) + 1` points a side, row-major from `origin`:
     /// `heights` (PackedFloat32Array, the graded ground) and `open` (PackedByteArray, 1 where
     /// wild ground cover may grow: not a road deck, paving, a building pad, a field or water,
-    /// the predicates `check_site` applies to wild plants, and not within [`FLOOR_VERGE_M`] of a
-    /// road: Finnish roads run between cleared verges, so the floor keeps off them and the grass
-    /// shows). Over water, `water_depth` and `water_level` (PackedFloat32Array) give the visible
+    /// the predicates `check_site` applies to wild plants, and not within a road's verge:
+    /// Finnish roads run between cleared verges, so the floor keeps off them and the grass
+    /// shows; a road's verge grows with its carriageway width, 1.5 to 6 m, else
+    /// [`FLOOR_VERGE_M`]). Over water, `water_depth` and `water_level` (PackedFloat32Array) give the visible
     /// water's depth and its surface height at each point, 0 on land, so the shore's water
     /// plants stand in shallow water; water stays closed in `open`. Empty for a bad rect or over
     /// 256 steps a side. O((n + 2k)^2) surface queries after one gather,
-    /// `k = ceil(FLOOR_VERGE_M / step)`, then O(n^2 k^2) for the verge; main thread, under the
-    /// core lock.
+    /// `k = ceil(6 m / step)` (the widest verge), then O(n^2 + r k^2) for the verge over the `r`
+    /// road points; main thread, under the core lock.
     ///
     /// The heights are the graded ground, which on ungraded ground is the bilinear source; the
     /// terrain draws that ground as triangles over the source samples, on a diagonal and at a
@@ -1361,9 +1363,47 @@ fn check_site(
     })
 }
 
-/// How far the forest floor keeps from a road's surface: the cleared verge Finnish roads run
-/// between (`VEG-45`), where the grass shows. One width for every road for now.
+/// How far the forest floor keeps from a road's surface where the road's size is unknown (a
+/// surface classed road with no roadbed piece over it): the cleared verge Finnish roads run
+/// between (`VEG-45`), where the grass shows. A roadbed piece sets its own ([`floor_verge_m`]).
 pub(crate) const FLOOR_VERGE_M: f32 = 4.0;
+// The verge a road clears by its carriageway width (`Edge::width`, the median included): a
+// footpath about 1.7 m, a two-lane road about 3.5 m, a four-lane road about 6 m, never past
+// FLOOR_VERGE_MAX_M. Finnish trunk roads clear far wider corridors than streets.
+const FLOOR_VERGE_BASE_M: f32 = 1.0;
+const FLOOR_VERGE_PER_WIDTH: f32 = 0.35;
+const FLOOR_VERGE_MIN_M: f32 = 1.5;
+const FLOOR_VERGE_MAX_M: f32 = 6.0;
+
+// The verge a carriageway `width_m` wide clears either side. O(1).
+fn floor_verge_m(width_m: f32) -> f32 {
+    (FLOOR_VERGE_BASE_M + FLOOR_VERGE_PER_WIDTH * width_m)
+        .clamp(FLOOR_VERGE_MIN_M, FLOOR_VERGE_MAX_M)
+}
+
+// The verge of the road at a lattice point: the roadbed piece over it by its edge's width (a
+// junction by its widest arm), else FLOOR_VERGE_M for a surface classed road. `pieces` caches
+// each piece's verge for the lattice; a chunk holds a handful, so the scan stays short.
+fn road_verge_m(world: &SimCore, piece: Option<PieceId>, pieces: &mut Vec<(PieceId, f32)>) -> f32 {
+    let Some(id) = piece else {
+        return FLOOR_VERGE_M;
+    };
+    if let Some(&(_, verge)) = pieces.iter().find(|(seen, _)| *seen == id) {
+        return verge;
+    }
+    let graph = &world.region_graph;
+    let width_m = match id {
+        PieceId::Span(edge) => graph.get_edge(edge).map(|edge| edge.width),
+        PieceId::Node(node) => graph
+            .node_adjacency(node)
+            .iter()
+            .filter_map(|&edge| graph.get_edge(edge).map(|edge| edge.width))
+            .reduce(f32::max),
+    };
+    let verge = width_m.map_or(FLOOR_VERGE_M, floor_verge_m);
+    pieces.push((id, verge));
+    verge
+}
 
 // The floor's lattice for [`SimulationNode::get_floor_ground`]: `n` points a side at `step`
 // from `origin`, row-major, with the ground heights, the open ground, and over visible water its
@@ -1379,9 +1419,9 @@ struct FloorLattice {
 
 fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> FloorLattice {
     let n = (span / step).round() as usize + 1;
-    // The lattice widened by the verge's reach, so a road just outside the square still
+    // The lattice widened by the widest verge's reach, so a road just outside the square still
     // clears its verge inside.
-    let k = (FLOOR_VERGE_M / step).ceil() as usize;
+    let k = (FLOOR_VERGE_MAX_M / step).ceil() as usize;
     let side = n + 2 * k;
     let corner = origin - Vector2::splat(k as f32 * step);
     let mut heights = Vec::with_capacity(n * n);
@@ -1389,6 +1429,7 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
     let mut water_level = Vec::with_capacity(n * n);
     let mut blocked = Vec::with_capacity(side * side);
     let mut road = Vec::with_capacity(side * side);
+    let mut pieces = Vec::new();
     world.with_surface(|surface, scratch| {
         let centre = origin + Vector2::splat(span * 0.5);
         // Points outside the gather are still answered exactly, by their own query.
@@ -1403,8 +1444,8 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
                 let p = corner + Vector2::new(i as f32 * step, j as f32 * step);
                 let (px, pz) = (f64::from(p.x), f64::from(p.y));
                 let class = surface.mask_near(px, pz, scratch);
-                let on_road = matches!(class, GroundClass::Road)
-                    || world.roadbed().exposed_height_at(p.x, p.y).is_some();
+                let piece = world.roadbed().exposed_piece_at(p.x, p.y);
+                let on_road = matches!(class, GroundClass::Road) || piece.is_some();
                 let built = !matches!(class, GroundClass::Natural | GroundClass::Graded);
                 let inside = inside_world(world, p.x, p.y);
                 // Read only where it decides, as before: off pads, roads and the map's edge.
@@ -1414,7 +1455,11 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
                     world.water_depth(p)
                 };
                 blocked.push(built || on_road || !inside || depth > 0.001 || world.field_covers(p));
-                road.push(on_road);
+                road.push(if on_road {
+                    road_verge_m(world, piece, &mut pieces)
+                } else {
+                    0.0
+                });
                 if (k..k + n).contains(&i) && (k..k + n).contains(&j) {
                     let ground = surface.ground_height_near(px, pz, scratch) as f32;
                     heights.push(ground);
@@ -1435,23 +1480,33 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
     }
 }
 
-// The inner `n` x `n` of a lattice widened by `k` points a side (`blocked` and `road` row-major
-// over `n + 2k` a side): 1 where the point is not blocked and no road point lies within
-// `FLOOR_VERGE_M` of it. O(n^2 k^2).
-fn floor_open(blocked: &[bool], road: &[bool], n: usize, k: usize, step: f32) -> Vec<u8> {
+// The inner `n` x `n` of a lattice widened by `k` points a side (`blocked` and `verge` row-major
+// over `n + 2k` a side, `verge` the metres a road point clears, 0 off roads, at most `k` steps):
+// 1 where the point is not blocked and no road point's verge reaches it. Each road point closes
+// its own disc, so the cost is O(n^2 + r k^2) for `r` road points.
+fn floor_open(blocked: &[bool], verge: &[f32], n: usize, k: usize, step: f32) -> Vec<u8> {
     let side = n + 2 * k;
-    let reach = (FLOOR_VERGE_M / step).powi(2);
-    let mut open = Vec::with_capacity(n * n);
-    for j in k..k + n {
-        for i in k..k + n {
-            let clear = !blocked[j * side + i]
-                && (j - k..=j + k).all(|y| {
-                    (i - k..=i + k).all(|x| {
-                        let (dx, dy) = (x.abs_diff(i) as f32, y.abs_diff(j) as f32);
-                        dx * dx + dy * dy > reach || !road[y * side + x]
-                    })
-                });
-            open.push(u8::from(clear));
+    let mut open: Vec<u8> = (k..k + n)
+        .flat_map(|j| (k..k + n).map(move |i| (j, i)))
+        .map(|(j, i)| u8::from(!blocked[j * side + i]))
+        .collect();
+    for y in 0..side {
+        for x in 0..side {
+            let metres = verge[y * side + x];
+            if metres <= 0.0 {
+                continue;
+            }
+            let reach = (metres / step).powi(2);
+            let r = ((metres / step).ceil() as usize).min(k);
+            // The inner points within `r` steps of the road point, clamped to the square.
+            for j in y.saturating_sub(r).max(k)..=(y + r).min(k + n - 1) {
+                for i in x.saturating_sub(r).max(k)..=(x + r).min(k + n - 1) {
+                    let (dx, dy) = (x.abs_diff(i) as f32, y.abs_diff(j) as f32);
+                    if dx * dx + dy * dy <= reach {
+                        open[(j - k) * n + (i - k)] = 0;
+                    }
+                }
+            }
         }
     }
     open

@@ -2268,16 +2268,17 @@ fn the_cpu_biome_grid_gives_the_rules_classes_on_the_textures_texels() {
 // start past the clamped end, and the sample count wrapped to a capacity overflow.
 #[test]
 fn the_floor_keeps_a_verge_off_roads() {
-    // A 9-point lattice at 1 m widened by the verge's 4 points a side, a road along the
-    // widened lattice's first row, 4 m outside the square, and a pond inside it.
+    // A 9-point lattice at 1 m widened by the widest verge's 6 points a side, a road with the
+    // default 4 m verge along the widened lattice's third row, 4 m outside the square, and a
+    // pond inside it.
     let (n, step) = (9, 1.0);
-    let k = (super::FLOOR_VERGE_M / step).ceil() as usize;
+    let k = 6;
     let side = n + 2 * k;
-    let mut road = vec![false; side * side];
-    road[..side].fill(true);
-    let mut blocked = road.clone();
+    let mut verge = vec![0.0; side * side];
+    verge[2 * side..3 * side].fill(super::FLOOR_VERGE_M);
+    let mut blocked: Vec<bool> = verge.iter().map(|&v| v > 0.0).collect();
     blocked[(k + 6) * side + k + 6] = true;
-    let open = super::floor_open(&blocked, &road, n, k, step);
+    let open = super::floor_open(&blocked, &verge, n, k, step);
     // The road lies 4 m off the square's first row: within the verge.
     assert!(open[..n].iter().all(|&o| o == 0));
     assert!(
@@ -2287,9 +2288,41 @@ fn the_floor_keeps_a_verge_off_roads() {
             .all(|(at, &o)| (o == 0) == (at + n == 6 * n + 6))
     );
     // Without the road only the pond is closed.
-    blocked[..side].fill(false);
-    let open = super::floor_open(&blocked, &vec![false; side * side], n, k, step);
+    blocked[2 * side..3 * side].fill(false);
+    let open = super::floor_open(&blocked, &vec![0.0; side * side], n, k, step);
     assert_eq!(open.iter().filter(|&&o| o == 0).count(), 1);
+}
+
+// A wide road clears a wider verge than a street, and a footpath the narrowest (`VEG-45`).
+#[test]
+fn the_floor_verge_grows_with_the_road() {
+    let (footpath, street, trunk) = (
+        super::floor_verge_m(2.0),
+        super::floor_verge_m(7.0),
+        super::floor_verge_m(14.0),
+    );
+    assert!(
+        footpath < street && street < trunk,
+        "{footpath} {street} {trunk}"
+    );
+    assert!(
+        (1.5..=2.0).contains(&footpath) && trunk <= 6.0,
+        "{footpath} {trunk}"
+    );
+    // On the lattice: a road one row outside the square closes as many rows as its verge.
+    let (n, step, k) = (9, 1.0, 6);
+    let side = n + 2 * k;
+    let closed_rows = |metres: f32| {
+        let mut verge = vec![0.0; side * side];
+        verge[(k - 1) * side..k * side].fill(metres);
+        let open = super::floor_open(&vec![false; side * side], &verge, n, k, step);
+        (0..n)
+            .filter(|row| open[row * n..(row + 1) * n].iter().all(|&o| o == 0))
+            .count()
+    };
+    assert_eq!(closed_rows(street), (street.floor() as usize));
+    assert_eq!(closed_rows(trunk), (trunk.floor() as usize).min(n));
+    assert!(closed_rows(street) < closed_rows(trunk));
 }
 
 // The floor lattice reports the visible water's depth and surface over a pond, for the shore's
