@@ -28972,6 +28972,15 @@ pines grow a little taller (height `0.95`, was `0.90`), rocky ones `0.80` (was `
 above at `100` and `250 m` the change barely shows: the pines' thin crowns read mostly as their
 shadows, so the heath's look from the air is left to the pine model and the floor (`VEG-49`).
 
+Rock paint by biome (`VEG-48`, 2026-12-16): the terrain painted its grey rock colour wherever
+the slope passed `TERRAIN_ROCK_SLOPE_START`-`END` (`0.15-0.34` of `1 - normal.y`, grades of about
+`0.6-1.1`), whatever grew there, so a mesic hillside of grade `0.8` showed two pale grey smears
+`20-40 m` across at `140-170 m` (`hill_40m`), past the grass blades' `70 m` and past the outcrop
+ring's paint cut. Steepness alone is not rock: the slope now paints rock only where the biome
+class (at the floor's jittered borders, one tap on steep pixels) is rocky forest; cliff faces keep
+their own paint. Ground with no biome texture (the backdrop, a patch before its first) has no
+slope rock, as it has no floor colour.
+
 Pine mire leaves rock heath (`VEG-46`, 2026-12-15): räme is a wet pine bog of sphagnum and dwarf
 shrubs on peat, never lichen, so drawing it with the lichen heath said the wrong thing. It now
 draws the forest floor, as spruce mire does; rock heath is the dry pine ground only (dry heath,
