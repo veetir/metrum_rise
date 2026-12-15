@@ -518,6 +518,11 @@ tracing:
   elevation above the horizon, a slope faced from below or level with the eye took the bake's
   edge-on views, whose thin strips laid rows of spots on a dark band across the slope, bounded
   above and below by the rows where the view crossed the horizon and the next view ring.
+  Down a steep slope a cell holds more ground than across it (`sqrt(1 + g^2)` times along the
+  fall line), and past a grade of `0.75` one `3 m` patch a `2 m` cell left the ground between
+  showing as a darker band on the rock face's steepest rows (grade `1.1-1.6` in the `40 m`
+  rock view). Such a cell lays up to three patches spread along its fall line, as many as keep
+  each one's share of the slope within `2.5 m` (`PATCH_SLOPE_SHARE_M`); only steep cells pay.
 - **Textured ground behind the cover (2026-12-14).** The terrain's far floor colour was one
   tuned colour per set. The bake now also renders each set's first tile top-down over 12 m
   at 512 px (with its neighbours' wrap, so it tiles), fills its few bare texels with the mean,
