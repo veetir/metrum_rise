@@ -10,6 +10,8 @@
 ## (sampled with a jitter of a few metres, so set borders interleave instead of following the
 ## texels), the ground is open and the stand is closed enough (a ramp, so the floor frays into
 ## meadow). Each 12 m cell picks a tile variant, a quarter turn and a mirror from a hash.
+## The shore's water forms (WATER_FORMS) stand instead in shallow water by a lakeshore, at the
+## depth get_floor_ground reads (_water_height).
 ##
 ## Levels: each plant draws its full model out to its own switch distance (_switch_m: SMALL_SWITCH_M
 ## for the low cover, LARGE_SWITCH_M for rocks and logs) and its reduced model beyond, handing over
@@ -46,6 +48,17 @@ const SHADOW_FORMS := ["bedrock", "rock", "log"]
 # low mat (lichen, moss, litter, duff) set level sank its uphill half the same way, leaving pale
 # ovals over bare ground on every hillside. Sphagnum stays level for its pools.
 const LIES_FLAT := ["bedrock", "log", "lichen", "moss", "drymoss", "litter", "duff"]
+# Forms that grow in the shore's shallow water, not on land (VEG-47): they stand only where the
+# floor ground's water depth lies within WATER_DEPTH_M, in the shore set's tiles, and keep off
+# land. A floating form (SURFACE_FORMS) stands at the water's surface, the others on its bed.
+const WATER_FORMS := ["lily", "reed"]
+const SURFACE_FORMS := ["lily"]
+const WATER_DEPTH_M := Vector2(0.05, 1.2)
+# Biome ids (biome.rs) for the shore's water: water within SHORE_REACH_TEXELS biome texels
+# (8 m each) of lakeshore takes the lakeshore set's water forms.
+const WATER_BIOME := 11
+const LAKESHORE_BIOME := 7
+const SHORE_REACH_TEXELS := 2
 # The span, either side, over which a lying form reads the ground's slope.
 const TILT_REACH_M := 1.5
 # Biome id (biome.rs) to floor set: the ground looks (VEG-45, terrain.md "Ground looks"). Forest
@@ -140,6 +153,8 @@ var _sets := {}
 var _models: PackedStringArray = []
 # Per model index, 1 for a form that lies along the ground (LIES_FLAT) rather than stands up.
 var _lies_flat := PackedByteArray()
+# Per model index: 0 for a land form, 1 for a water form on the bed, 2 for one at the surface.
+var _water_form := PackedByteArray()
 # Whether the near chunks show (the camera is under REDUCED_M) and the far ones (under
 # PATCH_END_M); hidden, they are kept for the camera's return.
 var _near_shown := true
@@ -261,6 +276,7 @@ func _pack_tiles(data: Dictionary) -> Array:
 				index = _models.size()
 				_models.append(name)
 				_lies_flat.append(int(LIES_FLAT.has(name.get_slice("_", 0))))
+				_water_form.append(_water_kind(name))
 			if SHADOW_FORMS.has(name.get_slice("_", 0)):
 				shadow.append(model.size())
 			model.append(index)
@@ -572,6 +588,7 @@ func _begin(key: Vector2i, level: int) -> Dictionary:
 	# The cover lattice first: open ground and stand ramp, for the grass mask and the duff.
 	var open: PackedByteArray = ground["open"]
 	build["open_share"] = _open_shares(biome)
+	build["shore_water"] = _shore_water(biome)
 	for j in n:
 		for i in n:
 			var xz := origin + Vector2(i, j) * GROUND_STEP_M
@@ -679,6 +696,8 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 		var s := _set_at(build, tile_lo + corner * tile_m)
 		if s != "":
 			present[s] = true
+		if _water_set_at(build, tile_lo + corner * tile_m) != "":
+			present[BIOME_SETS[LAKESHORE_BIOME]] = true
 	if present.is_empty():
 		return
 	var h := _hash(tx, tz)
@@ -716,13 +735,24 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 			var wx := lx * c + zs[i] * s_
 			var wz := -lx * s_ + zs[i] * c
 			var xz := tile_centre + Vector2(wx, wz)
-			var cover := _cover_at(build, xz)
-			if cover <= 0.0 or _random(xz) >= cover or _set_at(build, xz) != set_name:
-				continue
+			var y := 0.0
+			var water: int = _water_form[model[i]]
+			if water > 0:
+				# A water form takes its tile's placements as they are, in shallow shore water.
+				if _water_set_at(build, xz) != set_name:
+					continue
+				y = _water_height(build["ground"], build["origin"], GROUND_STEP_M, xz, water == 2)
+				if is_nan(y):
+					continue
+			else:
+				var cover := _cover_at(build, xz)
+				if cover <= 0.0 or _random(xz) >= cover or _set_at(build, xz) != set_name:
+					continue
+				y = _height_at(build, xz)
 			var basis := Basis(Vector3.UP, yaw + turn * PI / 2.0).scaled(Vector3.ONE * sizes[i])
 			if _lies_flat[model[i]] == 1:
 				basis = _ground_tilt(build, xz) * basis
-			var at := Transform3D(basis, Vector3(xz.x, _height_at(build, xz), xz.y))
+			var at := Transform3D(basis, Vector3(xz.x, y, xz.y))
 			for key: String in keys:
 				# A level that ends at a set distance draws per tile, so it ends by tile (_finish).
 				var group := key if _level_end_m(key) <= 0.0 else "%s#%d,%d" % [key, cell.x, cell.y]
@@ -954,6 +984,75 @@ func _set_at(build: Dictionary, xz: Vector2) -> String:
 	var j := clampi(floori((p.y - o.y) / t), 0, hh - 1)
 	var id: int = (biome["bytes"] as PackedByteArray)[j * w + i]
 	return BIOME_SETS.get(id, "")
+
+# The set whose water forms grow at a point: the lakeshore set where the biome texel under it is
+# shore water (_shore_water), else "". Unjittered: the depth, not the biome border, draws the
+# water's edge. O(1).
+func _water_set_at(build: Dictionary, xz: Vector2) -> String:
+	var shore: PackedByteArray = build.get("shore_water", PackedByteArray())
+	if shore.is_empty():
+		return ""
+	var biome: Dictionary = build["biome"]
+	var o: Vector2 = biome["origin"]
+	var t: float = biome["texel_m"]
+	var w: int = biome["width"]
+	var i := clampi(floori((xz.x - o.x) / t), 0, w - 1)
+	var j := clampi(floori((xz.y - o.y) / t), 0, int(biome["height"]) - 1)
+	return BIOME_SETS[LAKESHORE_BIOME] if shore[j * w + i] == 1 else ""
+
+# Per biome texel, 1 where it is water and a lakeshore texel lies within SHORE_REACH_TEXELS of it
+# (Chebyshev): the shore's shallows, where its water forms grow. Lakeshore is land within 16 m of
+# water (biome derive.rs), so water by a lakeshore has one within two 8 m texels. Empty when the
+# grid holds no water or no lakeshore. O(texels * (2 SHORE_REACH_TEXELS + 1)^2) once a chunk.
+static func _shore_water(biome: Dictionary) -> PackedByteArray:
+	var w: int = biome["width"]
+	var hh: int = biome["height"]
+	var bytes: PackedByteArray = biome["bytes"]
+	var shore := PackedByteArray()
+	if not bytes.has(WATER_BIOME) or not bytes.has(LAKESHORE_BIOME):
+		return shore
+	shore.resize(w * hh)
+	var r := SHORE_REACH_TEXELS
+	for j in hh:
+		for i in w:
+			if bytes[j * w + i] != WATER_BIOME:
+				continue
+			var found := false
+			for y in range(maxi(j - r, 0), mini(j + r, hh - 1) + 1):
+				for x in range(maxi(i - r, 0), mini(i + r, w - 1) + 1):
+					if bytes[y * w + x] == LAKESHORE_BIOME:
+						found = true
+						break
+				if found:
+					break
+			shore[j * w + i] = int(found)
+	return shore
+
+# 0 for a land form, 1 for a water form on the bed, 2 for one at the surface, by the first slice
+# of its model name.
+static func _water_kind(model_name: String) -> int:
+	var form := model_name.get_slice("_", 0)
+	if not WATER_FORMS.has(form):
+		return 0
+	return 2 if SURFACE_FORMS.has(form) else 1
+
+# The height a water form stands at, at xz on the floor ground's lattice (get_floor_ground, `n`
+# points of `step` from `origin`): the water's surface for a floating form, the bed for a rooted
+# one, read at the nearest lattice point. NAN where that point is land or its depth lies outside
+# WATER_DEPTH_M. O(1).
+static func _water_height(ground: Dictionary, origin: Vector2, step: float, xz: Vector2, surface: bool) -> float:
+	var depths: PackedFloat32Array = ground.get("water_depth", PackedFloat32Array())
+	var n: int = ground.get("n", 0)
+	if n == 0 or depths.size() != n * n:
+		return NAN
+	var g: Vector2 = ((xz - origin) / step).round().clamp(Vector2.ZERO, Vector2.ONE * (n - 1))
+	var at := int(g.y) * n + int(g.x)
+	var depth := depths[at]
+	if depth < WATER_DEPTH_M.x or depth > WATER_DEPTH_M.y:
+		return NAN
+	if surface:
+		return (ground["water_level"] as PackedFloat32Array)[at]
+	return (ground["heights"] as PackedFloat32Array)[at]
 
 # The share of open-canopy sets over each biome texel and its eight neighbours, about the span of
 # the terrain's understory_open_share taps. Switching the ramp off by the set at the point alone

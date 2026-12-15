@@ -253,9 +253,12 @@ impl SimulationNode {
     /// wild ground cover may grow: not a road deck, paving, a building pad, a field or water,
     /// the predicates `check_site` applies to wild plants, and not within [`FLOOR_VERGE_M`] of a
     /// road: Finnish roads run between cleared verges, so the floor keeps off them and the grass
-    /// shows). Empty for a bad rect or over 256 steps a side. O((n + 2k)^2) surface queries after
-    /// one gather, `k = ceil(FLOOR_VERGE_M / step)`, then O(n^2 k^2) for the verge; main thread,
-    /// under the core lock.
+    /// shows). Over water, `water_depth` and `water_level` (PackedFloat32Array) give the visible
+    /// water's depth and its surface height at each point, 0 on land, so the shore's water
+    /// plants stand in shallow water; water stays closed in `open`. Empty for a bad rect or over
+    /// 256 steps a side. O((n + 2k)^2) surface queries after one gather,
+    /// `k = ceil(FLOOR_VERGE_M / step)`, then O(n^2 k^2) for the verge; main thread, under the
+    /// core lock.
     ///
     /// The heights are the graded ground, which on ungraded ground is the bilinear source; the
     /// terrain draws that ground as triangles over the source samples, on a diagonal and at a
@@ -275,54 +278,22 @@ impl SimulationNode {
         {
             return VarDictionary::new();
         }
-        let n = (span / step).round() as usize + 1;
-        // The lattice widened by the verge's reach, so a road just outside the square still
-        // clears its verge inside.
-        let k = (FLOOR_VERGE_M / step).ceil() as usize;
-        let side = n + 2 * k;
-        let corner = origin - Vector2::splat(k as f32 * step);
         let mut core = self.lock_core();
         core.prepare_site_queries();
         let world = &*core;
-        let mut heights = Vec::with_capacity(n * n);
-        let mut blocked = Vec::with_capacity(side * side);
-        let mut road = Vec::with_capacity(side * side);
-        world.with_surface(|surface, scratch| {
-            let centre = origin + Vector2::splat(span * 0.5);
-            // Points outside the gather are still answered exactly, by their own query.
-            surface.gather_near(
-                f64::from(centre.x),
-                f64::from(centre.y),
-                f64::from(span) * 0.71 + f64::from(k as f32 * step) * 1.42 + 1.0,
-                scratch,
-            );
-            for j in 0..side {
-                for i in 0..side {
-                    let p = corner + Vector2::new(i as f32 * step, j as f32 * step);
-                    let (px, pz) = (f64::from(p.x), f64::from(p.y));
-                    let class = surface.mask_near(px, pz, scratch);
-                    let on_road = matches!(class, GroundClass::Road)
-                        || world.roadbed().exposed_height_at(p.x, p.y).is_some();
-                    let built = !matches!(class, GroundClass::Natural | GroundClass::Graded);
-                    blocked.push(
-                        built
-                            || on_road
-                            || !inside_world(world, p.x, p.y)
-                            || world.water_depth(p) > 0.001
-                            || world.field_covers(p),
-                    );
-                    road.push(on_road);
-                    if (k..k + n).contains(&i) && (k..k + n).contains(&j) {
-                        heights.push(surface.ground_height_near(px, pz, scratch) as f32);
-                    }
-                }
-            }
-        });
-        let open = floor_open(&blocked, &road, n, k, step);
+        let lattice = floor_lattice(world, origin, span, step);
         let mut out = VarDictionary::new();
-        out.set("n", n as i64);
-        out.set("heights", PackedFloat32Array::from(heights.as_slice()));
-        out.set("open", PackedByteArray::from(open.as_slice()));
+        out.set("n", lattice.n as i64);
+        out.set("heights", PackedFloat32Array::from(lattice.heights.as_slice()));
+        out.set("open", PackedByteArray::from(lattice.open.as_slice()));
+        out.set(
+            "water_depth",
+            PackedFloat32Array::from(lattice.water_depth.as_slice()),
+        );
+        out.set(
+            "water_level",
+            PackedFloat32Array::from(lattice.water_level.as_slice()),
+        );
         floor_base_samples(&world.heightmap, origin, span, &mut out);
         out
     }
@@ -1393,6 +1364,76 @@ fn check_site(
 /// How far the forest floor keeps from a road's surface: the cleared verge Finnish roads run
 /// between (`VEG-45`), where the grass shows. One width for every road for now.
 pub(crate) const FLOOR_VERGE_M: f32 = 4.0;
+
+// The floor's lattice for [`SimulationNode::get_floor_ground`]: `n` points a side at `step`
+// from `origin`, row-major, with the ground heights, the open ground, and over visible water its
+// depth and surface height (0 on land). A point in water stays closed: only the shore's water
+// forms read the depth. The caller has prepared the site queries.
+struct FloorLattice {
+    n: usize,
+    heights: Vec<f32>,
+    open: Vec<u8>,
+    water_depth: Vec<f32>,
+    water_level: Vec<f32>,
+}
+
+fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> FloorLattice {
+    let n = (span / step).round() as usize + 1;
+    // The lattice widened by the verge's reach, so a road just outside the square still
+    // clears its verge inside.
+    let k = (FLOOR_VERGE_M / step).ceil() as usize;
+    let side = n + 2 * k;
+    let corner = origin - Vector2::splat(k as f32 * step);
+    let mut heights = Vec::with_capacity(n * n);
+    let mut water_depth = Vec::with_capacity(n * n);
+    let mut water_level = Vec::with_capacity(n * n);
+    let mut blocked = Vec::with_capacity(side * side);
+    let mut road = Vec::with_capacity(side * side);
+    world.with_surface(|surface, scratch| {
+        let centre = origin + Vector2::splat(span * 0.5);
+        // Points outside the gather are still answered exactly, by their own query.
+        surface.gather_near(
+            f64::from(centre.x),
+            f64::from(centre.y),
+            f64::from(span) * 0.71 + f64::from(k as f32 * step) * 1.42 + 1.0,
+            scratch,
+        );
+        for j in 0..side {
+            for i in 0..side {
+                let p = corner + Vector2::new(i as f32 * step, j as f32 * step);
+                let (px, pz) = (f64::from(p.x), f64::from(p.y));
+                let class = surface.mask_near(px, pz, scratch);
+                let on_road = matches!(class, GroundClass::Road)
+                    || world.roadbed().exposed_height_at(p.x, p.y).is_some();
+                let built = !matches!(class, GroundClass::Natural | GroundClass::Graded);
+                let inside = inside_world(world, p.x, p.y);
+                // Read only where it decides, as before: off pads, roads and the map's edge.
+                let depth = if built || on_road || !inside {
+                    0.0
+                } else {
+                    world.water_depth(p)
+                };
+                blocked.push(built || on_road || !inside || depth > 0.001 || world.field_covers(p));
+                road.push(on_road);
+                if (k..k + n).contains(&i) && (k..k + n).contains(&j) {
+                    let ground = surface.ground_height_near(px, pz, scratch) as f32;
+                    heights.push(ground);
+                    let wet = depth > 0.001;
+                    water_depth.push(if wet { depth } else { 0.0 });
+                    water_level.push(if wet { ground + depth } else { 0.0 });
+                }
+            }
+        }
+    });
+    let open = floor_open(&blocked, &road, n, k, step);
+    FloorLattice {
+        n,
+        heights,
+        open,
+        water_depth,
+        water_level,
+    }
+}
 
 // The inner `n` x `n` of a lattice widened by `k` points a side (`blocked` and `road` row-major
 // over `n + 2k` a side): 1 where the point is not blocked and no road point lies within

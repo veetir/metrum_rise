@@ -28979,6 +28979,17 @@ form's impostor now lies on its own ground plane as a patch does (`INSTANCE_CUST
 patches; the mesic forest from the same heights is unchanged but for fewer half-buried
 cushions.
 
+Water plants on the shore (`VEG-47`, 2026-12-15): the floor's ground (`get_floor_ground`) also
+returns, per lattice point, the visible water's depth and its surface height (`water_depth`,
+`water_level`, both 0 on land); land points' heights and open flags are unchanged and water
+stays closed to land plants. A floor form named `lily_*` or `reed_*` (`WATER_FORMS`) is placed
+only from the lakeshore set's tiles, only where the nearest lattice point's depth lies within
+`0.05-1.2 m` (`WATER_DEPTH_M`), a lily at the surface and a reed on the bed. Water takes the
+lakeshore set when its `8 m` biome texel lies within two texels of a lakeshore texel: lakeshore
+is land within `16 m` of water, so a shore's shallows always have one that near. The mask is
+built once a chunk, `O(texels x 25)` over the chunk's biome grid, and each placement reads it and
+the depth in `O(1)`. Land forms keep their rule exactly. The far patches carry no water forms.
+
 Order: the table and grass by default (`VEG-45`), the forest floor finished as one set against
 the birch concept, including the open `VEG-43` faults (`VEG-46`), the shore (`VEG-47`), rocks
 (`VEG-48`), then rock heath (`VEG-49`). A road verge is grass by the same table. Where the art

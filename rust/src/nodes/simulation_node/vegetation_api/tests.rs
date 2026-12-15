@@ -2292,6 +2292,49 @@ fn the_floor_keeps_a_verge_off_roads() {
     assert_eq!(open.iter().filter(|&&o| o == 0).count(), 1);
 }
 
+// The floor lattice reports the visible water's depth and surface over a pond, for the shore's
+// water plants, and leaves every land point's ground and open flag as it was.
+#[test]
+fn the_floor_lattice_reports_shallow_water_and_keeps_the_land() {
+    let mut core = core();
+    core.prepare_site_queries();
+    let (origin, span, step) = (Vector2::new(-24.0, -24.0), 48.0, 1.0);
+    let dry = super::floor_lattice(&core, origin, span, step);
+    assert!(dry.water_depth.iter().chain(&dry.water_level).all(|&d| d == 0.0));
+
+    let (last_x, last_z) = core.watermap.world_to_grid_cell_clamped(1.0e6, 1.0e6);
+    let (gx, gz) = core.watermap.world_to_grid_cell_clamped(0.0, 0.0);
+    let mut flooded = core.watermap.clone_baseline_depth_dense();
+    for z in gz.saturating_sub(1)..=(gz + 1).min(last_z) {
+        for x in gx.saturating_sub(1)..=(gx + 1).min(last_x) {
+            flooded[z * (last_x + 1) + x] = 0.6;
+        }
+    }
+    core.watermap
+        .replace_baseline_depth_from_dense(&flooded)
+        .unwrap();
+    core.prepare_site_queries();
+    let wet = super::floor_lattice(&core, origin, span, step);
+    assert_eq!(wet.n, dry.n);
+    let centre = (dry.n / 2) * dry.n + dry.n / 2;
+    assert!(wet.water_depth[centre] > 0.5, "{}", wet.water_depth[centre]);
+    let mut water = 0;
+    for at in 0..wet.n * wet.n {
+        let depth = wet.water_depth[at];
+        assert_eq!(wet.heights[at].to_bits(), dry.heights[at].to_bits(), "point {at}");
+        if depth > 0.0 {
+            water += 1;
+            assert_eq!(wet.open[at], 0, "water is closed to land plants at {at}");
+            assert_eq!(wet.water_level[at], wet.heights[at] + depth);
+        } else {
+            assert_eq!(wet.open[at], dry.open[at], "land point {at}");
+            assert_eq!(wet.water_level[at], 0.0);
+        }
+    }
+    // The pond covers part of the square, not all of it.
+    assert!(water > 0 && water < wet.n * wet.n, "{water}");
+}
+
 #[test]
 fn floor_base_range_stays_on_the_map() {
     // 16 samples a tile, a 101-sample axis: inside, straddling the edge, wholly past it, before it.

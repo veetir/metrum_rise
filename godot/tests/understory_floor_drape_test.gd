@@ -3,6 +3,8 @@
 ## The forest floor's drape (understory_floor.gd `_drape`): the ground under the floor is the
 ## terrain's drawn triangles, a PlaneMesh's on its (1, 0)-(0, 1) diagonal and graded cells' on
 ## (0, 0)-(1, 1), at the patch's step, not the bilinear source the graded query answers.
+## And its water forms (VEG-47): a lily floats at the water's surface, a reed roots on the bed,
+## both only in shallow water and only by a shore.
 extends SceneTree
 
 const Floor := preload("res://scripts/renderers/understory_floor.gd")
@@ -36,12 +38,35 @@ func _initialize() -> void:
 	# A cell leaving the samples answers NAN, and the drape leaves that point alone.
 	_expect(is_nan(Floor._triangle(base, first, size, Vector2(4.5, 2.5), 1, false)), "outside the samples")
 	_expect(is_nan(Floor._bilinear(base, first, size, Vector2(1.5, 2.5), 1)), "before the samples")
+	_water_forms()
 	if _failures > 0:
 		push_error("understory_floor_drape_test: %d failures" % _failures)
 		quit(1)
 		return
 	print("understory_floor_drape_test: ok")
 	quit(0)
+
+func _water_forms() -> void:
+	_expect(Floor._water_kind("lily_white_a") == 2, "a lily floats")
+	_expect(Floor._water_kind("reed_common") == 1, "a reed roots")
+	_expect(Floor._water_kind("lichen_cup") == 0 and Floor._water_kind("rock_lily") == 0, "land forms")
+	# A 3 x 3 lattice at 1 m from (10, 20): land on the first row, 0.5 m of water on the second,
+	# 2 m on the third. Ground at 5, the bed 4.5 and 3; the water stands at 5.
+	var ground := {"n": 3,
+		"heights": PackedFloat32Array([5, 5, 5, 4.5, 4.5, 4.5, 3, 3, 3]),
+		"water_depth": PackedFloat32Array([0, 0, 0, 0.5, 0.5, 0.5, 2, 2, 2]),
+		"water_level": PackedFloat32Array([0, 0, 0, 5, 5, 5, 5, 5, 5])}
+	var origin := Vector2(10, 20)
+	_near(Floor._water_height(ground, origin, 1.0, Vector2(11.2, 21.1), true), 5.0, "a lily at the surface")
+	_near(Floor._water_height(ground, origin, 1.0, Vector2(11.2, 21.1), false), 4.5, "a reed on the bed")
+	_expect(is_nan(Floor._water_height(ground, origin, 1.0, Vector2(11, 20.2), true)), "none on land")
+	_expect(is_nan(Floor._water_height(ground, origin, 1.0, Vector2(11, 22), true)), "none in deep water")
+	_expect(is_nan(Floor._water_height({"n": 3}, origin, 1.0, Vector2(11, 21), true)), "none without depths")
+	# Water two texels from a lakeshore is the shore's; three away, or by meadow, is not.
+	var biome := {"width": 5, "height": 1, "bytes": PackedByteArray([7, 11, 11, 11, 6])}
+	_expect(Floor._shore_water(biome) == PackedByteArray([0, 1, 1, 0, 0]), "shore water by a lakeshore")
+	biome["bytes"] = PackedByteArray([6, 11, 11, 11, 6])
+	_expect(Floor._shore_water(biome).is_empty(), "no shore water by meadow")
 
 func _near(value: float, expected: float, message: String) -> void:
 	_expect(absf(value - expected) < 1e-4, "%s: %f, expected %f" % [message, value, expected])
