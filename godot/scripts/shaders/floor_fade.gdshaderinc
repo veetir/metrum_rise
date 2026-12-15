@@ -13,11 +13,6 @@ uniform vec2 floor_fade_m = vec2(1.0e9, 2.0e9);
 // The default keeps every plant.
 uniform vec2 floor_fade_in_m = vec2(-2.0, -1.0);
 
-// With a cell size, the fade out decides by the PATCH_M cell the plant stands in (its centre's
-// hash and distance) rather than by the plant: understory_floor.gd sets it where its patches take
-// over, and a patch, whose origin is its cell's centre, fades in by the same hash and distance, so
-// each cell draws its plants or its patch and never neither. 0: by the plant.
-uniform float floor_fade_out_cell_m = 0.0;
 
 // An integer hash of a centimetre position, 0 to 1: float sine hashes lose their bits at world
 // coordinates of kilometres.
@@ -33,11 +28,7 @@ float floor_fade_hash(vec2 xz) {
 // Whether the floor plant at `origin` is drawn from `main_camera`. Call from vertex(), where
 // MODEL_MATRIX includes the MultiMesh instance's transform.
 bool floor_fade_keeps(vec3 origin, vec3 main_camera) {
-	vec3 out_at = origin;
-	if (floor_fade_out_cell_m > 0.0) {
-		out_at.xz = (floor(origin.xz / floor_fade_out_cell_m) + 0.5) * floor_fade_out_cell_m;
-	}
-	float share = 1.0 - smoothstep(floor_fade_m.x, floor_fade_m.y, distance(out_at, main_camera));
+	float share = 1.0 - smoothstep(floor_fade_m.x, floor_fade_m.y, distance(origin, main_camera));
 	float taken = 1.0 - smoothstep(floor_fade_in_m.x, floor_fade_in_m.y, distance(origin, main_camera));
-	return floor_fade_hash(out_at.xz) < share && floor_fade_hash(origin.xz) >= taken;
+	return floor_fade_hash(origin.xz) < share && floor_fade_hash(origin.xz) >= taken;
 }

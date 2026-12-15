@@ -501,9 +501,11 @@ tracing:
   (40 m) the per-plant levels end and 96 m far chunks lay the patches on a 3 m lattice, a set
   per cell from the biome map, a variant and quarter turn from the cell's hash, out to
   `PATCH_END_M` (dissolving over 216-270 m: the 220 m-plus-height rule for hand-high cover). The
-  hand-over is by cell: past 32 m a plant's fade-out reads the hash and distance of its 3 m
-  cell's centre (`floor_fade_out_cell_m`), which is the patch's origin, so each cell draws its
-  plants or its patch, never neither. A patch keeps the plants' gaps: each far chunk carries an
+  hand-over is by plant (2026-12-15): the patches fade in over 24-32 m, each by its own hash, so
+  all are in before the plants' impostors fade out over 32-40 m, each by its own; a plant goes
+  over its patch, never over bare ground. It had gone by 3 m cell, the plants reading their
+  cell centre's hash, which was the patch's origin; that drew a ring of square blocks, and the
+  scattered patches no longer stand at cell centres. A patch keeps the plants' gaps: each far chunk carries an
   R8 cover lattice at 1.5 m (open ground, stand ramp and open share, as the plants are kept),
   and the patch shader discards a pixel where a hash of its 0.3 m ground cell lies over that
   cover, so the floor frays into meadow and stops at roads at a plant's grain. Patches are flat:
@@ -28941,8 +28943,9 @@ and forest, `120` and `150 m` oblique, the `25 m` hillside): the grid is gone at
 hillside's rows of patches with ground between are mostly closed, and the measured means moved
 by under `3 %`. Patch instances are `2.25` times as many; the stills' triangle counts rose by
 `0.01 M` of `1.4` to `4.5 M` (stills are no timing). Still off: at `40 m` a few slivers of the
-duff show between patches, and an oblique hillside still reads lumpy; the plants' handover to
-the patches still goes by `3 m` cells.
+duff show between patches, and an oblique hillside still reads lumpy. The scattered patches
+no longer stood at the `3 m` cell centres the plants' hand-over read, which left bare holes in
+the `32-40 m` band at the eye-level and `12 m` views; the hand-over now goes by plant ([floor detail](#forest-floor-detail-by-distance--veg-43)).
 
 Order: the table and grass by default (`VEG-45`), the forest floor finished as one set against
 the birch concept, including the open `VEG-43` faults (`VEG-46`), the shore (`VEG-47`), rocks
