@@ -70,13 +70,33 @@ varying flat vec3 response;
 // sees the node's normal matrix, not the instance's).
 varying flat mat3 normal_to_view;
 
+#ifdef FLOOR_IMPOSTOR_FLAT
+// The rotation that turns a patch's ground, the plane of height slope.x * x + slope.y * z in the
+// patch's own frame (INSTANCE_CUSTOM.yz), level: the shortest turn of its normal n onto +y. The
+// views were baked of a patch lying level and are looked up in this frame, so a patch on a slope
+// shows the view of its ground the camera has, not the one of level ground at the camera's
+// elevation. Looked up by elevation above the horizon, a slope faced from below took the bake's
+// edge-on views, whose thin strips drew a dark band of spots across it.
+mat3 ground_frame(vec2 slope) {
+	vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
+	// Rodrigues for axis n x y = (-n.z, 0, n.x): I + K + K^2 / (1 + n.y), K its cross matrix.
+	mat3 k = mat3(vec3(0.0, n.x, 0.0), vec3(-n.x, 0.0, -n.z), vec3(0.0, n.z, 0.0));
+	return mat3(1.0) + k + k * k / (1.0 + n.y);
+}
+#endif
+
 void vertex() {
 	int layer = int(INSTANCE_CUSTOM.x + 0.5);
 	vec4 bounds = texelFetch(layer_data, ivec2(64, layer), 0);
 	vec3 centre = bounds.xyz;
 	response = texelFetch(layer_data, ivec2(65, layer), 0).xyz;
 	float size = bounds.w;
-	vec3 camera_object = (inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz;
+	// The frame the views are taken in: the plant's own, or a patch's ground (see ground_frame).
+	mat3 to_frame = mat3(1.0);
+#ifdef FLOOR_IMPOSTOR_FLAT
+	to_frame = ground_frame(INSTANCE_CUSTOM.yz);
+#endif
+	vec3 camera_object = to_frame * (inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz;
 	vec3 view = normalize(camera_object - centre);
 	vec2 f = (hemi_encode(view) * 0.5 + 0.5) * 8.0 - 0.5;
 	vec2 base = floor(f);
@@ -117,14 +137,15 @@ void vertex() {
 	// A patch is under half a metre tall: every corner slides along the view onto the ground, so
 	// the quad lies on it and its depth and the shadows it samples are the ground's, not those of
 	// points up to a few metres above it. The ground is the plane through the patch's foot at its
-	// slope (INSTANCE_CUSTOM.yz, height per metre along its own x and z): on a level plane the
-	// rising ground hid it along its contours. Bounded by the bounds both ways, so a grazing view's
-	// upper edge stays near the patch. Then it stands PATCH_PULL nearer along the view, which the
-	// image does not see, against the coarser ground the terrain draws far off.
-	vec2 slope = INSTANCE_CUSTOM.yz;
-	float rise = FOOT_Y + dot(slope, VERTEX.xz) - VERTEX.y;
-	VERTEX += view * clamp(rise / max(view.y - dot(slope, view.xz), 0.001), -size, size);
+	// slope, level in the ground frame: on a level plane the rising ground hid it along its
+	// contours. Bounded by the bounds both ways, so a grazing view's upper edge stays near the
+	// patch. Then it stands PATCH_PULL nearer along the view, which the image does not see, against
+	// the coarser ground the terrain draws far off; then back to the patch's own frame.
+	VERTEX += view * clamp((FOOT_Y - VERTEX.y) / max(view.y, 0.001), -size, size);
 	VERTEX += view * (PATCH_PULL.x + PATCH_PULL.y * length(camera_object - VERTEX));
+	patch_frame = vec3(VERTEX.xz, INSTANCE_CUSTOM.w);
+	VERTEX = transpose(to_frame) * VERTEX;
+	view = transpose(to_frame) * view;
 #else
 	if (INSTANCE_CUSTOM.y > 0.5) {
 		// A low mat that lies along the ground (lichen, moss, litter; INSTANCE_CUSTOM.y, its
@@ -138,7 +159,7 @@ void vertex() {
 	}
 #endif
 	NORMAL = view;
-	normal_to_view = mat3(VIEW_MATRIX) * MODEL_NORMAL_MATRIX;
+	normal_to_view = mat3(VIEW_MATRIX) * MODEL_NORMAL_MATRIX * transpose(to_frame);
 	brush_xz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
 #ifdef FLOOR_IMPOSTOR_FLAT
 	zoning_at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -147,7 +168,6 @@ void vertex() {
 #endif
 #ifdef FLOOR_IMPOSTOR_FLAT
 	patch_ground = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	patch_frame = vec3(VERTEX.xz, INSTANCE_CUSTOM.w);
 #endif
 	frame_uv01 = vec4(project_frame(offset, cell0), project_frame(offset, cell1));
 	cells01 = vec4(cell0, cell1);
