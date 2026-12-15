@@ -1029,6 +1029,15 @@ void fragment() {
 		float cliff_top = cliff.y;
 		float cliff_toe = cliff.z;
 		float rock_mask = smoothstep(terrain_rock_slope_start, terrain_rock_slope_end, slope);
+		// Steepness alone is not rock: a grassy or forested hillside of grade 0.5-0.8 drew pale
+		// grey smears 20-40 m across (`VEG-48`). The slope paints rock only where the biome map
+		// says rocky forest (its class at the floor's jittered borders: one tap, on steep pixels
+		// only); a real face keeps the cliff paint below. Ground with no biome texture (the
+		// backdrop, a patch before its first) has no class and so no slope rock, as it has no
+		// floor colour.
+		if (rock_mask > 0.0 && understory_class_at(var_world_pos.xz) != BIOME_ROCKY_FOREST) {
+			rock_mask = 0.0;
+		}
 		rock_mask *= mix(0.75, 1.0, ruggedness);
 		rock_mask = max(rock_mask, cliff_face * 0.92);
 		vec3 rock_color = mix(vec3(0.31, 0.29, 0.25), vec3(0.46, 0.45, 0.43), macro_mask);
