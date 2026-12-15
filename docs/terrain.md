@@ -28962,6 +28962,18 @@ pines grow a little taller (height `0.95`, was `0.90`), rocky ones `0.80` (was `
 above at `100` and `250 m` the change barely shows: the pines' thin crowns read mostly as their
 shadows, so the heath's look from the air is left to the pine model and the floor (`VEG-49`).
 
+Mats on slopes (`VEG-46`, 2026-12-15): the heath's lichen read as pale stones over bare ground
+on any hillside, in the old set and in a reference-led rework of it alike. Two causes, found by
+shooting the same tiles alone (right) and live (wrong), then moving the level switches one at
+a time. The floor set every plant level at its centre's height, so a low mat over a metre wide
+sank its uphill half; lichen, moss, dry moss, litter and duff now tilt to the ground as bedrock
+and logs did (`LIES_FLAT`; sphagnum stays level for its pools). And a mat's impostor (`24-40 m`)
+stood as a camera-facing quad whose lower half a grazing view sank into the ground; a lying
+form's impostor now lies on its own ground plane as a patch does (`INSTANCE_CUSTOM.y`,
+`floor_impostor.gdshaderinc`). The heath at `6` and `12 m` eye height keeps its lichen to the
+patches; the mesic forest from the same heights is unchanged but for fewer half-buried
+cushions.
+
 Order: the table and grass by default (`VEG-45`), the forest floor finished as one set against
 the birch concept, including the open `VEG-43` faults (`VEG-46`), the shore (`VEG-47`), rocks
 (`VEG-48`), then rock heath (`VEG-49`). A road verge is grass by the same table. Where the art

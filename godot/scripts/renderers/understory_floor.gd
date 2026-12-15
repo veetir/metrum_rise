@@ -42,8 +42,10 @@ const CARD_FORMS := ["bilberry", "fern", "lingonberry", "heather", "crowberry", 
 # Opaque forms large enough to be worth a shadow, in the full ring only.
 const SHADOW_FORMS := ["bedrock", "rock", "log"]
 # Forms that lie along the ground and tilt with its slope. A slab set level on a hillside sank
-# its uphill half and lifted its downhill edge, showing the dark skirt meant to stay buried.
-const LIES_FLAT := ["bedrock", "log"]
+# its uphill half and lifted its downhill edge, showing the dark skirt meant to stay buried; a
+# low mat (lichen, moss, litter, duff) set level sank its uphill half the same way, leaving pale
+# ovals over bare ground on every hillside. Sphagnum stays level for its pools.
+const LIES_FLAT := ["bedrock", "log", "lichen", "moss", "drymoss", "litter", "duff"]
 # The span, either side, over which a lying form reads the ground's slope.
 const TILT_REACH_M := 1.5
 # Biome id (biome.rs) to floor set: the ground looks (VEG-45, terrain.md "Ground looks"). Forest
@@ -725,7 +727,9 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 				var group := key if _level_end_m(key) <= 0.0 else "%s#%d,%d" % [key, cell.x, cell.y]
 				(transforms.get_or_add(group, []) as Array).append(at)
 				if key == IMPOSTOR_KEY:
-					(build["impostor_layers"] as Array).append(_impostor_layers[_models[model[i]]])
+					# A lying mat's impostor lies on the ground too (floor_impostor.gdshaderinc).
+					(build["impostor_layers"] as Array).append(Color(_impostor_layers[_models[model[i]]],
+						float(_lies_flat[model[i]]), 0.0, 0.0))
 
 # The camera distance past which a level keeps none of its plants (floor_fade.gdshaderinc): the
 # full model's switch, and a reduced model's impostor switch; 0 for the levels that last to the

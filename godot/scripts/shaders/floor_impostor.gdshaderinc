@@ -24,6 +24,9 @@ uniform sampler2D layer_data : filter_nearest, repeat_disable;
 uniform float volume_wrap_gain = 1.0;
 // The height, in the plant's own frame, below which a quad corner would stand in the ground.
 const float FOOT_Y = 0.02;
+// Metres a quad laid on the ground (a patch, or a low mat's impostor) stands nearer along the
+// view: a base, and a share of its distance.
+const vec2 PATCH_PULL = vec2(0.15, 0.003);
 #ifdef FLOOR_IMPOSTOR_FLAT
 // The far chunk's cover lattice (understory_floor.gd _far_cover_row: open ground, the floor's set
 // and the stand ramp, 0 to 1) and its bounds (origin xz, size xz). A patch draws a pixel where a
@@ -41,8 +44,6 @@ const float PATCH_RAGGED = 0.2;
 // The pixel's ground point in the patch's own frame (xy) and the patch's edge seed (z, the same
 // at every corner): one varying, as the shader stands at the stage's limit.
 varying vec3 patch_frame;
-// Metres the quad stands nearer along the view: a base, and a share of its distance.
-const vec2 PATCH_PULL = vec2(0.15, 0.003);
 varying vec3 patch_ground;
 #endif
 
@@ -125,7 +126,14 @@ void vertex() {
 	VERTEX += view * clamp(rise / max(view.y - dot(slope, view.xz), 0.001), -size, size);
 	VERTEX += view * (PATCH_PULL.x + PATCH_PULL.y * length(camera_object - VERTEX));
 #else
-	if (VERTEX.y < FOOT_Y) {
+	if (INSTANCE_CUSTOM.y > 0.5) {
+		// A low mat that lies along the ground (lichen, moss, litter; INSTANCE_CUSTOM.y, its
+		// transform already tilted to the slope): standing, a grazing view sank most of the quad
+		// and the mats between 24 and 40 m left bare ground. It lies on its own ground plane as a
+		// patch does.
+		VERTEX += view * clamp((FOOT_Y - VERTEX.y) / max(view.y, 0.001), -size, size);
+		VERTEX += view * (PATCH_PULL.x + PATCH_PULL.y * length(camera_object - VERTEX));
+	} else if (VERTEX.y < FOOT_Y) {
 		VERTEX += view * min((FOOT_Y - VERTEX.y) / max(view.y, 0.001), size);
 	}
 #endif
