@@ -45,9 +45,14 @@ const SHADOW_FORMS := ["bedrock", "rock", "log"]
 const LIES_FLAT := ["bedrock", "log"]
 # The span, either side, over which a lying form reads the ground's slope.
 const TILT_REACH_M := 1.5
-# Biome id (refs/biomes INTERFACE) to floor set; ids without one grow no floor.
+# Biome id (biome.rs) to floor set: the ground looks (VEG-45, terrain.md "Ground looks"). Forest
+# floor: mesic, herb-rich, spruce mire and clearcut. Rock heath: dry heath, esker and pine mire,
+# and rocky forest with the same plants and its bedrock. Shore: lakeshore. Every other class
+# (open mire, meadow, water) is grass and grows no floor. The sets no look uses (herb_rich,
+# spruce_mire, pine_mire) stay loaded from the pack until one does.
+# terrain_surface.gdshaderinc understory_set matches.
 const BIOME_SETS := {
-	0: "mesic", 1: "herb_rich", 2: "dry_heath", 3: "rocky", 4: "spruce_mire", 5: "pine_mire",
+	0: "mesic", 1: "mesic", 2: "dry_heath", 3: "rocky", 4: "mesic", 5: "dry_heath",
 	7: "lakeshore", 9: "dry_heath", 10: "mesic",
 }
 const SET_NAMES := ["mesic", "dry_heath", "rocky", "spruce_mire", "pine_mire", "herb_rich", "lakeshore"]

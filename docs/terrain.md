@@ -28757,9 +28757,10 @@ copies both through `TERRAIN_PARAMETERS`. The forest floor (workstream A) is its
 The 3D forest floor (`understory_floor.gd`) ends by distance, not at its chunk rings: its plants,
 its duff sheet and its grass gap thin out between `74` and `88 m` from the camera
 (`floor_fade.gdshaderinc`, a per-instance hash, shadows by the main camera), and bedrock, boulders
-and logs keep to the `90 m` ring. Seven sets cover the forest classes: mesic (and clearcut),
-herb-rich, dry heath (and esker), rocky, spruce mire, pine mire and lakeshore. Dry heath, esker,
-rocky forest, pine mire and lakeshore grow their floor under any crown cover; the closed-stand
+and logs keep to the `90 m` ring. Four of the pack's seven sets are drawn, by the ground looks
+([re-scope](#ground-looks-the-re-scope-veg-45)): mesic for mesic, herb-rich, spruce mire and
+clearcut; dry heath for dry heath, esker and pine mire; rocky for rocky forest; lakeshore. Dry
+heath, esker, rocky forest, pine mire and lakeshore grow their floor under any crown cover; the closed-stand
 sets keep the `40 m` stand ramp, and both the floor and the terrain
 blend the two by the open-canopy share over about `24 m` of biome texels, so a class edge is no
 step. The terrain's stand takes a 3 x 3 grid of taps `12 m` apart. The floor's ground follows the
@@ -28886,6 +28887,17 @@ Style: stylized, matching the painted trees, but with the concept art's arrangem
 density, clumping, mossy stones, the shore ring), not its photorealism. Forest and town are told
 apart by contrast: dark, textured forest ground against plain grass. The floor sets the pack
 already holds for other classes stay in it, unused, until a look wants them.
+
+The table (2026-12-15): `BIOME_SETS` in `understory_floor.gd` and `understory_set` in
+`terrain_surface.gdshaderinc`, which the far colour, the baked ground layer and the open-canopy
+test now all read. Rock heath draws the dry heath set, and on rocky forest the rocky set (the
+same plants with its bedrock) until `VEG-48`'s outcrops. Before and after, same cameras (stills
+at 18, 60, 150 and 400 m on the shipped Kuopio): the yellow-green spruce and pine mire floor and
+the herb-rich floor are gone, painted spruce mire and herb-rich ground draws the mesic floor and
+pine mire the brown dry heath; from 150 and 400 m forest reads as one green, with open ground
+(meadow, open mire, fields) as lighter grass in soft-edged clearings. Still off: the dry heath
+and rocky far colour reads pink-brown from above (`VEG-46` and `VEG-49` calibrate it), and road
+verges under trees still grow forest floor.
 
 Order: the table and grass by default (`VEG-45`), the forest floor finished as one set against
 the birch concept, including the open `VEG-43` faults (`VEG-46`), the shore (`VEG-47`), rocks

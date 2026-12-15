@@ -403,17 +403,24 @@ vec3 terrain_debug_lod_color(float lod_step) {
 	return vec3(1.00, 0.12, 0.08);
 }
 
-// The forest floor's far colour (linear albedo) per biome class, or r < 0 where the class grows
-// no floor. Matches BIOME_SETS and the DUFF far colours in understory_floor.gd.
+// The floor set a biome class grows, as an index into understory_floor.gd SET_NAMES, or -1 where
+// the class is grass and grows no floor: the ground looks (VEG-45), matching BIOME_SETS there.
+int understory_set(int id) {
+	if (id == 0 || id == 1 || id == 4 || id == 10) return 0; // forest floor: mesic
+	if (id == 2 || id == 5 || id == 9) return 1; // rock heath: dry_heath
+	if (id == 3) return 2; // rock heath with bedrock: rocky
+	if (id == 7) return 6; // shore: lakeshore
+	return -1;
+}
+// The forest floor's far colour (linear albedo) per set in SET_NAMES order: the DUFF far colours
+// in understory_floor.gd.
+const vec3 UNDERSTORY_FAR_COLORS[7] = vec3[7](vec3(0.05, 0.07, 0.025), vec3(0.08, 0.086, 0.052),
+	vec3(0.079, 0.085, 0.054), vec3(0.10, 0.15, 0.028), vec3(0.122, 0.168, 0.044),
+	vec3(0.044, 0.073, 0.016), vec3(0.047, 0.069, 0.017));
+// The far colour of a biome class's floor, or r < 0 where the class grows no floor.
 vec3 understory_far_color(int id) {
-	if (id == 0 || id == 10) return vec3(0.05, 0.07, 0.025);
-	if (id == 1) return vec3(0.044, 0.073, 0.016);
-	if (id == 2 || id == 9) return vec3(0.08, 0.086, 0.052);
-	if (id == 3) return vec3(0.079, 0.085, 0.054);
-	if (id == 4) return vec3(0.10, 0.15, 0.028);
-	if (id == 5) return vec3(0.122, 0.168, 0.044);
-	if (id == 7) return vec3(0.047, 0.069, 0.017);
-	return vec3(-1.0);
+	int floor_set = understory_set(id);
+	return floor_set < 0 ? vec3(-1.0) : UNDERSTORY_FAR_COLORS[floor_set];
 }
 // The floor seen from above (VEG-43): one layer per floor set in understory_floor.gd SET_NAMES
 // order, its first tile baked straight down over its 12 m (the vegetation repository's
@@ -423,14 +430,7 @@ global uniform sampler2DArray understory_ground : source_color, filter_linear_mi
 	repeat_enable;
 const float UNDERSTORY_TILE_M = 12.0;
 int understory_ground_layer(int id) {
-	if (id == 0 || id == 10) return 0;
-	if (id == 2 || id == 9) return 1;
-	if (id == 3) return 2;
-	if (id == 4) return 3;
-	if (id == 5) return 4;
-	if (id == 1) return 5;
-	if (id == 7) return 6;
-	return -1;
+	return understory_set(id);
 }
 // The floor's structure at a point as a factor on its far colour: the baked texel over the
 // texture's mean (its last mip), so the far colour keeps its mean. Hex-tiled (three lookups, each
@@ -468,10 +468,11 @@ vec3 understory_ground_detail(int id, vec2 xz, vec2 uv_dx, vec2 uv_dy) {
 	}
 	return sum / mean;
 }
-// Dry heath, esker, rocky forest, pine mire and lakeshore grow their floor without the stand ramp
-// (OPEN_CANOPY_SETS in understory_floor.gd).
+// The rock heath and shore sets grow their floor without the stand ramp (OPEN_CANOPY_SETS in
+// understory_floor.gd).
 bool understory_open_canopy(int id) {
-	return id == 2 || id == 3 || id == 5 || id == 7 || id == 9;
+	int floor_set = understory_set(id);
+	return floor_set == 1 || floor_set == 2 || floor_set == 4 || floor_set == 6;
 }
 // The class at a point with the floor's border jitter (understory_floor.gd _set_at,
 // BORDER_JITTER_M), so the terrain's class edges wander with the floor's instead of following
