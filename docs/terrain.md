@@ -512,7 +512,12 @@ tracing:
   every corner of the quad slides along the view onto the plane through its foot at the ground's
   slope (in the instance's custom data), then 0.15 m plus 0.3% of its distance nearer: on a
   level plane, rising ground cut it along its contours. Patches take the trees' shadows and,
-  past them, the canopy shade the tree impostors take.
+  past them, the canopy shade the tree impostors take. A patch looks up its baked views and
+  normals in its ground's frame (the shortest turn of the slope's normal onto up,
+  `ground_frame` in `floor_impostor.gdshaderinc`; `VEG-48`, 2026-12-16): looked up by the view's
+  elevation above the horizon, a slope faced from below or level with the eye took the bake's
+  edge-on views, whose thin strips laid rows of spots on a dark band across the slope, bounded
+  above and below by the rows where the view crossed the horizon and the next view ring.
 - **Textured ground behind the cover (2026-12-14).** The terrain's far floor colour was one
   tuned colour per set. The bake now also renders each set's first tile top-down over 12 m
   at 512 px (with its neighbours' wrap, so it tiles), fills its few bare texels with the mean,
