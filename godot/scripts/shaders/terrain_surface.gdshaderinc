@@ -406,8 +406,8 @@ vec3 terrain_debug_lod_color(float lod_step) {
 // The floor set a biome class grows, as an index into understory_floor.gd SET_NAMES, or -1 where
 // the class is grass and grows no floor: the ground looks (VEG-45), matching BIOME_SETS there.
 int understory_set(int id) {
-	if (id == 0 || id == 1 || id == 4 || id == 10) return 0; // forest floor: mesic
-	if (id == 2 || id == 5 || id == 9) return 1; // rock heath: dry_heath
+	if (id == 0 || id == 1 || id == 4 || id == 5 || id == 10) return 0; // forest floor: mesic
+	if (id == 2 || id == 9) return 1; // rock heath: dry_heath
 	if (id == 3) return 2; // rock heath with bedrock: rocky
 	if (id == 7) return 6; // shore: lakeshore
 	return -1;

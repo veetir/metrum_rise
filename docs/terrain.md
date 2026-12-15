@@ -28881,8 +28881,8 @@ unchanged), and the renderer draws a few ground looks, chosen from the class by 
 | Look | Classes | What it carries |
 |---|---|---|
 | Grass (default) | meadow, open mire, and all ground outside forest | the GPU grass and terrain colour from before the floor; towns, fields, parks and road verges |
-| Forest floor | mesic, herb-rich, spruce mire, clearcut | a dense, lumpy carpet: bilberry, ferns, moss cushions, mossy stones, logs |
-| Rock heath | dry heath, esker, rocky, pine mire | lichen, heather, pine, outcrops |
+| Forest floor | mesic, herb-rich, spruce mire, pine mire, clearcut | a dense, lumpy carpet: bilberry, ferns, moss cushions, mossy stones, logs |
+| Rock heath | dry heath, esker, rocky | lichen, heather, pine, outcrops |
 | Shore | lakeshore | stones at the waterline, reeds and lily pads in the water, rough grass behind |
 
 Style: stylized, matching the painted trees, but with the concept art's arrangement (carpet
@@ -28961,6 +28961,11 @@ a clearing. The dry heath and esker stands now keep as many canopy candidates as
 pines grow a little taller (height `0.95`, was `0.90`), rocky ones `0.80` (was `0.70`). From straight
 above at `100` and `250 m` the change barely shows: the pines' thin crowns read mostly as their
 shadows, so the heath's look from the air is left to the pine model and the floor (`VEG-49`).
+
+Pine mire leaves rock heath (`VEG-46`, 2026-12-15): räme is a wet pine bog of sphagnum and dwarf
+shrubs on peat, never lichen, so drawing it with the lichen heath said the wrong thing. It now
+draws the forest floor, as spruce mire does; rock heath is the dry pine ground only (dry heath,
+esker, rocky forest), the target being one signal: pale lichen ground under an open pine stand.
 
 Mats on slopes (`VEG-46`, 2026-12-15): the heath's lichen read as pale stones over bare ground
 on any hillside, in the old set and in a reference-led rework of it alike. Two causes, found by
