@@ -61,6 +61,23 @@ const LAKESHORE_BIOME := 7
 const SHORE_REACH_TEXELS := 2
 # The span, either side, over which a lying form reads the ground's slope.
 const TILT_REACH_M := 1.5
+# Outcrops (VEG-48): on steep open ground of every look the floor lays the pack's bedrock slabs
+# into the slope and its mossy boulders on the gentler toe below, where the terrain alone painted
+# a grey smear (terrain_surface.gdshaderinc rock_mask keeps OUTCROP_TERRAIN_KEEP of it within the
+# rings, once understory_outcrops is set). One candidate site per OUTCROP_CELL_M world cell,
+# jittered inside it by a hash of the cell; a slab with a chance of OUTCROP_SHARE ramped over
+# ROCK_SLOPE, the steepness (1 - normal.y) over which the terrain paints rock
+# (terrain_rock_slope_start/end), a boulder with BOULDER_SHARE over TOE_SLOPE and fading as the
+# slabs come in. The steepness reads the ground lattice OUTCROP_REACH_M either side. A slab lies
+# along the slope (LIES_FLAT) sunk OUTCROP_SINK_M a unit of size; a boulder stands sunk by the
+# drop across its own half-width, so neither shows its underside downhill.
+const OUTCROP_CELL_M := 4.0
+const ROCK_SLOPE := Vector2(0.15, 0.34)
+const TOE_SLOPE := Vector2(0.05, 0.12)
+const OUTCROP_SHARE := 0.45
+const BOULDER_SHARE := 0.25
+const OUTCROP_REACH_M := 2.0
+const OUTCROP_SINK_M := 0.2
 # Biome id (biome.rs) to floor set: the ground looks (VEG-45, terrain.md "Ground looks"). Forest
 # floor: mesic, herb-rich, spruce mire, pine mire (a wet bog of sphagnum and dwarf shrubs, never
 # lichen) and clearcut. Rock heath: dry heath and esker, and rocky forest with the same plants
@@ -155,6 +172,11 @@ var _models: PackedStringArray = []
 var _lies_flat := PackedByteArray()
 # Per model index: 0 for a land form, 1 for a water form on the bed, 2 for one at the surface.
 var _water_form := PackedByteArray()
+# Model indices of the outcrop slabs (bedrock_*) and boulders (rock_*) the tiles load, and each
+# boulder's half-width at size 1 (_stamp_outcrops).
+var _outcrop_models := PackedInt32Array()
+var _boulder_models := PackedInt32Array()
+var _boulder_radius := PackedFloat32Array()
 # Whether the near chunks show (the camera is under REDUCED_M) and the far ones (under
 # PATCH_END_M); hidden, they are kept for the camera's return.
 var _near_shown := true
@@ -209,6 +231,17 @@ func _ready() -> void:
 			push_error("Understory floor: tile set %s did not load" % set_name)
 			continue
 		_sets[set_name] = _pack_tiles(data)
+	for i in _models.size():
+		var form := _models[i].get_slice("_", 0)
+		if form == "bedrock":
+			_outcrop_models.append(i)
+		elif form == "rock":
+			_boulder_models.append(i)
+			var box := _mesh(_models[i]).get_aabb()
+			_boulder_radius.append(maxf(box.size.x, box.size.z) * 0.5)
+	# The terrain narrows its rock paint only where outcrops stand in for it.
+	if not _outcrop_models.is_empty():
+		RenderingServer.global_shader_parameter_set(&"understory_outcrops", 1.0)
 	_load_impostors()
 	_load_patches()
 
@@ -687,6 +720,7 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 	var origin: Vector2 = build["origin"]
 	var tile_m := 12.0
 	var tile_lo := origin + Vector2(cell) * tile_m
+	_stamp_outcrops(build, cell, tile_lo)
 	var tx := floori(tile_lo.x / tile_m)
 	var tz := floori(tile_lo.y / tile_m)
 	var tile_centre := tile_lo + Vector2.ONE * tile_m * 0.5
@@ -761,6 +795,81 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 					# A lying mat's impostor lies on the ground too (floor_impostor.gdshaderinc).
 					(build["impostor_layers"] as Array).append(Color(_impostor_layers[_models[model[i]]],
 						float(_lies_flat[model[i]]), 0.0, 0.0))
+
+# The tile's outcrops (_outcrops) as placements of the loaded bedrock and boulder models, at
+# every level a rock draws in this chunk's band.
+func _stamp_outcrops(build: Dictionary, cell: Vector2i, tile_lo: Vector2) -> void:
+	if _outcrop_models.is_empty() and _boulder_models.is_empty():
+		return
+	var band_keys := _band_keys(build["level"])
+	var transforms: Dictionary = build["transforms"]
+	for site: Dictionary in _outcrops(build["ground"], build["origin"], GROUND_STEP_M, tile_lo):
+		var slab: bool = site["slab"]
+		var choices := _outcrop_models if slab else _boulder_models
+		if choices.is_empty():
+			continue
+		var pick: int = int(site["pick"]) % choices.size()
+		var m := choices[pick]
+		var xz: Vector2 = site["xz"]
+		var size: float = site["size"]
+		var basis := Basis(Vector3.UP, site["yaw"]).scaled(Vector3.ONE * size)
+		var y := _height_at(build, xz)
+		if slab:
+			basis = _ground_tilt(build, xz) * basis
+			y -= OUTCROP_SINK_M * size
+		else:
+			y -= OUTCROP_SINK_M * 0.5 * size + (site["grad"] as Vector2).length() * _boulder_radius[pick] * size
+		var at := Transform3D(basis, Vector3(xz.x, y, xz.y))
+		for key: String in band_keys[m]:
+			var group := key if _level_end_m(key) <= 0.0 else "%s#%d,%d" % [key, cell.x, cell.y]
+			(transforms.get_or_add(group, []) as Array).append(at)
+
+# The outcrop sites in the 12 m tile from `tile_lo`, on the floor ground's lattice (`ground` from
+# get_floor_ground, n points of `step` from `origin`): {"xz", "slab", "pick", "size", "yaw",
+# "grad"} per site, slab or boulder by the ground's steepness there (OUTCROP_* above), on open
+# ground only. A function of world position alone, so a rebuilt or neighbouring chunk lays the
+# same rocks. O(1) per site, (12 / OUTCROP_CELL_M)^2 sites a tile.
+static func _outcrops(ground: Dictionary, origin: Vector2, step: float, tile_lo: Vector2) -> Array:
+	var sites := []
+	var n: int = ground.get("n", 0)
+	if n < 2:
+		return sites
+	var heights: PackedFloat32Array = ground["heights"]
+	var open: PackedByteArray = ground["open"]
+	var lo := origin
+	var hi := origin + Vector2.ONE * (n - 1) * step
+	var first := Vector2i(floori(tile_lo.x / OUTCROP_CELL_M), floori(tile_lo.y / OUTCROP_CELL_M))
+	var per_side := roundi(12.0 / OUTCROP_CELL_M)
+	for j in per_side:
+		for i in per_side:
+			var c := first + Vector2i(i, j)
+			var h := _hash(c.x + 7919, c.y - 104729)
+			var jitter := Vector2(float(h % 1009) / 1009.0, float((h >> 10) % 1013) / 1013.0) - Vector2.ONE * 0.5
+			var xz := (Vector2(c) + Vector2.ONE * 0.5 + jitter * 0.75) * OUTCROP_CELL_M
+			var g := ((xz - origin) / step).round()
+			if g.x < 0 or g.y < 0 or g.x > n - 1 or g.y > n - 1 or open[int(g.y) * n + int(g.x)] == 0:
+				continue
+			# The steepness over OUTCROP_REACH_M either side, one-sided at the lattice's edge.
+			var ax := clampf(xz.x - OUTCROP_REACH_M, lo.x, hi.x)
+			var bx := clampf(xz.x + OUTCROP_REACH_M, lo.x, hi.x)
+			var az := clampf(xz.y - OUTCROP_REACH_M, lo.y, hi.y)
+			var bz := clampf(xz.y + OUTCROP_REACH_M, lo.y, hi.y)
+			var grad := Vector2(
+				(_lattice_height(heights, n, origin, step, Vector2(bx, xz.y))
+					- _lattice_height(heights, n, origin, step, Vector2(ax, xz.y))) / maxf(bx - ax, 0.001),
+				(_lattice_height(heights, n, origin, step, Vector2(xz.x, bz))
+					- _lattice_height(heights, n, origin, step, Vector2(xz.x, az))) / maxf(bz - az, 0.001))
+			var steep := 1.0 - 1.0 / sqrt(1.0 + grad.length_squared())
+			var slab_chance := OUTCROP_SHARE * smoothstep(ROCK_SLOPE.x, ROCK_SLOPE.y, steep)
+			var boulder_chance := BOULDER_SHARE * smoothstep(TOE_SLOPE.x, TOE_SLOPE.y, steep) \
+				* (1.0 - smoothstep(ROCK_SLOPE.x, ROCK_SLOPE.y, steep))
+			var r := float((h >> 3) % 10007) / 10007.0
+			if r >= slab_chance + boulder_chance:
+				continue
+			sites.append({"xz": xz, "slab": r < slab_chance, "pick": h >> 17,
+				"size": lerpf(0.75, 1.1, float((h >> 7) % 101) / 100.0),
+				"yaw": float((h >> 5) % 628) / 100.0, "grad": grad})
+	return sites
 
 # The camera distance past which a level keeps none of its plants (floor_fade.gdshaderinc): the
 # full model's switch, and a reduced model's impostor switch; 0 for the levels that last to the
@@ -1136,13 +1245,16 @@ func _ground_tilt(build: Dictionary, xz: Vector2) -> Basis:
 	return Basis(Quaternion(Vector3.UP, normal))
 
 func _height_at(build: Dictionary, xz: Vector2) -> float:
-	var n: int = build["n"]
-	var step: float = build.get("step", GROUND_STEP_M)
-	var g: Vector2 = ((xz - (build["origin"] as Vector2)) / step).clamp(Vector2.ZERO, Vector2.ONE * (n - 1.001))
+	return _lattice_height(build["ground"]["heights"], build["n"], build["origin"],
+		build.get("step", GROUND_STEP_M), xz)
+
+# The ground lattice's height at xz, bilinear, clamped to the lattice.
+static func _lattice_height(heights: PackedFloat32Array, n: int, origin: Vector2, step: float,
+		xz: Vector2) -> float:
+	var g: Vector2 = ((xz - origin) / step).clamp(Vector2.ZERO, Vector2.ONE * (n - 1.001))
 	var i := int(g.x)
 	var j := int(g.y)
 	var f := g - Vector2(i, j)
-	var heights: PackedFloat32Array = build["ground"]["heights"]
 	return lerpf(lerpf(heights[j * n + i], heights[j * n + i + 1], f.x),
 		lerpf(heights[(j + 1) * n + i], heights[(j + 1) * n + i + 1], f.x), f.y)
 

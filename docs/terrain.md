@@ -28931,6 +28931,24 @@ pattern, not mean colour: the heath's lichen rosettes repeat on a visible lattic
 The grass keeps its brighter colour (the user, 2026-12-15): it carries the town and field
 against the forest.
 
+Outcrops (`VEG-48`, 2026-12-16): steep ground was a grey smear, the terrain's `rock_mask` over
+steepness `0.15` to `0.34` (`1 - normal.y`). Now the floor lays rock into it on every look's
+open ground (off roads, pads, fields and water): one candidate site per `4 m` world cell
+(`OUTCROP_CELL_M`), jittered inside it by a hash of the cell, takes a bedrock slab from the
+pack's rocky tiles with a chance of `0.45` ramped over that same steepness, read from the floor
+ground's lattice `2 m` either side, or on the gentler toe (`0.05` to `0.12`) a mossy boulder from
+the mesic tiles with a chance of `0.25` that fades as the slabs come in. A slab lies along the
+slope and sinks `0.2 m` a unit of size; a boulder stands, sunk by the drop across its own
+half-width. The sites are a function of world position alone, so a rebuilt or neighbouring chunk
+lays the same rocks, and they draw at every level a rock does (full to `36 m`, reduced to the
+rings' `90 m`). Within the rings the terrain keeps `0.3` of its rock paint, so the slope reads as
+ground between the slabs, returning to all of it over `70` to `90 m` of view distance where the
+rings end; a cliff face keeps its colour. The global uniform `understory_outcrops`, set once the
+floor loads its bedrock, gates that, so the terrain without a pack keeps its smear. Cost: nine
+sites a `12 m` tile, five lattice reads each, against the tile's thousand-odd placements; no new
+structure. Gentle ground (steepness under `0.05`) is unchanged: no site passes there and the
+rock paint is already zero.
+
 The patches' lattice (`VEG-46`, 2026-12-15): the far chunks laid one patch a `3 m` cell at
 quarter turns, so the squares met edge to edge and a set's six squares repeated on a grid, plain
 from `40 m` up over the rock heath's lichen. Now a patch stands every `PATCH_STEP_M` (`2 m`),

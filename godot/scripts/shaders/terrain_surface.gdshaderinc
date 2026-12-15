@@ -403,6 +403,12 @@ vec3 terrain_debug_lod_color(float lod_step) {
 	return vec3(1.00, 0.12, 0.08);
 }
 
+// 1 once the forest floor lays outcrops on steep ground (understory_floor.gd OUTCROP_*): the
+// rock paint then keeps OUTCROP_TERRAIN_KEEP of itself out to OUTCROP_TERRAIN_FADE_M, where the
+// floor's rings end (its near chunks reach REDUCED_M, 90 m), and all of it past them.
+global uniform float understory_outcrops;
+const float OUTCROP_TERRAIN_KEEP = 0.3;
+const vec2 OUTCROP_TERRAIN_FADE_M = vec2(70.0, 90.0);
 // The floor set a biome class grows, as an index into understory_floor.gd SET_NAMES, or -1 where
 // the class is grass and grows no floor: the ground looks (VEG-45), matching BIOME_SETS there.
 int understory_set(int id) {
@@ -1030,6 +1036,11 @@ void fragment() {
 		float cliff_toe = cliff.z;
 		float rock_mask = smoothstep(terrain_rock_slope_start, terrain_rock_slope_end, slope);
 		rock_mask *= mix(0.75, 1.0, ruggedness);
+		// Within the floor's rings its outcrops carry the rock (understory_floor.gd, VEG-48), so
+		// the slope keeps only a trace of the paint and reads as ground between them; past the
+		// rings the paint returns. A cliff face keeps its colour either way.
+		rock_mask *= mix(1.0, OUTCROP_TERRAIN_KEEP, understory_outcrops
+			* (1.0 - smoothstep(OUTCROP_TERRAIN_FADE_M.x, OUTCROP_TERRAIN_FADE_M.y, var_view_distance_m)));
 		rock_mask = max(rock_mask, cliff_face * 0.92);
 		vec3 rock_color = mix(vec3(0.31, 0.29, 0.25), vec3(0.46, 0.45, 0.43), macro_mask);
 		color = mix(color, rock_color, rock_mask);

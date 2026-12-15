@@ -5,6 +5,8 @@
 ## (0, 0)-(1, 1), at the patch's step, not the bilinear source the graded query answers.
 ## And its water forms (VEG-47): a lily floats at the water's surface, a reed roots on the bed,
 ## both only in shallow water and only by a shore.
+## And its outcrops (VEG-48): bedrock slabs on a steep slope, none on flat ground, the same rocks
+## whichever chunk lays them.
 extends SceneTree
 
 const Floor := preload("res://scripts/renderers/understory_floor.gd")
@@ -39,6 +41,7 @@ func _initialize() -> void:
 	_expect(is_nan(Floor._triangle(base, first, size, Vector2(4.5, 2.5), 1, false)), "outside the samples")
 	_expect(is_nan(Floor._bilinear(base, first, size, Vector2(1.5, 2.5), 1)), "before the samples")
 	_water_forms()
+	_outcrops()
 	if _failures > 0:
 		push_error("understory_floor_drape_test: %d failures" % _failures)
 		quit(1)
@@ -67,6 +70,34 @@ func _water_forms() -> void:
 	_expect(Floor._shore_water(biome) == PackedByteArray([0, 1, 1, 0, 0]), "shore water by a lakeshore")
 	biome["bytes"] = PackedByteArray([6, 11, 11, 11, 6])
 	_expect(Floor._shore_water(biome).is_empty(), "no shore water by meadow")
+
+func _outcrops() -> void:
+	var steep := _plane(Vector2.ZERO, 1.5)
+	var slabs := 0
+	for tile: Vector2 in [Vector2(0, 0), Vector2(12, 0), Vector2(0, 12), Vector2(12, 12)]:
+		for site: Dictionary in Floor._outcrops(steep, Vector2.ZERO, 1.0, tile):
+			slabs += int(site["slab"])
+			_expect(site["slab"], "a slope this steep grows slabs, not boulders")
+	_expect(slabs > 0, "slabs on a steep slope")
+	_expect(Floor._outcrops(_plane(Vector2.ZERO, 0.0), Vector2.ZERO, 1.0, Vector2(12, 12)).is_empty(),
+		"no outcrops on flat ground")
+	# The tile at (0, 0) seen from a chunk at (-12, 0) holds the same rocks.
+	var here := Floor._outcrops(steep, Vector2.ZERO, 1.0, Vector2(0, 0))
+	var there := Floor._outcrops(_plane(Vector2(-12, 0), 1.5), Vector2(-12, 0), 1.0, Vector2(0, 0))
+	_expect(here.size() == there.size(), "the same sites from either chunk")
+	for k in mini(here.size(), there.size()):
+		_expect(here[k]["xz"] == there[k]["xz"] and here[k]["pick"] == there[k]["pick"],
+			"site %d from either chunk" % k)
+
+# A 25 x 25 lattice at 1 m from `origin`, all open, rising `grade` metres a metre along x.
+func _plane(origin: Vector2, grade: float) -> Dictionary:
+	var heights := PackedFloat32Array()
+	var open := PackedByteArray()
+	for j in 25:
+		for i in 25:
+			heights.append((origin.x + i) * grade)
+			open.append(1)
+	return {"n": 25, "heights": heights, "open": open}
 
 func _near(value: float, expected: float, message: String) -> void:
 	_expect(absf(value - expected) < 1e-4, "%s: %f, expected %f" % [message, value, expected])
