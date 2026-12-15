@@ -28947,6 +28947,14 @@ duff show between patches, and an oblique hillside still reads lumpy. The scatte
 no longer stood at the `3 m` cell centres the plants' hand-over read, which left bare holes in
 the `32-40 m` band at the eye-level and `12 m` views; the hand-over now goes by plant ([floor detail](#forest-floor-detail-by-distance--veg-43)).
 
+The slivers between patches (`VEG-46`, 2026-12-15): inside the duff's ring (to `88 m`) they
+showed the duff's flat far colour, a pale tan over the heath. The duff now turns, over its
+`15-45 m` far band, to its set's far colour times the floor's baked ground
+(`understory_ground.gdshaderinc`, the terrain's ground past the rings, now one include for
+both; the layer rides in the duff's `UV2.y`), so a gap shows the floor's own structure at every
+distance. Same cameras at `6` and `12 m` over the heath: the tan slivers read as ground; the
+`500 m` means, all terrain, matched the earlier runs to the fourth place.
+
 Order: the table and grass by default (`VEG-45`), the forest floor finished as one set against
 the birch concept, including the open `VEG-43` faults (`VEG-46`), the shore (`VEG-47`), rocks
 (`VEG-48`), then rock heath (`VEG-49`). A road verge is grass by the same table. Where the art

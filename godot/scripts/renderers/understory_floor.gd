@@ -880,13 +880,14 @@ func _add_duff(build: Dictionary, node: Node3D) -> void:
 			for corner in [0, 1, 2, 2, 1, 3]:
 				var idx: int = k[corner]
 				var xz := origin + Vector2(idx % n, idx / n) * GROUND_STEP_M
-				var colours: Array = DUFF.get(_set_at(build, xz), DUFF["mesic"])
+				var set_name := _set_at(build, xz)
+				var colours: Array = DUFF.get(set_name, DUFF["mesic"])
 				var duff := _duff(xz, colours)
 				duff.a = cover[idx] / 255.0
 				surface.set_normal(Vector3.UP)
 				surface.set_color(duff)
 				surface.set_uv(Vector2(colours[2].r, colours[2].g))
-				surface.set_uv2(Vector2(colours[2].b, 0.0))
+				surface.set_uv2(Vector2(colours[2].b, maxf(SET_NAMES.find(set_name), 0.0)))
 				surface.add_vertex(Vector3(xz.x, heights[idx] + 0.01, xz.y))
 	if not any:
 		return
@@ -903,8 +904,10 @@ func _duff(xz: Vector2, colours: Array) -> Color:
 	var grey := (duff.r + duff.g + duff.b) / 3.0
 	return Color(lerpf(duff.r, grey, 0.35), lerpf(duff.g, grey, 0.35), lerpf(duff.b, grey, 0.35)) * 0.6
 
-# The duff material: the lit window material, its colour turning to the set's far colour (carried
-# in UV and UV2.x) with distance.
+# The duff material: the lit window material, its colour turning with distance to the set's far
+# colour (carried in UV and UV2.x) times the floor's baked ground of the set (layer in UV2.y,
+# understory_ground.gdshaderinc), the same ground the terrain draws past the rings, so the
+# slivers between patches show the floor's structure, not a flat colour.
 func _duff_material() -> Material:
 	if _materials.has("duff"):
 		return _materials["duff"]
@@ -916,9 +919,14 @@ func _duff_material() -> Material:
 	var lit: ShaderMaterial = TreeSpecies.WindowMaterials.create(material)
 	var shader := Shader.new()
 	shader.code = lit.shader.code.replace("	base *= COLOR;",
-		"	base *= vec4(mix(COLOR.rgb, vec3(UV, UV2.x), smoothstep(far_band.x, far_band.y, length(VERTEX))),"
+		"	vec2 duff_xz = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xz;\n"
+		+ "	vec2 duff_uv = duff_xz / UNDERSTORY_TILE_M;\n"
+		+ "	vec3 duff_far = vec3(UV, UV2.x) * understory_ground_layer_detail(int(UV2.y + 0.5), duff_xz,"
+		+ " dFdx(duff_uv), dFdy(duff_uv));\n"
+		+ "	base *= vec4(mix(COLOR.rgb, duff_far, smoothstep(far_band.x, far_band.y, length(VERTEX))),"
 		+ " COLOR.a * (1.0 - smoothstep(floor_fade.x, floor_fade.y, length(VERTEX))));").replace(
-		"void fragment() {", "uniform vec2 far_band;\nuniform vec2 floor_fade;\nvoid fragment() {")
+		"void fragment() {", "#include \"res://scripts/shaders/understory_ground.gdshaderinc\"\n"
+		+ "uniform vec2 far_band;\nuniform vec2 floor_fade;\nvoid fragment() {")
 	if shader.code == lit.shader.code:
 		push_error("Understory floor: the duff shader patch no longer applies")
 	lit.shader = shader
