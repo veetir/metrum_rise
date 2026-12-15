@@ -28867,6 +28867,32 @@ plants bitwise. The sun stays at 60 degrees N regardless. It needs a save-format
 the latitude must be saved with the world and the game (world definition and save), and no
 format here reads an optional table or column. Also not done: painting.
 
+#### Ground looks: the re-scope (`VEG-45`)
+
+The user, 2026-12-15: tuning a look for each of the twelve classes at every distance is beyond
+the agent budget. Set against the concept art from the same cameras (birch forest, lake point,
+rock slope), the game's gaps are the forest ground layer, the shore line and the rocks, not the
+number of biomes. So the map keeps its twelve classes as data (import, brush, save and tree mixes
+unchanged), and the renderer draws a few ground looks, chosen from the class by one table:
+
+| Look | Classes | What it carries |
+|---|---|---|
+| Grass (default) | meadow, open mire, and all ground outside forest | the GPU grass and terrain colour from before the floor; towns, fields, parks and road verges |
+| Forest floor | mesic, herb-rich, spruce mire, clearcut | a dense, lumpy carpet: bilberry, ferns, moss cushions, mossy stones, logs |
+| Rock heath | dry heath, esker, rocky, pine mire | lichen, heather, pine, outcrops |
+| Shore | lakeshore | stones at the waterline, reeds and lily pads in the water, rough grass behind |
+
+Style: stylized, matching the painted trees, but with the concept art's arrangement (carpet
+density, clumping, mossy stones, the shore ring), not its photorealism. Forest and town are told
+apart by contrast: dark, textured forest ground against plain grass. The floor sets the pack
+already holds for other classes stay in it, unused, until a look wants them.
+
+Order: the table and grass by default (`VEG-45`), the forest floor finished as one set against
+the birch concept, including the open `VEG-43` faults (`VEG-46`), the shore (`VEG-47`), rocks
+(`VEG-48`), then rock heath (`VEG-49`). A road verge is grass by the same table. Where the art
+turns out to be the limit, a model round goes to the vegetation repository's tools (Astra) for
+that look only.
+
 ## Remaining Planned Deterministic Implementation
 
 The remaining slices below are still intended next steps.
