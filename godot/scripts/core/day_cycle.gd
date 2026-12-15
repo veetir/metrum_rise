@@ -65,6 +65,22 @@ const MOON_PHASE_EXPONENT := 2.0
 const SUN_ENERGY_PEAK := 1.65
 const SUN_INDIRECT_ENERGY_PEAK := 0.35
 
+# Shadow fill (`RENDER-86`): a share of the sun moved into the sky fill while the sun keys the
+# scene, so a shadow keeps about 0.28 of the sunlit ground's light instead of 0.12-0.17 (a
+# shaded floor under crowns kept 0.08), where a sunlit boreal heath photographed from the air
+# keeps about 0.3. Both terms scale with KEY_ENERGY_SCALE, so night and twilight are untouched.
+# Fitted at the noon stop (42 degrees, N.L 0.67 on flat ground) so lit flat ground keeps its
+# brightness: an environment-lit material had ambient 0.28 and sun 1.06 (shadow ratio 0.21)
+# and gets 0.42 and 0.92 (0.31); the terrain's own ambient floor (GROUND_SHADOW_AMBIENT 0.5,
+# sun 2.43) gets 0.82 and 2.11 (0.28).
+const SHADOW_FILL_SUN_SCALE := 0.87
+# Gain of the environment ambient at full key scale.
+const SHADOW_FILL_AMBIENT := 0.49
+# Gain of the ambient floor the terrain, grass, water and site ground emit themselves.
+const SHADOW_FILL_GROUND := 0.64
+# 1 for the fill, 0 for the old balance: METRUM_SHADOW_FILL=0 for a paired look. Read once.
+static var _shadow_fill := -1.0
+
 # Palette stops keyed by true solar elevation in degrees. Anything outside the range clamps
 # to the end stop; anything between blends linearly, so the curve is continuous everywhere.
 const STOP_ELEVATION_DEG := [-16.0, -8.0, -4.0, -1.2, 0.0, 2.5, 6.0, 14.0, 26.0, 42.0]
@@ -430,12 +446,16 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0) -> void:
 	)
 	out.moon_disk_intensity = MOON_DISK_INTENSITY * lerpf(MOON_DISK_DAY_SCALE, 1.0, night_gate)
 
-	var sun_energy := _float_at(KEY_ENERGY_SCALE, at) * SUN_ENERGY_PEAK
+	var key_scale := _float_at(KEY_ENERGY_SCALE, at)
+	var sun_energy := key_scale * SUN_ENERGY_PEAK
 	if sun_energy > 0.0:
 		out.is_moonlit = false
 		out.key_direction = out.sun_direction
 		out.key_color = _color_at(KEY_COLOR, at)
-		out.key_energy = sun_energy
+		var fill := key_scale * shadow_fill()
+		out.key_energy = sun_energy * lerpf(1.0, SHADOW_FILL_SUN_SCALE, fill)
+		out.ambient_energy *= 1.0 + SHADOW_FILL_AMBIENT * fill
+		out.ambient_light_scale *= 1.0 + SHADOW_FILL_GROUND * fill
 		out.key_indirect_energy = (
 			_float_at(KEY_ENERGY_SCALE, at) * SUN_INDIRECT_ENERGY_PEAK
 		)
@@ -445,6 +465,13 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0) -> void:
 		out.key_color = MOON_COLOR
 		out.key_energy = MOON_ENERGY * moon_gate
 		out.key_indirect_energy = MOON_INDIRECT_ENERGY * moon_gate
+
+## Returns 1 when the shadow fill applies and 0 for the old sun and sky balance, which
+## METRUM_SHADOW_FILL=0 asks for, for a paired look at the same scene. Read once.
+static func shadow_fill() -> float:
+	if _shadow_fill < 0.0:
+		_shadow_fill = 0.0 if OS.get_environment("METRUM_SHADOW_FILL").strip_edges() == "0" else 1.0
+	return _shadow_fill
 
 ## Returns the day fraction a pinned clock override requests, or `-1.0` when none is set.
 ##
