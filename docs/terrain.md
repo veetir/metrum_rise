@@ -28955,6 +28955,13 @@ both; the layer rides in the duff's `UV2.y`), so a gap shows the floor's own str
 distance. Same cameras at `6` and `12 m` over the heath: the tan slivers read as ground; the
 `500 m` means, all terrain, matched the earlier runs to the fourth place.
 
+Heath pine density (`VEG-46`, 2026-12-15): the concept's dry heath is an open pine stand, not
+a clearing. The dry heath and esker stands now keep as many canopy candidates as a mesic stand
+(`CANOPY_STAND_ACCEPT`, were `0.66` and `0.70`), and rocky forest `0.55` (was `0.40`); heath
+pines grow a little taller (height `0.95`, was `0.90`), rocky ones `0.80` (was `0.70`). From straight
+above at `100` and `250 m` the change barely shows: the pines' thin crowns read mostly as their
+shadows, so the heath's look from the air is left to the pine model and the floor (`VEG-49`).
+
 Order: the table and grass by default (`VEG-45`), the forest floor finished as one set against
 the birch concept, including the open `VEG-43` faults (`VEG-46`), the shore (`VEG-47`), rocks
 (`VEG-48`), then rock heath (`VEG-49`). A road verge is grass by the same table. Where the art

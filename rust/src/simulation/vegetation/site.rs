@@ -122,10 +122,19 @@ impl VegetationGenerator {
                 1.05,
                 [0.40, 1.0, 1.0 / 3.0],
             ),
-            // VT and CT: open pine heath over lichen and heather (pine 92, spruce 3, birch 5).
-            Biome::DryHeathForest => named(0.66, 0.35, 0.015, 0.90, [0.95, 3.0 / 95.0, 0.0]),
-            // Thin soil over bedrock: sparse low pine, boulders.
-            Biome::RockyForest => named(0.40, 0.25, 0.080, 0.70, [0.90, 0.05, 0.10]),
+            // VT and CT: pine heath over lichen and heather (pine 92, spruce 3, birch 5). As many
+            // stems as a mesic stand (the dry heath concept is a closed pine stand), as the pines'
+            // narrow crowns cover little: at 0.66 the rock heath look read as bare ground from
+            // above (`VEG-46`).
+            Biome::DryHeathForest => named(
+                CANOPY_STAND_ACCEPT,
+                0.35,
+                0.015,
+                0.95,
+                [0.95, 3.0 / 95.0, 0.0],
+            ),
+            // Thin soil over bedrock: sparser, lower pine, boulders.
+            Biome::RockyForest => named(0.55, 0.25, 0.080, 0.80, [0.90, 0.05, 0.10]),
             // Korpi: spruce and downy birch on wet peat.
             Biome::SpruceMire => named(0.70, 0.55, 0.002, 0.90, [0.75, 0.85, 0.05]),
             // Räme: sparse stunted pine (pine 92, spruce 2, birch 6).
@@ -133,7 +142,13 @@ impl VegetationGenerator {
             // Birch-fringed shores, thinner stands.
             Biome::Lakeshore => named(0.55, 0.55, ROCK_ACCEPT, 0.95, [0.40, 0.40, 0.15]),
             // Sorted sand and gravel: pine with a little birch (pine 95, birch 5).
-            Biome::Esker => named(0.70, 0.35, ROCK_ACCEPT, 1.0, [0.95, 0.0, 0.0]),
+            Biome::Esker => named(
+                CANOPY_STAND_ACCEPT,
+                0.35,
+                ROCK_ACCEPT,
+                1.0,
+                [0.95, 0.0, 0.0],
+            ),
             // Young regrowth: few low saplings of birch and pine in a dense shrub layer.
             Biome::Clearcut => named(0.10, 0.85, ROCK_ACCEPT, 0.35, [0.50, 0.30, 0.20]),
         }
