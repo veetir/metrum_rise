@@ -28926,6 +28926,24 @@ the rock slope's meadow, puts the game's grass at `(0.406, 0.452, 0.232)` agains
 pattern, not mean colour: the heath's lichen rosettes repeat on a visible lattice at 40 to
 100 m and speckle grey further out, and the heath's sparse pines leave its ground uncovered.
 
+The grass keeps its brighter colour (the user, 2026-12-15): it carries the town and field
+against the forest.
+
+The patches' lattice (`VEG-46`, 2026-12-15): the far chunks laid one patch a `3 m` cell at
+quarter turns, so the squares met edge to edge and a set's six squares repeated on a grid, plain
+from `40 m` up over the rock heath's lichen. Now a patch stands every `PATCH_STEP_M` (`2 m`),
+moved up to `0.3` of that from its cell's centre and turned by any angle, and the shader keeps a
+rounded square of it (power-4 superellipse, `1.5 m` half-width) with its rim ragged inward by up
+to a fifth per `0.3 m` cell, seeded per patch, so neighbours overlap without straight seams; the
+far cover lattice is read bilinear, so stand edges fray along curves rather than its `1.5 m`
+steps. Same cameras before and after (straight down at `40` and `100 m` over the painted heath
+and forest, `120` and `150 m` oblique, the `25 m` hillside): the grid is gone at `100 m`, the
+hillside's rows of patches with ground between are mostly closed, and the measured means moved
+by under `3 %`. Patch instances are `2.25` times as many; the stills' triangle counts rose by
+`0.01 M` of `1.4` to `4.5 M` (stills are no timing). Still off: at `40 m` a few slivers of the
+duff show between patches, and an oblique hillside still reads lumpy; the plants' handover to
+the patches still goes by `3 m` cells.
+
 Order: the table and grass by default (`VEG-45`), the forest floor finished as one set against
 the birch concept, including the open `VEG-43` faults (`VEG-46`), the shore (`VEG-47`), rocks
 (`VEG-48`), then rock heath (`VEG-49`). A road verge is grass by the same table. Where the art

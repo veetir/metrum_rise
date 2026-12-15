@@ -29,9 +29,18 @@ const float FOOT_Y = 0.02;
 // and the stand ramp, 0 to 1) and its bounds (origin xz, size xz). A patch draws a pixel where a
 // hash of its ground point's PATCH_FRAY_M cell lies under the cover there, so the floor frays
 // into meadow and keeps off roads at about a plant's grain, as the plants do, not by its squares.
-uniform sampler2D patch_cover : filter_nearest, repeat_disable;
+// Read bilinear: nearest, the fray followed the lattice's 1.5 m steps along every stand edge.
+uniform sampler2D patch_cover : filter_linear, repeat_disable;
 uniform vec4 patch_cover_bounds = vec4(0.0, 0.0, 1.0, 1.0);
 const float PATCH_FRAY_M = 0.3;
+// The patch kept: a rounded square (superellipse of power 4) of PATCH_EDGE_M half-width, its rim
+// ragged inward by up to PATCH_RAGGED of it per PATCH_FRAY_M cell, from a hash seeded per patch
+// (INSTANCE_CUSTOM.w), so scattered patches overlap without straight seams.
+const float PATCH_EDGE_M = 1.5;
+const float PATCH_RAGGED = 0.2;
+// The pixel's ground point in the patch's own frame (xy) and the patch's edge seed (z, the same
+// at every corner): one varying, as the shader stands at the stage's limit.
+varying vec3 patch_frame;
 // Metres the quad stands nearer along the view: a base, and a share of its distance.
 const vec2 PATCH_PULL = vec2(0.15, 0.003);
 varying vec3 patch_ground;
@@ -130,6 +139,7 @@ void vertex() {
 #endif
 #ifdef FLOOR_IMPOSTOR_FLAT
 	patch_ground = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	patch_frame = vec3(VERTEX.xz, INSTANCE_CUSTOM.w);
 #endif
 	frame_uv01 = vec4(project_frame(offset, cell0), project_frame(offset, cell1));
 	cells01 = vec4(cell0, cell1);
@@ -172,6 +182,12 @@ void fragment() {
 	float cover = texture(patch_cover, (patch_ground.xz - patch_cover_bounds.xy) / patch_cover_bounds.zw).r;
 	vec2 cell = floor(patch_ground.xz / PATCH_FRAY_M);
 	if (fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453) >= cover) {
+		discard;
+	}
+	vec2 rim = abs(patch_frame.xy) / PATCH_EDGE_M;
+	rim *= rim;
+	float ragged = fract(sin(dot(cell + patch_frame.z * 97.0, vec2(269.5, 183.3))) * 43758.5453);
+	if (sqrt(sqrt(dot(rim, rim))) > 1.0 - PATCH_RAGGED * ragged) {
 		discard;
 	}
 #endif

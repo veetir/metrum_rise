@@ -18,7 +18,8 @@
 ## (impostor_models; the vegetation pack's impostors/floor_impostors.json) draws that instead, one
 ## quad, handing over the same way. Past PATCH_SWITCH_M the plants give way to patches
 ## (patch_layouts): PATCH_M squares cut from the tiles, each baked as one impostor
-## (impostors/floor_patches.json), laid on a PATCH_M grid over FAR_CHUNK_M chunks out to
+## (impostors/floor_patches.json), scattered PATCH_STEP_M apart at any turn and overlapping by
+## their ragged edges (floor_impostor.gdshaderinc) over FAR_CHUNK_M chunks out to
 ## PATCH_END_M, where they dissolve by their distance from the camera into the ground the terrain
 ## draws (understory_ground). Rocks and logs keep their reduced model to REDUCED_M, and the duff
 ## thins out over FLOOR_FADE_M. Without a patch bake the plants' impostors last to FLOOR_FADE_M.
@@ -81,6 +82,12 @@ const PATCH_BAND_M := 8.0
 # PATCH_SQUARES of the tile's 4 x 4 (row-major from the tile's -x, -z corner), from its tiles in
 # turn: spread over the tiles so the patches differ.
 const PATCH_M := 3.0
+# Patches stand PATCH_STEP_M apart, each moved up to PATCH_JITTER of that from its cell's centre
+# and turned by any angle, so the rounded squares the shader keeps of them overlap without a
+# lattice. On a PATCH_M grid at quarter turns the squares met edge to edge, and the six squares
+# of a set repeated as a visible grid. A whole number of steps a FAR_CHUNK_M.
+const PATCH_STEP_M := 2.0
+const PATCH_JITTER := 0.3
 const PATCHES_PER_SET := 6
 const PATCH_SQUARES := [5, 10, 3, 12, 6, 9]
 # Where the patches dissolve, as the scatter of a scanned-forest renderer draws its sub-2 m plants
@@ -1097,7 +1104,7 @@ func _begin_far(key: Vector2i) -> Dictionary:
 # patch cells' rows.
 func _step_far(build: Dictionary, started: int) -> bool:
 	var n: int = build["n"]
-	var cells := int(FAR_CHUNK_M / PATCH_M)
+	var cells := int(FAR_CHUNK_M / PATCH_STEP_M)
 	while build["row"] < n + cells:
 		if Time.get_ticks_usec() - started >= _frame_budget_us:
 			return false
@@ -1120,36 +1127,40 @@ func _far_cover_row(build: Dictionary, j: int) -> void:
 		if open[j * n + i] == 1 and _set_at(build, xz) != "":
 			cover[j * n + i] = int(lerpf(_stand_ramp(build, xz), 1.0, _open_share(build, xz)) * 255.0)
 
-# One PATCH_M cell: a patch of the set at its centre wherever the cover lattice under it has
-# any, its variant and quarter turn from the cell's hash; the shader frays it by the lattice.
-# Quarter turns keep the squares edge to edge.
+# One PATCH_STEP_M cell: a patch of the set at a point moved from the cell's centre, wherever the
+# cover lattice within its reach has any; its variant, offset, turn and edge seed from the
+# cell's hash. The shader frays it by the lattice and rounds its edge.
 func _place_patch(build: Dictionary, cell: Vector2i) -> void:
-	var xz: Vector2 = (build["origin"] as Vector2) + (Vector2(cell) + Vector2(0.5, 0.5)) * PATCH_M
+	var origin: Vector2 = build["origin"]
+	var key := Vector2i(floori(origin.x / PATCH_STEP_M), floori(origin.y / PATCH_STEP_M)) + cell
+	var h := _hash(key.x, key.y)
+	var h2 := _hash(key.y + 7919, key.x - 104729)
+	var shift := Vector2(float(h2 % 1000) / 1000.0, float((h2 >> 10) % 1000) / 1000.0) - Vector2(0.5, 0.5)
+	var xz: Vector2 = origin + (Vector2(cell) + Vector2(0.5, 0.5) + shift * 2.0 * PATCH_JITTER) * PATCH_STEP_M
 	var layers: Array = _patch_sets.get(_set_at(build, xz), [])
 	if layers.is_empty():
 		return
 	var n: int = build["n"]
 	var cover: PackedByteArray = build["cover"]
-	var per := int(PATCH_M / FAR_STEP_M)
+	var reach := PATCH_M * 0.5
+	var lo := ((xz - origin - Vector2.ONE * reach) / FAR_STEP_M).floor()
+	var hi := ((xz - origin + Vector2.ONE * reach) / FAR_STEP_M).ceil()
 	var any := false
-	for dj in per + 1:
-		for di in per + 1:
-			var i := mini(cell.x * per + di, n - 1)
-			var j := mini(cell.y * per + dj, n - 1)
+	for j in range(clampi(int(lo.y), 0, n - 1), clampi(int(hi.y), 0, n - 1) + 1):
+		for i in range(clampi(int(lo.x), 0, n - 1), clampi(int(hi.x), 0, n - 1) + 1):
 			any = any or cover[j * n + i] > 0
 	if not any:
 		return
-	var h := _hash(floori(xz.x / PATCH_M), floori(xz.y / PATCH_M))
-	var turn := ((h >> 4) % 4) * PI / 2.0
+	var turn := float((h >> 4) % 3600) / 3600.0 * TAU
 	(build["transforms"] as Array).append(Transform3D(Basis(Vector3.UP, turn),
 		Vector3(xz.x, _height_at(build, xz), xz.y)))
-	# The ground's slope across the cell, turned into the patch's own frame (its basis turns
-	# world x, z by `turn`), for the shader's ground plane.
-	var half := PATCH_M * 0.5
-	var slope := Vector2(_height_at(build, xz + Vector2(half, 0.0)) - _height_at(build, xz - Vector2(half, 0.0)),
-		_height_at(build, xz + Vector2(0.0, half)) - _height_at(build, xz - Vector2(0.0, half))) / PATCH_M
+	# The ground's slope across the patch, turned into the patch's own frame (its basis turns
+	# world x, z by `turn`), for the shader's ground plane; `a` seeds its ragged edge.
+	var slope := Vector2(_height_at(build, xz + Vector2(reach, 0.0)) - _height_at(build, xz - Vector2(reach, 0.0)),
+		_height_at(build, xz + Vector2(0.0, reach)) - _height_at(build, xz - Vector2(0.0, reach))) / PATCH_M
 	(build["layers"] as Array).append(Color(layers[h % layers.size()],
-		cos(turn) * slope.x - sin(turn) * slope.y, sin(turn) * slope.x + cos(turn) * slope.y, 0.0))
+		cos(turn) * slope.x - sin(turn) * slope.y, sin(turn) * slope.x + cos(turn) * slope.y,
+		float((h2 >> 20) % 1000) / 1000.0))
 
 func _finish_far(build: Dictionary) -> void:
 	var key: Vector2i = build["key"]
