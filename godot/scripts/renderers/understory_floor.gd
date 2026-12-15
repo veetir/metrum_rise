@@ -104,6 +104,10 @@ const PATCH_M := 3.0
 # of a set repeated as a visible grid. A whole number of steps a FAR_CHUNK_M.
 const PATCH_STEP_M := 2.0
 const PATCH_JITTER := 0.3
+# The most slope length one patch covers in its cell, and the most patches a cell lays (a grade
+# of about 2.7 needs three): see _place_patch.
+const PATCH_SLOPE_SHARE_M := 2.5
+const PATCH_SLOPE_MOST := 3
 const PATCHES_PER_SET := 6
 const PATCH_SQUARES := [5, 10, 3, 12, 6, 9]
 # Where the patches dissolve, as the scatter of a scanned-forest renderer draws its sub-2 m plants
@@ -1264,16 +1268,28 @@ func _place_patch(build: Dictionary, cell: Vector2i) -> void:
 			any = any or cover[j * n + i] > 0
 	if not any:
 		return
-	var turn := float((h >> 4) % 3600) / 3600.0 * TAU
-	(build["transforms"] as Array).append(Transform3D(Basis(Vector3.UP, turn),
-		Vector3(xz.x, _height_at(build, xz), xz.y)))
-	# The ground's slope across the patch, turned into the patch's own frame (its basis turns
-	# world x, z by `turn`), for the shader's ground plane; `a` seeds its ragged edge.
+	# The ground's slope across the patch (height per metre along world x and z).
 	var slope := Vector2(_height_at(build, xz + Vector2(reach, 0.0)) - _height_at(build, xz - Vector2(reach, 0.0)),
 		_height_at(build, xz + Vector2(0.0, reach)) - _height_at(build, xz - Vector2(0.0, reach))) / PATCH_M
-	(build["layers"] as Array).append(Color(layers[h % layers.size()],
-		cos(turn) * slope.x - sin(turn) * slope.y, sin(turn) * slope.x + cos(turn) * slope.y,
-		float((h2 >> 20) % 1000) / 1000.0))
+	# A patch lies on its ground, PATCH_M a side along the slope, but the cells step PATCH_STEP_M
+	# across the map: down a slope of grade g a cell holds sqrt(1 + g^2) times as much ground, and
+	# past a 0.75 grade one patch no longer covers it, so the steep ground between showed as dark
+	# gaps in a band on a rock face. Such a cell lays its patches along the fall line, as many as
+	# keep each one's share of the slope within PATCH_SLOPE_SHARE_M.
+	var count := mini(ceili(sqrt(1.0 + slope.length_squared()) * PATCH_STEP_M / PATCH_SLOPE_SHARE_M),
+		PATCH_SLOPE_MOST)
+	var fall := slope.normalized() * PATCH_STEP_M
+	for k in count:
+		var at := xz + fall * ((k + 0.5) / count - 0.5)
+		var hk := h if k == 0 else _hash(h, k)
+		var turn := float((hk >> 4) % 3600) / 3600.0 * TAU
+		(build["transforms"] as Array).append(Transform3D(Basis(Vector3.UP, turn),
+			Vector3(at.x, _height_at(build, at), at.y)))
+		# The slope turned into the patch's own frame (its basis turns world x, z by `turn`), for
+		# the shader's ground plane; `a` seeds its ragged edge.
+		(build["layers"] as Array).append(Color(layers[hk % layers.size()],
+			cos(turn) * slope.x - sin(turn) * slope.y, sin(turn) * slope.x + cos(turn) * slope.y,
+			float(((h2 >> 20) + 337 * k) % 1000) / 1000.0))
 
 func _finish_far(build: Dictionary) -> void:
 	var key: Vector2i = build["key"]

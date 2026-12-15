@@ -4,7 +4,8 @@
 ## terrain's drawn triangles, a PlaneMesh's on its (1, 0)-(0, 1) diagonal and graded cells' on
 ## (0, 0)-(1, 1), at the patch's step, not the bilinear source the graded query answers.
 ## And its water forms (VEG-47): a lily floats at the water's surface, a reed roots on the bed,
-## both only in shallow water and only by a shore.
+## both only in shallow water and only by a shore. And the patch level on slopes (VEG-48): a
+## cell lays as many patches down the fall line as keep each one's share of the slope covered.
 extends SceneTree
 
 const Floor := preload("res://scripts/renderers/understory_floor.gd")
@@ -39,6 +40,7 @@ func _initialize() -> void:
 	_expect(is_nan(Floor._triangle(base, first, size, Vector2(4.5, 2.5), 1, false)), "outside the samples")
 	_expect(is_nan(Floor._bilinear(base, first, size, Vector2(1.5, 2.5), 1)), "before the samples")
 	_water_forms()
+	_steep_patches()
 	if _failures > 0:
 		push_error("understory_floor_drape_test: %d failures" % _failures)
 		quit(1)
@@ -67,6 +69,39 @@ func _water_forms() -> void:
 	_expect(Floor._shore_water(biome) == PackedByteArray([0, 1, 1, 0, 0]), "shore water by a lakeshore")
 	biome["bytes"] = PackedByteArray([6, 11, 11, 11, 6])
 	_expect(Floor._shore_water(biome).is_empty(), "no shore water by meadow")
+
+# Patches over 4 x 4 cells of a plane rising along x at `grade`: one a cell on level ground and
+# gentle slopes, two at a grade of 1.5, three at 3, each cell's spread along the fall line.
+func _steep_patches() -> void:
+	var floor_node: Node3D = Floor.new()
+	floor_node._patch_sets = {"rocky": [0, 1, 2, 3, 4, 5]}
+	for case: Array in [[0.0, 1], [0.7, 1], [1.5, 2], [3.0, 3]]:
+		var grade: float = case[0]
+		var n := 9
+		var heights := PackedFloat32Array()
+		for j in n:
+			for i in n:
+				heights.append(grade * i * Floor.FAR_STEP_M)
+		var cover := PackedByteArray()
+		cover.resize(n * n)
+		cover.fill(255)
+		var build := {"origin": Vector2.ZERO, "n": n, "step": Floor.FAR_STEP_M,
+			"ground": {"heights": heights}, "cover": cover, "transforms": [], "layers": [],
+			"biome": {"origin": Vector2(-50, -50), "texel_m": 200.0, "width": 1, "height": 1,
+				"bytes": PackedByteArray([3])}}
+		for cell in [Vector2i(1, 1), Vector2i(2, 1), Vector2i(1, 2), Vector2i(2, 2)]:
+			floor_node._place_patch(build, cell)
+		var placed: Array = build["transforms"]
+		_expect(placed.size() == 4 * int(case[1]), "grade %.1f: %d patches a cell, got %d in 4" % [
+			grade, case[1], placed.size()])
+		# Within a cell the patches step down the fall line (x) only, sharing a z.
+		if case[1] > 1:
+			var a: Transform3D = placed[0]
+			var b: Transform3D = placed[1]
+			_near(b.origin.z - a.origin.z, 0.0, "grade %.1f: along the fall line" % grade)
+			_expect((b.origin - a.origin).length() <= Floor.PATCH_SLOPE_SHARE_M + 0.01,
+				"grade %.1f: slope between patches within their share" % grade)
+	floor_node.free()
 
 func _near(value: float, expected: float, message: String) -> void:
 	_expect(absf(value - expected) < 1e-4, "%s: %f, expected %f" % [message, value, expected])
