@@ -29083,6 +29083,53 @@ lies past the `40 m` patch switch, though, and three things followed from that:
   skips its land sets' walk, which stays exact (a land plant needs an open nearest point). The
   lakes cost that `O(tile lattice points)` scan instead of the shore placements' walk.
 
+Floating lilies and the shore's wind (`VEG-47`, 2026-12-16). In review the lily pads changed
+height with distance: under the water near the camera, on top of it from about 24 m, gone past
+88 m. The pads are flat (`y = 0` in every lily model and its reduced model) and stood at
+`water_level`, the surface's level, but water.gdshader draws the surface `WATER_SURFACE_LIFT_M`
+(`0.05 m`) above that, so the full and reduced models lay 5 cm under the drawn water, which drew
+over them. The impostor was an upright camera-facing quad through the pad's centre: the near half
+of a pad's image stood below the centre, under the water, and the far half above it, up to
+`0.25 sin(2e) / 2` metres for elevation `e` (about 10 cm at 30 degrees), so from 24 m the pads
+read as standing on the water. Now a lily stands `FLOAT_M` (`2.5 cm`) over the drawn surface
+(`water_level + WATER_SURFACE_LIFT_M`), and its impostor (custom `y = 2`) slides each corner along
+the view onto the plane through the instance. The views are orthographic, so the pad lies in
+its own plane at every level, unbounded but for a camera at the water's own level
+(`FLOAT_SLIDE`); sliding along the view keeps the quad's screen footprint, so it adds no
+overdraw. `SUNK_SHARE` (`20 %`) of the pads, by a hash of their position, lie `SUNK_M` (`4 cm`)
+under the drawn surface instead, the darker leaves a real lake shows under its surface. Past
+88 m (`FLOOR_FADE_M`) the water impostors still end with the ring; a far level for the reed beds
+is separate work.
+
+The shore's plants were static while the grass swayed. The lakeshore's upright forms (reeds in
+the water and on the bank, sedge, meadowsweet, gale, willow and the low green; `SWAY_FORMS`) now
+bend as the grass at their root does: the grass's lean is one function (`grass_wind_lean`,
+grass_wind.gdshaderinc), the tip angle of a 14 m wave on the weather's wind clock times the gust
+at the root, and `floor_wind_bend` (vegetation_wind.gdshaderinc) bends a point by its share of
+the plant's height, as a blade's point takes it by its share of the blade, so the base stays
+still and the tips move. The floor's opaque material applies it where a draw sets
+`floor_sway_height_m`, an instance uniform per MultiMesh: the model's height, so no mesh, vertex
+colour or impostor-bake digest changes. Each impostor quad of those forms bends by the same rule
+from its height in custom `z`, so the hand-over at 24 m keeps the motion. The patches past 40 m
+do not sway. The bend is gated as the trees' sway is (`vegetation_wind_visibility`, by a tip lean
+of `0.2` of the plant's height), so a distant reed holds still rather than flipping pixels. Cost:
+per vertex of a swaying plant, one gust lookup (two fetches when gusty) and four sines, the work
+a grass blade's vertex does; other floor plants take one uniform branch. No per-frame CPU work;
+the height is read once per mesh. Lilies keep still: a bob would sink them through the 2.5 cm
+they float by, and a turn does not read at these sizes. The shore plants cast no shadows (only
+rocks and logs do), so there are no shadows to move with them. The heath's dwarf shrubs keep
+still: they are stiff woody mats a hand high, which the grass's bend would move by under a
+centimetre. The forest floor's bilberry and fern already sway through their card material.
+`shore_float_wind_test` checks the float height at the full, reduced and impostor levels, the
+sunk share, that the lift is water.gdshader's own constant, and which forms carry the wind.
+Stills at noon on Kuopio's shore at about `(-1150, 3140)`, before and after from the same pack:
+from a 3 m eye 20 m back the pads now lie flat on the water across the whole band, where before
+the near ones were missing under the surface and the far ones stood as upright smudges; from 2-3
+m eyes past 24 m they read as thin dark slivers at the grazing angle. The sunk fifth is hard to
+tell from the floating pads at these distances. The stills runner holds the wind clock, so two
+frames of one view show no sway (grass included); the motion is checked by the material wiring
+in the test and needs a live look.
+
 The heath's far colour (`VEG-46`, 2026-12-16). With the tiles' mean albedo from above
 (`0.379, 0.381, 0.222`) as the dry heath far colour, the terrain past the patches drew near white
 against patches at about `0.22, 0.20, 0.11` linear (survey `heath_150m`, noon). A shader-only
@@ -29107,7 +29154,7 @@ Reed beds (`VEG-47`, 2026-12-16). Finnish lakes show common reed (Phragmites) as
 50-150 m wide wherever the water is shallow and sheltered (bays, inlets, lee shores) and none off
 exposed points and drop-offs. The floor placed its water forms only within about 16 m of the shore
 in `0.05-1.2 m` of water, and they ended with the impostors at 88 m, so from altitude no bed
-showed. Slice 3 is the field the beds follow, in Rust (`simulation/water/plants.rs`): a reed and a
+showed. Slice 4 is the field the beds follow, in Rust (`simulation/water/plants.rs`): a reed and a
 lily density, 0-255, on every water sample, from three measures of the water's baseline depth:
 - exposure: from each water sample, 16 rays (integer steps: the axes, diagonals and knight's moves)
   each run over water to the first land sample or the world's edge, capped at `FETCH_REACH_M`
@@ -29152,7 +29199,7 @@ Väinölänniemi in patches from the waterline out, a 30-60 m patchy belt follow
 shores south of them, and none grows off the open sides of the islands.
 `$HOME/dev/metrum_rise-refs/adopt_2026-12-16/reeds/` holds the maps. Nothing draws the field yet.
 
-The plan for the renderer (slice 4). The near rings keep their plants, and the field decides
+The plan for the renderer (slice 5). The near rings keep their plants, and the field decides
 where:
 - near (to 88 m): a water form's placement reads the field instead of the lakeshore mask and the
   floor's `0.05-1.2 m` depth: a reed where the reed density passes the placement's hash, a lily
