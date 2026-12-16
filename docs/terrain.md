@@ -217,6 +217,13 @@ and at night, 1.0 from the horizon to 2.5 degrees so the golden hour keeps its f
 contrast 1.02 at every hour. It mutes the bright grass by day, which the user likes as it is, so
 it is the part most likely to be dropped; it is kept separate from the rest for that reason.
 
+### Foliage backlight
+
+The leaf transmission tint (`foliage_backlight` in `vegetation_wind.gdshaderinc`, used by the
+trees, cards, impostors and floor impostors) goes from `(0.08, 0.15, 0.04)` to `(0.30, 0.38,
+0.12)`, about four times as strong and a little yellower, so a crown seen against a low sun glows
+at its thin edges instead of staying as dark as its shaded side. It shows only toward the sun.
+
 ## Window light reception — RENDER-10
 
 Terrain and site ground now receive screen-space indirect lighting from visible emissive

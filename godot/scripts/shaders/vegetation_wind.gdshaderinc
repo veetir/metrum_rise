@@ -261,8 +261,10 @@ vec3 vegetation_wind_offset(vec2 instance_xz, float weight, float clock, float d
 	return vec3(offset.x, 0.0, offset.y);
 }
 
-// Transmission tint for light passing through a leaf, not reflecting off it.
-uniform vec3 foliage_backlight : source_color = vec3(0.080, 0.150, 0.040);
+// Transmission tint for light passing through a leaf, not reflecting off it. A crown seen
+// against a low sun glows yellow-green at its thin edges; at (0.08, 0.15, 0.04) the backlit side
+// stayed as dark as the shaded side, so the tint is about four times that (`RENDER-87`).
+uniform vec3 foliage_backlight : source_color = vec3(0.30, 0.38, 0.12);
 
 // Foliage transmits light; bark does not. One material carries both, and splitting them
 // would cost draw calls on a scatter that is already draw-call bound, so the authored
