@@ -57,15 +57,21 @@ const SKY_UPDATE_MIN_DEG := 0.02
 # Smallest change of cloud coverage that refreshes the sky's radiance cubemap.
 const SKY_UPDATE_MIN_COVERAGE := 0.02
 const FAR_FADE_END_GUARD_PATCHES := 0.50
-# Aerial perspective and the far cull curtain are one depth ramp. The haze starts a few
-# hundred metres out and reaches full sky colour exactly at the cull boundary, so distance
-# reads as distance instead of the whole world sharing one saturation.
-# The ramp is proportional to the far plane because CameraNode derives that from zoom.
-# A fixed metric start would haze most of the view when zoomed in, where the far plane is
-# only about 1.3 km. The curve keeps the near two thirds of the ramp faint, so it reads as
-# atmosphere, and still closes to full sky colour at the cull boundary.
-const AERIAL_HAZE_BEGIN_RATIO := 0.32
-const FAR_FADE_CURVE := 2.60
+# Aerial perspective and the far cull curtain are one depth ramp. The haze starts close and
+# reaches full sky colour exactly at the cull boundary, so distance reads as distance instead
+# of the whole world sharing one saturation.
+# The ramp's end follows the far plane, which CameraNode derives from zoom. Its start is a
+# small share of that, at most HAZE_BEGIN_MAX_M: with a far plane of several kilometres a
+# proportional start (it was a third of the far plane) began beyond the trees and houses in
+# view, so the haze sat on the horizon as a band instead of on the land. The near-linear curve
+# builds the haze steadily over the whole ramp; at 2.6 the near two thirds stayed clear and the
+# last third closed to sky colour as a wall.
+const AERIAL_HAZE_BEGIN_RATIO := 0.08
+const HAZE_BEGIN_MAX_M := 80.0
+const FAR_FADE_CURVE := 1.05
+# Share of the haze coloured by the sky behind it (the engine's aerial perspective) rather than
+# by the flat fog colour: warm toward a low sun, cool away from it, blue over a far forest.
+const AERIAL_PERSPECTIVE := 0.35
 # The sun subtends about 0.53 degrees. 1.15 doubled the penumbra, which read as noise on
 # small casters such as tree crowns rather than as softness. The full moon subtends the same
 # angle, so the cycle never has a reason to change this and the GPU probe keeps it as a lever.
@@ -572,7 +578,7 @@ func _configure_environment(scene_root: Node) -> void:
 	environment.fog_depth_curve = FAR_FADE_CURVE
 	environment.fog_height_density = 0.0
 	environment.fog_light_energy = 1.0
-	environment.fog_aerial_perspective = 0.0
+	environment.fog_aerial_perspective = AERIAL_PERSPECTIVE
 	environment.fog_sky_affect = 0.0
 	_distance_fade_environment = environment
 	_cloud_effect = WeatherCloudEffect.new()
@@ -616,7 +622,7 @@ func _update_distance_fade() -> void:
 		cull_far_m - patch_span_m * FAR_FADE_END_GUARD_PATCHES,
 		1.0
 	)
-	var fade_begin_m := fade_end_m * AERIAL_HAZE_BEGIN_RATIO
+	var fade_begin_m := minf(HAZE_BEGIN_MAX_M, fade_end_m * AERIAL_HAZE_BEGIN_RATIO)
 	if (
 		is_equal_approx(fade_begin_m, _distance_fade_begin_m)
 		and is_equal_approx(fade_end_m, _distance_fade_end_m)

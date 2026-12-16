@@ -167,6 +167,19 @@ changes at every hour. The raised low-sun key scale also raises the shadow fill 
 follows `KEY_ENERGY_SCALE`. The key energy still steps at most 0.05 a minute across the horizon
 (`day_cycle_test`).
 
+### Haze over the land
+
+The depth fog (`scene_lighting.gd`) began at a third of the far plane and its curve (2.6) kept the
+near two thirds of the ramp nearly clear, so with a far plane of several kilometres the haze sat on
+the horizon as a band and the land in view kept one saturation. It now begins at
+`AERIAL_HAZE_BEGIN_RATIO` 0.08 of the ramp's end, at most `HAZE_BEGIN_MAX_M` (80 m), and builds
+nearly linearly (`FAR_FADE_CURVE` 1.05) to full sky colour at the cull boundary, as before. A share
+of it (`AERIAL_PERSPECTIVE`, the engine's `fog_aerial_perspective`, 0.35) takes the colour of the
+sky behind it rather than the flat fog colour: warm toward a low sun, cool away from it. The
+water's mirror reads the main environment's begin, end and curve, so its fog fade follows. Zoomed
+in, where the far plane is about 1.3 km, the haze now starts about 80 m out instead of about
+400 m.
+
 ## Window light reception — RENDER-10
 
 Terrain and site ground now receive screen-space indirect lighting from visible emissive
