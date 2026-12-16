@@ -29009,6 +29009,25 @@ is land within `16 m` of water, so a shore's shallows always have one that near.
 built once a chunk, `O(texels x 25)` over the chunk's biome grid, and each placement reads it and
 the depth in `O(1)`. Land forms keep their rule exactly. The far patches carry no water forms.
 
+The shore's edge (`VEG-47`, 2026-12-16). From 30 m up and from the bank, the lakeshore showed as
+a flat lime band with nothing on the water, and the lime ran out under the shallows. The floor
+does place the set there: a headless run of its own build on Kuopio at about `(-1168, 3136)`
+stamped 400-1,000 sedges and greens and 500-750 lilies in each 24 m chunk. Every view of the band
+lies past the `40 m` patch switch, though, and three things followed from that:
+- Past the switch a land plant hands over to its set's patch, but no patch carries the water's
+  plants, so the lilies and reeds stopped at 40 m. Now a water form keeps its impostor
+  (`WATER_IMPOSTOR_KEY`) to the ring's end. It draws with a copy of the impostor material that
+  fades at `FLOOR_FADE_M`, and a far chunk's stamp walks those placements with the rocks'
+  (the tiles' `kept`). That adds about 700 impostors to a near chunk on shallow shore water past
+  40 m, and none elsewhere.
+- The terrain drew the shore's far colour lifted by `UNDERSTORY_FAR_LIFT`. The lift stands in
+  for the canopy shade the terrain takes and the duff does not. An open shore has no crowns, so
+  the lifted ground glowed brighter than the patches on it, and the plants vanished against it.
+  The lift now goes to 1 as the open-canopy share rises and the crown cover falls. Ground that
+  is not open-canopy is unchanged.
+- The terrain drew the floor's far colour over the bed of the shallows, where the floor grows
+  nothing. Where the watermap holds water, the bed keeps its own colour now.
+
 Order: the table and grass by default (`VEG-45`), the forest floor finished as one set against
 the birch concept, including the open `VEG-43` faults (`VEG-46`), the shore (`VEG-47`), rocks
 (`VEG-48`), then rock heath (`VEG-49`). A road verge is grass by the same table. Where the art

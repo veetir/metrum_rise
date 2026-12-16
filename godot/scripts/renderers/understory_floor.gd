@@ -89,6 +89,10 @@ const SWITCH_BAND_M := 3.0
 # Past this a plant with an impostor draws it instead of its reduced model.
 const IMPOSTOR_SWITCH_M := 24.0
 const IMPOSTOR_KEY := "@impostor"
+# A water form's impostor past the patch switch: no patch carries the water's plants (the patch
+# bake lays a set's land plants), so a lily or reed keeps its impostor to the ring's end, drawn
+# with a material that fades at FLOOR_FADE_M instead of at the patch switch.
+const WATER_IMPOSTOR_KEY := "@water_impostor"
 const IMPOSTOR_FILE := "impostors/floor_impostors.json"
 # Past this a plant gives way to its patch (rocks and logs excepted), handing over by distance
 # over the PATCH_BAND_M before it.
@@ -174,6 +178,7 @@ var _materials := {}
 ## Impostor array layer per floor model; empty when the pack has no floor bake.
 var _impostor_layers := {}
 var _impostor_material: ShaderMaterial
+var _water_impostor_material: ShaderMaterial
 var _impostor_quad: QuadMesh
 ## Patch array layers per floor set; empty when the pack has no patch bake.
 var _patch_sets := {}
@@ -272,7 +277,7 @@ func _pack_tiles(data: Dictionary) -> Array:
 		var z := PackedFloat32Array()
 		var yaw := PackedFloat32Array()
 		var size := PackedFloat32Array()
-		var shadow := PackedInt32Array()
+		var kept := PackedInt32Array()
 		for p: Dictionary in tile["placements"]:
 			var name: String = p["name"]
 			var index := _models.find(name)
@@ -281,16 +286,17 @@ func _pack_tiles(data: Dictionary) -> Array:
 				_models.append(name)
 				_lies_flat.append(int(LIES_FLAT.has(name.get_slice("_", 0))))
 				_water_form.append(_water_kind(name))
-			if SHADOW_FORMS.has(name.get_slice("_", 0)):
-				shadow.append(model.size())
+			if SHADOW_FORMS.has(name.get_slice("_", 0)) or _water_form[index] > 0:
+				kept.append(model.size())
 			model.append(index)
 			# Blender plane (x, y) to world (x, -y).
 			x.append(float(p["x"]))
 			z.append(-float(p["y"]))
 			yaw.append(float(p["yaw"]))
 			size.append(float(p["size"]))
-		# "shadow": the placements of rocks, bedrock and logs, all a chunk past the patches draws.
-		tiles.append({"model": model, "x": x, "z": z, "yaw": yaw, "size": size, "shadow": shadow})
+		# "kept": the placements of rocks, bedrock, logs and water forms, all a chunk past the
+		# patches draws.
+		tiles.append({"model": model, "x": x, "z": z, "yaw": yaw, "size": size, "kept": kept})
 	return tiles
 
 func _process(_delta: float) -> void:
@@ -389,8 +395,10 @@ func _band_keys(band: int) -> Array:
 func _level_keys(name: String, band: int) -> Array:
 	var keys := []
 	var nearest: float = 0.0 if band == 0 else BANDS_M[band - 1]
-	var shadow_form := SHADOW_FORMS.has(name.get_slice("_", 0))
-	if nearest >= PATCH_SWITCH_M and not shadow_form and not _patch_sets.is_empty():
+	var form := name.get_slice("_", 0)
+	var patched := not _patch_sets.is_empty()
+	var water_kept := patched and WATER_FORMS.has(form) and _impostor_layers.has(name)
+	if nearest >= PATCH_SWITCH_M and patched and not SHADOW_FORMS.has(form) and not water_kept:
 		return keys
 	if nearest < _switch_m(name):
 		keys.append(name)
@@ -398,7 +406,7 @@ func _level_keys(name: String, band: int) -> Array:
 	if not impostor or nearest < IMPOSTOR_SWITCH_M:
 		keys.append(name + "_lod1")
 	if impostor:
-		keys.append(IMPOSTOR_KEY)
+		keys.append(WATER_IMPOSTOR_KEY if water_kept else IMPOSTOR_KEY)
 	return keys
 
 # The floor bake's texture arrays, bounds and views; none when the pack has no floor bake.
@@ -499,6 +507,7 @@ func _load_patches() -> void:
 	_patch_material = material
 	_patch_quad = QuadMesh.new()
 	_patch_quad.size = Vector2(4.0, 4.0)
+	_water_impostor_material = _impostor_material.duplicate()
 	_impostor_material.set_shader_parameter("floor_fade_m", Vector2(PATCH_SWITCH_M - PATCH_BAND_M,
 		PATCH_SWITCH_M))
 	# The ground under the floor, one layer per set (terrain_surface.gdshaderinc
@@ -584,7 +593,7 @@ func _begin(key: Vector2i, level: int) -> Dictionary:
 	var cover := PackedByteArray()
 	cover.resize(n * n)
 	var build := {"key": key, "level": level, "origin": origin, "ground": ground, "biome": biome,
-		"stand": stand, "n": n, "cover": cover, "tile": 0, "transforms": {}, "impostor_layers": [],
+		"stand": stand, "n": n, "cover": cover, "tile": 0, "transforms": {}, IMPOSTOR_KEY: [], WATER_IMPOSTOR_KEY: [],
 		"ground_revision": _ground_revision(origin, CHUNK_M)}
 	if n == 0 or biome.is_empty():
 		build["tile"] = 1 << 20
@@ -712,8 +721,8 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 	var c := cos(turn * PI / 2.0)
 	var s_ := sin(turn * PI / 2.0)
 	var band_keys := _band_keys(band)
-	# Past the patch switch only rocks, bedrock and logs draw: walk just those.
-	var only_shadow: bool = band > 0 and BANDS_M[band - 1] >= PATCH_SWITCH_M and not _patch_sets.is_empty()
+	# Past the patch switch only rocks, bedrock, logs and water forms draw: walk just those.
+	var only_kept: bool = band > 0 and BANDS_M[band - 1] >= PATCH_SWITCH_M and not _patch_sets.is_empty()
 	for set_name: String in present:
 		var tiles: Array = _sets.get(set_name, [])
 		if tiles.is_empty():
@@ -724,9 +733,9 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 		var zs: PackedFloat32Array = tile["z"]
 		var yaws: PackedFloat32Array = tile["yaw"]
 		var sizes: PackedFloat32Array = tile["size"]
-		var indices: PackedInt32Array = tile["shadow"] if only_shadow else PackedInt32Array()
-		for n in (indices.size() if only_shadow else model.size()):
-			var i: int = indices[n] if only_shadow else n
+		var indices: PackedInt32Array = tile["kept"] if only_kept else PackedInt32Array()
+		for n in (indices.size() if only_kept else model.size()):
+			var i: int = indices[n] if only_kept else n
 			var keys: Array = band_keys[model[i]]
 			if keys.is_empty():
 				continue
@@ -761,16 +770,16 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 				# A level that ends at a set distance draws per tile, so it ends by tile (_finish).
 				var group := key if _level_end_m(key) <= 0.0 else "%s#%d,%d" % [key, cell.x, cell.y]
 				(transforms.get_or_add(group, []) as Array).append(at)
-				if key == IMPOSTOR_KEY:
+				if key == IMPOSTOR_KEY or key == WATER_IMPOSTOR_KEY:
 					# A lying mat's impostor lies on the ground too (floor_impostor.gdshaderinc).
-					(build["impostor_layers"] as Array).append(Color(_impostor_layers[_models[model[i]]],
+					(build[key] as Array).append(Color(_impostor_layers[_models[model[i]]],
 						float(_lies_flat[model[i]]), 0.0, 0.0))
 
 # The camera distance past which a level keeps none of its plants (floor_fade.gdshaderinc): the
 # full model's switch, and a reduced model's impostor switch; 0 for the levels that last to the
 # ring's end.
 func _level_end_m(key: String) -> float:
-	if key == IMPOSTOR_KEY:
+	if key == IMPOSTOR_KEY or key == WATER_IMPOSTOR_KEY:
 		return 0.0
 	if not key.ends_with("_lod1"):
 		return _switch_m(key)
@@ -805,8 +814,9 @@ func _finish(build: Dictionary) -> void:
 	for group: String in transforms:
 		var list: Array = transforms[group]
 		var name := group.get_slice("#", 0)
-		if name == IMPOSTOR_KEY:
-			node.add_child(_impostor_draw(list, build["impostor_layers"]))
+		if name == IMPOSTOR_KEY or name == WATER_IMPOSTOR_KEY:
+			node.add_child(_impostor_draw(list, build[name],
+				_water_impostor_material if name == WATER_IMPOSTOR_KEY else null))
 			count += list.size()
 			continue
 		var mm := MultiMesh.new()

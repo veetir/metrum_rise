@@ -6,6 +6,7 @@
 ## And its water forms (VEG-47): a lily floats at the water's surface, a reed roots on the bed,
 ## both only in shallow water and only by a shore. And the patch level on slopes (VEG-48): a
 ## cell lays as many patches down the fall line as keep each one's share of the slope covered.
+## And past the patch switch a water form keeps its impostor, which no patch replaces (VEG-47).
 extends SceneTree
 
 const Floor := preload("res://scripts/renderers/understory_floor.gd")
@@ -41,6 +42,7 @@ func _initialize() -> void:
 	_expect(is_nan(Floor._bilinear(base, first, size, Vector2(1.5, 2.5), 1)), "before the samples")
 	_water_forms()
 	_steep_patches()
+	_water_kept()
 	if _failures > 0:
 		push_error("understory_floor_drape_test: %d failures" % _failures)
 		quit(1)
@@ -101,6 +103,32 @@ func _steep_patches() -> void:
 			_near(b.origin.z - a.origin.z, 0.0, "grade %.1f: along the fall line" % grade)
 			_expect((b.origin - a.origin).length() <= Floor.PATCH_SLOPE_SHARE_M + 0.01,
 				"grade %.1f: slope between patches within their share" % grade)
+	floor_node.free()
+
+# Past the patch switch a land plant gives way to its set's patch, while the water's lilies and
+# reeds, which no patch carries, keep their impostor to the ring's end, and a far chunk's stamp
+# walks their placements with the rocks'.
+func _water_kept() -> void:
+	var floor_node: Node3D = Floor.new()
+	var tiles: Array = floor_node._pack_tiles({"tiles": [{"placements": [
+		{"name": "shore_sedge_0", "x": 0, "y": 0, "yaw": 0, "size": 1},
+		{"name": "lily_0", "x": 1, "y": 0, "yaw": 0, "size": 1},
+		{"name": "shore_stone_0", "x": 2, "y": 0, "yaw": 0, "size": 1},
+		{"name": "reed_0", "x": 3, "y": 0, "yaw": 0, "size": 1},
+		{"name": "rock_0", "x": 4, "y": 0, "yaw": 0, "size": 1}]}]})
+	_expect(tiles[0]["kept"] == PackedInt32Array([1, 3, 4]), "kept past the patches: water forms and rocks, got %s" % tiles[0]["kept"])
+	floor_node._impostor_layers = {"shore_sedge_0": 0, "lily_0": 1, "reed_0": 2}
+	floor_node._patch_sets = {"lakeshore": [0]}
+	var far := Floor.BANDS_M.size()
+	_expect(floor_node._level_keys("shore_sedge_0", far).is_empty(), "a land plant gives way to its patch")
+	_expect(floor_node._level_keys("lily_0", far) == [Floor.WATER_IMPOSTOR_KEY], "a lily keeps its impostor")
+	_expect(floor_node._level_keys("reed_0", far) == [Floor.WATER_IMPOSTOR_KEY], "a reed keeps its impostor")
+	_expect(floor_node._level_keys("lily_0", 1) == ["lily_0_lod1", Floor.WATER_IMPOSTOR_KEY],
+		"near, a lily's reduced model and impostor")
+	_expect(floor_node._level_end_m(Floor.WATER_IMPOSTOR_KEY) == 0.0, "the water impostor lasts to the ring's end")
+	# Without a patch bake every impostor fades at the ring's end already.
+	floor_node._patch_sets = {}
+	_expect(floor_node._level_keys("lily_0", far) == [Floor.IMPOSTOR_KEY], "no patches, the plain impostor")
 	floor_node.free()
 
 func _near(value: float, expected: float, message: String) -> void:

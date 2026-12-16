@@ -1114,15 +1114,26 @@ void fragment() {
 			vec2 understory_dy = dFdy(understory_uv);
 			int understory_class = understory_class_at(var_world_pos.xz);
 			vec3 understory_far = understory_far_color(understory_class);
+#ifndef TERRAIN_BACKDROP
+			// The floor grows on dry ground only (understory_floor.gd: the lattice's open points
+			// hold no water), so the bed of a shore's shallows keeps no floor colour.
+			if (texture(watermap, var_water_uv).r > 0.001) {
+				understory_far = vec3(-1.0);
+			}
+#endif
 			if (understory_far.r >= 0.0) {
 				understory_far *= understory_ground_detail(understory_class, var_world_pos.xz,
 					understory_dx, understory_dy);
-				float stand = mix(understory_stand(var_world_pos.xz, land_cover, cover_uv), 1.0,
-					understory_open_share(var_world_pos.xz));
+				float crowns = understory_stand(var_world_pos.xz, land_cover, cover_uv);
+				float closed = smoothstep(UNDERSTORY_STAND_RAMP.x, UNDERSTORY_STAND_RAMP.y, crowns);
+				float open_share = understory_open_share(var_world_pos.xz);
 				// The terrain's own canopy shade darkens it further than the floor's duff, which
 				// the plants' light reaches; UNDERSTORY_FAR_LIFT matches the two at the ring edge.
-				color = mix(color, understory_far * UNDERSTORY_FAR_LIFT,
-					smoothstep(UNDERSTORY_STAND_RAMP.x, UNDERSTORY_STAND_RAMP.y, stand));
+				// Open-canopy ground with no crowns over it has no such shade, and lifted it drew
+				// an open shore as a glowing lime band brighter than the plants on it.
+				float lift = mix(UNDERSTORY_FAR_LIFT, 1.0, open_share * (1.0 - closed));
+				color = mix(color, understory_far * lift, smoothstep(UNDERSTORY_STAND_RAMP.x,
+					UNDERSTORY_STAND_RAMP.y, mix(crowns, 1.0, open_share)));
 			}
 			// Past the cascades there are no tree shadows left to supply it, and the floor of a
 			// closed stand returned to open-meadow brightness while the crowns standing on it kept
