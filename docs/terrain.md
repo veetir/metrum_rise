@@ -29103,6 +29103,78 @@ within 3 % of what their patches draw. Limit: the terrain's ground light is quad
 so the lift matches the duff only for far colours near these; at `0.38` the terrain reads about
 1.4 times the duff.
 
+Reed beds (`VEG-47`, 2026-12-16). Finnish lakes show common reed (Phragmites) as dark belts
+50-150 m wide wherever the water is shallow and sheltered (bays, inlets, lee shores) and none off
+exposed points and drop-offs. The floor placed its water forms only within about 16 m of the shore
+in `0.05-1.2 m` of water, and they ended with the impostors at 88 m, so from altitude no bed
+showed. Slice 3 is the field the beds follow, in Rust (`simulation/water/plants.rs`): a reed and a
+lily density, 0-255, on every water sample, from three measures of the water's baseline depth:
+- exposure: from each water sample, 16 rays (integer steps: the axes, diagonals and knight's moves)
+  each run over water to the first land sample or the world's edge, capped at `FETCH_REACH_M`
+  (`512 m`). Their mean over the reach, weighted `1 +/- 0.5` toward the prevailing south-west
+  wind, is the exposure: 0 a closed pond, 1 open water all round, a fetch proxy for the waves. On
+  Kuopio a closed bay reads about `0.2-0.4`, the water within 150 m of a shore has its median at
+  `0.5`, and a point or the open side of an island `0.7` and more. A knight's step can pass a
+  one-sample land diagonal, which a fetch proxy tolerates. The rays' minimum is the distance out
+  from the shore;
+- depth: the baseline depth capped by a littoral profile, the shore distance times a bed slope of
+  `0.01` in sheltered water rising to `0.15` past exposure `0.70` (`LITTORAL_SLOPE`). The world's
+  beds cannot carry the shallows: a scanned DEM is flat at the water, so the importer draws an
+  uncharted bed at the slope `0.15` (`tools/dem_water.py`; 1.5 m deep 10 m out, and the main
+  Kallavesi system has no depth chart), and a chart has no contour shallower than 1.5 m. A
+  sheltered bay silts up and stays under 1.5 m for 100 m and more. The cap only makes water
+  shallower, so an exposed shore keeps the importer's drop-off;
+- bands: reeds from the waterline to `1.3 m` (full `0.1-0.9 m`), out to `110-150 m` from the shore, full shelter
+  below exposure `0.42` and none past `0.62`; lilies in `0.6-2.2 m`, calmer (`0.36-0.54`), and
+  only where the reeds leave room (`x (1 - reed)`), so they float just past and between the beds.
+  A two-octave value noise on the world position (64 and 24 m) times the suitability, through an
+  edge of one sample, makes the beds patchy with clear edges: at full suitability about two
+  thirds of the water carries a bed.
+
+The field is derived, never saved. `WaterPlantCache` builds it in `512 m` blocks (64 samples on an
+8 m world) on first read and keeps up to 256 of them (3 MiB, least recently read dropped). A block
+reads its samples and a pad of the fetch reach around them, copied from the depth grid by chunk
+rows, and walks each ray by the recurrence `f(p) = min(f(p + d) + |d|, reach)`, one pass per
+direction: `O((B + 2P)^2 x 16)` steps, about 590,000 a block, and `O(B^2)` for the bands; a block
+with no water costs its copy only. A ray leaving the world meets land; one leaving the window has
+run the full reach, so a block equals the same samples of a whole-world build (the tests march
+every ray directly and compare). Each block is keyed on the world epoch and the sum of the water's
+render patch revisions over the block and its pad: the revisions the forest floor rebuilds by,
+which only grow and move for every depth write, so a water edit rebuilds only the blocks within
+the reach of it and a fill edit (which replaces the water and moves every patch) rebuilds them
+all as they are read. The renderer reads it as `get_water_plant_grid(rect)`, laid out as
+`get_biome_grid` on the 8 m texels, each texel the bilinear mix of the samples around its centre,
+with a `revision` that moves when any read block would rebuild; from the per-frame publication,
+never the core lock. `metrum-game biomes WORLD --layer plants|exposure` draws the field or the
+exposure. The whole Kuopio field builds in 0.55 s on all cores: 192,595 water samples with a reed
+bed (12.3 km² of 8 m samples) and 4,700 with lilies; beds fill the closed bays north of
+Väinölänniemi in patches from the waterline out, a 30-60 m patchy belt follows the sheltered
+shores south of them, and none grows off the open sides of the islands.
+`$HOME/dev/metrum_rise-refs/adopt_2026-12-16/reeds/` holds the maps. Nothing draws the field yet.
+
+The plan for the renderer (slice 4). The near rings keep their plants, and the field decides
+where:
+- near (to 88 m): a water form's placement reads the field instead of the lakeshore mask and the
+  floor's `0.05-1.2 m` depth: a reed where the reed density passes the placement's hash, a lily
+  likewise, at the depth and level the floor ground gives as now. The mask (`_shore_water`) goes.
+- far (40-270 m, the patch range): a water patch level. The far chunks lay water patches on the
+  same scattered 3 m lattice as the land patches where the field has a bed, a reed patch where
+  `reed` passes the cell's hash and a lily patch where `lily` does, from the bake's reed and lily
+  squares (a lakeshore water tile cut as the land tiles are). A reed patch keeps the bend height
+  (custom `z`) so the wind hands over from the impostors; a lily patch keeps the floating flag
+  (custom `y = 2`) and stands on the drawn surface (`water_level + WATER_SURFACE_LIFT_M`). The
+  hand-over at 74-88 m (`FLOOR_FADE_M`) goes plant by plant over each patch as the land's does at
+  32-40 m, and the patches dissolve over `PATCH_END_M` (216-270 m).
+- past the patches: the water surface takes a dark olive tint where the field has a bed, from a
+  per-patch R8 texture of the reed density (the water patch's own texels, as the land cover is
+  the terrain's), mixed by density into the water's albedo and darkening its reflection; lilies a
+  brighter green at their lower cover. The tint must equal what the patches draw from 150-270 m,
+  measured as the heath's far colour was, so the bed does not change colour at the switch.
+- revisions: the floor already rebuilds a chunk when its water revision moves; a chunk also keys
+  on the field's `revision` over its rect, as a water edit up to 512 m away can change it.
+Cost: one field read per far chunk (`O(texels)` over cached blocks), the patches as the land's,
+and one texture fetch a water pixel for the tint.
+
 Order: the table and grass by default (`VEG-45`), the forest floor finished as one set against
 the birch concept, including the open `VEG-43` faults (`VEG-46`), the shore (`VEG-47`), rocks
 (`VEG-48`), then rock heath (`VEG-49`). A road verge is grass by the same table. Where the art

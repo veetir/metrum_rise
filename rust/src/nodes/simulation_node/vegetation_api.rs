@@ -300,6 +300,49 @@ impl SimulationNode {
         out
     }
 
+    /// The shore's water plants over `rect` (x world x, y world z) on the patch textures' 8 m
+    /// texels, laid out as [`Self::get_biome_grid`]'s (`VEG-47`): `reed` and `lily`
+    /// (PackedByteArray, one density a texel, 0 none to 255 full, row-major `width` x `height`),
+    /// `origin`, `texel_m`, and `revision`, which moves when an edit changed water that these
+    /// texels' field reads (up to 512 m away). Reeds stand in up to 1.3 m of sheltered water up to
+    /// 150 m out from the shore, in patches with clear edges; lilies in 0.6-2.2 m of calmer water
+    /// around and between them (`simulation::water::plants`). Each texel mixes the four water
+    /// samples around its centre. Empty for a bad rect, over 4,096 texels a side or before the
+    /// first publication. From the per-frame publication, never the core lock: `O(texels)` over
+    /// cached 512 m blocks; a block is built on its first read and after a water edit within
+    /// reach, `O((B + 2P)^2 x 16)` (`B = P = 64` samples on an 8 m world).
+    #[func]
+    pub fn get_water_plant_grid(&self, rect: Rect2) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        let Some((bounds, width, height)) = rect_texel_grid(rect) else {
+            return out;
+        };
+        let queries = self.frame_queries();
+        let Some(surface) = &queries.surface else {
+            return out;
+        };
+        let mut reed = vec![0u8; width * height];
+        let mut lily = vec![0u8; width * height];
+        let texel_m = bounds.z / width as f32;
+        let revision = self.water_plants.lock().unwrap().fill_texels(
+            surface.water(),
+            queries.world_epoch,
+            (bounds.x, bounds.y),
+            texel_m,
+            (width, height),
+            &mut reed,
+            &mut lily,
+        );
+        out.set("reed", PackedByteArray::from(reed));
+        out.set("lily", PackedByteArray::from(lily));
+        out.set("origin", Vector2::new(bounds.x, bounds.y));
+        out.set("texel_m", texel_m);
+        out.set("width", width as i64);
+        out.set("height", height as i64);
+        out.set("revision", revision as i64);
+        out
+    }
+
     /// What brush preset `option` plants, for its menu thumbnail: a fixed handful of plants
     /// around the origin (one for a single kind, a stand of seven for a mix, four modules in a
     /// row for a hedge), packed 6 floats each like `yard_preview_plants`: x, 0, z, yaw, scale,

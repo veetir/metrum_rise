@@ -95,6 +95,11 @@ impl SurfaceView {
         }
     }
 
+    /// The water as published, shared. O(1).
+    pub(crate) fn water(&self) -> &Arc<WaterSystem> {
+        &self.water
+    }
+
     // Runs `query` on the view's graded surface with this thread's reused scratch.
     fn with_graded_surface<T>(
         &self,
@@ -119,6 +124,9 @@ impl SurfaceView {
 pub(crate) struct FrameQueries {
     /// Orders publications; taken under the core lock.
     pub(crate) sequence: u64,
+    /// The core's world epoch: moves when a world is created or loaded, whose revisions
+    /// restart.
+    pub(crate) world_epoch: u64,
     /// `SimulationNode::get_land_cover_epoch`'s value.
     pub(crate) land_cover_epoch: u64,
     /// The terrain payload revision every patch has at least.
@@ -355,6 +363,7 @@ impl SimCore {
             .wrapping_add(self.vegetation_edits.epoch())
             .wrapping_add(self.watermap.render_generation());
         queries.coal_pit_overlay_revision = key.coal_pit_overlay_revision;
+        queries.world_epoch = key.world_epoch;
         queries.site_rows = Arc::clone(self.site_rows.published());
         if surface {
             queries.surface = Some(Arc::new(SurfaceView {

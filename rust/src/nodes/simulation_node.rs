@@ -273,6 +273,8 @@ pub struct SimulationNode {
     vegetation_jobs: Arc<Mutex<vegetation_api::VegetationJobs>>,
     /// Stale terrain land covers rebuilt on the background pool (`RENDER-40`).
     land_cover_jobs: Arc<Mutex<vegetation_api::LandCoverJobs>>,
+    /// The shore's water plant field, built in blocks as read (`VEG-47`).
+    water_plants: Mutex<crate::simulation::water::plants::WaterPlantCache>,
     /// The backdrop's product and its sampling job's memory (`TERRAIN-41` D1).
     backdrop: Arc<crate::nodes::sim::render::stream::layers::backdrop::BackdropShared>,
     /// The graded edit journal's latest serial (`T61 (2)`), read without the core lock.
@@ -609,6 +611,7 @@ impl INode3D for SimulationNode {
             graded_jobs: Default::default(),
             vegetation_jobs: Default::default(),
             land_cover_jobs: Default::default(),
+            water_plants: Default::default(),
             backdrop: Default::default(),
             graded_edit_serial,
             water_patch_payload_jobs,

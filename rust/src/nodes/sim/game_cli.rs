@@ -47,7 +47,9 @@ metrum-game <command> [arguments] [--json] [--out FILE] [--quiet]
   bounds --packs LIST [--against FILE]    model bounds through glb_bounds, against the
                                           game's (a bounds dump or a manifest mirror)
   biomes WORLD [--png FILE] [--step N]    a world definition's biome map as a new game
-                                          resolves it: samples per class, the map drawn
+                                          resolves it: samples per class, the map drawn;
+        [--layer plants] [--crop X0,Z0,X1,Z1]  the shore's water plants instead; a window
+                                          in world metres
 
 Packs: `test` (the hillside fixture's kinds from the frozen test pack kuopio-test, embedded),
 `test:setback` (its setback versions), `fixture:REPO` (a checkout's city packs,

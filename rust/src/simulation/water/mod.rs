@@ -13,6 +13,8 @@ use crate::simulation::core::sparse_chunk_grid::SparseChunkGrid;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+pub(crate) mod plants;
+
 const DEFAULT_WATER_CHUNK_CELLS: usize = 64;
 /// Texels of neighbouring water each render patch depth texture carries beyond its own samples.
 pub(crate) const WATER_RENDER_PATCH_BORDER_TEXELS: usize = 1;
