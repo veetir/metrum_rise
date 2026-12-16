@@ -16,7 +16,7 @@ const BROADLEAF := 1
 const BUSH := 2
 const ROCK := 3
 const SPECIES_COUNT := 4
-const VARIANT_COUNTS := [12, 12, 21, 6]
+const VARIANT_COUNTS := [12, 12, 27, 6]
 # Variants the appearance seed may pick when no brush named one. Bush variants past these are
 # named yard plants, which the generator must never scatter through a forest.
 const SEED_VARIANT_COUNTS := [12, 12, 6, 6]
@@ -122,7 +122,10 @@ const TRUNK_TOP_WEIGHT := 0.16
 # Yard plants from tools/model_landscape.py, converted like the trees: the bush variants from
 # LANDSCAPE_FIRST_VARIANT on, in the order of the named brush presets in vegetation_api/brush.rs.
 # Then three clipped hedge modules, one metre long, which a line lays end to end, and the yard
-# flowers from tools/model_flowers.py.
+# flowers from tools/model_flowers.py. Past the flowers come each hedge kind's further models,
+# HEDGE_MODELS - 1 per kind in kind order, which no pin names: the patch product picks one of a
+# kind's models per module from its position (vegetation_product.rs), and every model of a kind
+# shares its end profiles, so any one joins any other.
 const LANDSCAPE_MODEL_DIR := "landscape/"
 const LANDSCAPE_FORMS := ["lilac", "spirea", "rose", "cotoneaster", "mugo", "juniper",
 	"hedge_low", "hedge_mid", "hedge_tall",
@@ -130,16 +133,20 @@ const LANDSCAPE_FORMS := ["lilac", "spirea", "rose", "cotoneaster", "mugo", "jun
 const LANDSCAPE_FIRST_VARIANT := 6
 const HEDGE_FIRST_VARIANT := 12
 const HEDGE_VARIANTS := 3
+const HEDGE_MODELS := 3
+const HEDGE_MODEL_FIRST_VARIANT := 21
 # Sway weight per metre above the ground. A shrub bends from its base like the ground plants; a
 # clipped hedge is a dense block and barely moves.
 const SHRUB_SWAY_PER_M := 0.18
 const HEDGE_SWAY_PER_M := 0.03
 # The distant hedge: one box per straight run of modules, from get_vegetation_hedge_runs. Height
 # and width of the low, medium and tall bodies as tools/model_landscape.py builds them, and the
-# colour each module reads as from far enough away that its leaf cards blend.
+# colour each module reads as from far enough away that its leaf cards blend: fitted so a kind's
+# boxes render the mean linear colour of its modules at one pose, 450 m off and 120 m up at noon,
+# from two box colours rendered there (VEG-50, docs/terrain.md).
 const HEDGE_RUN_SIZES: Array[Vector2] = [Vector2(0.90, 0.60), Vector2(1.40, 0.80), Vector2(1.90, 0.90)]
 const HEDGE_RUN_COLORS: Array[Color] = [
-	Color(0.25, 0.35, 0.16), Color(0.33, 0.44, 0.20), Color(0.21, 0.32, 0.24)]
+	Color(0.197, 0.269, 0.057), Color(0.182, 0.253, 0.064), Color(0.119, 0.199, 0.101)]
 static var _hedge_run_meshes: Array[BoxMesh] = []
 # The authored material of each hedge run; the meshes draw its cloud-lit conversion.
 static var _hedge_run_sources: Array[StandardMaterial3D] = []
@@ -223,14 +230,26 @@ static func _canopy_blend(species: int, variant: int) -> ArrayMesh:
 ## Whether a model variant of a species is a clipped hedge module. The flowers follow the
 ## hedges in the variant table, so the hedges are a range rather than everything past the first.
 static func is_hedge(species: int, variant: int) -> bool:
-	return species == BUSH and variant >= HEDGE_FIRST_VARIANT \
-		and variant < HEDGE_FIRST_VARIANT + HEDGE_VARIANTS
+	return species == BUSH and (variant >= HEDGE_MODEL_FIRST_VARIANT
+		or variant >= HEDGE_FIRST_VARIANT and variant < HEDGE_FIRST_VARIANT + HEDGE_VARIANTS)
 
 ## One yard plant. A hedge module stays rigid apart from a faint sway at its top.
+## A pack from before the hedges' further models (VEG-50) draws the kind's first model for them.
 static func _landscape_plant(variant: int) -> ArrayMesh:
-	return _authored_mesh(LANDSCAPE_MODEL_DIR, "landscape.json",
-		LANDSCAPE_FORMS[variant - LANDSCAPE_FIRST_VARIANT] + "_0",
+	var model := landscape_model(variant)
+	if VegetationPack.available() and variant >= HEDGE_MODEL_FIRST_VARIANT \
+			and not FileAccess.file_exists(VegetationPack.path(LANDSCAPE_MODEL_DIR + model + ".glb")):
+		model = model.substr(0, model.rfind("_")) + "_0"
+	return _authored_mesh(LANDSCAPE_MODEL_DIR, "landscape.json", model,
 		HEDGE_SWAY_PER_M if is_hedge(BUSH, variant) else SHRUB_SWAY_PER_M)
+
+## Authored model of one yard plant variant, as "<form>_<model>".
+static func landscape_model(variant: int) -> String:
+	if variant < HEDGE_MODEL_FIRST_VARIANT:
+		return LANDSCAPE_FORMS[variant - LANDSCAPE_FIRST_VARIANT] + "_0"
+	var further := variant - HEDGE_MODEL_FIRST_VARIANT
+	return "%s_%d" % [LANDSCAPE_FORMS[HEDGE_FIRST_VARIANT - LANDSCAPE_FIRST_VARIANT
+		+ further / (HEDGE_MODELS - 1)], further % (HEDGE_MODELS - 1) + 1]
 
 ## Without a vegetation pack every authored plant draws this: a mesh with no surfaces, so the
 ## catalogue and the plants stay as they are and nothing of them is drawn.

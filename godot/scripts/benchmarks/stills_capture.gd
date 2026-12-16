@@ -11,7 +11,7 @@
 ## (the rounds' form: heights above the drawn ground at the eye's and target's plan points), or
 ## {name: "saved"} for the camera the save restored. A view's `settle_frames` overrides the job's, so a
 ## run of views shoots what streams in after a camera move (a view a few frames after a far one).
-## A view's `road`, `remove` and `brush` edit the world before it is shot (`_view_edits`). A view's
+## A view's `road`, `remove`, `brush` and `vegetation_near_m` edit the world before it is shot (`_view_edits`). A view's
 ## `measure` ([{name, rect: [x0, y0, x1, y1]}], fractions of the image) records each region's mean
 ## colour (linear and sRGB) in capture.json and the log (`_measure`). Each image is <out>/<view>[_h<hour>][_plain].png: the hour suffix
 ## when the job has several hours, `_plain` for the walls' flat colour when `walls` is "both".
@@ -307,8 +307,14 @@ func _view_cost() -> Dictionary:
 # A view's edits before it is shot, so a run of views can show the world before and after one:
 # `remove` ({at: [x, z], radius}) clears the plants in a disc as the vegetation tool's Remove
 # does, and `brush` ({at: [x, z], radius}, or false) shows or hides the brush footprint the
-# vegetation and biome tools draw on the ground.
+# vegetation and biome tools draw on the ground. `vegetation_near_m` sets the vegetation's near
+# range probe override (0 for the authored range) and restarts its patches, so one pose can show
+# a yard's hedge modules and, nearer than the authored range, its distant hedge boxes.
 func _view_edits(view: Dictionary) -> void:
+	if view.has("vegetation_near_m"):
+		var vegetation: Node = _scene.get_node("Vegetation")
+		vegetation.near_range_override_m = float(view["vegetation_near_m"])
+		vegetation.rebuild_from_simulation_state()
 	if view.has("road"):
 		# A two-lane road on the ground between two world points, waited for until the network
 		# publishes it (at most 30 s); the view's settle then waits for the terrain under it.

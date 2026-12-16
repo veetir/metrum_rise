@@ -403,3 +403,47 @@ fn fixed_look_uses_the_stored_scale_and_yaw_independently_of_position() {
         "yaw also changes the lean"
     );
 }
+
+// A row of each hedge kind draws every model of its kind, each module's by its position alone:
+// the same in a re-streamed patch with the modules in another order and another origin.
+#[test]
+fn hedge_modules_pick_their_kind_models_by_position() {
+    let mut records = Vec::new();
+    for kind in 0..HEDGE_VARIANTS {
+        let packed = (BUSH + ((HEDGE_FIRST_VARIANT + kind + 1) << SPECIES_BITS)) as f32;
+        for module in 0..24 {
+            let x = 100.5 + module as f32;
+            records.extend_from_slice(&[x, 2.0, 40.0 + 3.0 * kind as f32, 0.0, 0.0, packed]);
+        }
+    }
+    let mut placed = Vec::new();
+    place(&inputs(&records, true), &mut placed);
+    assert_eq!(placed.len(), records.len() / PLACEMENT_STRIDE);
+    let mut seen = [[false; HEDGE_MODELS as usize]; HEDGE_VARIANTS];
+    for (record, p) in records.chunks(PLACEMENT_STRIDE).zip(&placed) {
+        let kind = ((record[2] - 40.0) / 3.0) as usize;
+        let variant = usize::from(p.variant);
+        let model = (0..HEDGE_MODELS as usize)
+            .find(|&model| variant == hedge_model_variant(kind, (model as i64) << 11))
+            .expect("a hedge draws one of its own kind's models");
+        assert!(is_hedge(BUSH, variant) && variant < VARIANT_COUNTS[BUSH]);
+        seen[kind][model] = true;
+    }
+    assert_eq!(seen, [[true; HEDGE_MODELS as usize]; HEDGE_VARIANTS]);
+    // Every kind's models are distinct variants.
+    let mut variants: Vec<usize> = (0..HEDGE_VARIANTS)
+        .flat_map(|kind| (0..HEDGE_MODELS).map(move |model| hedge_model_variant(kind, model << 11)))
+        .collect();
+    variants.sort_unstable();
+    variants.dedup();
+    assert_eq!(variants.len(), HEDGE_VARIANTS * HEDGE_MODELS as usize);
+
+    let reversed: Vec<f32> = records.chunks(PLACEMENT_STRIDE).rev().flatten().copied().collect();
+    let mut moved = inputs(&reversed, true);
+    moved.origin = [64.0, 0.0];
+    let mut again = Vec::new();
+    place(&moved, &mut again);
+    for (p, q) in placed.iter().zip(again.iter().rev()) {
+        assert_eq!(p.variant, q.variant);
+    }
+}
