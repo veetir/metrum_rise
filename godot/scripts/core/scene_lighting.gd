@@ -85,6 +85,14 @@ const SSAO_RADIUS_M := 2.5
 const SSAO_INTENSITY := 1.6
 const SSAO_POWER := 1.4
 const SSAO_LIGHT_AFFECT := 0.20
+# Bloom on what is brighter than white after exposure: the sun's disk and halo, lamps, lit
+# windows. RENDER-15 turned glow off because at default_environment.tres's threshold of 1.5
+# almost nothing bloomed; at 1.0 the low sun and the lamps do. Screen blending cannot push a
+# pixel past white, so a bright sky does not wash out. Its frame cost is unmeasured (it was
+# 0.4-0.5 ms at the old settings).
+const GLOW_INTENSITY := 0.30
+const GLOW_HDR_THRESHOLD := 1.0
+const GLOW_STRENGTH := 1.0
 # The sun subtends about 0.53 degrees. 1.15 doubled the penumbra, which read as noise on
 # small casters such as tree crowns rather than as softness. The full moon subtends the same
 # angle, so the cycle never has a reason to change this and the GPU probe keeps it as a lever.
@@ -591,6 +599,13 @@ func _configure_environment(scene_root: Node) -> void:
 	environment.ssao_intensity = SSAO_INTENSITY
 	environment.ssao_power = SSAO_POWER
 	environment.ssao_light_affect = SSAO_LIGHT_AFFECT
+	environment.glow_enabled = true
+	environment.glow_normalized = true
+	environment.glow_intensity = GLOW_INTENSITY
+	environment.glow_strength = GLOW_STRENGTH
+	environment.glow_bloom = 0.0
+	environment.glow_hdr_threshold = GLOW_HDR_THRESHOLD
+	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
 	environment.fog_enabled = false
 	environment.fog_mode = Environment.FOG_MODE_DEPTH
 	environment.fog_density = 1.0

@@ -200,6 +200,15 @@ reaches them only through that direct share. The water's mirror already turns SS
 frame cost is unmeasured**: `RENDER-15` budgets every screen-space effect (SSIL alone was
 1.5-1.9 ms by day), so SSAO needs a timing check before it lands.
 
+### Bloom
+
+`RENDER-15` turned glow off (2026-10-06, `-0.4-0.5 ms`) because at `default_environment.tres`'s HDR
+threshold of 1.5 almost nothing bloomed. The game's environment turns it on again in
+`scene_lighting.gd` at threshold 1.0, intensity 0.3, screen blend (which cannot push a pixel past
+white), no bloom term: the low sun's disk and halo, lamps and lit windows glow, a daylit sky does
+not. The resource keeps its own glow off for scenes without `SceneLighting`. **Its frame cost is
+unmeasured** and needs a timing check before it lands.
+
 ## Window light reception — RENDER-10
 
 Terrain and site ground now receive screen-space indirect lighting from visible emissive
