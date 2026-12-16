@@ -72,6 +72,11 @@ const FAR_FADE_CURVE := 1.05
 # Share of the haze coloured by the sky behind it (the engine's aerial perspective) rather than
 # by the flat fog colour: warm toward a low sun, cool away from it, blue over a far forest.
 const AERIAL_PERSPECTIVE := 0.35
+# Share of the ambient light the sky's own radiance gives rather than the flat ambient colour:
+# a surface facing up takes the sky above it, one facing down the darker band under the horizon,
+# so a shaded crown or wall keeps its shape instead of one flat tone. Only the materials lit by
+# the engine take it; the ground shaders bake their own ambient floor (scene_ambient_light).
+const AMBIENT_SKY_SHARE := 0.35
 # The sun subtends about 0.53 degrees. 1.15 doubled the penumbra, which read as noise on
 # small casters such as tree crowns rather than as softness. The full moon subtends the same
 # angle, so the cycle never has a reason to change this and the GPU probe keeps it as a lever.
@@ -571,7 +576,8 @@ func _configure_environment(scene_root: Node) -> void:
 	world_environment.environment = environment
 	environment.background_mode = Environment.BG_SKY
 	environment.sky = _create_hemisphere_sky()
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	environment.ambient_light_sky_contribution = AMBIENT_SKY_SHARE
 	environment.fog_enabled = false
 	environment.fog_mode = Environment.FOG_MODE_DEPTH
 	environment.fog_density = 1.0

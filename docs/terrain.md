@@ -180,6 +180,16 @@ water's mirror reads the main environment's begin, end and curve, so its fog fad
 in, where the far plane is about 1.3 km, the haze now starts about 80 m out instead of about
 400 m.
 
+### Ambient from the sky
+
+The environment's ambient was one flat colour (`AMBIENT_SOURCE_COLOR`), so a shaded crown or wall
+was one tone whichever way it faced. It now takes `AMBIENT_SKY_SHARE` of its light from the sky's
+radiance (`AMBIENT_SOURCE_SKY`, `ambient_light_sky_contribution`): a face turned up takes the sky
+above it, one turned down the darker band below the horizon. Only engine-lit materials (plants,
+trees, impostors, buildings, vehicles) take it; the terrain, grass, site ground and water override
+`IRRADIANCE` and keep their own ambient floor. It lightens the same shade the shadow fill
+(`RENDER-86`) lightens, so the two are measured together below.
+
 ## Window light reception — RENDER-10
 
 Terrain and site ground now receive screen-space indirect lighting from visible emissive
