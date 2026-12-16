@@ -29049,6 +29049,26 @@ lies past the `40 m` patch switch, though, and three things followed from that:
   skips its land sets' walk, which stays exact (a land plant needs an open nearest point). The
   lakes cost that `O(tile lattice points)` scan instead of the shore placements' walk.
 
+The heath's far colour (`VEG-46`, 2026-12-16). With the tiles' mean albedo from above
+(`0.379, 0.381, 0.222`) as the dry heath far colour, the terrain past the patches drew near white
+against patches at about `0.22, 0.20, 0.11` linear (survey `heath_150m`, noon). A shader-only
+`0.167, 0.156, 0.103` made it continuous. The terrain's far colour takes no multiplier the
+patches miss at these albedos: `UNDERSTORY_FAR_LIFT` (`1.8`) offsets the terrain's own ground
+light (sun in albedo squared, ambient `0.5` times the crowns' sky share), and on the heath, where
+the `40 m` crown average saturates the stand ramp, it applies in full as on the mesic floor. The
+patches do not draw the tiles' albedo. Their baked albedo is `0.20, 0.20, 0.12` in the frames a
+150 m view reads, and their plants' normals take `0.83` of a level ground's noon sun
+(`vegetation_diffuse_light`, any turn), so they draw a level ground of `0.170, 0.166, 0.099`.
+That is the far colour now, in `DUFF` and `UNDERSTORY_FAR_COLORS` alike; rocky's is `0.163,
+0.157, 0.093` the same way. It is within `0.01` of the continuous shader-only colour. Lit by the
+engine as the duff is, it reads `0.22, 0.20, 0.10`, so duff, patches and terrain agree on one
+constant. The mesic patches give `0.046, 0.064, 0.016` against the mesic `0.05, 0.07, 0.025`;
+the other sets are unchanged. The near duff colours take the heath round's sand-and-litter tan.
+`understory_floor_drape_test` checks the terrain mirrors `DUFF` and that the two heath colours are
+within 3 % of what their patches draw. Limit: the terrain's ground light is quadratic in albedo,
+so the lift matches the duff only for far colours near these; at `0.38` the terrain reads about
+1.4 times the duff.
+
 Order: the table and grass by default (`VEG-45`), the forest floor finished as one set against
 the birch concept, including the open `VEG-43` faults (`VEG-46`), the shore (`VEG-47`), rocks
 (`VEG-48`), then rock heath (`VEG-49`). A road verge is grass by the same table. Where the art
