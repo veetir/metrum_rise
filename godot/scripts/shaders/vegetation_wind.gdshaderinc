@@ -84,6 +84,7 @@ vec3 vegetation_caster_setback(vec3 vertex, vec3 tree_origin, float tree_scale, 
 }
 
 #include "res://scripts/shaders/weather_wind.gdshaderinc"
+#include "res://scripts/shaders/grass_wind.gdshaderinc"
 
 // World XZ direction of the sway's travelling wave. Fixed: turning it with the weather would
 // swing every phase across a forest at once. Trees bend along weather_wind_direction.
@@ -261,6 +262,30 @@ vec3 vegetation_wind_offset(vec2 instance_xz, float weight, float clock, float d
 	return vec3(offset.x, 0.0, offset.y);
 }
 
+// The forest floor's upright plants (VEG-47; the lakeshore's reeds, sedge, meadowsweet, gale and
+// willow) bend as the grass at their root does: the tip angle grass_wind_lean gives there, taken
+// by a point in proportion to its height on the plant, as a blade's point takes it by its share
+// of the blade, so the base stays still and the tips move. Returns the world offset of a point
+// `y_m` above the root of a plant `height_m` tall. Only the root participates, so the plant
+// bends whole. Gated as the trees' sway is (vegetation_wind_visibility) by the tip's fair-weather
+// lean, FLOOR_WIND_TIP_LEAN of the plant's height, so distant reeds hold still instead of
+// flipping pixels. O(1) per vertex: one gust lookup and four sines.
+const float FLOOR_WIND_TIP_LEAN = 0.2;
+
+vec3 floor_wind_bend(vec2 root_xz, float y_m, float height_m, float distance_m, vec2 viewport) {
+	if (height_m <= 0.0 || y_m <= 0.0) {
+		return vec3(0.0);
+	}
+	float visible = vegetation_wind_visibility(distance_m, viewport, FLOOR_WIND_TIP_LEAN * height_m);
+	if (visible <= 0.0) {
+		return vec3(0.0);
+	}
+	float wave;
+	float bend = min(grass_wind_lean(root_xz, wave), 1.15) * visible * min(y_m / height_m, 1.0);
+	vec2 downwind = vegetation_wind_direction();
+	return vec3(downwind.x * sin(bend) * y_m, (cos(bend) - 1.0) * y_m, downwind.y * sin(bend) * y_m);
+}
+
 // Transmission tint for light passing through a leaf, not reflecting off it.
 uniform vec3 foliage_backlight : source_color = vec3(0.080, 0.150, 0.040);
 
@@ -268,8 +293,8 @@ uniform vec3 foliage_backlight : source_color = vec3(0.080, 0.150, 0.040);
 // would cost draw calls on a scatter that is already draw-call bound, so the authored
 // palette's green bias is the discriminator: every foliage colour has g well above r,
 // every bark and rock colour does not. No per-vertex tag and no extra attribute.
-vec3 vegetation_backlight(vec3 albedo) {
-	return foliage_backlight * smoothstep(0.0, 0.05, albedo.g - albedo.r);
+vec3 vegetation_backlight(vec3 leaf_albedo) {
+	return foliage_backlight * smoothstep(0.0, 0.05, leaf_albedo.g - leaf_albedo.r);
 }
 
 // Leaves a gust turns over show their paler undersides, so a strong wind's gusts roll across a

@@ -3,7 +3,7 @@
 ## The forest floor's drape (understory_floor.gd `_drape`): the ground under the floor is the
 ## terrain's drawn triangles, a PlaneMesh's on its (1, 0)-(0, 1) diagonal and graded cells' on
 ## (0, 0)-(1, 1), at the patch's step, not the bilinear source the graded query answers.
-## And its water forms (VEG-47): a lily floats at the water's surface, a reed roots on the bed,
+## And its water forms (VEG-47): a lily floats on the water's surface, a reed roots on the bed,
 ## both only in shallow water and only by a shore. And the patch level on slopes (VEG-48): a
 ## cell lays as many patches down the fall line as keep each one's share of the slope covered.
 ## And past the patch switch a water form keeps its impostor, which no patch replaces, and the dry
@@ -67,7 +67,11 @@ func _water_forms() -> void:
 		"water_depth": PackedFloat32Array([0, 0, 0, 0.5, 0.5, 0.5, 2, 2, 2]),
 		"water_level": PackedFloat32Array([0, 0, 0, 5, 5, 5, 5, 5, 5])}
 	var origin := Vector2(10, 20)
-	_near(Floor._water_height(ground, origin, 1.0, Vector2(11.2, 21.1), true), 5.0, "a lily at the surface")
+	# A lily floats over the surface as drawn (shore_float_wind_test), or lies just under it.
+	var lily := Floor._water_height(ground, origin, 1.0, Vector2(11.2, 21.1), true)
+	var drawn := 5.0 + Floor.WATER_SURFACE_LIFT_M
+	_expect(absf(lily - drawn - Floor.FLOAT_M) < 1e-4 or absf(lily - drawn + Floor.SUNK_M) < 1e-4,
+		"a lily at the surface: %f" % lily)
 	_near(Floor._water_height(ground, origin, 1.0, Vector2(11.2, 21.1), false), 4.5, "a reed on the bed")
 	_expect(is_nan(Floor._water_height(ground, origin, 1.0, Vector2(11, 20.2), true)), "none on land")
 	_expect(is_nan(Floor._water_height(ground, origin, 1.0, Vector2(11, 22), true)), "none in deep water")

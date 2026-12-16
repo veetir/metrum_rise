@@ -65,6 +65,7 @@ global uniform float scene_ambient_desaturation;
 #include "res://scripts/shaders/ground_grass.gdshaderinc"
 #include "res://scripts/shaders/terrain_grain.gdshaderinc"
 #include "res://scripts/shaders/weather_wind.gdshaderinc"
+#include "res://scripts/shaders/grass_wind.gdshaderinc"
 #include "res://scripts/shaders/weather_clouds.gdshaderinc"
 #include "res://scripts/shaders/terrain_relief_light.gdshaderinc"
 #include "res://scripts/shaders/weather_rain.gdshaderinc"
@@ -233,17 +234,11 @@ void vertex() {
 			cell_random(cell, 331u + part * 7919u) * 64.0);
 		vec2 blade_xz = even ? turn[0] * (UV2.x * card_width) : turn * (VERTEX.xz * card_width);
 		float root_slope_y = dot(surface.yz, blade_xz);
-		// The wave runs along a fixed direction (see weather_wind_direction); the blades bend
-		// downwind.
-		const vec2 wave_along = vec2(0.94385836, 0.33035042);
+		// The blades bend downwind on the wind's travelling wave (grass_wind_lean).
 		vec2 downwind = weather_wind_direction / max(length(weather_wind_direction), 0.0001);
-		float gust_factor = weather_gust_factor(weather_gust(xz));
 		float storminess = weather_storminess();
-		// Quantize the fundamental before multiples: all phases close at the clock wrap.
-		float phase = dot(xz, wave_along) * TAU / 14.0 - weather_wind.x * weather_wind_omega(2.4);
-		float wave = sin(phase) * 0.5 + 0.5;
-		float lean = min(weather_wind.y, 3.5) * gust_factor
-			* (0.10 + storminess * 0.12 + wave * mix(0.10, 0.24, storminess));
+		float wave;
+		float lean = grass_wind_lean(xz, wave);
 		lean *= mix(1.0, 0.35, forest_cover) * mix(1.0, 1.2, field_cover);
 		lean = min(lean, 1.15);
 		float bend = lean * UV.y;

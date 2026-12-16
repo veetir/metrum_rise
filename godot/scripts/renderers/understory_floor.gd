@@ -54,6 +54,24 @@ const LIES_FLAT := ["bedrock", "log", "lichen", "moss", "drymoss", "litter", "du
 const WATER_FORMS := ["lily", "reed"]
 const SURFACE_FORMS := ["lily"]
 const WATER_DEPTH_M := Vector2(0.05, 1.2)
+# A floating form's height over the water the game draws: get_floor_ground's water_level is the
+# surface's level, and water.gdshader draws it WATER_SURFACE_LIFT_M above that (its constant of
+# the name). A pad has no thickness, so at the level itself it lay under the drawn surface and the
+# water drew over it near the camera. It floats FLOAT_M over the drawn surface, at every level
+# (the impostor lies in the plane through it, floor_impostor.gdshaderinc), except SUNK_SHARE of
+# the pads, which lie SUNK_M under it, as some leaves of a real lake do, and show through the
+# water as a darker layer.
+const WATER_SURFACE_LIFT_M := 0.05
+const FLOAT_M := 0.025
+const SUNK_SHARE := 0.2
+const SUNK_M := 0.04
+# Forms that bend in the wind as the grass does (vegetation_wind.gdshaderinc floor_wind_bend), by
+# their model name less its index: the lakeshore's upright plants. The heath's dwarf shrubs are
+# stiff woody mats a hand high, which a grass's bend would move by under a centimetre; the
+# forest floor's bilberry and fern sway already through their card material
+# (TreeSpecies.SHRUB_SWAY_PER_M). Lilies float and keep still.
+const SWAY_FORMS := ["shore_reed", "shore_sedge", "shore_meadowsweet", "shore_gale",
+	"shore_willow", "shore_green", "reed"]
 # Biome ids (biome.rs) for the shore's water: water within SHORE_REACH_TEXELS biome texels
 # (8 m each) of lakeshore takes the lakeshore set's water forms.
 const WATER_BIOME := 11
@@ -170,6 +188,10 @@ var _models: PackedStringArray = []
 var _lies_flat := PackedByteArray()
 # Per model index: 0 for a land form, 1 for a water form on the bed, 2 for one at the surface.
 var _water_form := PackedByteArray()
+# Per mesh name, its height when it sways (SWAY_FORMS), else 0 (_sway_height); per model index,
+# its reduced model's, which its impostor bends by, or -1 until asked (_impostor_sway).
+var _sway_heights := {}
+var _impostor_sways := PackedFloat32Array()
 # Whether the near chunks show (the camera is under REDUCED_M) and the far ones (under
 # PATCH_END_M); hidden, they are kept for the camera's return.
 var _near_shown := true
@@ -787,8 +809,11 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 				(transforms.get_or_add(group, []) as Array).append(at)
 				if key == IMPOSTOR_KEY or key == WATER_IMPOSTOR_KEY:
 					# A lying mat's impostor lies on the ground too (floor_impostor.gdshaderinc).
+					# A floating pad's lies on the water (2), and an upright plant's bends (its
+					# height in z).
 					(build[key] as Array).append(Color(_impostor_layers[_models[model[i]]],
-						float(_lies_flat[model[i]]), 0.0, 0.0))
+						2.0 if water == 2 else float(_lies_flat[model[i]]),
+						_impostor_sway(model[i]), 0.0))
 
 # Whether any lattice point of the tile at `lo`, `size` a side, is open ground.
 static func _tile_has_open(build: Dictionary, lo: Vector2, size: float) -> bool:
@@ -866,6 +891,9 @@ func _finish(build: Dictionary) -> void:
 			for at: Transform3D in list:
 				radius = maxf(radius, at.origin.distance_to(centre))
 			draw.visibility_range_end = end_m + radius
+		var sway := _sway_height(name)
+		if sway > 0.0:
+			draw.set_instance_shader_parameter(&"floor_sway_height_m", sway)
 		var form := name.get_slice("_", 0)
 		draw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON \
 			if not name.ends_with("_lod1") and SHADOW_FORMS.has(form) \
@@ -934,6 +962,23 @@ func _mesh(name: String) -> ArrayMesh:
 			IMPOSTOR_SWITCH_M) if _impostor_layers.has(base) else FLOOR_FADE_M)
 	_meshes[name] = mesh
 	return mesh
+
+# A mesh's height in its model's metres when its form sways (SWAY_FORMS), else 0: the floor's
+# opaque material bends it by its share of this (floor_sway_height_m). Once per mesh.
+func _sway_height(mesh_name: String) -> float:
+	if not _sway_heights.has(mesh_name):
+		var base := mesh_name.trim_suffix("_lod1")
+		_sway_heights[mesh_name] = _mesh(mesh_name).get_aabb().end.y \
+			if SWAY_FORMS.has(base.substr(0, base.rfind("_"))) else 0.0
+	return _sway_heights[mesh_name]
+
+func _impostor_sway(model_index: int) -> float:
+	if _impostor_sways.size() != _models.size():
+		_impostor_sways.resize(_models.size())
+		_impostor_sways.fill(-1.0)
+	if _impostor_sways[model_index] < 0.0:
+		_impostor_sways[model_index] = _sway_height(_models[model_index] + "_lod1")
+	return _impostor_sways[model_index]
 
 # The duff under the floor: GROUND_STEP_M cells over the cover lattice, the colour of the set at
 # each vertex, dithered out with the cover so its edge frays like the plants'.
@@ -1078,9 +1123,10 @@ static func _water_kind(model_name: String) -> int:
 	return 2 if SURFACE_FORMS.has(form) else 1
 
 # The height a water form stands at, at xz on the floor ground's lattice (get_floor_ground, `n`
-# points of `step` from `origin`): the water's surface for a floating form, the bed for a rooted
-# one, read at the nearest lattice point. NAN where that point is land or its depth lies outside
-# WATER_DEPTH_M. O(1).
+# points of `step` from `origin`): FLOAT_M over the drawn water surface for a floating form (or
+# SUNK_M under it for SUNK_SHARE of them, by a hash of xz), the bed for a rooted one, read at the
+# nearest lattice point. NAN where that point is land or its depth lies outside WATER_DEPTH_M.
+# O(1).
 static func _water_height(ground: Dictionary, origin: Vector2, step: float, xz: Vector2, surface: bool) -> float:
 	var depths: PackedFloat32Array = ground.get("water_depth", PackedFloat32Array())
 	var n: int = ground.get("n", 0)
@@ -1092,7 +1138,9 @@ static func _water_height(ground: Dictionary, origin: Vector2, step: float, xz: 
 	if depth < WATER_DEPTH_M.x or depth > WATER_DEPTH_M.y:
 		return NAN
 	if surface:
-		return (ground["water_level"] as PackedFloat32Array)[at]
+		var sunk := float(_hash(int(xz.x * 100.0) + 7919, int(xz.y * 100.0)) % 10007) / 10007.0 < SUNK_SHARE
+		return (ground["water_level"] as PackedFloat32Array)[at] + WATER_SURFACE_LIFT_M \
+			+ (-SUNK_M if sunk else FLOAT_M)
 	return (ground["heights"] as PackedFloat32Array)[at]
 
 # The share of open-canopy sets over each biome texel and its eight neighbours, about the span of

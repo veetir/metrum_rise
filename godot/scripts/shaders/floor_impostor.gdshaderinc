@@ -27,6 +27,9 @@ const float FOOT_Y = 0.02;
 // Metres a quad laid on the ground (a patch, or a low mat's impostor) stands nearer along the
 // view: a base, and a share of its distance.
 const vec2 PATCH_PULL = vec2(0.15, 0.003);
+// The most a floating pad's corner slides along the view onto its plane, in quad sizes: a view
+// down to a degree above the water.
+const float FLOAT_SLIDE = 50.0;
 #ifdef FLOOR_IMPOSTOR_FLAT
 // The far chunk's cover lattice (understory_floor.gd _far_cover_row: open ground, the floor's set
 // and the stand ramp, 0 to 1) and its bounds (origin xz, size xz). A patch draws a pixel where a
@@ -147,7 +150,15 @@ void vertex() {
 	VERTEX = transpose(to_frame) * VERTEX;
 	view = transpose(to_frame) * view;
 #else
-	if (INSTANCE_CUSTOM.y > 0.5) {
+	if (INSTANCE_CUSTOM.y > 1.5) {
+		// A pad floating on the water (INSTANCE_CUSTOM.y 2; understory_floor.gd SURFACE_FORMS),
+		// its instance at the height it floats: every corner slides along the view onto the
+		// plane through it, unbounded but for a camera at the water's own level. The views are
+		// orthographic, so the pad lies in its own plane, all of it above the water the near
+		// levels float over. Standing, the near half of a pad's image sank under the surface and
+		// the far half stood up to a tenth of a metre above it.
+		VERTEX += view * clamp(-VERTEX.y / max(view.y, 0.02), -FLOAT_SLIDE * size, FLOAT_SLIDE * size);
+	} else if (INSTANCE_CUSTOM.y > 0.5) {
 		// A low mat that lies along the ground (lichen, moss, litter; INSTANCE_CUSTOM.y, its
 		// transform already tilted to the slope): standing, a grazing view sank most of the quad
 		// and the mats between 24 and 40 m left bare ground. It lies on its own ground plane as a
@@ -156,6 +167,15 @@ void vertex() {
 		VERTEX += view * (PATCH_PULL.x + PATCH_PULL.y * length(camera_object - VERTEX));
 	} else if (VERTEX.y < FOOT_Y) {
 		VERTEX += view * min((FOOT_Y - VERTEX.y) / max(view.y, 0.001), size);
+	}
+	if (INSTANCE_CUSTOM.z > 0.0) {
+		// An upright plant that sways (INSTANCE_CUSTOM.z its height, as its models' floor_sway_height_m)
+		// bends its quad as its reduced model bends, by each corner's height, so the hand-over
+		// keeps the motion.
+		float scale = length(MODEL_MATRIX[1].xyz);
+		vec3 bend = floor_wind_bend(MODEL_MATRIX[3].xz, VERTEX.y * scale, INSTANCE_CUSTOM.z * scale,
+			distance(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz), VIEWPORT_SIZE);
+		VERTEX += transpose(mat3(MODEL_MATRIX)) * bend / (scale * scale);
 	}
 #endif
 	NORMAL = view;
