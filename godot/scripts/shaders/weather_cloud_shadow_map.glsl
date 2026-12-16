@@ -29,6 +29,7 @@ layout(r16f, set = 0, binding = 1) uniform restrict writeonly image2D output_ima
 const float SHADOW_EXTINCTION = 3.0;
 const float DECK_MEAN_DENSITY = 0.73;
 const float SHAPE_TEXELS = 1024.0;
+const float MIN_PATH_SUN_Y = 0.24;
 
 void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
@@ -41,6 +42,6 @@ void main() {
 	float lod = clamp(log2(max(penumbra / SHAPE_TEXEL_M, 1.0)), 0.0, log2(SHAPE_TEXELS));
 	float density = weather_presence(deck, lod, weather_region(deck));
 	density = mix(density, DECK_MEAN_DENSITY, smoothstep(0.8, 1.0, params.clouds.z) * 0.65);
-	float transmission = exp(-SHADOW_EXTINCTION * params.clouds.w * density / max(sun.y, 0.08));
+	float transmission = exp(-SHADOW_EXTINCTION * params.clouds.w * density / max(sun.y, MIN_PATH_SUN_Y));
 	imageStore(output_image, pixel, vec4(transmission, 0.0, 0.0, 1.0));
 }

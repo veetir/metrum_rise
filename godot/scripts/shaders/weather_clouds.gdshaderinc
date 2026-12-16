@@ -51,6 +51,11 @@ const float WEATHER_CLOUD_SHADOW_EXTINCTION = 3.0;
 // behind a cloud and nothing darkened. Low shadows land tens of kilometres from their cloud,
 // which the tiling map and the deck's own spread make no different from a near one.
 const float WEATHER_CLOUD_SHADOW_MIN_SUN_Y = 0.005;
+// The sun's slant path through the deck lengthens the optical depth as 1 / sun.y, held to at
+// most this sine (the sun at 14 degrees, about four times the overhead depth; `RENDER-87`). At
+// 0.08 (4.6 degrees, twelve times) even a fair cloud's thin edge took the whole sun at golden
+// hour, and the broken deck's shadows merged into one dark ground under the orange sky.
+const float WEATHER_CLOUD_SHADOW_MIN_PATH_SUN_Y = 0.24;
 // Mean density of a closed deck; overcast shadows lean towards it so they read as dull light
 // rather than as a pattern of dark patches.
 const float WEATHER_CLOUD_DECK_MEAN_DENSITY = 0.73;
@@ -147,7 +152,7 @@ float weather_cloud_shadow(vec3 world_position, float footprint_m) {
 		density = mix(density, WEATHER_CLOUD_DECK_MEAN_DENSITY,
 			smoothstep(0.8, 1.0, weather_clouds.z) * 0.65);
 		transmission = exp(-WEATHER_CLOUD_SHADOW_EXTINCTION * weather_clouds.w * density
-			/ max(sun.y, 0.08));
+			/ max(sun.y, WEATHER_CLOUD_SHADOW_MIN_PATH_SUN_Y));
 	}
 	return mix(1.0, transmission,
 		smoothstep(WEATHER_CLOUD_SHADOW_MIN_SUN_Y, 0.02, sun.y) * weather_sun.w);

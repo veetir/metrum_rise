@@ -224,6 +224,16 @@ trees, cards, impostors and floor impostors) goes from `(0.08, 0.15, 0.04)` to `
 0.12)`, about four times as strong and a little yellower, so a crown seen against a low sun glows
 at its thin edges instead of staying as dark as its shaded side. It shows only toward the sun.
 
+### Cloud shadow at a low sun
+
+The cloud shadow's optical depth grows with the sun's slant path, `1 / sun.y`, which was held to at
+most `1 / 0.08` (the sun at 4.6 degrees, twelve times the overhead depth): at golden hour even a
+fair cloud's thin edge took the whole sun and a broken deck's shadows merged into one dark ground.
+It is now held to `1 / 0.24` (14 degrees, about four times;
+`WEATHER_CLOUD_SHADOW_MIN_PATH_SUN_Y` in `weather_clouds.gdshaderinc` and its copy in
+`weather_cloud_shadow_map.glsl`). Above 14 degrees nothing changes. The stills run in clear
+weather, so they do not show this part.
+
 ## Window light reception — RENDER-10
 
 Terrain and site ground now receive screen-space indirect lighting from visible emissive
@@ -25463,7 +25473,7 @@ Weather, clouds and the night sky (`RENDER-16`, `RENDER-17`, `RENDER-20`, `RENDE
   rain shafts under distant cells, and wet roads: the Finnish asphalt and footpath shaders
   (`ROAD-56`) have a `wetness` input the weather does not drive yet.
 - **Shadows.** `weather_cloud_sun()` attenuates only the directional light, by
-  `exp(-3 x density x optical depth / max(sun.y, 0.08))`, so a dense core takes the sun away as
+  `exp(-3 x density x optical depth / max(sun.y, 0.24))` (`0.08` before `RENDER-87`), so a dense core takes the sun away as
   fully as a tree's cast shadow while ambient light remains. The shadow fades in between 0.3 and
   1.1 degrees of sun elevation, so a setting sun still goes behind a cloud. Every lit world
   material receives it (see the rule above): terrain, water, vegetation and paving in their own
