@@ -409,7 +409,9 @@ int understory_set(int id) {
 	if (id == 0 || id == 1 || id == 4 || id == 5 || id == 10) return 0; // forest floor: mesic
 	if (id == 2 || id == 9) return 1; // rock heath: dry_heath
 	if (id == 3) return 2; // rock heath with bedrock: rocky
-	if (id == 7) return 6; // shore: lakeshore
+	// Shore: lakeshore, and the dry rim of a water texel (an 8 m texel is water where its sample
+	// is, so the bank above the drawn waterline inside it is land; the bed colour covers the rest).
+	if (id == 7 || id == 11) return 6;
 	return -1;
 }
 // The forest floor's far colour (linear albedo) per set in SET_NAMES order: the DUFF far colours

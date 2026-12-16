@@ -29038,6 +29038,16 @@ lies past the `40 m` patch switch, though, and three things followed from that:
   the drawn surface stands above its ground (`floor_water_depth`). That surface is the mean level
   of the cell's wet samples (`WaterSystem::visible_surface_world`), the level water.gdshader draws
   a shoreline cell at. The cost is `O(1)` a point, and only where the bilinear depth is positive.
+- The squares stayed. A headless run of the floor's build at about `(-1165, 3160)`, cell by cell,
+  showed dry, open points (no water depth) whose biome texel is water (11). An 8 m texel is water
+  where its sample is, so the bank above the drawn waterline inside it is land. Water grew no
+  floor set, so those points had no cover, no plants and no patches, and the terrain painted its
+  bare meadow grass with the grass turf's dots in stepped 8 m squares. Both now give water the
+  lakeshore set (`BIOME_SETS`, `understory_set`). Land forms keep to open points, so only the dry
+  rim grows the shore, and the bed colour still covers the floor colour under water. Water now
+  also counts as open canopy in the open share beside it. A near tile with no open lattice point
+  skips its land sets' walk, which stays exact (a land plant needs an open nearest point). The
+  lakes cost that `O(tile lattice points)` scan instead of the shore placements' walk.
 
 Order: the table and grass by default (`VEG-45`), the forest floor finished as one set against
 the birch concept, including the open `VEG-43` faults (`VEG-46`), the shore (`VEG-47`), rocks

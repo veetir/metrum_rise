@@ -64,13 +64,16 @@ const TILT_REACH_M := 1.5
 # Biome id (biome.rs) to floor set: the ground looks (VEG-45, terrain.md "Ground looks"). Forest
 # floor: mesic, herb-rich, spruce mire, pine mire (a wet bog of sphagnum and dwarf shrubs, never
 # lichen) and clearcut. Rock heath: dry heath and esker, and rocky forest with the same plants
-# and its bedrock. Shore: lakeshore. Every other class (open mire, meadow, water) is grass and
-# grows no floor. The sets no look uses (herb_rich, spruce_mire, pine_mire) stay loaded from the
+# and its bedrock. Shore: lakeshore, and water: a water texel is water where its 8 m sample is,
+# so the bank above the drawn waterline inside it is dry land, which grew nothing and showed the
+# terrain's bare grass as stepped squares beside the water. Land forms keep to open (dry) points,
+# so only that rim grows the shore. Every other class (open mire, meadow) is grass and grows no
+# floor. The sets no look uses (herb_rich, spruce_mire, pine_mire) stay loaded from the
 # pack until one does.
 # terrain_surface.gdshaderinc understory_set matches.
 const BIOME_SETS := {
 	0: "mesic", 1: "mesic", 2: "dry_heath", 3: "rocky", 4: "mesic", 5: "mesic",
-	7: "lakeshore", 9: "dry_heath", 10: "mesic",
+	7: "lakeshore", 9: "dry_heath", 10: "mesic", 11: "lakeshore",
 }
 const SET_NAMES := ["mesic", "dry_heath", "rocky", "spruce_mire", "pine_mire", "herb_rich", "lakeshore"]
 # Sets of open-canopy site types: heath, rock, open bog and shore stay what they are under a few
@@ -705,12 +708,20 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 	var tile_centre := tile_lo + Vector2.ONE * tile_m * 0.5
 	# Which sets reach this tile: the jittered set at its corners and centre.
 	var present := {}
+	var shore_water := false
 	for corner in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1), Vector2(0.5, 0.5)]:
 		var s := _set_at(build, tile_lo + corner * tile_m)
 		if s != "":
 			present[s] = true
 		if _water_set_at(build, tile_lo + corner * tile_m) != "":
-			present[BIOME_SETS[LAKESHORE_BIOME]] = true
+			shore_water = true
+	# A tile with no open ground holds no land plants: its land sets' walk is skipped, as the
+	# open lakes (water grows the shore set on its dry rim) would otherwise walk every shore
+	# placement only to reject it. O(tile lattice points).
+	if not present.is_empty() and not _tile_has_open(build, tile_lo, tile_m):
+		present.clear()
+	if shore_water:
+		present[BIOME_SETS[LAKESHORE_BIOME]] = true
 	if present.is_empty():
 		return
 	var h := _hash(tx, tz)
@@ -774,6 +785,18 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 					# A lying mat's impostor lies on the ground too (floor_impostor.gdshaderinc).
 					(build[key] as Array).append(Color(_impostor_layers[_models[model[i]]],
 						float(_lies_flat[model[i]]), 0.0, 0.0))
+
+# Whether any lattice point of the tile at `lo`, `size` a side, is open ground.
+static func _tile_has_open(build: Dictionary, lo: Vector2, size: float) -> bool:
+	var n: int = build["n"]
+	var open: PackedByteArray = build["ground"]["open"]
+	var first := ((lo - (build["origin"] as Vector2)) / GROUND_STEP_M).round()
+	var span := int(size / GROUND_STEP_M)
+	for j in range(maxi(int(first.y), 0), mini(int(first.y) + span + 1, n)):
+		for i in range(maxi(int(first.x), 0), mini(int(first.x) + span + 1, n)):
+			if open[j * n + i] == 1:
+				return true
+	return false
 
 # The camera distance past which a level keeps none of its plants (floor_fade.gdshaderinc): the
 # full model's switch, and a reduced model's impostor switch; 0 for the levels that last to the

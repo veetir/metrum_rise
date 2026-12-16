@@ -6,7 +6,8 @@
 ## And its water forms (VEG-47): a lily floats at the water's surface, a reed roots on the bed,
 ## both only in shallow water and only by a shore. And the patch level on slopes (VEG-48): a
 ## cell lays as many patches down the fall line as keep each one's share of the slope covered.
-## And past the patch switch a water form keeps its impostor, which no patch replaces (VEG-47).
+## And past the patch switch a water form keeps its impostor, which no patch replaces, and the dry
+## rim of a water texel grows the shore while a tile with no open ground walks no land set (VEG-47).
 extends SceneTree
 
 const Floor := preload("res://scripts/renderers/understory_floor.gd")
@@ -43,6 +44,7 @@ func _initialize() -> void:
 	_water_forms()
 	_steep_patches()
 	_water_kept()
+	_water_rim()
 	if _failures > 0:
 		push_error("understory_floor_drape_test: %d failures" % _failures)
 		quit(1)
@@ -129,6 +131,26 @@ func _water_kept() -> void:
 	# Without a patch bake every impostor fades at the ring's end already.
 	floor_node._patch_sets = {}
 	_expect(floor_node._level_keys("lily_0", far) == [Floor.IMPOSTOR_KEY], "no patches, the plain impostor")
+	floor_node.free()
+
+# A water texel's dry rim takes the shore set; a tile only grows land plants with open ground.
+func _water_rim() -> void:
+	var floor_node: Node3D = Floor.new()
+	_expect(Floor.BIOME_SETS.get(Floor.WATER_BIOME) == "lakeshore", "a water texel's rim is shore")
+	# 8 m texels from (0, 0): water then mesic; the jitter moves the point at most 3.5 m.
+	var build := {"biome": {"origin": Vector2.ZERO, "texel_m": 8.0, "width": 3, "height": 1,
+		"bytes": PackedByteArray([11, 11, 0])}}
+	_expect(floor_node._set_at(build, Vector2(8.0, 4.0)) == "lakeshore", "the rim grows the shore")
+	# A 13 x 13 lattice at 1 m: one open point at (12, 12) is the tile's far corner.
+	var open := PackedByteArray()
+	open.resize(169)
+	build["n"] = 13
+	build["origin"] = Vector2.ZERO
+	build["ground"] = {"open": open}
+	_expect(not Floor._tile_has_open(build, Vector2.ZERO, 12.0), "a tile on water has no open ground")
+	open[168] = 1
+	build["ground"] = {"open": open}
+	_expect(Floor._tile_has_open(build, Vector2.ZERO, 12.0), "its far corner counts")
 	floor_node.free()
 
 func _near(value: float, expected: float, message: String) -> void:
