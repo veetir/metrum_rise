@@ -29025,8 +29025,12 @@ lies past the `40 m` patch switch, though, and three things followed from that:
   the lifted ground glowed brighter than the patches on it, and the plants vanished against it.
   The lift now goes to 1 as the open-canopy share rises and the crown cover falls. Ground that
   is not open-canopy is unchanged.
-- The terrain drew the floor's far colour over the bed of the shallows, where the floor grows
-  nothing. Where the watermap holds water, the bed keeps its own colour now.
+- The water's alpha fades to nothing at the waterline (`shore_mask`), so the shallows showed
+  the ground's land colour as a flat lime sheet on the water: the shore's far colour, and once
+  that stopped at a hard depth cut, blocky grass. The terrain now draws a lake bed under water,
+  dark silt (`LAKE_BED_COLOR`) reached over the first `0.25 m` of the watermap's depth
+  (`LAKE_BED_DEPTH_M`). That changes every lake's shallows, not only the lakeshore's. The depth
+  is bilinear over 8 m cells, so the bed fades in smoothly and leaves a damp margin on the bank.
 
 Order: the table and grass by default (`VEG-45`), the forest floor finished as one set against
 the birch concept, including the open `VEG-43` faults (`VEG-46`), the shore (`VEG-47`), rocks

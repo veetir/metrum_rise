@@ -457,6 +457,10 @@ float understory_open_share(vec2 world_xz) {
 // The floor's stand ramp over the crown cover's ~40 m mean (STAND_RAMP in understory_floor.gd).
 const vec2 UNDERSTORY_STAND_RAMP = vec2(0.015, 0.07);
 const float UNDERSTORY_FAR_LIFT = 1.8;
+// A shore's bed under shallow water: dark silt and drowned litter, linear albedo, reached at
+// LAKE_BED_DEPTH_M of water.
+const vec3 LAKE_BED_COLOR = vec3(0.055, 0.05, 0.03);
+const float LAKE_BED_DEPTH_M = 0.25;
 // Crown cover averaged over about 40 m, as the floor's stand grid averages the 5 x 5 texels around
 // its own (get_vegetation_stand_cover): a 3 x 3 grid of bilinear taps 12 m (1.5 texels) apart,
 // whose support is those 5 x 5 texels, tent-weighted. A sparse plus of taps two texels out dipped
@@ -1114,13 +1118,6 @@ void fragment() {
 			vec2 understory_dy = dFdy(understory_uv);
 			int understory_class = understory_class_at(var_world_pos.xz);
 			vec3 understory_far = understory_far_color(understory_class);
-#ifndef TERRAIN_BACKDROP
-			// The floor grows on dry ground only (understory_floor.gd: the lattice's open points
-			// hold no water), so the bed of a shore's shallows keeps no floor colour.
-			if (texture(watermap, var_water_uv).r > 0.001) {
-				understory_far = vec3(-1.0);
-			}
-#endif
 			if (understory_far.r >= 0.0) {
 				understory_far *= understory_ground_detail(understory_class, var_world_pos.xz,
 					understory_dx, understory_dy);
@@ -1135,6 +1132,15 @@ void fragment() {
 				color = mix(color, understory_far * lift, smoothstep(UNDERSTORY_STAND_RAMP.x,
 					UNDERSTORY_STAND_RAMP.y, mix(crowns, 1.0, open_share)));
 			}
+#ifndef TERRAIN_BACKDROP
+			// Under water the ground is a lake bed, not the grass or the floor colour of the bank:
+			// the shallows' alpha fades to nothing at the waterline (water.gdshader shore_mask),
+			// and the bank's lit colour showed through as a flat lime sheet on the water. The
+			// watermap's depth is bilinear over its cells, so the bed comes in smoothly over the
+			// first LAKE_BED_DEPTH_M and the waterline's dry corners take a damp margin.
+			color = mix(color, LAKE_BED_COLOR,
+				smoothstep(0.0, LAKE_BED_DEPTH_M, texture(watermap, var_water_uv).r));
+#endif
 			// Past the cascades there are no tree shadows left to supply it, and the floor of a
 			// closed stand returned to open-meadow brightness while the crowns standing on it kept
 			// their own replacement term. That is the pale far field: lit field with dark specks,
