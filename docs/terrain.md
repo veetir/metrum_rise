@@ -190,6 +190,16 @@ trees, impostors, buildings, vehicles) take it; the terrain, grass, site ground 
 `IRRADIANCE` and keep their own ambient floor. It lightens the same shade the shadow fill
 (`RENDER-86`) lightens, so the two are measured together below.
 
+### Contact shadow (SSAO)
+
+Nothing darkened where things meet: a trunk on the ground, a wall on its yard, the crowns of a
+stand into each other. The environment now runs Godot's SSAO (`SSAO_RADIUS_M` 2.5 m, sized for
+crowns and houses; intensity 1.6, power 1.4) with `SSAO_LIGHT_AFFECT` 0.2, the share of the direct
+light it also darkens. The ground shaders emit their ambient floor themselves, so the occlusion
+reaches them only through that direct share. The water's mirror already turns SSAO off. **Its
+frame cost is unmeasured**: `RENDER-15` budgets every screen-space effect (SSIL alone was
+1.5-1.9 ms by day), so SSAO needs a timing check before it lands.
+
 ## Window light reception — RENDER-10
 
 Terrain and site ground now receive screen-space indirect lighting from visible emissive

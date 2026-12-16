@@ -77,6 +77,14 @@ const AERIAL_PERSPECTIVE := 0.35
 # so a shaded crown or wall keeps its shape instead of one flat tone. Only the materials lit by
 # the engine take it; the ground shaders bake their own ambient floor (scene_ambient_light).
 const AMBIENT_SKY_SHARE := 0.35
+# Contact shadow where things meet: a tree on the ground, a wall on its yard. In metres of the
+# world, sized for crowns and houses. The ground shaders emit their ambient floor themselves,
+# so the occlusion reaches them only through SSAO_LIGHT_AFFECT's share of the direct light.
+# Its frame cost is unmeasured.
+const SSAO_RADIUS_M := 2.5
+const SSAO_INTENSITY := 1.6
+const SSAO_POWER := 1.4
+const SSAO_LIGHT_AFFECT := 0.20
 # The sun subtends about 0.53 degrees. 1.15 doubled the penumbra, which read as noise on
 # small casters such as tree crowns rather than as softness. The full moon subtends the same
 # angle, so the cycle never has a reason to change this and the GPU probe keeps it as a lever.
@@ -578,6 +586,11 @@ func _configure_environment(scene_root: Node) -> void:
 	environment.sky = _create_hemisphere_sky()
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	environment.ambient_light_sky_contribution = AMBIENT_SKY_SHARE
+	environment.ssao_enabled = true
+	environment.ssao_radius = SSAO_RADIUS_M
+	environment.ssao_intensity = SSAO_INTENSITY
+	environment.ssao_power = SSAO_POWER
+	environment.ssao_light_affect = SSAO_LIGHT_AFFECT
 	environment.fog_enabled = false
 	environment.fog_mode = Environment.FOG_MODE_DEPTH
 	environment.fog_density = 1.0
