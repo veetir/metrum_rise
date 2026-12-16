@@ -55,6 +55,11 @@ varying flat float draw_fade;
 #include "res://scripts/shaders/zoning_ground.gdshaderinc"
 // The plant's foot, where it reads the zoning overlay: one colour a plant, as grass takes its root's.
 varying vec3 floor_root;
+#include "res://scripts/shaders/vegetation_wind.gdshaderinc"
+// An upright floor plant's height in its model's metres, set per draw (understory_floor.gd
+// _finish): above 0 it bends in the wind as the grass does (floor_wind_bend); rocks, mats and
+// the floating lilies keep 0 and hold still.
+instance uniform float floor_sway_height_m = 0.0;
 #endif
 // Distant hedge runs only (window_materials.gd `create`'s `follows_ground`, `TERRAIN-74`).
 #ifdef WINDOW_FOLLOWS_GROUND
@@ -81,6 +86,15 @@ void vertex() {
 		}
 	}
 #ifdef WINDOW_FLOOR_FADE
+	if (floor_sway_height_m > 0.0) {
+		// The bend in world metres, back to the plant's frame: its basis is a turn and a uniform
+		// scale `s`, whose inverse is its transpose over s squared. The gate measures to the main
+		// camera, so a shadow pass bends the plant as the view does.
+		float scale = length(MODEL_MATRIX[1].xyz);
+		vec3 bend = floor_wind_bend(MODEL_MATRIX[3].xz, VERTEX.y * scale, floor_sway_height_m * scale,
+			distance(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz), VIEWPORT_SIZE);
+		VERTEX += transpose(mat3(MODEL_MATRIX)) * bend / (scale * scale);
+	}
 	// Past the floor's ring: every triangle collapses to the origin and rasterizes nothing.
 	if (!floor_fade_keeps(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz)) {
 		VERTEX = vec3(0.0);
