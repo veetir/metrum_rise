@@ -120,6 +120,29 @@ reuses the dawn fixture and selects the road or yard for measurement through
 `road-refactor.before` or `site-refactor.before`; all other command flags above remain the
 same.
 
+## Shadow fill — RENDER-86
+
+Measured 2026-12-15 from overhead stills of the rock heath: a shadow kept 0.09-0.12 of the
+sunlit ground's light in linear terms (0.08 on a forest floor under crowns), where a sunlit
+boreal pine heath photographed from the air keeps about 0.3. The sun and sky balance in
+`day_cycle.gd` caused most of it: at the noon stop an environment-lit material (plants, trees,
+impostors, buildings) took ambient 0.28 against sun 1.06. The floor under crowns loses its sky
+by design (`CANOPY_FLOOR_SKY_TRANSMISSION`).
+
+While the sun keys the scene a share of it now moves into the sky fill, in proportion to
+`KEY_ENERGY_SCALE`, so night and twilight are unchanged. Each kind of surface gets back what
+its sun lost, so lit ground keeps its brightness and colour at noon: the sun is scaled by
+`SHADOW_FILL_SUN_SCALE` (0.87), the environment ambient gains `SHADOW_FILL_AMBIENT` (0.49), and
+the ground shaders' ambient floor (`scene_ambient_light`) gains `SHADOW_FILL_GROUND`, which is
+`(1 - 0.87) * GROUND_SUN_PER_AMBIENT` (0.11). The ground's sun term at noon is only about 0.83 of
+its ambient floor (measured from a paired shot), so those shaders already kept about half their
+light in shade; a first version raised their floor by a flat 64% and washed lit open grass out
+by 30% and toward grey-blue. Expected at noon: environment-lit materials (plants, trees,
+impostors, buildings) go from a shadow ratio of 0.21 to 0.31, open ground from about 0.55 to
+0.6, lit ground of both kinds unchanged. Under closed crowns the floor's sky share
+(`CANOPY_FLOOR_SKY_TRANSMISSION`) still darkens the terrain. `METRUM_SHADOW_FILL=0` restores the
+old balance for a paired look.
+
 ## Window light reception — RENDER-10
 
 Terrain and site ground now receive screen-space indirect lighting from visible emissive
