@@ -100,16 +100,17 @@ const STOP_ELEVATION_DEG := [-16.0, -8.0, -4.0, -1.2, 0.0, 2.5, 6.0, 14.0, 26.0,
 # guarantees the key light can never shine upward through the ground.
 
 # Directional light tint. Neutral overhead so the warm low-sun stops read as a shift rather
-# than as the scene's normal colour.
+# than as the scene's normal colour. Below 14 degrees the stops are deep orange (`RENDER-87`):
+# a paler golden hour read as the noon light turned down, not as a setting sun.
 const KEY_COLOR := [
 	Color(0.55, 0.66, 0.95),
 	Color(0.58, 0.68, 0.95),
 	Color(0.70, 0.66, 0.80),
 	Color(0.90, 0.62, 0.46),
-	Color(1.00, 0.66, 0.40),
-	Color(1.00, 0.74, 0.48),
-	Color(1.00, 0.86, 0.68),
-	Color(1.00, 0.94, 0.85),
+	Color(1.00, 0.52, 0.26),
+	Color(1.00, 0.68, 0.36),
+	Color(1.00, 0.79, 0.53),
+	Color(1.00, 0.91, 0.78),
 	Color(1.00, 0.945, 0.860),
 	Color(1.00, 0.95, 0.87),
 ]
@@ -120,8 +121,10 @@ const KEY_COLOR := [
 # curve models: with no auto-exposure, an honestly attenuated low sun just makes the scene dark
 # and the warm colour never lands. The ramp is steep enough that golden hour actually keys the
 # scene, and the ambient stops below drop at the same time so the result reads as contrast
-# rather than as an overall brightness change.
-const KEY_ENERGY_SCALE := [0.0, 0.0, 0.0, 0.0, 0.0, 0.42, 0.72, 0.92, 0.98, 1.00]
+# rather than as an overall brightness change. The low stops carry more of the sun than they
+# once did (0.66 at 2.5 degrees, not 0.42): with the orange tint the warm light has to be the
+# brightest thing in a golden-hour frame, not a tint on a dim one.
+const KEY_ENERGY_SCALE := [0.0, 0.0, 0.0, 0.0, 0.0, 0.66, 0.88, 0.96, 0.98, 1.00]
 
 const SKY_ZENITH := [
 	Color(0.018, 0.026, 0.058),
@@ -165,14 +168,17 @@ const FOG_COLOR := [
 	Color(0.580, 0.730, 0.860),
 ]
 
+# Sky fill. From the horizon to 6 degrees it is the blue of the open sky rather than a warm
+# grey: the shade side of a low sun is lit by the sky away from it, and a cool shade against
+# the orange key is what makes the key read as warm.
 const AMBIENT_COLOR := [
 	Color(0.10, 0.14, 0.26),
 	Color(0.14, 0.19, 0.33),
 	Color(0.21, 0.26, 0.42),
 	Color(0.28, 0.33, 0.48),
-	Color(0.40, 0.38, 0.44),
-	Color(0.50, 0.47, 0.50),
-	Color(0.54, 0.54, 0.58),
+	Color(0.36, 0.40, 0.54),
+	Color(0.41, 0.48, 0.63),
+	Color(0.47, 0.55, 0.66),
 	Color(0.54, 0.60, 0.68),
 	Color(0.54, 0.63, 0.70),
 	Color(0.54, 0.64, 0.70),
@@ -183,15 +189,16 @@ const AMBIENT_ENERGY := [0.16, 0.19, 0.24, 0.29, 0.30, 0.33, 0.37, 0.42, 0.44, 0
 # Multiplier for the shaders that bake their own ambient floor into EMISSION. Without it the
 # ground keeps its full daytime brightness at midnight no matter what the environment says.
 # Night bottoms out near a fifth of daylight rather than at a physical value: the city has no
-# street lighting yet, and an unreadable board is not a look.
+# street lighting yet, and an unreadable board is not a look. The low-sun stops are cool and a
+# little darker, for the same reason as AMBIENT_COLOR's.
 const AMBIENT_LIGHT_SCALE := [
 	Color(0.115, 0.135, 0.215),
 	Color(0.150, 0.180, 0.275),
 	Color(0.245, 0.285, 0.400),
 	Color(0.42, 0.45, 0.56),
-	Color(0.50, 0.46, 0.48),
-	Color(0.64, 0.59, 0.56),
-	Color(0.78, 0.75, 0.75),
+	Color(0.43, 0.46, 0.57),
+	Color(0.48, 0.54, 0.68),
+	Color(0.66, 0.72, 0.82),
 	Color(0.94, 0.94, 0.94),
 	Color(1.00, 1.00, 1.00),
 	Color(1.00, 1.00, 1.00),
@@ -229,8 +236,10 @@ const CLOUD_LIGHT := [
 ]
 
 # Disk brightness is independent of how much the sun lights the ground, so a setting sun can
-# stay visible as a disk after it has stopped being a useful key light.
-const SUN_DISK_INTENSITY := [0.0, 0.0, 0.0, 0.22, 0.55, 1.05, 1.25, 1.38, 1.44, 1.45]
+# stay visible as a disk after it has stopped being a useful key light. It peaks between 2.5
+# and 6 degrees, at about twice the noon disk: a low sun seen through the haze is the brightest
+# thing in the frame, and at the noon value it read as a pale coin on the horizon.
+const SUN_DISK_INTENSITY := [0.0, 0.0, 0.0, 0.22, 0.85, 2.80, 3.20, 2.40, 1.44, 1.45]
 
 # A low sun reads larger and hazier than an overhead one. One factor drives all three of the
 # disk size, the halo width and the halo strength, which keeps the sunset tuned in one place.
@@ -245,7 +254,8 @@ const LOW_SUN_FADE_END_DEG := 18.0
 # How much of the key light's colour the depth fog scatters back toward the viewer. Uniform
 # haze reads as a flat wall at the horizon; scattering makes the air bright toward the sun and
 # cool away from it, which is most of what makes a low sun read as golden rather than as smog.
-const FOG_SUN_SCATTER_LOW := 0.55
+# At 0.55 the air toward a setting sun stayed nearly the haze's own grey.
+const FOG_SUN_SCATTER_LOW := 0.85
 const FOG_SUN_SCATTER_HIGH := 0.06
 
 ## One sampled lighting state.

@@ -43,8 +43,12 @@ const MIST_HOURS := [2.0, 5.0, 7.0, 10.0]
 # Must match WIND_PERIOD_S in rust/src/simulation/core/weather.rs and weather_wind.gdshaderinc.
 const WIND_PERIOD_S := 16384.0
 
-const SKY_HEMISPHERE_CURVE := 0.20
-const SKY_SUN_CURVE := 0.12
+# Exponents of the sky's gradient and of the sun's halo (`sky_cloud_cover.gdshader`). At 0.20
+# the horizon colour reached nearly to the zenith and the sky read as one pale wash; at 2.2 the
+# zenith blue holds most of the dome and the pale band narrows to the horizon. The halo at
+# 0.42 falls off slowly enough to light the air around a low sun rather than ring the disk.
+const SKY_HEMISPHERE_CURVE := 2.2
+const SKY_SUN_CURVE := 0.42
 # Writing a sky material parameter marks the sky dirty, and a dirty sky regenerates its radiance
 # cubemap. Rewriting it with identical values every frame therefore pays for a regeneration that
 # changes nothing, and a paused game pays it forever. The gate is a thirtieth of the sun disk's

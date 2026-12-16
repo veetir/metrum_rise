@@ -143,6 +143,30 @@ impostors, buildings) go from a shadow ratio of 0.21 to 0.31, open ground from a
 (`CANOPY_FLOOR_SKY_TRANSMISSION`) still darkens the terrain. `METRUM_SHADOW_FILL=0` restores the
 old balance for a paired look.
 
+## Scene look — RENDER-87
+
+Ported 2026-12-16 from uncommitted look edits made on a graphics branch on 2026-12-13 against an
+older base, onto the shadow fill (`RENDER-86`). Each part is its own commit, so each can be kept
+or dropped on its own; the paired stills (noon and 19:00, where the sun stands at 5.7 degrees) are
+recorded at the end of this section.
+
+### Sunset
+
+The golden hour read as the noon light turned down. Below 14 degrees `KEY_COLOR` is deep orange
+(`(1, 0.52, 0.26)` on the horizon, `(1, 0.68, 0.36)` at 2.5 degrees), `KEY_ENERGY_SCALE` carries
+more of the sun at low elevations (0.66, 0.88 and 0.96 at 2.5, 6 and 14 degrees, from 0.42, 0.72
+and 0.92), and the sky fill from the horizon to 6 degrees (`AMBIENT_COLOR`,
+`AMBIENT_LIGHT_SCALE`) is the blue of the open sky rather than a warm grey, so the shade against
+the orange key reads cool. The sun's disk peaks at about twice the noon value between 2.5 and
+6 degrees (`SUN_DISK_INTENSITY` 2.8 and 3.2), and the fog scatters more of the key toward a low
+sun (`FOG_SUN_SCATTER_LOW` 0.55 to 0.85). In the sky shader the gradient exponent
+(`SKY_HEMISPHERE_CURVE`) goes from 0.20, where the horizon colour reached almost to the zenith,
+to 2.2, where the zenith blue holds most of the dome; the halo exponent (`SKY_SUN_CURVE`) from
+0.12 to 0.42, a wider glow round the sun. The noon stops are unchanged, but the sky's gradient
+changes at every hour. The raised low-sun key scale also raises the shadow fill there, which
+follows `KEY_ENERGY_SCALE`. The key energy still steps at most 0.05 a minute across the horizon
+(`day_cycle_test`).
+
 ## Window light reception — RENDER-10
 
 Terrain and site ground now receive screen-space indirect lighting from visible emissive
