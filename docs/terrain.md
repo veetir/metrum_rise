@@ -148,7 +148,7 @@ old balance for a paired look.
 Ported 2026-12-16 from uncommitted look edits made on a graphics branch on 2026-12-13 against an
 older base, onto the shadow fill (`RENDER-86`). Each part is its own commit, so each can be kept
 or dropped on its own; the paired stills (noon and 19:00, where the sun stands at 5.7 degrees) are
-recorded at the end of this section.
+recorded [at the end of this section](#the-paired-stills).
 
 ### Sunset
 
@@ -233,6 +233,39 @@ It is now held to `1 / 0.24` (14 degrees, about four times;
 `WEATHER_CLOUD_SHADOW_MIN_PATH_SUN_Y` in `weather_clouds.gdshaderinc` and its copy in
 `weather_cloud_shadow_map.glsl`). Above 14 degrees nothing changes. The stills run in clear
 weather, so they do not show this part.
+
+### The paired stills
+
+Taken 2026-12-16 in release, one window a state, nine views (road at 50 m, along a road, heath at
+6 and 12 m, herb-rich floor at 30 m, forest at 120 m, the game camera at 150 m, 400 m up, a shore
+at 40 m) at 12:00 and 19:00, clear weather: the base (the shadow fill alone), all eight parts, and
+all but each of parts 2, 3, 4 and 6. The composites are
+`screenshots/2026-12-14-floor-lod/57_look_<view>_<hour>.jpg` (base against all) and
+`57_look_<part>_<view>.jpg` (all without the part against all). Means are linear green over a
+fixed region unless noted.
+
+- All against base. At noon the frame is a little cooler and greyer, shade a little bluer, and the
+  far land veiled; at 19:00 the sky goes from brown-orange over the whole dome to blue-violet over
+  a warm horizon band, the lakes mirror violet instead of brown, the low sun's halo blooms, trunks
+  in the key glow orange, and the shaded ground reads blue-grey. The golden hour reads cooler than
+  before, warm only where the key lands.
+- Ambient from the sky against the shadow fill. Heath shade over sunlit heath at noon: base 0.391,
+  all 0.382, all without part 3 0.360. Part 3 lifts shade by about 0.02 of the sun and turns it
+  bluer (shade blue 0.040 to 0.050), but with SSAO and the grade the whole stays at or under the
+  base, and the crowns do not go grey-blue as the third fill did. Near forest at noon 0.0666
+  without it, 0.0693 with it, 0.0698 base; at 19:00 0.0159 to 0.0173. The share stays 0.35, beside
+  the fill, not replacing it.
+- SSAO. Against all without it, the frames differ by at most 1.3 of 255 on average and less than
+  1 % of pixels by more than 8 of 255; at 150 m nothing differs. At these views it darkens only
+  under stones and at trunk bases.
+- Final grade. Road-verge grass at noon 0.0796 without it, 0.0747 with it (6 % darker, sRGB green
+  0.312 to 0.303); the game camera's forest 0.0904 to 0.0845. It shows as a slightly greyer green.
+- Haze. The far band of the game camera at noon goes from sRGB blue 0.190 without it to 0.244 with
+  it; 400 m up the whole upper third of the frame is veiled grey-blue, the lakes and heaths in it
+  lose their contrast.
+- Bloom, the foliage backlight and the sunset have no all-but shoot; the sunset shows in every
+  19:00 composite as the sky and key change, the backlight in the crowns toward the sun, the bloom
+  as the halo round the sun along the road. The cloud-shadow part needs a cloudy shoot.
 
 ## Window light reception — RENDER-10
 
