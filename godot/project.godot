@@ -178,6 +178,18 @@ weather_cloud_reflection={
 "type": "sampler2D",
 "value": ""
 }
+water_reed_map={
+"type": "sampler2D",
+"value": ""
+}
+water_lily_map={
+"type": "sampler2D",
+"value": ""
+}
+water_plant_bounds={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
 water_reflection_map={
 "type": "sampler2D",
 "value": ""

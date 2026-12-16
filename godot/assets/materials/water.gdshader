@@ -616,6 +616,42 @@ vec3 water_visual_debug_color(vec2 patch_uv, float depth_m, float shore_mask) {
 	return mix(debug_color, vec3(1.0), border);
 }
 
+// The shore's reed beds and lily pads as the water's colour (`VEG-47`; water_plant_tint.gd): the
+// field's reed and lily densities, 0 to 1, over water_plant_bounds (x, z origin, x, z size).
+global uniform sampler2D water_reed_map : filter_linear, repeat_disable;
+global uniform sampler2D water_lily_map : filter_linear, repeat_disable;
+global uniform vec4 water_plant_bounds;
+// The floor draws the plants themselves near the camera (understory_floor.gd, to PATCH_END_M);
+// the water takes their colour over this band of view distance, so a bed far off keeps it.
+const vec2 WATER_PLANT_TINT_M = vec2(60.0, 240.0);
+// A bed's colour from above, linear: a reed bed's olive of green and last year's straw, a lily
+// cover's darker green. How much of the water a full density covers.
+const vec3 WATER_REED_ALBEDO = vec3(0.082, 0.085, 0.030);
+const vec3 WATER_LILY_ALBEDO = vec3(0.030, 0.062, 0.018);
+const float WATER_REED_COVER = 0.85;
+const float WATER_LILY_COVER = 0.55;
+// The window's last metres fade the tint out, so its edge never shows as a line.
+const float WATER_PLANT_EDGE_M = 256.0;
+
+// The bed at a world point: its colour in rgb, its cover in a.
+vec4 water_plant_bed(vec2 world_xz, float view_distance_m) {
+	if (water_plant_bounds.z <= 0.0) {
+		return vec4(0.0);
+	}
+	vec2 uv = (world_xz - water_plant_bounds.xy) / water_plant_bounds.zw;
+	vec2 inside = min(uv, 1.0 - uv) * water_plant_bounds.zw;
+	float keep = smoothstep(0.0, WATER_PLANT_EDGE_M, min(inside.x, inside.y))
+		* smoothstep(WATER_PLANT_TINT_M.x, WATER_PLANT_TINT_M.y, view_distance_m);
+	if (keep <= 0.0) {
+		return vec4(0.0);
+	}
+	float reed = texture(water_reed_map, uv).r * WATER_REED_COVER;
+	float lily = texture(water_lily_map, uv).r * WATER_LILY_COVER;
+	float cover = min(reed + lily, 1.0);
+	vec3 colour = (WATER_REED_ALBEDO * reed + WATER_LILY_ALBEDO * lily) / max(reed + lily, 1.0e-4);
+	return vec4(colour, cover * keep);
+}
+
 #include "res://scripts/shaders/street_lamp_light.gdshaderinc"
 
 void fragment() {
@@ -801,6 +837,15 @@ void fragment() {
 		// 0.25 is Godot's encoding of water's 0.02 reflectance; the engine applies its own
 		// Fresnel on top, matching the one above.
 		SPECULAR = 0.25 * (1.0 - reflection_weight) * (1.0 - reflected_cloud.a);
+		// A bed covers the water: its plants' colour, matte, opaque, and nothing reflected.
+		vec4 bed = water_plant_bed(var_world_pos.xz, var_view_distance_m) * shore_mask;
+		if (bed.a > 0.0) {
+			ALBEDO = mix(ALBEDO, bed.rgb, bed.a);
+			EMISSION *= 1.0 - bed.a;
+			SPECULAR *= 1.0 - bed.a;
+			ROUGHNESS = mix(ROUGHNESS, 0.9, bed.a);
+			ALPHA = mix(ALPHA, WATER_MAX_ALPHA, bed.a);
+		}
 	}
 	if (terrain_visual_debug_mode == 0) {
 		EMISSION += ALBEDO * (1.0 - METALLIC) * street_lamp_surface(VERTEX, NORMAL, TANGENT, BINORMAL,

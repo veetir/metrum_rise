@@ -465,10 +465,13 @@ impl WaterPlantCache {
         if stale.len() < 2 {
             return;
         }
-        let built: Vec<_> = stale
-            .into_par_iter()
-            .map(|(at, key)| (at, key, Arc::new(build_block(water, at.0, at.1))))
-            .collect();
+        // Godot's main thread reads it: the work enters the extension's shared pool (`CODE-17`).
+        let built: Vec<_> = crate::thread_pools::install(|| {
+            stale
+                .into_par_iter()
+                .map(|(at, key)| (at, key, Arc::new(build_block(water, at.0, at.1))))
+                .collect()
+        });
         for (at, key, block) in built {
             self.clock += 1;
             self.insert(at, key, block);

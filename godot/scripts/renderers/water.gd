@@ -20,6 +20,7 @@ const SceneLightingConfig := preload("res://scripts/core/scene_lighting.gd")
 const PerfDebug := preload("res://scripts/core/perf_debug.gd")
 const RenderDebug := preload("res://scripts/renderers/render_debug.gd")
 const WaterReflection := preload("res://scripts/renderers/water_reflection.gd")
+const WaterPlantTint := preload("res://scripts/renderers/water_plant_tint.gd")
 const TerrainRenderer := preload("res://scripts/renderers/terrain.gd")
 const PipelineTemplate := preload("res://scripts/renderers/pipeline_template.gd")
 const BORDER_CURTAIN_SHADER := preload("res://scripts/renderers/water_border.gdshader")
@@ -192,6 +193,11 @@ var _water_debug_border_rebuilds: int = 0
 
 func _ready() -> void:
 	rebuild_from_simulation_state()
+	# The reed beds' tint past the floor's water plants (`VEG-47`).
+	var tint := WaterPlantTint.new()
+	tint.name = "WaterPlantTint"
+	tint.simulation_node = simulation_node
+	add_child(tint)
 
 ## The menu's pipeline prewarm template (`RENDER-43`): a patch mesh's vertex format (positions,
 ## normals, UVs, indices; `_baked_water_patch_mesh`) with the water shader.

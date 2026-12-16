@@ -69,7 +69,12 @@ func _levels() -> void:
 	var biome := {"origin": Vector2(-8, -8), "texel_m": 8.0, "width": 6, "height": 6, "bytes": bytes}
 	var build := {"origin": Vector2.ZERO, "n": n, "level": 0, "ground": _water_ground(n, 5.0, 0.5),
 		"biome": biome, "transforms": {}, Floor.IMPOSTOR_KEY: [], Floor.WATER_IMPOSTOR_KEY: []}
-	build["shore_water"] = Floor._shore_water(biome)
+	# A full reed bed and lily cover (get_water_plant_grid), so every water placement stands.
+	var full := PackedByteArray()
+	full.resize(36)
+	full.fill(255)
+	build["plants"] = {"origin": Vector2(-8, -8), "texel_m": 8.0, "width": 6, "height": 6,
+		"reed": full, "lily": full}
 	floor_node._stamp_tile(build, Vector2i(0, 0))
 	var transforms: Dictionary = build["transforms"]
 	var drawn := 5.0 + Floor.WATER_SURFACE_LIFT_M

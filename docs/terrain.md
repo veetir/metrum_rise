@@ -29197,30 +29197,37 @@ exposure. The whole Kuopio field builds in 0.55 s on all cores: 192,595 water sa
 bed (12.3 km² of 8 m samples) and 4,700 with lilies; beds fill the closed bays north of
 Väinölänniemi in patches from the waterline out, a 30-60 m patchy belt follows the sheltered
 shores south of them, and none grows off the open sides of the islands.
-`$HOME/dev/metrum_rise-refs/adopt_2026-12-16/reeds/` holds the maps. Nothing draws the field yet.
+`$HOME/dev/metrum_rise-refs/adopt_2026-12-16/reeds/` holds the maps.
 
-The plan for the renderer (slice 5). The near rings keep their plants, and the field decides
-where:
-- near (to 88 m): a water form's placement reads the field instead of the lakeshore mask and the
-  floor's `0.05-1.2 m` depth: a reed where the reed density passes the placement's hash, a lily
-  likewise, at the depth and level the floor ground gives as now. The mask (`_shore_water`) goes.
-- far (40-270 m, the patch range): a water patch level. The far chunks lay water patches on the
-  same scattered 3 m lattice as the land patches where the field has a bed, a reed patch where
-  `reed` passes the cell's hash and a lily patch where `lily` does, from the bake's reed and lily
-  squares (a lakeshore water tile cut as the land tiles are). A reed patch keeps the bend height
-  (custom `z`) so the wind hands over from the impostors; a lily patch keeps the floating flag
-  (custom `y = 2`) and stands on the drawn surface (`water_level + WATER_SURFACE_LIFT_M`). The
-  hand-over at 74-88 m (`FLOOR_FADE_M`) goes plant by plant over each patch as the land's does at
-  32-40 m, and the patches dissolve over `PATCH_END_M` (216-270 m).
-- past the patches: the water surface takes a dark olive tint where the field has a bed, from a
-  per-patch R8 texture of the reed density (the water patch's own texels, as the land cover is
-  the terrain's), mixed by density into the water's albedo and darkening its reflection; lilies a
-  brighter green at their lower cover. The tint must equal what the patches draw from 150-270 m,
-  measured as the heath's far colour was, so the bed does not change colour at the switch.
-- revisions: the floor already rebuilds a chunk when its water revision moves; a chunk also keys
-  on the field's `revision` over its rect, as a water edit up to 512 m away can change it.
-Cost: one field read per far chunk (`O(texels)` over cached blocks), the patches as the land's,
-and one texture fetch a water pixel for the tint.
+The renderer (slice 5, 2026-12-16). The floor's water forms follow the field, a far level carries
+the beds to the patches' end, and the water takes their colour beyond:
+- near (to 88 m): a lakeshore tile's lily or reed stands where the field's lily or reed density
+  (bilinear between its 8 m texel centres) passes the placement's hash, in water at least
+  `0.05 m` deep; the lakeshore mask and the `1.2 m` depth limit are gone. The tiles hold about 20
+  reeds to 500 lilies on 144 m², a scatter, so a reed bed adds clumps of its own: one `reed_*`
+  clump (about 1.3 m across) on each point of a `1.5 m` lattice, moved by its hash, where the
+  reed density passes the hash (`_stamp_reeds`). A rooted form stands on the drawn bed, or
+  `0.9 m` under the surface where the bed lies deeper (`WATER_ROOT_M`): the field reads the
+  littoral bed, the importer's drops 1.5 m within 10 m, and a bed 50 m out stood drowned;
+- far (74-270 m): the far chunks lay the water impostors over the field's beds, which no patch
+  carries: on a `2 m` lattice, a reed's impostor where the reed density passes the point's hash,
+  else a lily's at twice its size where the lily density does (`_far_water_row`). Reeds keep their
+  bend height (custom `z`), lilies their float (custom `y = 2`) on the drawn surface. They fade in
+  over `FLOOR_FADE_M` (74-88 m) as the near chunks' water impostors fade out, plant by plant, and
+  dissolve over `PATCH_END_M` (216-270 m) with the land's patches. Only the far chunks whose
+  field has a bed walk the lattice: `O((96 / 2)²)` points a chunk, inside the frame budget;
+- past them: `water_plant_tint.gd` reads the field over a 4 km window around the camera
+  (moved in 512 m steps; read again when the camera crosses one, or when the land cover epoch
+  and the floor revision over the window and the field's 512 m reach move, at most every 30
+  frames) into two R8 globals, `water_reed_map` and `water_lily_map`, with
+  `water_plant_bounds`. `water.gdshader` mixes the beds' colour (reeds a dark olive, lilies a
+  darker green; a full reed bed covers 85 % of the water, a full lily cover 55 %) into the water
+  over 60-240 m of view distance and takes away the reflection, sky specular and gloss by the
+  cover, so a bed seen from altitude is matte olive, not open water. The window's last 256 m fade
+  it out. One read is `O(window texels)` (262,144) over the field's cached blocks, the missing
+  ones built in parallel; the shader adds two texture fetches a water pixel.
+- revisions: a chunk whose biome grid holds water keys its floor revision over the field's
+  512 m reach, so a water edit within it rebuilds the chunk's beds.
 
 Order: the table and grass by default (`VEG-45`), the forest floor finished as one set against
 the birch concept, including the open `VEG-43` faults (`VEG-46`), the shore (`VEG-47`), rocks

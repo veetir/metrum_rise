@@ -73,14 +73,24 @@ func _water_forms() -> void:
 	_expect(absf(lily - drawn - Floor.FLOAT_M) < 1e-4 or absf(lily - drawn + Floor.SUNK_M) < 1e-4,
 		"a lily at the surface: %f" % lily)
 	_near(Floor._water_height(ground, origin, 1.0, Vector2(11.2, 21.1), false), 4.5, "a reed on the bed")
+	# Over the importer's deep bed a reed roots WATER_ROOT_M under the surface (VEG-47).
+	_near(Floor._water_height(ground, origin, 1.0, Vector2(11, 22), false), 5.0 - Floor.WATER_ROOT_M,
+		"a reed over deep water")
 	_expect(is_nan(Floor._water_height(ground, origin, 1.0, Vector2(11, 20.2), true)), "none on land")
-	_expect(is_nan(Floor._water_height(ground, origin, 1.0, Vector2(11, 22), true)), "none in deep water")
 	_expect(is_nan(Floor._water_height({"n": 3}, origin, 1.0, Vector2(11, 21), true)), "none without depths")
-	# Water two texels from a lakeshore is the shore's; three away, or by meadow, is not.
-	var biome := {"width": 5, "height": 1, "bytes": PackedByteArray([7, 11, 11, 11, 6])}
-	_expect(Floor._shore_water(biome) == PackedByteArray([0, 1, 1, 0, 0]), "shore water by a lakeshore")
-	biome["bytes"] = PackedByteArray([6, 11, 11, 11, 6])
-	_expect(Floor._shore_water(biome).is_empty(), "no shore water by meadow")
+	# The field's densities (get_water_plant_grid) read bilinear between texel centres: reeds for
+	# a rooted form, lilies for a floating one; nothing without a field.
+	var build := {"plants": {"origin": Vector2(0, 0), "texel_m": 8.0, "width": 2, "height": 1,
+		"reed": PackedByteArray([0, 255]), "lily": PackedByteArray([255, 0])}}
+	_near(Floor._bed_at(build, Vector2(4, 4), 1), 0.0, "no reeds at the first centre")
+	_near(Floor._bed_at(build, Vector2(8, 4), 1), 0.5, "half way between the centres")
+	_near(Floor._bed_at(build, Vector2(12, 4), 2), 0.0, "no lilies at the second centre")
+	_near(Floor._bed_at(build, Vector2(4, 4), 2), 1.0, "lilies at the first")
+	_near(Floor._bed_at({}, Vector2(4, 4), 1), 0.0, "no bed without a field")
+	_expect(Floor._bed_in(build, Vector2(0, 0), 4.0), "a bed under the square")
+	build["plants"]["reed"] = PackedByteArray([0, 0])
+	build["plants"]["lily"] = PackedByteArray([0, 0])
+	_expect(not Floor._bed_in(build, Vector2(0, 0), 16.0), "no bed in open water")
 
 # Patches over 4 x 4 cells of a plane rising along x at `grade`: one a cell on level ground and
 # gentle slopes, two at a grade of 1.5, three at 3, each cell's spread along the fall line.

@@ -155,10 +155,12 @@ fn water_plant_field(water: &WaterSystem) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let (width, height) = (water.width, water.height);
     let block = block_side(water);
     let (cols, rows) = (width.div_ceil(block), height.div_ceil(block));
-    let blocks: Vec<_> = (0..cols * rows)
-        .into_par_iter()
-        .map(|at| build_block(water, at % cols, at / cols))
-        .collect();
+    let blocks: Vec<_> = crate::thread_pools::install(|| {
+        (0..cols * rows)
+            .into_par_iter()
+            .map(|at| build_block(water, at % cols, at / cols))
+            .collect()
+    });
     let mut reed = vec![0u8; width * height];
     let mut lily = vec![0u8; width * height];
     let mut exposure = vec![0u8; width * height];
