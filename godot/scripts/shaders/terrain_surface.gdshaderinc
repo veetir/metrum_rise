@@ -457,9 +457,9 @@ float understory_open_share(vec2 world_xz) {
 // The floor's stand ramp over the crown cover's ~40 m mean (STAND_RAMP in understory_floor.gd).
 const vec2 UNDERSTORY_STAND_RAMP = vec2(0.015, 0.07);
 const float UNDERSTORY_FAR_LIFT = 1.8;
-// A shore's bed under shallow water: dark silt and drowned litter, linear albedo, reached at
-// LAKE_BED_DEPTH_M of water.
-const vec3 LAKE_BED_COLOR = vec3(0.055, 0.05, 0.03);
+// A shore's bed under shallow water: dark brownish-olive humus silt, low in saturation (a
+// redder brown read as a rust ring round the lake), linear albedo, reached at LAKE_BED_DEPTH_M.
+const vec3 LAKE_BED_COLOR = vec3(0.040, 0.041, 0.029);
 const float LAKE_BED_DEPTH_M = 0.25;
 // Crown cover averaged over about 40 m, as the floor's stand grid averages the 5 x 5 texels around
 // its own (get_vegetation_stand_cover): a 3 x 3 grid of bilinear taps 12 m (1.5 texels) apart,

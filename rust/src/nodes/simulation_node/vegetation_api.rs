@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::nodes::sim::core::VegetationEditUndo;
-use crate::simulation::terrain::graded::GroundClass;
+use crate::simulation::terrain::graded::{GradedSurface, GroundClass, QueryScratch};
 use crate::simulation::vegetation::edits::{
     AuthoredPlant as Plant, FIXED_LOOK, VARIANT_COUNTS, VARIANT_FROM_SEED, VegetationCell,
     VegetationLayer, canopy_model_height_m, pack_patch_key,
@@ -1411,7 +1411,7 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
                 let depth = if built || on_road || !inside {
                     0.0
                 } else {
-                    world.water_depth(p)
+                    floor_water_depth(world, surface, scratch, p)
                 };
                 blocked.push(built || on_road || !inside || depth > 0.001 || world.field_covers(p));
                 road.push(on_road);
@@ -1433,6 +1433,31 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
         water_depth,
         water_level,
     }
+}
+
+// The water standing over a point as the renderer draws it: the bilinear depth, but no more than
+// the drawn surface (water.gdshader's shoreline cells, at their wet samples' level) stands above
+// the ground. The bilinear depth alone stays positive across a shore cell up to its dry corners,
+// up to 8 m of bank above the waterline, so the floor closed that bank to land plants and the
+// terrain's far colour showed there as flat squares. O(1).
+fn floor_water_depth(
+    world: &SimCore,
+    surface: &GradedSurface<'_>,
+    scratch: &mut QueryScratch,
+    p: Vector2,
+) -> f32 {
+    let depth = world.water_depth(p);
+    if depth <= 0.001 {
+        return depth;
+    }
+    let Some(level) = world
+        .watermap
+        .visible_surface_world(p.x, p.y, |x, z| world.heightmap.get_height(x, z))
+    else {
+        return 0.0;
+    };
+    let ground = surface.ground_height_near(f64::from(p.x), f64::from(p.y), scratch) as f32;
+    depth.min((level - ground).max(0.0))
 }
 
 // The inner `n` x `n` of a lattice widened by `k` points a side (`blocked` and `road` row-major

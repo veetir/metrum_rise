@@ -29031,6 +29031,13 @@ lies past the `40 m` patch switch, though, and three things followed from that:
   dark silt (`LAKE_BED_COLOR`) reached over the first `0.25 m` of the watermap's depth
   (`LAKE_BED_DEPTH_M`). That changes every lake's shallows, not only the lakeshore's. The depth
   is bilinear over 8 m cells, so the bed fades in smoothly and leaves a damp margin on the bank.
+  The silt is a low-saturation brownish olive; a redder brown read as a rust ring round the lake.
+- The floor lattice read the same bilinear depth, which stays positive across a shore cell up
+  to its dry corner. Up to 8 m of bank above the waterline was closed to land plants and showed
+  as flat squares of the terrain's far colour. A lattice point's depth is now capped by how far
+  the drawn surface stands above its ground (`floor_water_depth`). That surface is the mean level
+  of the cell's wet samples (`WaterSystem::visible_surface_world`), the level water.gdshader draws
+  a shoreline cell at. The cost is `O(1)` a point, and only where the bilinear depth is positive.
 
 Order: the table and grass by default (`VEG-45`), the forest floor finished as one set against
 the birch concept, including the open `VEG-43` faults (`VEG-46`), the shore (`VEG-47`), rocks

@@ -2335,6 +2335,34 @@ fn the_floor_lattice_reports_shallow_water_and_keeps_the_land() {
     assert!(water > 0 && water < wet.n * wet.n, "{water}");
 }
 
+// A shore cell's bank: the bilinear depth stays positive across the cell to its dry corner, but
+// the drawn water stands only where its wet sample's level is above the ground, so the bank above
+// the waterline stays open to land plants (`VEG-47`).
+#[test]
+fn the_floor_lattice_opens_the_bank_above_the_drawn_waterline() {
+    let mut core = core();
+    // World (0, 0) is a sample of the 8 m grid; its neighbour at x = 8 becomes a 2 m bank.
+    let (gx, gz) = core.watermap.world_to_grid_cell_clamped(0.0, 0.0);
+    let ground = core.heightmap.get_height(gx, gz);
+    for z in gz - 1..=gz + 1 {
+        core.heightmap.set_height(gx + 1, z, ground + 2.0);
+    }
+    let (last_x, _) = core.watermap.world_to_grid_cell_clamped(1.0e6, 1.0e6);
+    let mut depth = core.watermap.clone_baseline_depth_dense();
+    depth[gz * (last_x + 1) + gx] = 0.6;
+    core.watermap.replace_baseline_depth_from_dense(&depth).unwrap();
+    core.prepare_site_queries();
+    // A row of points along z = 0 from the wet sample to the bank's sample, 1 m apart.
+    let lattice = super::floor_lattice(&core, Vector2::new(0.0, -4.0), 8.0, 1.0);
+    let row = 4 * lattice.n;
+    assert!(core.watermap.visible_depth_world(6.0, 0.0) > 0.1, "the bilinear depth reaches the bank");
+    assert!(lattice.water_depth[row + 1] > 0.3, "{}", lattice.water_depth[row + 1]);
+    assert_eq!(lattice.open[row + 1], 0, "the shallows stay closed");
+    // At x = 6 the ground has risen 1.5 m, above the 0.6 m water level.
+    assert_eq!(lattice.water_depth[row + 6], 0.0);
+    assert_eq!(lattice.open[row + 6], 1, "the bank above the waterline is open");
+}
+
 #[test]
 fn floor_base_range_stays_on_the_map() {
     // 16 samples a tile, a 101-sample axis: inside, straddling the edge, wholly past it, before it.
