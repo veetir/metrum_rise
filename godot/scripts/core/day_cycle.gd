@@ -209,6 +209,14 @@ const AMBIENT_LIGHT_SCALE := [
 # as daylight with the brightness turned down.
 const AMBIENT_DESATURATION := [0.65, 0.61, 0.50, 0.33, 0.21, 0.10, 0.02, 0.0, 0.0, 0.0]
 
+# The final grade, after the tonemapper: saturation and contrast of the whole frame. By day the
+# albedos (grass above all) are more saturated than a northern landscape reads, so the frame is
+# pulled back a little (0.90); the golden hour keeps its full colour, and the night is pulled
+# back as by day. Contrast is raised a little at every hour. One table per hour is where the
+# look is set, rather than in every material.
+const GRADE_SATURATION := [0.90, 0.90, 0.92, 0.98, 1.00, 1.00, 0.98, 0.92, 0.90, 0.90]
+const GRADE_CONTRAST := [1.02, 1.02, 1.02, 1.02, 1.02, 1.02, 1.02, 1.02, 1.02, 1.02]
+
 const CLOUD_SHADOW := [
 	Color(0.045, 0.055, 0.090),
 	Color(0.080, 0.100, 0.155),
@@ -304,6 +312,10 @@ class Sample:
 	var ambient_light_scale := Color.WHITE
 	## How far the ground albedo is pulled toward luminance. Zero by day.
 	var ambient_desaturation := 0.0
+	## Saturation of the final frame (1 leaves it).
+	var grade_saturation := 1.0
+	## Contrast of the final frame (1 leaves it).
+	var grade_contrast := 1.0
 	## Depth-fog colour, which is what carries aerial perspective.
 	var fog_color := Color.WHITE
 	## How strongly the depth fog scatters the key light's colour toward the viewer.
@@ -437,6 +449,8 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0) -> void:
 	out.ambient_energy = _float_at(AMBIENT_ENERGY, at)
 	out.ambient_light_scale = _color_at(AMBIENT_LIGHT_SCALE, at)
 	out.ambient_desaturation = _float_at(AMBIENT_DESATURATION, at)
+	out.grade_saturation = _float_at(GRADE_SATURATION, at)
+	out.grade_contrast = _float_at(GRADE_CONTRAST, at)
 	out.fog_color = _color_at(FOG_COLOR, at)
 
 	var low_sun := 1.0 - smoothstep(0.0, LOW_SUN_FADE_END_DEG, elevation)

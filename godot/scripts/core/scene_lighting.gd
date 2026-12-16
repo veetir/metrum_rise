@@ -405,6 +405,8 @@ func _apply_environment_palette(sample: DayCycleConfig.Sample) -> void:
 	# every hour instead of leaving a daytime blue curtain standing at midnight.
 	_distance_fade_environment.fog_light_color = sample.fog_color
 	_distance_fade_environment.fog_sun_scatter = sample.fog_sun_scatter
+	_distance_fade_environment.adjustment_saturation = sample.grade_saturation
+	_distance_fade_environment.adjustment_contrast = sample.grade_contrast
 	_distance_fade_environment.ssil_enabled = (
 		ssil_allowed and sample.sun_elevation_deg < WINDOW_LIGHT_MAX_SUN_ELEVATION_DEG
 	)
@@ -606,6 +608,7 @@ func _configure_environment(scene_root: Node) -> void:
 	environment.glow_bloom = 0.0
 	environment.glow_hdr_threshold = GLOW_HDR_THRESHOLD
 	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	environment.adjustment_enabled = true
 	environment.fog_enabled = false
 	environment.fog_mode = Environment.FOG_MODE_DEPTH
 	environment.fog_density = 1.0

@@ -209,6 +209,14 @@ white), no bloom term: the low sun's disk and halo, lamps and lit windows glow, 
 not. The resource keeps its own glow off for scenes without `SceneLighting`. **Its frame cost is
 unmeasured** and needs a timing check before it lands.
 
+### Final grade
+
+The environment's adjustment pass, after the tonemapper, takes its saturation and contrast from
+the day cycle (`GRADE_SATURATION`, `GRADE_CONTRAST` in `day_cycle.gd`): saturation 0.90 by day
+and at night, 1.0 from the horizon to 2.5 degrees so the golden hour keeps its full colour,
+contrast 1.02 at every hour. It mutes the bright grass by day, which the user likes as it is, so
+it is the part most likely to be dropped; it is kept separate from the rest for that reason.
+
 ## Window light reception — RENDER-10
 
 Terrain and site ground now receive screen-space indirect lighting from visible emissive
