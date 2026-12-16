@@ -17,7 +17,7 @@
 //! reproduces both hashes independently of the engine version. Every operation keeps GDScript's types:
 //! `float` arithmetic in double precision, `Vector3`, `Basis`, `Color` and `AABB` lanes in single.
 //!
-//! Cost: O(P + R + B) for P placements, R hedge runs and B batches (at most 51 near variants,
+//! Cost: O(P + R + B) for P placements, R hedge runs and B batches (at most 57 near variants,
 //! two impostor batches with their casters and three hedge kinds), with one bounded hash and
 //! trigonometry per placement and no allocation once the scratch has grown to the largest patch.
 
@@ -26,6 +26,7 @@ pub(crate) mod godot_math;
 mod tests;
 
 use crate::simulation::vegetation::edits::{AuthoredPlant, CanopyKind, FIXED_LOOK, canopy_model};
+use crate::simulation::vegetation::edits::VARIANT_COUNTS as PIN_COUNTS;
 use godot_math::{Aabb, Basis, add3, basis_axis_angle, basis_columns, basis_mul, hash_int};
 use godot_math::{column_length_squared, hash_vector2, length3, lerp_f64, max_f64, max3, min3};
 use godot_math::{smoothstep_f64, sub3};
@@ -37,14 +38,19 @@ const ROCK: usize = 3;
 const SPECIES_COUNT: usize = 4;
 // Canopy species: a near level and a distant impostor.
 const CANOPY_SPECIES: usize = 2;
-/// Mesh variants per species (`TreeSpecies.VARIANT_COUNTS`).
-pub(crate) const VARIANT_COUNTS: [usize; SPECIES_COUNT] = [12, 12, 21, 6];
+/// Mesh variants per species (`TreeSpecies.VARIANT_COUNTS`): the pinnable ones, then the bush's
+/// further hedge models, which only a module's position picks.
+pub(crate) const VARIANT_COUNTS: [usize; SPECIES_COUNT] = [12, 12, 27, 6];
 // Variants the appearance seed chooses among (`TreeSpecies.SEED_VARIANT_COUNTS`); the rest
 // only a brush pin plants.
 const SEED_VARIANT_COUNTS: [i64; SPECIES_COUNT] = [12, 12, 6, 6];
 // Clipped hedge modules (`TreeSpecies.HEDGE_FIRST_VARIANT`, `HEDGE_VARIANTS`).
 const HEDGE_FIRST_VARIANT: usize = 12;
 const HEDGE_VARIANTS: usize = 3;
+// Models of each hedge kind: its own variant, then the kind's others from
+// `TreeSpecies.HEDGE_MODEL_FIRST_VARIANT` on, two per kind in kind order.
+const HEDGE_MODELS: i64 = 3;
+const HEDGE_MODEL_FIRST_VARIANT: usize = 21;
 // Height and width of each hedge kind's distant box (`TreeSpecies.HEDGE_RUN_SIZES`, x only).
 const HEDGE_RUN_HEIGHTS: [f32; HEDGE_VARIANTS] = [0.90, 1.40, 1.90];
 const SPECIES_BITS: i64 = 2;
@@ -380,23 +386,24 @@ fn place(inputs: &ProductInputs, placed: &mut Vec<Placed>) {
         }
         let variant_byte = packed >> SPECIES_BITS;
         let pin = variant_byte & !i64::from(FIXED_LOOK);
-        // A pin past the species' meshes names nothing to draw.
-        if pin > VARIANT_COUNTS[species] as i64 {
+        // A pin past the species' pinnable meshes names nothing to draw.
+        if pin > i64::from(PIN_COUNTS[species]) {
             continue;
         }
         let pinned_variant = (pin - 1) as usize;
-        let hedge = is_hedge(species, pinned_variant);
+        let hedge = hedge_kind(species, pinned_variant);
         let fixed = variant_byte & i64::from(FIXED_LOOK) != 0;
-        let seed = if hedge {
-            0
-        } else if fixed {
+        let seed = if fixed && hedge.is_none() {
             // The ghost carries this same yaw and scale while its node follows the pointer.
             i64::from(hash_int(i64::from(record[3].to_bits())))
         } else {
             i64::from(hash_vector2(record[0], record[2]))
         };
-        let variant = appearance_variant(species, pinned_variant, seed);
-        let (rows, tint) = if hedge {
+        let variant = match hedge {
+            Some(kind) => hedge_model_variant(kind, seed),
+            None => appearance_variant(species, pinned_variant, seed),
+        };
+        let (rows, tint) = if hedge.is_some() {
             (hedge_module_rows(record, inputs.origin), [1.0; 3])
         } else {
             let scale = f64::from(record[4]);
@@ -499,9 +506,25 @@ fn group(scratch: &mut Scratch) {
     }
 }
 
+// The hedge kind a pinned variant names: 0 low, 1 medium, 2 tall.
+fn hedge_kind(species: usize, pinned_variant: usize) -> Option<usize> {
+    let kind = pinned_variant.wrapping_sub(HEDGE_FIRST_VARIANT);
+    (species == BUSH && kind < HEDGE_VARIANTS).then_some(kind)
+}
+
+// A drawn variant of a hedge kind: its pinned model or any of its further models.
 fn is_hedge(species: usize, variant: usize) -> bool {
-    species == BUSH
-        && (HEDGE_FIRST_VARIANT..HEDGE_FIRST_VARIANT + HEDGE_VARIANTS).contains(&variant)
+    hedge_kind(species, variant).is_some()
+        || (species == BUSH && variant >= HEDGE_MODEL_FIRST_VARIANT)
+}
+
+// One of a hedge kind's models by its module's position hash, so a row stops repeating every
+// metre. Every model of a kind shares its end profiles, so any one joins any other.
+fn hedge_model_variant(kind: usize, seed: i64) -> usize {
+    match ((seed >> 11) & 0xFFFF) % HEDGE_MODELS {
+        0 => HEDGE_FIRST_VARIANT + kind,
+        model => HEDGE_MODEL_FIRST_VARIANT + kind * (HEDGE_MODELS as usize - 1) + model as usize - 1,
+    }
 }
 
 // A hedge row closes only if every module keeps its authored size, stands upright and shares

@@ -54,11 +54,13 @@ pub const VARIANT_FROM_SEED: u8 = 0;
 /// Keeps the held point pick's uniform scale and derives its lean and tint from its yaw.
 pub const FIXED_LOOK: u8 = 1 << 7;
 
-/// Mesh variants the renderer models for each species ordinal.
+/// Mesh variants a pin can name for each species ordinal.
 ///
 /// This mirrors `TreeSpecies.VARIANT_COUNTS` on the Godot side, which owns the meshes
-/// themselves. Bush variants past the sixth are named landscape plants that only a brush pin
-/// selects. The simulation uses the counts to bound a pin.
+/// themselves, short of the bush's further hedge models from
+/// `TreeSpecies.HEDGE_MODEL_FIRST_VARIANT` on: a module's position picks one, no pin names it.
+/// Bush variants past the sixth are named landscape plants that only a brush pin selects.
+/// The simulation uses the counts to bound a pin.
 pub const VARIANT_COUNTS: [u8; 4] = [12, 12, 21, 6];
 
 /// The tree kind represented by one canopy mesh variant.

@@ -290,7 +290,8 @@ fn a_scripted_sequence_draws_one_version_and_its_command_digest_is_pinned() {
 // writes its kept rows into fresh storage (reallocate, mesh, buffer, count) instead of changing
 // the mesh on the written buffer, which the engine read back. Canopy height calibration
 // changes the uploaded transforms and bounds of trees above their knees.
-const GOLDEN_DIGEST: u64 = 0xd873_1862_34cc_4ec9;
+// `VEG-50` re-pinned it: six more near bush buckets for the hedges' further models.
+const GOLDEN_DIGEST: u64 = 0xea25_5579_6930_e42c;
 
 #[test]
 fn installs_take_class_then_distance_then_key_order_within_the_budget() {

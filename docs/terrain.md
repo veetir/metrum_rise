@@ -1615,7 +1615,7 @@ shows the flower and its colour comes from the atlas through the card shader unc
 are crossed card pairs except the peony's and the bedding plants', which face the sky. They are
 bush variants 15 to 20 and brush presets 20 to 25, after the hedges so no stored pin moves; the
 hedges are therefore the range 12 to 14 (`hedge_index` in `brush.rs`, `TreeSpecies.is_hedge`),
-not every variant from 12. They are `Landscape` plants in every other respect.
+not every variant from 12. The hedges' further models follow the flowers as 21 to 26 (`VEG-50`). They are `Landscape` plants in every other respect.
 
 A hedge is part of a yard, so it stays drawn as long as the trees are, to `canopy_far_m()`
 (`4500 m`), instead of ending with the bushes (`VEG-14`). Bushes are only built for patches in
@@ -1629,6 +1629,29 @@ O(m log m) in the patch's hedge modules and costs an unedited patch a few block 
 colours were fitted against the modules at the same view: at `h150` on `test-game-2.sqlite` the
 modules' differing pixels average RGB `100/116/62` and the boxes' `85/103/57`. No benchmark was
 run: worlds without hedges draw nothing new, and each far patch upload makes one more Rust call.
+
+**Hedge models and box colours (`VEG-50`, 2026-12-17).** The pack's rebuilt hedges (darker
+blue-green leaves, an uneven top, rounded shoulders, darker feet) carry three models of each kind,
+`hedge_<kind>_0` to `_2`, which share their bounds and end profiles, so any one joins any other. A
+row of one model repeated itself every metre. The pinned variant still names only the kind (bush
+variants 12 to 14, no stored pin moves); the patch product picks one of the kind's models per
+module from Godot's `hash()` of the module's world position (`hedge_model_variant`), so a module
+keeps its model across saves, re-streams and patch origins, with no state. The further models are
+bush variants 21 to 26 (`TreeSpecies.HEDGE_MODEL_FIRST_VARIANT`, two per kind in kind order), drawn
+as their own near `MultiMesh` buckets like every other variant; no pin can name them
+(`edits::VARIANT_COUNTS` stays at 21 for the bush). Cost: one more bounded hash per hedge module in
+the product, at most six more near batches in a patch with hedges of all three kinds, and six more
+meshes in the catalogue. The distant boxes keep their sizes (the new models' bounds are 1.0 m long
+and 0.9, 1.4 and 1.9 m tall as before; at the fitting pose the modules cover 0.92 to 1.02 of their
+boxes' pixels). Their colours are fitted at one pose, 450 m off and 120 m up at noon on a street of
+low, medium and tall yard hedges, through the stills' `vegetation_near_m` override: the boxes at the
+authored range, the modules at a 2 km range, each against the same view with the hedges removed,
+each kind's pixels told apart by the nearest projected module. The modules render a mean linear
+RGB of `0.073/0.099/0.032` (low), `0.064/0.092/0.034` (medium) and `0.044/0.066/0.035` (tall). The
+old box colours rendered 1.3 to 2.0 times that; scaled colours left them 1.1 to 1.4 times too bright,
+because the view's haze and sky add a term the albedo does not scale. The two box colours rendered
+per kind give a line per channel (slope 0.85 to 1.21, offset 0.025 to 0.047), and the committed
+colours are that line's solution for the modules' colour; that last step was not re-rendered.
 
 An authored plant stands on the ground as drawn (`VEG-21`): where a road deck, a building's
 support or a yard's graded ground owns the point, that surface, else the visual heightmap, through
@@ -13590,7 +13613,7 @@ operation order (`Basis::set_axis_angle`, `Basis::operator*=`, `Transform3D::xfo
 `sinf`/`cosf`/`sin`/`cos` and no fused multiply-add, as in the engine's x86-64 build. Rust now owns
 the appearance hash, so a plant's look no longer depends on the engine version.
 
-**Cost.** `O(P + R + B)` for `P` placements, `R` hedge runs and `B` batches (at most 51 near
+**Cost.** `O(P + R + B)` for `P` placements, `R` hedge runs and `B` batches (at most 57 near
 variants, two impostor batches and their casters, three hedge kinds): one counting sort into the
 (species, variant) buckets, one transform per placement shared by the near and the impostor row,
 one closure per canopy tree, one bounds transform per near canopy instance. No allocation once a

@@ -458,6 +458,9 @@ script is written by hand. A job file names the builds, the pack copy, the light
   `remove` (`{"at": [x, z], "radius": r}`) clears the plants in a disc before it is shot, as the
   vegetation tool's Remove does, `brush` (the same, or `false`) shows the brush footprint, and
   `road` (`{"from": [x, z], "to": [x, z]}`) builds a two-lane road on the ground between them.
+  A view's `vegetation_near_m` sets the vegetation's near range override (`0` restores the
+  authored range) and restarts its patches: one pose then shows a yard's hedge modules (a long
+  range) and its distant boxes (a short one), as the hedge box colours are matched (`VEG-50`).
   A view's `measure` (`[{"name": n, "rect": [x0, y0, x1, y1]}]`, fractions of the image) records
   each region's mean colour, linear and sRGB, in `capture.json` and as `STILL MEASURE` log lines:
   the same ground from several heights should keep one colour (`VEG-46`).

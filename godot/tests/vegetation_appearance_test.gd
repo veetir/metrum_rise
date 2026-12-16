@@ -471,10 +471,12 @@ func _check_meshes(meshes: Array) -> void:
 	for species in range(Species.SPECIES_COUNT):
 		assert(meshes[species].size() == Species.VARIANT_COUNTS[species])
 		var silhouettes := {}
+		var models := {}
 		for levels in meshes[species]:
 			assert(levels.size() == (3 if species < Species.BUSH else 1))
 			var bounds: AABB = levels[0].get_aabb()
 			silhouettes[bounds] = true
+			models[levels[0]] = true
 			for level in range(levels.size()):
 				var mesh: ArrayMesh = levels[level]
 				var surfaces: int = mesh.get_surface_count()
@@ -503,9 +505,14 @@ func _check_meshes(meshes: Array) -> void:
 				else:
 					assert(surfaces == 1 and mesh.surface_get_material(0) == shared)
 					_check_sway_weights(mesh, 0, 1.0, 1.0)
-		# Canopy variants cycle over fewer models, so only the others are all distinct.
+		# Canopy variants cycle over fewer models, so only the others are all distinct. A hedge
+		# kind's further models keep its bounds, so that any one joins any other, and differ only
+		# inside them.
 		if species >= Species.BUSH:
-			assert(silhouettes.size() == Species.VARIANT_COUNTS[species])
+			assert(models.size() == Species.VARIANT_COUNTS[species])
+			var shared_bounds: int = Species.VARIANT_COUNTS[species] - Species.HEDGE_MODEL_FIRST_VARIANT \
+				if species == Species.BUSH else 0
+			assert(silhouettes.size() == Species.VARIANT_COUNTS[species] - shared_bounds)
 
 ## Asserts the weight range a surface's vertex colour alpha spans. Rigid meshes keep the
 ## original alpha of 1, so they are checked against the same contract with a floor of 1.
