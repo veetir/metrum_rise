@@ -123,7 +123,7 @@ func _shoot(shot: Dictionary) -> void:
 	for hour in hours:
 		_scene.get_node("SceneLighting").pin_hour_of_day(float(hour))
 		for view: Dictionary in shot.get("views", []):
-			await _view_edits(view)
+			await _view_edits(view, hour == hours[0])
 			_aim(view)
 			var variants: Array = [true]
 			if walls == "both" and _wall_material() != null:
@@ -307,9 +307,10 @@ func _view_cost() -> Dictionary:
 # A view's edits before it is shot, so a run of views can show the world before and after one:
 # `remove` ({at: [x, z], radius}) clears the plants in a disc as the vegetation tool's Remove
 # does, and `brush` ({at: [x, z], radius}, or false) shows or hides the brush footprint the
-# vegetation and biome tools draw on the ground.
-func _view_edits(view: Dictionary) -> void:
-	if view.has("road"):
+# vegetation and biome tools draw on the ground. A road and a removal stay in the world, so only
+# the job's first hour makes them: a second road over the first would not be the same world.
+func _view_edits(view: Dictionary, first_hour: bool) -> void:
+	if view.has("road") and first_hour:
 		# A two-lane road on the ground between two world points, waited for until the network
 		# publishes it (at most 30 s); the view's settle then waits for the terrain under it.
 		var road: Dictionary = view["road"]
@@ -324,7 +325,7 @@ func _view_edits(view: Dictionary) -> void:
 			await process_frame
 		print("STILLS road %s to %s: %s" % [road["from"], road["to"],
 			"published" if _sim.get_network_render_generation() != generation else "not published"])
-	if view.has("remove"):
+	if view.has("remove") and first_hour:
 		var remove: Dictionary = view["remove"]
 		var at := Vector2(remove["at"][0], remove["at"][1])
 		var removed: int = _sim.remove_vegetation_at(at, float(remove["radius"]), 0)

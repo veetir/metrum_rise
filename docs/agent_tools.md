@@ -458,6 +458,7 @@ script is written by hand. A job file names the builds, the pack copy, the light
   `remove` (`{"at": [x, z], "radius": r}`) clears the plants in a disc before it is shot, as the
   vegetation tool's Remove does, `brush` (the same, or `false`) shows the brush footprint, and
   `road` (`{"from": [x, z], "to": [x, z]}`) builds a two-lane road on the ground between them.
+  A road and a removal are made at the job's first hour only and stay for its later hours.
   A view's `measure` (`[{"name": n, "rect": [x0, y0, x1, y1]}]`, fractions of the image) records
   each region's mean colour, linear and sRGB, in `capture.json` and as `STILL MEASURE` log lines:
   the same ground from several heights should keep one colour (`VEG-46`).
