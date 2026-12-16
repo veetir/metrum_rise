@@ -28922,6 +28922,17 @@ it. Cost: the lattice's `(n + 2k)^2` surface queries for `n^2` (`k = 4` near, `3
 Before and after from the same cameras on a road through mesic forest at `50`, `120` and
 `200 m` and along it: a grass strip runs either side of the asphalt. Ditches are later.
 
+Verge by road size (2026-12-15): each road clears a verge by its carriageway width
+(`Edge::width`, the median included): `1 m + 0.35 x width`, held to `1.5`-`6 m` (`floor_verge_m`),
+so a footpath clears about `1.7 m`, a two-lane road about `3.5 m` and a four-lane road about
+`6 m`. A lattice point's road is the exposed roadbed piece over it (`exposed_piece_at`, the piece
+`exposed_height_at` reads), a junction taking its widest arm; a surface classed road with no
+piece over it keeps `FLOOR_VERGE_M`. Each piece's verge is read once a lattice. Each road point
+closes its own disc, so the verge costs `O(n^2 + r k^2)` for `r` road points; the lattice widens
+by the widest verge (`k = 6` near, `4` far), `(n + 2k)^2` surface queries: about `+119 %` over
+the bare lattice for a near `24 m` chunk (was `+74 %`), `+26 %` for a far `96 m` one (was
+`+19 %`). Deterministic: the widths are the graph's, the verge a pure function of them.
+
 Calibration, first measure (`VEG-46`, 2026-12-15): stills' `measure` regions
 ([agent tools](agent_tools.md)) took the mean colour of one 40 m square of ground, straight
 down from `40`, `100`, `250` and `500 m`, on a `250 m` painted disc of each look on the shipped
