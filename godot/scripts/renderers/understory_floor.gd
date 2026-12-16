@@ -61,7 +61,7 @@ const LIES_FLAT := ["bedrock", "log", "lichen", "moss", "drymoss", "litter", "du
 const WATER_FORMS := ["lily", "reed"]
 const SURFACE_FORMS := ["lily"]
 const WATER_MIN_DEPTH_M := 0.05
-const WATER_ROOT_M := 0.9
+const WATER_ROOT_M := 0.5
 # A reed bed's own clumps (_stamp_reeds): the shore tiles hold a few reeds among their lilies,
 # which left a bed a sparse scatter, so each REED_STEP_M lattice point in the water carries one
 # of REED_MODELS (a clump about 1.3 m across) where the reed density passes its hash, moved up to
@@ -70,11 +70,13 @@ const REED_STEP_M := 1.5
 const REED_JITTER := 0.4
 const REED_MODELS := ["reed_0", "reed_1"]
 # The far water level (_far_water_row): over the far chunks, FAR_WATER_STEP_M lattice points
-# carry a reed's impostor where the reed density passes their hash and a lily's, FAR_LILY_SCALE
-# times its size for the pads around it, where the lily density does. They take over from the
-# near chunks' water impostors plant by plant over FLOOR_FADE_M and dissolve over PATCH_END_M,
-# as the land's patches; the reed keeps its bend height (custom z), the lily its float (custom y 2).
-const FAR_WATER_STEP_M := 2.0
+# carry a reed's impostor, FAR_REED_SCALE times its size for the denser near clumps, where the
+# reed density passes their hash and a lily's, FAR_LILY_SCALE times its size for the pads around
+# it, where the lily density does. They take over from the near chunks' water impostors plant by
+# plant over FLOOR_FADE_M and dissolve over PATCH_END_M, as the land's patches; the reed keeps
+# its bend height (custom z), the lily its float (custom y 2).
+const FAR_WATER_STEP_M := 1.5
+const FAR_REED_SCALE := 1.2
 const FAR_LILY_SCALE := 2.0
 # How far a water edit moves the field (plants.rs FETCH_REACH_M): a chunk with water keys its
 # revision over this much around it.
@@ -1433,7 +1435,8 @@ func _far_water_row(build: Dictionary, row: int) -> void:
 		var index := _far_water_model(water, h)
 		if is_nan(y) or index < 0:
 			continue
-		var scale := (0.85 + 0.3 * _unit(h >> 3)) * (FAR_LILY_SCALE if water == 2 else 1.0)
+		var scale := (0.85 + 0.3 * _unit(h >> 3)) \
+			* (FAR_LILY_SCALE if water == 2 else FAR_REED_SCALE)
 		transforms.append(Transform3D(Basis(Vector3.UP, _unit(h >> 7) * TAU).scaled(Vector3.ONE * scale),
 			Vector3(xz.x, y, xz.y)))
 		layers.append(_impostor_datum(index))
@@ -1540,7 +1543,8 @@ func _finish_far(build: Dictionary) -> void:
 	_far[key] = {"node": node, "revision": build["revision"], "ground": build["ground_revision"],
 		"wet": build["wet"]}
 	if _debug:
-		print("UNDERSTORY frame %d far %s" % [Engine.get_process_frames(), key])
+		print("UNDERSTORY frame %d far %s water %d" % [Engine.get_process_frames(), key,
+			water_list.size()])
 
 static func _random(xz: Vector2) -> float:
 	return float(_hash(int(xz.x * 100.0), int(xz.y * 100.0)) % 10007) / 10007.0

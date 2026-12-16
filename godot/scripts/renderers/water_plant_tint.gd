@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 ## The shore's reed beds and lily pads as the water's tint (`VEG-47`): past the floor's water
-## plants the water itself takes their colour, so from altitude a bed shows as the dark olive
+## plants the water itself takes their colour, so from altitude a bed shows as the green, ragged
 ## belt a Finnish bay shows, not as open water.
 ##
 ## Reads get_water_plant_grid (reed density, lily density, 8 m texels) over a WINDOW_M square

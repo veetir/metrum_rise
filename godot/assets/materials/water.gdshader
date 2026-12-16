@@ -622,19 +622,50 @@ global uniform sampler2D water_reed_map : filter_linear, repeat_disable;
 global uniform sampler2D water_lily_map : filter_linear, repeat_disable;
 global uniform vec4 water_plant_bounds;
 // The floor draws the plants themselves near the camera (understory_floor.gd, to PATCH_END_M);
-// the water takes their colour over this band of view distance, so a bed far off keeps it.
-const vec2 WATER_PLANT_TINT_M = vec2(60.0, 240.0);
-// A bed's colour from above, linear: a reed bed's olive of green and last year's straw, a lily
-// cover's darker green. How much of the water a full density covers.
-const vec3 WATER_REED_ALBEDO = vec3(0.082, 0.085, 0.030);
-const vec3 WATER_LILY_ALBEDO = vec3(0.030, 0.062, 0.018);
-const float WATER_REED_COVER = 0.85;
-const float WATER_LILY_COVER = 0.55;
+// the water under and past them takes their colour over this band of view distance, so a bed
+// far off keeps it. The plants stand over it: it is the water's colour, not a layer on top.
+const vec2 WATER_PLANT_TINT_M = vec2(40.0, 200.0);
+// A bed's colour from above, linear: a summer reed canopy's yellow-green, by the floor's greens
+// (0.05-0.08, 0.07-0.11, 0.015-0.03) and lighter, as its leaves stand to the sun; a lily cover's
+// darker green. How much of the water a full density covers: a little of its darkness shows
+// through the stems.
+const vec3 WATER_REED_ALBEDO = vec3(0.066, 0.094, 0.026);
+const vec3 WATER_LILY_ALBEDO = vec3(0.026, 0.055, 0.014);
+const float WATER_REED_COVER = 0.72;
+const float WATER_LILY_COVER = 0.62;
+// The field's texels are 8 m: read through a warp of this many metres, so their squares and
+// bilinear blobs never show.
+const float WATER_PLANT_WARP_M = 4.0;
 // The window's last metres fade the tint out, so its edge never shows as a line.
 const float WATER_PLANT_EDGE_M = 256.0;
 
-// The bed at a world point: its colour in rgb, its cover in a.
-vec4 water_plant_bed(vec2 world_xz, float view_distance_m) {
+// An integer lattice hash, 0 to 1 (a float sine hash loses its bits at kilometres).
+float water_plant_hash(ivec2 p) {
+	uvec2 q = uvec2(p);
+	uint h = q.x * 1664525u ^ (q.y * 1013904223u + 0x9e3779b9u);
+	h ^= h >> 16u;
+	h *= 0x7feb352du;
+	h ^= h >> 15u;
+	return float(h & 0xffffu) / 65535.0;
+}
+
+// Smooth value noise on the unit lattice, 0 to 1.
+float water_plant_noise(vec2 p) {
+	ivec2 c = ivec2(floor(p));
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(water_plant_hash(c), water_plant_hash(c + ivec2(1, 0)), u.x),
+		mix(water_plant_hash(c + ivec2(0, 1)), water_plant_hash(c + ivec2(1, 1)), u.x), u.y);
+}
+
+// The bed at a world point: its colour in rgb, its cover in a. A bed is not a wash of its
+// density: each point is plants or water, the plants where the density passes a noise of stands
+// (about 12 m), streaks (wind-combed, about 6 x 2 m) and a 1.5 m stipple, so a half-dense bed
+// is ragged stands with water channels and pockets between, a full one keeps a few pockets, its
+// edge frays, and its colour mottles by the same stands. A detail finer than the pixel hands
+// over to its mean (`footprint_m`, the pixel's width on the water), so the far beds do not
+// shimmer, and the threshold softens with it, so a far bed keeps its share of plants.
+vec4 water_plant_bed(vec2 world_xz, float view_distance_m, float footprint_m) {
 	if (water_plant_bounds.z <= 0.0) {
 		return vec4(0.0);
 	}
@@ -645,10 +676,41 @@ vec4 water_plant_bed(vec2 world_xz, float view_distance_m) {
 	if (keep <= 0.0) {
 		return vec4(0.0);
 	}
-	float reed = texture(water_reed_map, uv).r * WATER_REED_COVER;
-	float lily = texture(water_lily_map, uv).r * WATER_LILY_COVER;
-	float cover = min(reed + lily, 1.0);
-	vec3 colour = (WATER_REED_ALBEDO * reed + WATER_LILY_ALBEDO * lily) / max(reed + lily, 1.0e-4);
+	float fine_keep = 1.0 - smoothstep(0.4, 1.5, footprint_m);
+	float streak_keep = 1.0 - smoothstep(1.5, 6.0, footprint_m);
+	float stand_keep = 1.0 - smoothstep(4.0, 16.0, footprint_m);
+	vec2 warp = vec2(water_plant_noise(world_xz / 7.0), water_plant_noise(world_xz / 7.0 + 41.3))
+		- 0.5;
+	uv += warp * 2.0 * WATER_PLANT_WARP_M / water_plant_bounds.zw;
+	// A full density stops short of 1, so the noise's crests still open pockets in a full bed.
+	float reed = texture(water_reed_map, uv).r * 0.9;
+	float lily = texture(water_lily_map, uv).r * 0.9;
+	if (reed + lily <= 0.0) {
+		return vec4(0.0);
+	}
+	float stand = water_plant_noise(world_xz / 12.0 + 5.7);
+	float streak = water_plant_noise(world_xz * vec2(0.17, 0.5));
+	float stipple = water_plant_noise(world_xz / 1.5 + 17.0);
+	float pads = water_plant_noise(world_xz / 2.5 + 73.0);
+	// Centred under a half so a thin bed's share of plants is about its density, as the floor's
+	// impostors stand where the density passes a uniform hash.
+	float n = 0.4 + (stand - 0.5) * 0.7 * stand_keep + (streak - 0.5) * 0.5 * streak_keep
+		+ (stipple - 0.5) * 0.4 * fine_keep;
+	float n_lily = 0.4 + (stand - 0.5) * 0.5 * stand_keep + (pads - 0.5) * 0.7 * streak_keep;
+	float soft = min(0.05 + 0.15 * (1.0 - fine_keep) + 0.15 * (1.0 - streak_keep)
+		+ 0.2 * (1.0 - stand_keep), 0.5);
+	float reed_mask = smoothstep(n - soft, n + soft, reed);
+	float lily_mask = smoothstep(n_lily - soft, n_lily + soft, lily) * (1.0 - reed_mask);
+	float cover = reed_mask * WATER_REED_COVER + lily_mask * WATER_LILY_COVER;
+	if (cover <= 0.0) {
+		return vec4(0.0);
+	}
+	// Mottled: the canopy's lit and shaded stands, its wind-combed streaks and its stems.
+	float mottle = mix(1.0, 0.7 + 0.6 * stand, stand_keep)
+		* mix(1.0, 0.8 + 0.4 * streak, streak_keep) * mix(1.0, 0.75 + 0.5 * stipple, fine_keep);
+	vec3 colour = (WATER_REED_ALBEDO * reed_mask * WATER_REED_COVER * mottle
+		+ WATER_LILY_ALBEDO * lily_mask * WATER_LILY_COVER * mix(1.0, 0.8 + 0.4 * pads,
+			streak_keep)) / cover;
 	return vec4(colour, cover * keep);
 }
 
@@ -838,7 +900,8 @@ void fragment() {
 		// Fresnel on top, matching the one above.
 		SPECULAR = 0.25 * (1.0 - reflection_weight) * (1.0 - reflected_cloud.a);
 		// A bed covers the water: its plants' colour, matte, opaque, and nothing reflected.
-		vec4 bed = water_plant_bed(var_world_pos.xz, var_view_distance_m) * shore_mask;
+		vec4 bed = water_plant_bed(var_world_pos.xz, var_view_distance_m, footprint_m);
+		bed.a *= shore_mask;
 		if (bed.a > 0.0) {
 			ALBEDO = mix(ALBEDO, bed.rgb, bed.a);
 			EMISSION *= 1.0 - bed.a;

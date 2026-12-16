@@ -29207,25 +29207,37 @@ the beds to the patches' end, and the water takes their colour beyond:
   reeds to 500 lilies on 144 m², a scatter, so a reed bed adds clumps of its own: one `reed_*`
   clump (about 1.3 m across) on each point of a `1.5 m` lattice, moved by its hash, where the
   reed density passes the hash (`_stamp_reeds`). A rooted form stands on the drawn bed, or
-  `0.9 m` under the surface where the bed lies deeper (`WATER_ROOT_M`): the field reads the
+  `0.5 m` under the surface where the bed lies deeper (`WATER_ROOT_M`): the field reads the
   littoral bed, the importer's drops 1.5 m within 10 m, and a bed 50 m out stood drowned;
 - far (74-270 m): the far chunks lay the water impostors over the field's beds, which no patch
-  carries: on a `2 m` lattice, a reed's impostor where the reed density passes the point's hash,
-  else a lily's at twice its size where the lily density does (`_far_water_row`). Reeds keep their
+  carries: on a `1.5 m` lattice, a reed's impostor at 1.2 times its size where the reed density
+  passes the point's hash, else a lily's at twice its size where the lily density does
+  (`_far_water_row`). Reeds keep their
   bend height (custom `z`), lilies their float (custom `y = 2`) on the drawn surface. They fade in
   over `FLOOR_FADE_M` (74-88 m) as the near chunks' water impostors fade out, plant by plant, and
   dissolve over `PATCH_END_M` (216-270 m) with the land's patches. Only the far chunks whose
-  field has a bed walk the lattice: `O((96 / 2)²)` points a chunk, inside the frame budget;
+  field has a bed walk the lattice: `O((96 / 1.5)²)` points a chunk, inside the frame budget;
 - past them: `water_plant_tint.gd` reads the field over a 4 km window around the camera
   (moved in 512 m steps; read again when the camera crosses one, or when the land cover epoch
   and the floor revision over the window and the field's 512 m reach move, at most every 30
   frames) into two R8 globals, `water_reed_map` and `water_lily_map`, with
-  `water_plant_bounds`. `water.gdshader` mixes the beds' colour (reeds a dark olive, lilies a
-  darker green; a full reed bed covers 85 % of the water, a full lily cover 55 %) into the water
-  over 60-240 m of view distance and takes away the reflection, sky specular and gloss by the
-  cover, so a bed seen from altitude is matte olive, not open water. The window's last 256 m fade
-  it out. One read is `O(window texels)` (262,144) over the field's cached blocks, the missing
-  ones built in parallel; the shader adds two texture fetches a water pixel.
+  `water_plant_bounds`. `water.gdshader` makes the beds the water's colour over 40-200 m of view
+  distance, under the far impostors, which stand over it: reeds a summer canopy's yellow-green
+  (linear `0.066, 0.094, 0.026`, by the floor's greens), lilies a darker green; a reed stand
+  covers 72 % of the water, a lily cover 62 %, so the water's darkness shows through, and the
+  cover takes away the reflection, sky specular and gloss. A bed is not a wash of its density:
+  each point is plants or water, the plants where the density (read through a 4 m value-noise
+  warp, so the 8 m texels never show) passes a noise of 12 m stands, 6 x 2 m wind-combed streaks
+  and a 1.5 m stipple, centred under a half so a thin bed's share of plants is about its density,
+  as the impostors' hash gives. A half-dense bed is ragged stands with channels and pockets
+  between, a full one keeps a few pockets, and the same noise mottles the colour. A detail finer
+  than the pixel hands over to its mean and the threshold softens with it, so a far bed does not
+  shimmer and keeps its share. The window's last 256 m fade it out. One read is `O(window
+  texels)` (262,144) over the field's cached blocks, the missing ones built in parallel; the
+  shader adds two texture fetches and about 20 hashes a bed pixel.
+  Left (2026-12-17 stills): the pack's reed impostors and near reeds read tan from above, against
+  the green beds; at the 120 m view most of the main bay lies past the far level's 270 m, so
+  only its near rim carries impostors.
 - revisions: a chunk whose biome grid holds water keys its floor revision over the field's
   512 m reach, so a water edit within it rebuilds the chunk's beds.
 
