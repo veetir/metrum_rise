@@ -19,7 +19,9 @@
 ## the view's cost over the COST_FRAMES after it: mean triangles and draw calls a frame, and the mean
 ## frame and GPU render times with vsync off. Stills runs are not timing runs: compare costs between runs of one machine only.
 ## A shot may name a `world` (a world definition, started as a new game with the default
-## vegetation) instead of a `save`. `visual` ({mode: value}, in the shot or the job) switches
+## vegetation) instead of a `save`. Its `forest` starts it with the new-game dialog's forest
+## preset instead, "less" (a new game's default) or "more", or with a {key: value} vegetation config
+## (enabled, seed, coverage, canopy_stems_per_ha) over the default. `visual` ({mode: value}, in the shot or the job) switches
 ## debug visual modes through the debug console after the load, as the `visual` command does.
 ## `biome_paint` ([{at: [x, z], radius, class}], in the shot) paints the biome map after the load,
 ## one brush stroke a disc (`paint_biome`, `VEG-41`); a refused disc fails the shot.
@@ -64,7 +66,7 @@ func _shoot(shot: Dictionary) -> void:
 	DirAccess.make_dir_recursive_absolute(out)
 	var started := Time.get_ticks_msec()
 	var source := str(shot.get("save", shot.get("world", "")))
-	if not await _load(source, shot.has("world"), shot.get("visual", {})):
+	if not await _load(source, shot.has("world"), shot.get("visual", {}), _forest(shot.get("forest", {}))):
 		_failed = true
 		push_error("STILLS: %s did not load" % source)
 		await _free_scene()
@@ -190,10 +192,20 @@ func _measure(image: Image, regions: Array) -> Dictionary:
 		out[str(region["name"])] = {"linear": round4.call(mean), "srgb": round4.call(mean.linear_to_srgb())}
 	return out
 
+# A shot's `forest`: a new-game dialog preset by name, else the config given.
+func _forest(forest: Variant) -> Dictionary:
+	if forest is String:
+		var presets: Dictionary = VegetationOptions.new().get_presets()
+		if not presets.has(forest):
+			push_error("STILLS: no forest preset %s" % forest)
+			return {}
+		return presets[forest]
+	return forest
+
 # The rounds' load sequence (BUILD-05 L1's capture): the packs, the save, the input manager's world
 # refresh, the packs again; input, the game camera and the UI off; the weather pinned, parking
 # filled; then 120 frames for the world to stream in.
-func _load(save: String, is_world: bool, shot_visual: Dictionary) -> bool:
+func _load(save: String, is_world: bool, shot_visual: Dictionary, vegetation: Dictionary) -> bool:
 	var packs := PackedStringArray(_job.get("packs", ["kuopio", "parking", "vehicles"]))
 	preload("res://scripts/core/mod_pack_config.gd").save_enabled_pack_ids(Array(packs))
 	_scene = load("res://scenes/Main.tscn").instantiate()
@@ -212,7 +224,7 @@ func _load(save: String, is_world: bool, shot_visual: Dictionary) -> bool:
 	_sim.load_asset_packs(mods, packs)
 	_scene.get_node("Buildings").reload_asset_packs()
 	if is_world:
-		if not manager.menu_start_new_game(save, {}):
+		if not manager.menu_start_new_game(save, vegetation):
 			return false
 	elif not _sim.load_game(save):
 		return false

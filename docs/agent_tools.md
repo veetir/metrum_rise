@@ -452,7 +452,9 @@ script is written by hand. A job file names the builds, the pack copy, the light
   (`METRUM_STILLS_JOB`: `size`, `packs`, `far`, `shots` of `{"save" or "world", "out", "views"}`)
   under `tools/godot_isolated.py run ... -- godot --path '{project}' --script
   res://scripts/benchmarks/stills_capture.gd`, with a window. A shot's `world` starts a new game
-  on that world definition with the default vegetation; `visual` (`{"terrain_visual": "biome"}`,
+  on that world definition with the default vegetation, or with the new-game dialog's forest
+  preset its `forest` names (`"less"`, a new game's default, or `"more"`) or a vegetation config
+  (`{"canopy_stems_per_ha": 122}`) over the default; `visual` (`{"terrain_visual": "biome"}`,
   in the job or a shot) switches debug visual modes through the debug console after the load.
   A view's `settle_frames` overrides the job's, so a run of views can shoot what streams in after
   a camera move (a view at 400 m, then the same ground at 2, 60 and 150 frames). A view's
