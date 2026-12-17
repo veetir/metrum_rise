@@ -7,6 +7,8 @@ uniform vec4 sky_zenith_color : source_color;
 uniform vec4 sky_horizon_color : source_color;
 uniform vec4 sky_nadir_color : source_color;
 uniform float hemisphere_curve = 0.2;
+// Share of the visible sky the radiance cubemap keeps (day_cycle.gd SKY_RADIANCE_SCALE).
+uniform float radiance_scale = 1.0;
 // The day cycle's authored cloud colours: the shaded body and the sunlit side.
 uniform vec4 cloud_shadow_color : source_color = vec4(0.52, 0.58, 0.64, 1.0);
 uniform vec4 cloud_light_color : source_color = vec4(0.88, 0.91, 0.94, 1.0);
@@ -120,7 +122,7 @@ void sky() {
 	);
 	if (AT_CUBEMAP_PASS) {
 		vec4 clouds = cloud_mean_cover(EYEDIR);
-		base_color = mix(base_color, clouds.rgb, clouds.a);
+		base_color = mix(base_color, clouds.rgb, clouds.a) * radiance_scale;
 	}
 	COLOR = base_color;
 }

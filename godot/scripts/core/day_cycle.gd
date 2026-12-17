@@ -123,6 +123,16 @@ const KEY_COLOR := [
 # rather than as an overall brightness change.
 const KEY_ENERGY_SCALE := [0.0, 0.0, 0.0, 0.0, 0.0, 0.42, 0.72, 0.92, 0.98, 1.00]
 
+# The day sky is display-referred HDR: its stops are sRGB-encoded linear values above one. AgX
+# (default_environment.tres) rolls a bright blue toward white and greys a mid one, so the sky
+# that was authored as (0.58, 0.73, 0.86) showed as grey-teal (150, 173, 190). The noon and
+# afternoon stops are solved through Godot 4.7's AgX to show the clear Kuopio summer sky of
+# the reference photographs and the paired AI references: about (205, 220, 238) on the horizon,
+# (172, 198, 233) at 10 degrees, (157, 188, 231) at 20 and (104, 156, 228) at the zenith. The
+# water's sky reflection and the clouds take the same HDR level. The depth fog is darker than
+# the horizon, about (180, 198, 222) on screen: in clear northern air distant forest reads as
+# blue-grey under a paler sky, and a fog at the horizon's own level drew a white band across
+# every distant shore.
 const SKY_ZENITH := [
 	Color(0.018, 0.026, 0.058),
 	Color(0.045, 0.070, 0.140),
@@ -131,10 +141,22 @@ const SKY_ZENITH := [
 	Color(0.170, 0.255, 0.420),
 	Color(0.215, 0.345, 0.530),
 	Color(0.245, 0.410, 0.615),
-	Color(0.275, 0.475, 0.700),
-	Color(0.295, 0.512, 0.750),
-	Color(0.300, 0.520, 0.760),
+	Color(0.285, 0.495, 0.950),
+	Color(0.293, 0.512, 1.180),
+	Color(0.297, 0.518, 1.203),
 ]
+
+# Shape of the gradient from horizon to zenith: the sky mixes toward the zenith by
+# sin(elevation) to the power 1 / curve. Twilight keeps the low curve, so its warm horizon
+# band fills the sky; the clear day sky turns blue within a few degrees of the horizon, as
+# photographed, and keeps only a thin pale band at the horizon itself.
+const SKY_CURVE := [0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, 2.0, 5.5, 6.6]
+
+# Share of the visible sky the radiance cubemap keeps, which is what lights reflections. The
+# HDR day sky is brighter than the sun-to-sky balance of the scene: it is lifted for AgX only,
+# so reflections keep the sky luminance of the old palette (0.47 at noon) and glossy leaves,
+# roofs and roads do not turn blue-white.
+const SKY_RADIANCE_SCALE := [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.426, 0.348, 0.338]
 
 const SKY_HORIZON := [
 	Color(0.040, 0.055, 0.100),
@@ -144,9 +166,9 @@ const SKY_HORIZON := [
 	Color(0.480, 0.325, 0.300),
 	Color(0.680, 0.480, 0.375),
 	Color(0.720, 0.575, 0.470),
-	Color(0.680, 0.680, 0.680),
-	Color(0.615, 0.720, 0.825),
-	Color(0.580, 0.730, 0.860),
+	Color(0.850, 1.000, 1.250),
+	Color(0.940, 1.170, 1.620),
+	Color(0.961, 1.191, 1.660),
 ]
 
 # Aerial perspective reads the haze colour, so it is kept deliberately less saturated than the
@@ -160,9 +182,9 @@ const FOG_COLOR := [
 	Color(0.440, 0.375, 0.350),
 	Color(0.640, 0.535, 0.470),
 	Color(0.665, 0.620, 0.575),
-	Color(0.585, 0.620, 0.650),
-	Color(0.578, 0.700, 0.815),
-	Color(0.580, 0.730, 0.860),
+	Color(0.700, 0.800, 0.980),
+	Color(0.740, 0.890, 1.210),
+	Color(0.754, 0.907, 1.240),
 ]
 
 const AMBIENT_COLOR := [
@@ -210,9 +232,9 @@ const CLOUD_SHADOW := [
 	Color(0.300, 0.265, 0.295),
 	Color(0.400, 0.360, 0.375),
 	Color(0.455, 0.440, 0.455),
-	Color(0.505, 0.520, 0.555),
-	Color(0.518, 0.572, 0.632),
-	Color(0.520, 0.580, 0.640),
+	Color(0.710, 0.730, 0.780),
+	Color(0.980, 1.090, 1.200),
+	Color(1.020, 1.140, 1.250),
 ]
 
 const CLOUD_LIGHT := [
@@ -223,9 +245,9 @@ const CLOUD_LIGHT := [
 	Color(0.590, 0.455, 0.420),
 	Color(0.800, 0.610, 0.490),
 	Color(0.880, 0.720, 0.580),
-	Color(0.930, 0.860, 0.790),
-	Color(0.895, 0.905, 0.925),
-	Color(0.880, 0.910, 0.940),
+	Color(1.300, 1.200, 1.110),
+	Color(1.700, 1.720, 1.760),
+	Color(1.720, 1.780, 1.840),
 ]
 
 # Disk brightness is independent of how much the sun lights the ground, so a setting sun can
@@ -281,6 +303,10 @@ class Sample:
 	var sky_horizon := Color.WHITE
 	## Sky dome colour straight down, below the horizon band.
 	var sky_nadir := Color.WHITE
+	## Gradient shape: the dome mixes toward the zenith by sin(elevation) to the power 1 / curve.
+	var sky_curve := 0.2
+	## Share of the visible sky the radiance cubemap keeps for reflections.
+	var sky_radiance_scale := 1.0
 	## Unlit side of the cloud layer.
 	var cloud_shadow := Color.WHITE
 	## Lit side of the cloud layer.
@@ -421,6 +447,8 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0) -> void:
 	out.sky_nadir = Color(
 		out.sky_horizon.r * 0.76, out.sky_horizon.g * 0.76, out.sky_horizon.b * 0.76
 	)
+	out.sky_curve = _float_at(SKY_CURVE, at)
+	out.sky_radiance_scale = _float_at(SKY_RADIANCE_SCALE, at)
 	out.cloud_shadow = _color_at(CLOUD_SHADOW, at)
 	out.cloud_light = _color_at(CLOUD_LIGHT, at)
 	out.ambient_color = _color_at(AMBIENT_COLOR, at)

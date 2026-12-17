@@ -43,7 +43,6 @@ const MIST_HOURS := [2.0, 5.0, 7.0, 10.0]
 # Must match WIND_PERIOD_S in rust/src/simulation/core/weather.rs and weather_wind.gdshaderinc.
 const WIND_PERIOD_S := 16384.0
 
-const SKY_HEMISPHERE_CURVE := 0.20
 const SKY_SUN_CURVE := 0.12
 # Writing a sky material parameter marks the sky dirty, and a dirty sky regenerates its radiance
 # cubemap. Rewriting it with identical values every frame therefore pays for a regeneration that
@@ -538,6 +537,8 @@ func _apply_sky_palette(sample: DayCycleConfig.Sample) -> void:
 		shader_sky.set_shader_parameter("sky_zenith_color", sample.sky_zenith)
 		shader_sky.set_shader_parameter("sky_horizon_color", sample.sky_horizon)
 		shader_sky.set_shader_parameter("sky_nadir_color", sample.sky_nadir)
+		shader_sky.set_shader_parameter("hemisphere_curve", sample.sky_curve)
+		shader_sky.set_shader_parameter("radiance_scale", sample.sky_radiance_scale)
 		shader_sky.set_shader_parameter("cloud_shadow_color", sample.cloud_shadow)
 		shader_sky.set_shader_parameter("cloud_light_color", sample.cloud_light)
 		shader_sky.set_shader_parameter("sun_disk_direction", sample.sun_disk_direction)
@@ -630,7 +631,6 @@ func _update_distance_fade() -> void:
 func _create_hemisphere_sky() -> Sky:
 	var material := ShaderMaterial.new()
 	material.shader = SKY_CLOUD_SHADER
-	material.set_shader_parameter("hemisphere_curve", SKY_HEMISPHERE_CURVE)
 	material.set_shader_parameter("sun_curve", SKY_SUN_CURVE)
 	# The moon's appearance is fixed, so it is set here rather than rewritten every frame. Only
 	# its direction and brightness change with the cycle.
