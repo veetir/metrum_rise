@@ -57,8 +57,8 @@ uniform float ground_shadow_ambient = 0.5;
 uniform float ground_shadow_sun_strength = 0.5;
 uniform float ground_shadow_min_visibility = 0.02;
 uniform float canopy_floor_sky_transmission = 0.4;
-global uniform vec4 scene_ambient_light : source_color;
-global uniform float scene_ambient_desaturation;
+// The ground's ambient floor for growing ground (terrain_surface.gdshaderinc).
+global uniform vec4 scene_floor_ambient_light : source_color;
 
 #define GRASS_BAKED_WORLD_NOISE
 #include "res://scripts/shaders/biome_class.gdshaderinc"
@@ -313,7 +313,7 @@ void fragment() {
 	// toned by the patch; a blade that has shrunk with distance is the ground's mean colour.
 	color *= mix(1.0, mix(GRASS_TURF_SHADE, BLADE_TIP_VALUE, blade_height) * mix(0.96, 1.04, blade_tone),
 		blade_near) * grass_sheen;
-	color = mix(color, vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), scene_ambient_desaturation);
+	// No night desaturation, as on the ground it grows from (terrain_surface.gdshaderinc).
 	// Darkened with the ground it grows from; blades carry no specular to turn glossy.
 	float blade_roughness = 1.0;
 	weather_wet_surface(weather_wetness(1.0), 1.0, color, blade_roughness);
@@ -322,7 +322,7 @@ void fragment() {
 	SPECULAR = 0.0;
 	IRRADIANCE = vec4(0.0, 0.0, 0.0, 1.0);
 	RADIANCE = vec4(0.0, 0.0, 0.0, 1.0);
-	EMISSION = color * ground_shadow_ambient * scene_ambient_light.rgb
+	EMISSION = color * ground_shadow_ambient * scene_floor_ambient_light.rgb
 		* mix(1.0, canopy_floor_sky_transmission, 1.0 - pow(1.0 - forest_cover, 2.0));
 	grass_cloud_sun = weather_cloud_sun((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
 	if (zoning_mask_enabled) {

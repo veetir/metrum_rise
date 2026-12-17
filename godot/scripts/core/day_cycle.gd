@@ -318,9 +318,9 @@ class Sample:
 	## Multiplier for shaders that bake their own ambient floor rather than reading the
 	## environment. White at noon, dim blue at midnight.
 	var ambient_light_scale := Color.WHITE
-	## The ambient floor for the ground that stands in for the forest floor's plants past their
-	## rings: it follows the environment ambient the plants take, and equals
-	## ambient_light_scale at the noon stop (floor_ambient_light_into()).
+	## The ambient floor for growing ground, meadow grass and forest floor: it follows the
+	## environment ambient the plants and trees take, and equals ambient_light_scale at the
+	## noon stop (_floor_ambient_light_into()).
 	var floor_ambient_light := Color.WHITE
 	## How far the ground albedo is pulled toward luminance. Zero by day.
 	var ambient_desaturation := 0.0
@@ -513,8 +513,9 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0) -> void:
 # forest floor's plants take the environment ambient, converted to linear light, which keeps
 # about a seventieth. Past the floor's rings the terrain stands in for those plants, and with the
 # ground's floor it drew a closed stand 2.9x brighter than its near floor at midnight and 4.6x at
-# dusk while noon matched (RENDER-88). The terrain's floor share takes this instead: the plants'
-# ambient, per channel, scaled to the ground's own value at the noon stop.
+# dusk while noon matched, and meadows glowed near-white beside dark stands (RENDER-88). Growing
+# ground, meadow and forest floor, takes this instead: the plants' ambient, per channel, scaled to
+# the ground's own value at the noon stop. Paving keeps the board's floor.
 static func _floor_ambient_light_into(out: Sample) -> void:
 	var fill := shadow_fill()
 	var noon := AMBIENT_COLOR.size() - 1

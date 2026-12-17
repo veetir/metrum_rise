@@ -62,13 +62,9 @@ global uniform float scene_ambient_strength;
 // Multiplier for the authored ambient floor. IRRADIANCE suppresses the environment's
 // ambient term while keeping screen-space indirect light available to the ground.
 global uniform vec4 scene_ambient_light : source_color;
-// The ambient floor of the terrain's forest-floor share: the floor plants' ambient (day_cycle.gd
-// floor_ambient_light), so the far floor meets the near one at every hour.
+// The ambient floor of growing ground, meadow and forest floor: the plants' ambient (day_cycle.gd
+// floor_ambient_light), so the ground keeps the night of the trees and plants standing on it.
 global uniform vec4 scene_floor_ambient_light : source_color;
-// Colour vision washes out at night. Dimming alone leaves a saturated green ground reading as
-// daylight with the brightness turned down, because the albedo's green channel still dominates
-// whatever the ambient tint is multiplied by.
-global uniform float scene_ambient_desaturation;
 uniform float scene_shadow_max_distance_m = 1800.0;
 uniform vec3 scene_shadow_split_distances_m = vec3(144.0, 396.0, 900.0);
 uniform float ground_shadow_ambient = 0.64;
@@ -1130,8 +1126,8 @@ void fragment() {
 			// The 3D forest floor (understory_floor.gd) grows where the biome map has forest floor
 			// and the stand, crown cover averaged over about 40 m, is closed enough. Past its rings
 			// the ground carries the floor's mean colour, so the floor ends in no edge.
-			// The share of the colour that is that floor: the night desaturation below leaves it,
-			// as it leaves the floor's plants, or the far floor drew grey-white at night.
+			// The share of the colour that is that floor: it takes the floor plants' ambient and
+			// sun facing below and in light() (RENDER-88).
 			float understory_share = 0.0;
 			vec2 understory_uv = var_world_pos.xz / UNDERSTORY_TILE_M;
 			vec2 understory_dx = dFdx(understory_uv);
@@ -1365,18 +1361,16 @@ void fragment() {
 			color = mix(color, contour_major_color, major_contour * contour_major_strength * contour_visibility);
 			color = mix(color, cliff_top_edge_color, cliff_top * cliff_edge_strength);
 			color = mix(color, cliff_toe_edge_color, cliff_toe * cliff_edge_strength);
-			// Desaturated before it is either shown or lit, so the moonlit diffuse washes out
-			// with the ambient floor rather than staying vivid against a grey ground.
-			color = mix(color, vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))),
-				scene_ambient_desaturation * (1.0 - understory_share));
+			// No night desaturation: the ground takes the plants' ambient, whose night tint turns
+			// its green blue as it does theirs. Washed grey it drew the bright meadow grass
+			// near-white beside green trees (RENDER-88).
 			// Wet before the ambient floor is emitted from it, so rain darkens both.
 			float ground_roughness = mix(mix(0.96, 0.76, rock_mask), 0.90, cliff_face * 0.70);
 			weather_wet_surface(weather_wetness((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y), 1.0,
 				color, ground_roughness);
 			ALBEDO = color;
 			EMISSION = color * clamp(ground_shadow_ambient, 0.0, 1.0) * floor_sky
-				* mix(scene_ambient_light.rgb, scene_floor_ambient_light.rgb * UNDERSTORY_FAR_AMBIENT,
-					understory_share);
+				* scene_floor_ambient_light.rgb * mix(1.0, UNDERSTORY_FAR_AMBIENT, understory_share);
 			var_understory_share = understory_share;
 			ROUGHNESS = ground_roughness;
 			SPECULAR = 0.08;

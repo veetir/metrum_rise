@@ -564,9 +564,11 @@ tracing:
   (`day_cycle.gd` `floor_ambient_light`) and by `UNDERSTORY_FAR_AMBIENT` (0.348, the share the
   plants keep under screen-space ambient occlusion), with the lift refitted to 2.07 on the sun
   and moon, and Lambert facing in `light()` matched at the 42 degree stop. Past the cascades a
-  low light lengthens the crowns' shadows on the floor, and the night desaturation leaves it.
-  Measured far/near on two closed mesic stands at 12, 18, 20, 22, 0 and 3 h: 0.73-1.12 on one,
-  1.00-2.04 on the other, where the rest is its grass meadows.
+  low light lengthens the crowns' shadows on the floor. The meadows then glowed near-white at
+  night beside the dark stands, so all growing ground takes the plants' ambient, undesaturated
+  (the day cycle note above). Measured far/near on two closed mesic stands, whole frame, at 12,
+  18, 20, 22, 0 and 3 h: 0.79-1.17 on one, 1.07-1.61 on the other, where the rest is its
+  meadows, drawn brighter from afar at every hour, noon included.
 - **Loading after a zoom in (2026-12-14).** Near and far chunks had separate queues on one
   3 ms budget, the near first. After a zoom in, some 50 near chunks past 40 m (rocks and logs
   only, the patches carry the rest) thinned the grass before any patch under them was built,
@@ -24820,9 +24822,14 @@ Current deterministic rules:
   `day_cycle_test` sweeps a month for a lit moon below the horizon or by day, the eastward drift
   and the four quarters
 - terrain grass and site grass suppress environment ambient through `IRRADIANCE`/`RADIANCE`
-  overrides while retaining SSIL, and bake their authored ambient floor into `EMISSION`. The cycle therefore scales and desaturates that floor through shader globals;
-  dimming alone leaves a saturated ground reading as daylight with the brightness turned down.
-  Night bottoms out near a fifth of daylight because the city has no street lighting yet
+  overrides while retaining SSIL, and bake their authored ambient floor into `EMISSION`. The cycle
+  scales that floor through shader globals. Growing ground (natural ground, grass blades, site
+  lawns) takes `scene_floor_ambient_light`, the plants' environment ambient scaled to the ground's
+  own at noon, so a meadow keeps the night of the trees on it and the moonlit night's blue tint
+  turns its green as it does theirs; it is not desaturated (`RENDER-88`: washed grey under the
+  board's floor, the bright meadow grass glowed near-white beside dark stands). Paving and the
+  asset editor's ground keep `scene_ambient_light`, which bottoms out near a fifth of daylight,
+  and the editor ground keeps the desaturation
 - the low-sun key energy is deliberately not physical. With no auto-exposure an honestly
   attenuated sun makes golden hour dark instead of golden; the ambient drops at the same stops so
   the result reads as contrast rather than as a brightness change
@@ -24831,7 +24838,7 @@ Current deterministic rules:
   colour change before the transition reads as a wipe. `godot/tests/day_cycle_test.gd` sweeps the
   whole day at one sample per authored minute and enforces this
 - `scene_sun_direction`, `scene_sun_color`, `scene_sky_color`, `scene_ambient_strength`,
-  `scene_ambient_light` and `scene_ambient_desaturation` are shader globals declared in
+  `scene_ambient_light`, `scene_floor_ambient_light` and `scene_ambient_desaturation` are shader globals declared in
   `project.godot`, not per-material parameters. One write per frame relights every resident patch;
   a per-material write would be `O(patches)` per frame and could not follow a moving sun anyway
 - the cartographic hillshade baked into terrain and site-ground albedo stays pinned to its authored
