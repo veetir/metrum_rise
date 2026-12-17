@@ -3,9 +3,10 @@
 //! Where the shore's water plants grow (`VEG-47`): a reed-bed and a lily-pad density on every
 //! water sample, from the water's depth, its shelter and its distance from the shore.
 //!
-//! Common reed (Phragmites) stands in Finnish lakes as dark belts 50-150 m wide wherever the
+//! Common reed (Phragmites) stands in Finnish lakes as dark belts along the shore wherever the
 //! water is shallow and sheltered: bays, inlets and lee shores; it is missing off exposed points
-//! and where the bed drops off. Water lilies float in the sheltered water just deeper than the
+//! and where the bed drops off. In the game the belt keeps to `REED_SHORE_M` of the bank, so a
+//! sheltered pond keeps its open water in the middle (`VEG-51`). Water lilies float in the sheltered water just deeper than the
 //! reeds and in the gaps between them. Each water sample gets, from the baseline depth alone:
 //! - its depth (the sample's own baseline depth);
 //! - its open water along 16 compass rays, each capped at [`FETCH_REACH_M`]: the run of water
@@ -90,9 +91,12 @@ const LILY_DEPTH_M: [f32; 4] = [0.6, 0.9, 1.8, 2.2];
 // exposure, the importer's synthetic slope (`tools/dem_water.py`, 0.15) past the second.
 const LITTORAL_SLOPE: (f32, f32) = (0.01, 0.15);
 const LITTORAL_EXPOSURE: (f32, f32) = (0.40, 0.70);
-// Distance out from the shore, metres: full to the first, none past the second. A bed reaches
-// 50-150 m out where the water stays shallow.
+// Distance out from the shore, metres: full to the first, none past the second. Lilies reach
+// 110-150 m out where the water stays shallow. Reeds keep to a belt along the bank: a reach as
+// wide as the lilies' filled a sheltered pond with reed bed from shore to shore, its open water
+// left as gaps between beds (`VEG-51`).
 const SHORE_REACH_M: (f32, f32) = (110.0, 150.0);
+const REED_SHORE_M: (f32, f32) = (12.0, 32.0);
 // Exposure: full shelter below the first, none past the second. On Kuopio a closed bay reads
 // about 0.2-0.4, the water within 150 m of a shore has its median at 0.5, and a point or the
 // open side of an island reads 0.7 and more. Lilies want calmer water.
@@ -322,7 +326,7 @@ fn sample_densities(depth: f32, exposure: f32, shore_m: f32, (x, z): (f32, f32))
     let depth = depth.min(shore_m * slope);
     let near = 1.0 - smoothstep(SHORE_REACH_M.0, SHORE_REACH_M.1, shore_m);
     let reed_suit = band(depth, REED_DEPTH_M)
-        * near
+        * (1.0 - smoothstep(REED_SHORE_M.0, REED_SHORE_M.1, shore_m))
         * (1.0 - smoothstep(REED_EXPOSURE.0, REED_EXPOSURE.1, exposure));
     let lily_suit = band(depth, LILY_DEPTH_M)
         * near

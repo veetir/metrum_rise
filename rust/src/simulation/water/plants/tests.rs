@@ -73,19 +73,23 @@ fn mean_reed(reed: &[u8], depth: &[f32], (x0, x1, z0, z1): (usize, usize, usize,
 }
 
 #[test]
-fn reeds_fill_a_sheltered_shallow_bay_and_not_an_exposed_or_deep_shore() {
+fn reeds_line_a_sheltered_shallow_bay_and_not_an_exposed_or_deep_shore() {
     let (water, depth) = lake_world();
     let (reed, lily) = whole_field(&water);
-    let pond = mean_reed(&reed, &depth, (30, 70, 40, 80));
+    // The pond's west belt, within two samples (16 m) of its bank, and its middle, 80 m out.
+    let pond = mean_reed(&reed, &depth, (30, 32, 40, 80));
+    let middle = mean_reed(&reed, &depth, (40, 60, 50, 70));
     // The lake's open shore, facing the wind, away from the world's edge (which shelters as land).
     let deep_shore = mean_reed(&reed, &depth, (96, 160, 128, 140));
     let point = mean_reed(&reed, &depth, (176, 194, 170, 174));
     assert!(pond > 0.25, "pond {pond}");
+    // A belt along the bank, not a bed across the pond (VEG-51).
+    assert!(middle == 0.0, "middle {middle}");
     assert!(deep_shore < 0.02, "deep shore {deep_shore}");
     assert!(point < 0.02, "point {point}");
-    // Patchy, not uniform: the pond has bare water and full bed both.
+    // Patchy, not uniform: the belt has bare water and full bed both.
     let pond_samples: Vec<u8> = (40..80)
-        .flat_map(|z| (30..70).map(move |x| z * SIDE + x))
+        .flat_map(|z| (30..33).map(move |x| z * SIDE + x))
         .map(|at| reed[at])
         .collect();
     assert!(pond_samples.contains(&0));
