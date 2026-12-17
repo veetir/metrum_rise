@@ -28743,7 +28743,10 @@ heath; -2 m or less herb-rich; mesic otherwise. On a world with authored biomes 
 open field is mapped already (the topographic database maps them all), so a gap is forest. On
 a world without, ground outside the generated tree stands (`VegetationGenerator::in_stand`) is
 meadow and a flat hollow (slope under 0.02, relief under -0.75 m) is open mire, or in a stand
-spruce or pine mire by a 160 m noise on the vegetation seed. A world is surveyed when its layer
+spruce or pine mire by a 160 m noise on the vegetation seed. Dry heath and esker are parked
+(2026-12-17): whatever the source, a new world resolves them to mesic forest
+(`derive::drawn_class`), because their pale floor drew cream patches through forest that no
+Kuopio reference view shows; the authored layer keeps them and the brush still paints them. A world is surveyed when its layer
 holds a class from open data; painted classes alone leave it on the stand field. Cost O(samples x (relief window
 side, 13 samples at 8 m, + shore band steps, 2 at 8 m)), every pass parallel over rows with Rayon, temporary dense buffers
 of the sample count; every value depends only on fixed inputs, so the bytes do not depend on

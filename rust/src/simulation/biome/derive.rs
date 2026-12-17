@@ -171,11 +171,22 @@ fn resolve_classes(
                         },
                     )
                 };
-                *out = biome as u8;
+                *out = drawn_class(biome) as u8;
             }
         });
         classes
     })
+}
+
+// The class a world is created with. Dry heath and esker are parked: their pale lichen and sand
+// floor drew cream patches through continuous forest that no reference view of Kuopio shows,
+// so a new world grows mesic forest on that ground until they read right. The authored layer
+// keeps them, and the biome brush can still paint them.
+fn drawn_class(biome: Biome) -> Biome {
+    match biome {
+        Biome::DryHeathForest | Biome::Esker => Biome::MesicForest,
+        other => other,
+    }
 }
 
 // The terrain rules for a sample no source classified. `in_stand` and `spruce` are evaluated
@@ -399,6 +410,17 @@ mod tests {
         );
         assert_eq!(classes[10 * w + 8], Biome::MesicForest as u8);
         assert_eq!(classes[20 * w + 8], Biome::Lakeshore as u8);
+    }
+
+    #[test]
+    fn biome_resolution_parks_dry_heath_and_esker() {
+        assert_eq!(drawn_class(Biome::DryHeathForest), Biome::MesicForest);
+        assert_eq!(drawn_class(Biome::Esker), Biome::MesicForest);
+        for biome in Biome::ALL {
+            if !matches!(biome, Biome::DryHeathForest | Biome::Esker) {
+                assert_eq!(drawn_class(biome), biome);
+            }
+        }
     }
 
     #[test]
