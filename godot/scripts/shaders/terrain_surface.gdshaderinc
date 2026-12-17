@@ -62,6 +62,9 @@ global uniform float scene_ambient_strength;
 // Multiplier for the authored ambient floor. IRRADIANCE suppresses the environment's
 // ambient term while keeping screen-space indirect light available to the ground.
 global uniform vec4 scene_ambient_light : source_color;
+// The ambient floor of the terrain's forest-floor share: the floor plants' ambient (day_cycle.gd
+// floor_ambient_light), so the far floor meets the near one at every hour.
+global uniform vec4 scene_floor_ambient_light : source_color;
 // Colour vision washes out at night. Dimming alone leaves a saturated green ground reading as
 // daylight with the brightness turned down, because the albedo's green channel still dominates
 // whatever the ambient tint is multiplied by.
@@ -460,7 +463,13 @@ float understory_open_share(vec2 world_xz) {
 }
 // The floor's stand ramp over the crown cover's ~40 m mean (STAND_RAMP in understory_floor.gd).
 const vec2 UNDERSTORY_STAND_RAMP = vec2(0.015, 0.07);
-const float UNDERSTORY_FAR_LIFT = 1.8;
+// The far floor's light against the near floor's plants, per term (RENDER-88). Its colour is lifted
+// so the sun and moon it takes match theirs; its ambient is scaled back by the share the plants
+// keep under screen-space ambient occlusion, which darkens the engine ambient they take and never
+// the terrain's own emitted floor. One lift on both matched noon only: measured on closed mesic
+// stands from 120 m and 1200 m, it drew the far floor 2.2-2.9x the near one at dusk and dawn.
+const float UNDERSTORY_FAR_LIFT = 2.07;
+const float UNDERSTORY_FAR_AMBIENT = 0.348;
 // A shore's bed under shallow water: dark brownish-olive humus silt, low in saturation (a
 // redder brown read as a rust ring round the lake), linear albedo, reached at LAKE_BED_DEPTH_M.
 const vec3 LAKE_BED_COLOR = vec3(0.040, 0.041, 0.029);
@@ -812,6 +821,9 @@ void vertex() {
 }
 
 varying float paved_surface;
+// The share of the ground standing in for the forest floor's plants (understory_share), for
+// light(): that share takes the plants' Lambert facing (RENDER-88).
+varying float var_understory_share;
 
 #include "res://scripts/shaders/street_lamp_light.gdshaderinc"
 
@@ -840,6 +852,7 @@ float quad_mixed(float v) {
 #include "res://scripts/shaders/terrain_brush.gdshaderinc"
 
 void fragment() {
+	var_understory_share = 0.0;
 #ifdef TERRAIN_BACKDROP
 	backdrop_water = 0.0;
 #endif
@@ -1117,6 +1130,9 @@ void fragment() {
 			// The 3D forest floor (understory_floor.gd) grows where the biome map has forest floor
 			// and the stand, crown cover averaged over about 40 m, is closed enough. Past its rings
 			// the ground carries the floor's mean colour, so the floor ends in no edge.
+			// The share of the colour that is that floor: the night desaturation below leaves it,
+			// as it leaves the floor's plants, or the far floor drew grey-white at night.
+			float understory_share = 0.0;
 			vec2 understory_uv = var_world_pos.xz / UNDERSTORY_TILE_M;
 			vec2 understory_dx = dFdx(understory_uv);
 			vec2 understory_dy = dFdy(understory_uv);
@@ -1133,8 +1149,9 @@ void fragment() {
 				// Open-canopy ground with no crowns over it has no such shade, and lifted it drew
 				// an open shore as a glowing lime band brighter than the plants on it.
 				float lift = mix(UNDERSTORY_FAR_LIFT, 1.0, open_share * (1.0 - closed));
-				color = mix(color, understory_far * lift, smoothstep(UNDERSTORY_STAND_RAMP.x,
-					UNDERSTORY_STAND_RAMP.y, mix(crowns, 1.0, open_share)));
+				understory_share = smoothstep(UNDERSTORY_STAND_RAMP.x, UNDERSTORY_STAND_RAMP.y,
+					mix(crowns, 1.0, open_share));
+				color = mix(color, understory_far * lift, understory_share);
 			}
 #ifndef TERRAIN_BACKDROP
 			// Under water the ground is a lake bed, not the grass or the floor colour of the bank:
@@ -1170,8 +1187,21 @@ void fragment() {
 				vec2 sun_offset = to_sun.xz / max(sun_across, 0.001) * sun_reach;
 				float caster_cover = texture(land_cover_texture,
 					cover_uv + sun_offset / max(land_cover_world_bounds.zw, vec2(0.001))).r;
-				float shadow_cover = caster_cover
+				float overhead_cover = caster_cover
 					* smoothstep(CANOPY_FLOOR_OPEN_COVER, CANOPY_FLOOR_CLOSED_COVER, caster_cover);
+				// A low sun or moon throws each crown's shadow long, so a stand shades more of its
+				// floor than its crowns cover: the far canopy's sight-line law below, along the
+				// light's ray, normalised to the 42 degree noon stop the term was fitted at. Only
+				// the elongation past the overhead share is added, from the ungated cover: a lone
+				// crown's blurred disc stays off the ground overhead, but the long shadows of an
+				// open stand cover most of it, as the cascades draw them. Without it the far floor
+				// stayed lit at dusk and at night: 2.4-6.8x the near floor (RENDER-88).
+				float light_cot = sun_across / max(to_sun.y, sin(radians(2.0)));
+				float cover_seen = min(caster_cover, 0.999);
+				float elongation = max(1.0 - pow(1.0 - cover_seen,
+					(1.0 + canopy_far_side_ratio * light_cot)
+					/ (1.0 + canopy_far_side_ratio / tan(radians(42.0)))) - cover_seen, 0.0);
+				float shadow_cover = min(overhead_cover + elongation, 1.0);
 				// Ground lit by sky s and sun keeps A * s + S of its light. A share of it equal to
 				// the shadowing coverage lies in crown shadow and keeps the share m of the sun the
 				// crowns pass, so the floor keeps (A * s + S * (1 - cover * (1 - m))) of it; the
@@ -1337,14 +1367,17 @@ void fragment() {
 			color = mix(color, cliff_toe_edge_color, cliff_toe * cliff_edge_strength);
 			// Desaturated before it is either shown or lit, so the moonlit diffuse washes out
 			// with the ambient floor rather than staying vivid against a grey ground.
-			color = mix(color, vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), scene_ambient_desaturation);
+			color = mix(color, vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))),
+				scene_ambient_desaturation * (1.0 - understory_share));
 			// Wet before the ambient floor is emitted from it, so rain darkens both.
 			float ground_roughness = mix(mix(0.96, 0.76, rock_mask), 0.90, cliff_face * 0.70);
 			weather_wet_surface(weather_wetness((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y), 1.0,
 				color, ground_roughness);
 			ALBEDO = color;
 			EMISSION = color * clamp(ground_shadow_ambient, 0.0, 1.0) * floor_sky
-				* scene_ambient_light.rgb;
+				* mix(scene_ambient_light.rgb, scene_floor_ambient_light.rgb * UNDERSTORY_FAR_AMBIENT,
+					understory_share);
+			var_understory_share = understory_share;
 			ROUGHNESS = ground_roughness;
 			SPECULAR = 0.08;
 			// light() reads the turf's lean, so the sun rakes it.
@@ -1499,6 +1532,13 @@ void light() {
 		);
 		float facing = clamp(dot(NORMAL, LIGHT), 0.0, 1.0);
 		float soft_facing = terrain_relief_facing(mix(0.82, 1.0, facing), facing, LIGHT, INV_VIEW_MATRIX);
+		// The ground's soft facing keeps 0.82 of the light at any height, which reads the board
+		// at dusk. The floor's plants take Lambert's, so a low sun or moon all but leaves them,
+		// and the far floor drew a closed stand 1.9-2.7x the near one at dusk and dawn. Its
+		// share takes Lambert, matched to the soft facing at the 42 degree stop the far floor's
+		// lift was fitted at (RENDER-88).
+		soft_facing = mix(soft_facing, facing * (mix(0.82, 1.0, sin(radians(42.0))) / sin(radians(42.0))),
+			var_understory_share);
 		DIFFUSE_LIGHT += ALBEDO
 			* LIGHT_COLOR
 			* sun_strength

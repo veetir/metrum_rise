@@ -318,6 +318,10 @@ class Sample:
 	## Multiplier for shaders that bake their own ambient floor rather than reading the
 	## environment. White at noon, dim blue at midnight.
 	var ambient_light_scale := Color.WHITE
+	## The ambient floor for the ground that stands in for the forest floor's plants past their
+	## rings: it follows the environment ambient the plants take, and equals
+	## ambient_light_scale at the noon stop (floor_ambient_light_into()).
+	var floor_ambient_light := Color.WHITE
 	## How far the ground albedo is pulled toward luminance. Zero by day.
 	var ambient_desaturation := 0.0
 	## Depth-fog colour, which is what carries aerial perspective.
@@ -502,6 +506,24 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0) -> void:
 		out.key_color = MOON_COLOR
 		out.key_energy = MOON_ENERGY * moon_gate
 		out.key_indirect_energy = MOON_INDIRECT_ENERGY * moon_gate
+	_floor_ambient_light_into(out)
+
+# The ground shaders' ambient floor (ambient_light_scale) is read as it is authored, as plain
+# multipliers, and night keeps about a seventh of noon there by design: a readable board. The
+# forest floor's plants take the environment ambient, converted to linear light, which keeps
+# about a seventieth. Past the floor's rings the terrain stands in for those plants, and with the
+# ground's floor it drew a closed stand 2.9x brighter than its near floor at midnight and 4.6x at
+# dusk while noon matched (RENDER-88). The terrain's floor share takes this instead: the plants'
+# ambient, per channel, scaled to the ground's own value at the noon stop.
+static func _floor_ambient_light_into(out: Sample) -> void:
+	var fill := shadow_fill()
+	var noon := AMBIENT_COLOR.size() - 1
+	var noon_ground: Color = AMBIENT_LIGHT_SCALE[noon] * (1.0 + SHADOW_FILL_GROUND * fill)
+	var noon_plants: Color = (AMBIENT_COLOR[noon] as Color).srgb_to_linear() \
+		* AMBIENT_ENERGY[noon] * (1.0 + SHADOW_FILL_AMBIENT * fill)
+	var plants := out.ambient_color.srgb_to_linear() * out.ambient_energy
+	out.floor_ambient_light = Color(plants.r / noon_plants.r * noon_ground.r,
+		plants.g / noon_plants.g * noon_ground.g, plants.b / noon_plants.b * noon_ground.b)
 
 ## Returns 1 when the shadow fill applies and 0 for the old sun and sky balance, which
 ## METRUM_SHADOW_FILL=0 asks for, for a paired look at the same scene. Read once.

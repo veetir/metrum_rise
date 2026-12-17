@@ -389,6 +389,9 @@ func _apply_shader_globals(sample: DayCycleConfig.Sample) -> void:
 		"scene_ambient_light", sample.ambient_light_scale
 	)
 	RenderingServer.global_shader_parameter_set(
+		"scene_floor_ambient_light", sample.floor_ambient_light
+	)
+	RenderingServer.global_shader_parameter_set(
 		"scene_ambient_desaturation", sample.ambient_desaturation
 	)
 

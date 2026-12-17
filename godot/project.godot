@@ -247,6 +247,10 @@ scene_ambient_light={
 "type": "color",
 "value": Color(1, 1, 1, 1)
 }
+scene_floor_ambient_light={
+"type": "color",
+"value": Color(1, 1, 1, 1)
+}
 scene_ambient_desaturation={
 "type": "float",
 "value": 0.0

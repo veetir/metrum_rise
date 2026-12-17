@@ -555,6 +555,18 @@ tracing:
   offset taps, divides by its last mip, and multiplies the tuned far colour by that ratio, so
   the far colour keeps its mean and gains the floor's pattern. The patch and ground textures are
   BC3 (`tools/bc3.py` in the vegetation repository): the 42 patch layers' colour and normal and the 7 grounds take 31 MB.
+- **The far floor at every hour (2026-12-17, `RENDER-88`).** The colour lift was fitted at noon
+  and held at night, where the far floor drew 2.3-6.8x the near one. The terrain lights its own
+  ground from a fixed ambient floor (`scene_ambient_light`), at night about a seventh of noon,
+  while the floor's plants take the environment ambient, about a seventieth; and the ground keeps
+  0.82 of a low sun or moon that the plants' Lambert share all but loses. The terrain's floor
+  share now takes the plants' ambient, scaled to the ground's own at the noon stop
+  (`day_cycle.gd` `floor_ambient_light`) and by `UNDERSTORY_FAR_AMBIENT` (0.348, the share the
+  plants keep under screen-space ambient occlusion), with the lift refitted to 2.07 on the sun
+  and moon, and Lambert facing in `light()` matched at the 42 degree stop. Past the cascades a
+  low light lengthens the crowns' shadows on the floor, and the night desaturation leaves it.
+  Measured far/near on two closed mesic stands at 12, 18, 20, 22, 0 and 3 h: 0.73-1.12 on one,
+  1.00-2.04 on the other, where the rest is its grass meadows.
 - **Loading after a zoom in (2026-12-14).** Near and far chunks had separate queues on one
   3 ms budget, the near first. After a zoom in, some 50 near chunks past 40 m (rocks and logs
   only, the patches carry the rest) thinned the grass before any patch under them was built,
