@@ -28916,6 +28916,7 @@ density choice still sets the grid). Open mire is open either way.
 | Biome, in a forest | Canopy acceptance | Conifer share | Spruce of conifers | Aspen of broadleaves | Shrubs | Rocks | Height |
 |---|---|---|---|---|---|---|---|
 | mesic, meadow (generic) | 0.78 | 0.5 | renderer's choice | renderer's choice | 0.62 | 0.010 | 1 |
+| mesic on a surveyed world | 0.78 | 0.75 | 0.6 | 0.12 | 0.62 | 0.010 | 1 |
 | herb-rich | 0.78 | 0.40 | 1 | 1/3 | 0.75 | 0.010 | 1.05 |
 | dry heath | 0.66 | 0.95 | 3/95 | 0 | 0.35 | 0.015 | 0.90 |
 | rocky | 0.40 | 0.90 | 0.05 | 0.10 | 0.25 | 0.080 | 0.70 |
@@ -28940,7 +28941,10 @@ not yet timed.
 The mixes of dry heath, esker, pine mire and herb-rich forest follow the ground concepts' art
 direction (pine / spruce / birch / aspen, percent): dry heath 92 / 3 / 5 / 0, esker 95 / 0 / 5 / 0,
 pine mire 92 / 2 / 6 / 0, herb-rich 0 / 40 / 40 / 20 (the concepts' grey alder is not a species
-in the game); `species_mixes_follow_the_ground_concepts` pins them.
+in the game); `species_mixes_follow_the_ground_concepts` pins them. Mesic forest on a surveyed
+world (MT) keeps the generic rates but names a spruce-led mix, 30 / 45 / 22 / 3: at even odds of
+broadleaf a Kuopio forest read as a pale, rounded broadleaf canopy (`VEG-51`). A stand-field
+world's mesic stays generic, so blank worlds grow what they grew.
 
 Bedrock needs no placement of its own: the forest floor's rocky tiles carry the outcrops wherever
 the map says rocky forest, and the generator's boulders stay as they are.

@@ -150,9 +150,10 @@ const HEDGE_RUN_COLORS: Array[Color] = [
 # The leaf chroma every foliage shader keeps (FOLIAGE_CHROMA, foliage_colour.gdshaderinc). The
 # hedge runs were fitted to their modules' cards, so they take it too.
 const FOLIAGE_CHROMA := 0.78
-# The leaf chroma share per tree form where it is not FOLIAGE_CHROMA: birch and aspen are a lively
-# yellow-green in the Kuopio references and keep theirs (foliage_colour.gdshaderinc).
-const LEAF_CHROMA := {"birch": 1.0, "aspen": 1.0}
+# The leaf chroma share per tree form where it is not FOLIAGE_CHROMA: birch and aspen are a
+# lighter yellow-green than the conifers in the Kuopio references (foliage_colour.gdshaderinc).
+# At their full chroma, 1.0, they drew lime crowns through every stand (VEG-51).
+const LEAF_CHROMA := {"birch": 0.8, "aspen": 0.8}
 const FOLIAGE_WARMTH := Color(1.10 / 1.02126, 1.0 / 1.02126, 1.0 / 1.02126)
 static var _hedge_run_meshes: Array[BoxMesh] = []
 # The authored material of each hedge run; the meshes draw its cloud-lit conversion.

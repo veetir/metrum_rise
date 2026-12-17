@@ -188,10 +188,15 @@ const DUFF := {
 	# patches draw (VEG-46, 2026-12-16): their baked albedo, 0.20 0.20 0.12 seen from 150 m, times
 	# the sun their plants' normals take, 0.83 of a level ground's at noon, at any turn. The
 	# tiles' own mean albedo, 0.38, is about twice that and drew the ground past them near white.
-	"dry_heath": [Color(0.14, 0.12, 0.08), Color(0.34, 0.3, 0.21), Color(0.17, 0.166, 0.099)],
+	# The pack's litter and lichen turned grey (VEG-51): the bake's ground mean went from 0.254
+	# 0.257 0.146 to 0.246 0.255 0.180 and the far colour, 0.17 0.166 0.099, moved with it. The
+	# near duff is grey litter and lichen crust, the rocky set's granite: the brown and tan
+	# mottle, 0.14 0.12 0.08 to 0.34 0.3 0.21, drew bare brown soil between the lichen.
+	"dry_heath": [Color(0.10, 0.10, 0.085), Color(0.30, 0.30, 0.27), Color(0.165, 0.165, 0.122)],
 	# Rocky: the far colour matches the patches' rock seen from 120 m at noon (RENDER-89); the
-	# dry heath's, which it had taken, drew the outcrop from afar cream, 1.4x as bright.
-	"rocky": [Color(0.12, 0.1, 0.07), Color(0.3, 0.27, 0.19), Color(0.129, 0.135, 0.101)],
+	# dry heath's, which it had taken, drew the outcrop from afar cream, 1.4x as bright. Its
+	# blue rose with the grey litter as the dry heath's did (VEG-51; 0.129 0.135 0.101 before).
+	"rocky": [Color(0.13, 0.13, 0.125), Color(0.34, 0.34, 0.32), Color(0.125, 0.134, 0.122)],
 	"spruce_mire": [Color(0.012, 0.008, 0.005), Color(0.05, 0.035, 0.02), Color(0.10, 0.15, 0.028)],
 	"pine_mire": [Color(0.018, 0.012, 0.006), Color(0.075, 0.054, 0.02), Color(0.122, 0.168, 0.044)],
 	"herb_rich": [Color(0.022, 0.012, 0.006), Color(0.103, 0.058, 0.023), Color(0.044, 0.073, 0.016)],

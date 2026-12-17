@@ -1245,8 +1245,9 @@ fn generated_candidate(
     // The biome sets what grows (`VEG-03`); the world's land cover whether it is forest.
     let biome_map = core.biome_map();
     let biome = biome_map.class_at(x, z);
-    let forest = site::forested(biome_map.land_cover(), biome, generator.in_stand(x, z));
-    let profile = generator.stand_profile(biome, forest);
+    let land_cover = biome_map.land_cover();
+    let forest = site::forested(land_cover, biome, generator.in_stand(x, z));
+    let profile = generator.stand_profile(biome, land_cover, forest);
     let (species, variant, density) = if canopy {
         let (species, variant) = canopy_tree(profile.mix, cx, cz, salt);
         (species, variant, profile.canopy)
