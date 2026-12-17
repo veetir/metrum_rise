@@ -286,6 +286,8 @@ vec3 floor_wind_bend(vec2 root_xz, float y_m, float height_m, float distance_m, 
 	return vec3(downwind.x * sin(bend) * y_m, (cos(bend) - 1.0) * y_m, downwind.y * sin(bend) * y_m);
 }
 
+#include "res://scripts/shaders/foliage_colour.gdshaderinc"
+
 // Transmission tint for light passing through a leaf, not reflecting off it.
 uniform vec3 foliage_backlight : source_color = vec3(0.080, 0.150, 0.040);
 

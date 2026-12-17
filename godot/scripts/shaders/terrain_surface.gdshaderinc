@@ -161,6 +161,7 @@ uniform float contour_flat_relief_start_m = 0.10;
 uniform float contour_flat_relief_end_m = 1.25;
 
 #include "res://scripts/shaders/terrain_cells.gdshaderinc"
+#include "res://scripts/shaders/foliage_colour.gdshaderinc"
 #include "res://scripts/shaders/terrain_stroke_change.gdshaderinc"
 #include "res://scripts/shaders/zoning_ground.gdshaderinc"
 #include "res://scripts/shaders/vegetation_brush.gdshaderinc"
@@ -422,7 +423,8 @@ const vec3 UNDERSTORY_FAR_COLORS[7] = vec3[7](vec3(0.05, 0.07, 0.025), vec3(0.17
 // The far colour of a biome class's floor, or r < 0 where the class grows no floor.
 vec3 understory_far_color(int id) {
 	int floor_set = understory_set(id);
-	return floor_set < 0 ? vec3(-1.0) : UNDERSTORY_FAR_COLORS[floor_set];
+	// The floor's plants take the leaf chroma (foliage_colour.gdshaderinc); their far colour too.
+	return floor_set < 0 ? vec3(-1.0) : foliage_colour(UNDERSTORY_FAR_COLORS[floor_set]);
 }
 #include "res://scripts/shaders/understory_ground.gdshaderinc"
 // The floor's structure at a point for a biome class (understory_ground_layer_detail).

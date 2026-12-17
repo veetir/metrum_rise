@@ -65,7 +65,9 @@ void vertex() {
 
 void fragment() {
 	// Godot folds MultiMesh instance tint into COLOR before vertex(). Alpha is weight only.
-	ALBEDO = COLOR.rgb * texture(bark_albedo, UV).rgb / bark_mean * canopy_light;
+	// The floor's moss, litter and stone and the boulders draw here beside the bark; they take the
+	// leaf chroma like the floor's patches and its far colour, so the rings meet at one colour.
+	ALBEDO = foliage_colour(COLOR.rgb * texture(bark_albedo, UV).rgb / bark_mean) * canopy_light;
 	ROUGHNESS = 1.0;
 	BACKLIGHT = vegetation_backlight(COLOR.rgb) * canopy_light;
 }

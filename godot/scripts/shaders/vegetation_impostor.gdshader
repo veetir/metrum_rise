@@ -13,6 +13,8 @@ uniform float bounds_size[12];
 // Leaf albedo share of each layer's form; see LEAF_ALBEDO_SCALE in tree_species.gd. The bake
 // holds the unscaled leaves, and the few trunk texels in a frame take the same share.
 uniform float leaf_albedo_scale[12];
+// Leaf chroma share of each layer's form; see LEAF_CHROMA in tree_species.gd.
+uniform float leaf_chroma[12];
 // Per view (x) and form (y), the frame UV rectangle that holds its coverage; see
 // vegetation_impostor.gdshaderinc.
 uniform sampler2D frame_bounds : filter_nearest, repeat_disable;
@@ -202,7 +204,8 @@ void fragment() {
 	vec3 tinted = albedo.rgb * tint_far.rgb * leaf_albedo_scale[int(cell2_layer_fade.z)];
 	float canopy_light = vegetation_canopy_combine(canopy_card.xy, vegetation_canopy_base(canopy_card.z, canopy_card.w))
 		* gust_sheen;
-	ALBEDO = tinted * canopy_light * impostor_radiance_match;
+	ALBEDO = foliage_colour_kept(tinted, leaf_chroma[int(cell2_layer_fade.z)]) * canopy_light
+		* impostor_radiance_match;
 	BACKLIGHT = vegetation_backlight(tinted) * canopy_light * impostor_radiance_match;
 	ROUGHNESS = 1.0;
 	volume_wrap = clamp(volume_wrap_floor + volume_wrap_gain * spread, 0.0, 1.0);

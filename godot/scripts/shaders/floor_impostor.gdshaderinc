@@ -250,7 +250,7 @@ void fragment() {
 		+ atlas_sample(normal_atlas, frame_uv2_layer.xy, cell2, lod2).xyz * weights.z) * 2.0 - 1.0;
 	float spread = 1.0 - clamp(length(n), 0.0, 1.0);
 	NORMAL = normalize(normal_to_view * normalize(n + vec3(0.0, 0.0001, 0.0)));
-	ALBEDO = albedo.rgb * canopy_light;
+	ALBEDO = foliage_colour(albedo.rgb) * canopy_light;
 	BACKLIGHT = vegetation_backlight(albedo.rgb) * canopy_light * response.z;
 	ROUGHNESS = response.y;
 	SPECULAR = response.x;

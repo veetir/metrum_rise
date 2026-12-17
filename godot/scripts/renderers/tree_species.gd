@@ -147,6 +147,13 @@ const HEDGE_SWAY_PER_M := 0.03
 const HEDGE_RUN_SIZES: Array[Vector2] = [Vector2(0.90, 0.60), Vector2(1.40, 0.80), Vector2(1.90, 0.90)]
 const HEDGE_RUN_COLORS: Array[Color] = [
 	Color(0.197, 0.269, 0.057), Color(0.182, 0.253, 0.064), Color(0.119, 0.199, 0.101)]
+# The leaf chroma every foliage shader keeps (FOLIAGE_CHROMA, foliage_colour.gdshaderinc). The
+# hedge runs were fitted to their modules' cards, so they take it too.
+const FOLIAGE_CHROMA := 0.78
+# The leaf chroma share per tree form where it is not FOLIAGE_CHROMA: birch and aspen are a lively
+# yellow-green in the Kuopio references and keep theirs (foliage_colour.gdshaderinc).
+const LEAF_CHROMA := {"birch": 1.0, "aspen": 1.0}
+const FOLIAGE_WARMTH := Color(1.10 / 1.02126, 1.0 / 1.02126, 1.0 / 1.02126)
 static var _hedge_run_meshes: Array[BoxMesh] = []
 # The authored material of each hedge run; the meshes draw its cloud-lit conversion.
 static var _hedge_run_sources: Array[StandardMaterial3D] = []
@@ -331,6 +338,7 @@ static func _form_material_pair(directory: String, info_file: String, form: Stri
 		# digest, keep the unscaled leaves; the impostor takes the same share per layer.
 		if directory == TREE_MODEL_DIR:
 			cards.set_shader_parameter("leaf_albedo_scale", LEAF_ALBEDO_SCALE.get(form, 1.0))
+			cards.set_shader_parameter("leaf_chroma", LEAF_CHROMA.get(form, FOLIAGE_CHROMA))
 		for material in [wood, cards]:
 			_apply_canopy_shading(material)
 			_apply_wind_visibility(material)
@@ -349,13 +357,23 @@ static func hedge_run_mesh(hedge: int) -> BoxMesh:
 			var mesh := BoxMesh.new()
 			mesh.size = Vector3(1.0, size.x, size.y)
 			var material := StandardMaterial3D.new()
-			material.albedo_color = HEDGE_RUN_COLORS[index]
+			material.albedo_color = _foliage_colour(HEDGE_RUN_COLORS[index])
 			material.roughness = 0.9
 			mesh.material = WindowMaterials.create(material, false,
 				WindowMaterials.DEFAULT_BRIGHTNESS, Vector2.ZERO, true)
 			_hedge_run_sources.append(material)
 			_hedge_run_meshes.append(mesh)
 	return _hedge_run_meshes[hedge]
+
+# foliage_colour() of foliage_colour.gdshaderinc on an sRGB colour: the chroma is scaled in linear
+# light around the colour's own luminance.
+static func _foliage_colour(color: Color) -> Color:
+	var linear := color.srgb_to_linear()
+	var luminance := 0.2126 * linear.r + 0.7152 * linear.g + 0.0722 * linear.b
+	var gray := Color(luminance, luminance, luminance, linear.a)
+	var kept := gray.lerp(linear, FOLIAGE_CHROMA)
+	return Color(kept.r * FOLIAGE_WARMTH.r, kept.g * FOLIAGE_WARMTH.g, kept.b * FOLIAGE_WARMTH.b,
+		kept.a).linear_to_srgb()
 
 ## The authored material behind hedge_run_mesh(), for views that vary it.
 static func hedge_run_source_material(hedge: int) -> StandardMaterial3D:
@@ -407,15 +425,19 @@ static func impostor_material(species: int) -> ShaderMaterial:
 		var centres := PackedVector3Array()
 		var sizes := PackedFloat32Array()
 		var leaf_scales := PackedFloat32Array()
+		var leaf_chromas := PackedFloat32Array()
 		for variant in range(VARIANT_COUNTS[species]):
 			var bounds: Dictionary = metadata.forms[impostor_form(species, variant)]
 			centres.append(Vector3(bounds.centre[0], bounds.centre[1], bounds.centre[2]))
 			sizes.append(bounds.size)
 			var model := canopy_model(species, variant)
-			leaf_scales.append(LEAF_ALBEDO_SCALE.get(model.substr(0, model.rfind("_")), 1.0))
+			var form := model.substr(0, model.rfind("_"))
+			leaf_scales.append(LEAF_ALBEDO_SCALE.get(form, 1.0))
+			leaf_chromas.append(LEAF_CHROMA.get(form, FOLIAGE_CHROMA))
 		material.set_shader_parameter("bounds_centre", centres)
 		material.set_shader_parameter("bounds_size", sizes)
 		material.set_shader_parameter("leaf_albedo_scale", leaf_scales)
+		material.set_shader_parameter("leaf_chroma", leaf_chromas)
 		material.set_shader_parameter("frame_bounds", _impostor_frame_bounds(species, metadata))
 		material.set_shader_parameter("impostor_radiance_match", IMPOSTOR_RADIANCE_MATCH[species])
 		var volume: Vector3 = IMPOSTOR_VOLUME[species]
