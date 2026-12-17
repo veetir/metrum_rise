@@ -426,6 +426,8 @@ vec3 understory_ground_detail(int id, vec2 xz, vec2 uv_dx, vec2 uv_dy) {
 // the terrain's own emitted floor. One lift on both matched noon only: measured on closed mesic
 // stands from 120 m and 1200 m, it drew the far floor 2.2-2.9x the near one at dusk and dawn.
 const float UNDERSTORY_FAR_LIFT = 2.07;
+// The lakeshore set in understory_floor.gd SET_NAMES order.
+const int UNDERSTORY_LAKESHORE_SET = 6;
 const float UNDERSTORY_FAR_AMBIENT = 0.348;
 // A shore's bed under shallow water: dark brownish-olive humus silt, low in saturation (a
 // redder brown read as a rust ring round the lake), linear albedo, reached at LAKE_BED_DEPTH_M.
@@ -1089,7 +1091,11 @@ void fragment() {
 				// the plants' light reaches; UNDERSTORY_FAR_LIFT matches the two at the ring edge.
 				// Open-canopy ground with no crowns over it has no such shade, and lifted it drew
 				// an open shore as a glowing lime band brighter than the plants on it.
-				float lift = mix(UNDERSTORY_FAR_LIFT, 1.0, open_share * (1.0 - closed));
+				// The lakeshore floor's far colour is its sedge and willow on open ground (VEG-51),
+				// which no stand shades: lifted under the shore's crowns it drew the forest's rim as
+				// a pale band along every lake.
+				float lift = understory_set(understory_class) == UNDERSTORY_LAKESHORE_SET ? 1.0
+					: mix(UNDERSTORY_FAR_LIFT, 1.0, open_share * (1.0 - closed));
 				understory_share = smoothstep(UNDERSTORY_STAND_RAMP.x, UNDERSTORY_STAND_RAMP.y,
 					mix(crowns, 1.0, open_share));
 				color = mix(color, understory_far * lift, understory_share);

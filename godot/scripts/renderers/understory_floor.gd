@@ -200,8 +200,9 @@ const DUFF := {
 	"spruce_mire": [Color(0.012, 0.008, 0.005), Color(0.05, 0.035, 0.02), Color(0.10, 0.15, 0.028)],
 	"pine_mire": [Color(0.018, 0.012, 0.006), Color(0.075, 0.054, 0.02), Color(0.122, 0.168, 0.044)],
 	"herb_rich": [Color(0.022, 0.012, 0.006), Color(0.103, 0.058, 0.023), Color(0.044, 0.073, 0.016)],
-	# Lakeshore: the far colour matches its plants seen from 120 m at noon on an open island
-	# (VEG-51); the earlier one, 0.047 0.069 0.017, drew a shore-only island near-black from afar.
+	# Lakeshore: the far colour is its plants seen from 120 m at noon on an open island (VEG-51),
+	# and the terrain draws it unlifted under crowns too (terrain_surface.gdshaderinc); the
+	# earlier one, 0.047 0.069 0.017, drew a shore-only island near-black from afar.
 	"lakeshore": [Color(0.023, 0.018, 0.009), Color(0.112, 0.086, 0.041), Color(0.108, 0.147, 0.074)],
 }
 const FAR_BAND_M := Vector2(15.0, 45.0)
