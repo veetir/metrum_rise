@@ -27,9 +27,11 @@ const BORDER_CURTAIN_SHADER := preload("res://scripts/renderers/water_border.gds
 const SHORE_SOFTNESS_M := 0.26
 const SHORE_FOAM_BAND_M := 0.18
 const SHALLOW_WATER_COLOR := Color(0.07, 0.19, 0.24, 0.80)
-# Boreal lakes are humic and near-black. A pale lake reads as a pool and shrinks the
-# sense of distance across it; the dark surface also lets the shoreline read as an edge.
-const DEEP_WATER_COLOR := Color(0.018, 0.066, 0.092, 0.97)
+# Boreal lakes are humic and dark. A pale lake reads as a pool and shrinks the sense of
+# distance across it; the dark surface also lets the shoreline read as an edge. Seen from above,
+# where water reflects 2% of the sky, the lake is this colour: near-black (0.018, 0.066, 0.092)
+# drew it a third as bright as the reference views, which show a dark blue-grey (RENDER-89).
+const DEEP_WATER_COLOR := Color(0.10, 0.13, 0.165, 0.97)
 const FOAM_COLOR := Color(0.76, 0.91, 0.96, 0.82)
 const SKY_REFLECTION_COLOR := Color(0.22, 0.33, 0.44, 1.0)
 const WATER_DEEP_COLOR_DEPTH_M := 1.8
