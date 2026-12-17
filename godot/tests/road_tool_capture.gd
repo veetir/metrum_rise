@@ -27,6 +27,9 @@
 ## from a road held square (round UI2: the right-angle square), an oblique branch's corner arc,
 ## and the alignment guide of a dead end shown faint near the cursor before it captures, then
 ## captured.
+## `METRUM_ROAD_TOOL_CAPTURE_SET=forest_floor` writes `VEG-51`'s: a straight draft through a stand
+## seen from 30 m and from 12 m, whose footprint hue must show whole over the grass blades (the
+## blank world's open stand grows grass, not the 3D forest floor).
 ## `METRUM_ROAD_TOOL_CAPTURE_HOUR` pins another hour of the day than noon (round JS5e's night
 ## stills of the join marks).
 ## `METRUM_ROAD_TOOL_CAPTURE_SET=joins` writes round JS5b's (`ROAD-118`): with the Roads snap off,
@@ -101,8 +104,10 @@ func _run() -> void:
 	_tool.active = true
 	_tool.begin_preview_measurement()
 	var capture_set := OS.get_environment("METRUM_ROAD_TOOL_CAPTURE_SET")
-	if capture_set in ["snapping", "scurve_freeform", "restyle", "batch_ghost", "scurve_steps", "continuous_chains", "ui1", "joins", "crossings", "road_tiles"]:
-		if capture_set == "road_tiles":
+	if capture_set in ["snapping", "scurve_freeform", "restyle", "batch_ghost", "scurve_steps", "continuous_chains", "ui1", "joins", "crossings", "road_tiles", "forest_floor"]:
+		if capture_set == "forest_floor":
+			await _capture_forest_floor()
+		elif capture_set == "road_tiles":
 			await _capture_road_tiles()
 		elif capture_set == "crossings":
 			await _capture_crossings()
@@ -579,6 +584,20 @@ func _capture_restyle() -> void:
 	_tool.set_option("zoning_grid", false)
 	_tool.set_road_type("builtin:road_2l")
 	_tool.set_process(true)
+
+# VEG-51: a straight draft through the blank world's stand north of the origin, from 30 m and
+# from 12 m up; the grass grows only near the camera.
+func _capture_forest_floor() -> void:
+	_tool.draw_mode = RoadToolScript.DrawMode.STRAIGHT
+	_camera.position = Vector3(-10.0, 30.0, -100.0)
+	_camera.look_at(Vector3(-10.0, 0.0, -150.0))
+	_tool._begin_stroke(Vector3(-45.0, 0.0, -150.0))
+	_tool.set_scripted_pointer(true, Vector3(25.0, 0.0, -158.0))
+	await _capture("forest_floor_30m")
+	_camera.position = Vector3(-10.0, 12.0, -125.0)
+	_camera.look_at(Vector3(-10.0, 0.0, -152.0))
+	await _capture("forest_floor_12m")
+	_tool.cancel_road()
 
 # Round V2: a valley sculpted 12 m deep under a level 400 m draft (as `road_batch_preview_test`),
 # whose segmentation is ground, a bridge and ground; tier 1's ghost of that pose in the gizmos.
