@@ -189,7 +189,9 @@ const DUFF := {
 	# the sun their plants' normals take, 0.83 of a level ground's at noon, at any turn. The
 	# tiles' own mean albedo, 0.38, is about twice that and drew the ground past them near white.
 	"dry_heath": [Color(0.14, 0.12, 0.08), Color(0.34, 0.3, 0.21), Color(0.17, 0.166, 0.099)],
-	"rocky": [Color(0.12, 0.1, 0.07), Color(0.3, 0.27, 0.19), Color(0.163, 0.157, 0.093)],
+	# Rocky: the far colour matches the patches' rock seen from 120 m at noon (RENDER-89); the
+	# dry heath's, which it had taken, drew the outcrop from afar cream, 1.4x as bright.
+	"rocky": [Color(0.12, 0.1, 0.07), Color(0.3, 0.27, 0.19), Color(0.129, 0.135, 0.101)],
 	"spruce_mire": [Color(0.012, 0.008, 0.005), Color(0.05, 0.035, 0.02), Color(0.10, 0.15, 0.028)],
 	"pine_mire": [Color(0.018, 0.012, 0.006), Color(0.075, 0.054, 0.02), Color(0.122, 0.168, 0.044)],
 	"herb_rich": [Color(0.022, 0.012, 0.006), Color(0.103, 0.058, 0.023), Color(0.044, 0.073, 0.016)],

@@ -417,7 +417,7 @@ int understory_set(int id) {
 // The forest floor's far colour (linear albedo) per set in SET_NAMES order: the DUFF far colours
 // in understory_floor.gd.
 const vec3 UNDERSTORY_FAR_COLORS[7] = vec3[7](vec3(0.05, 0.07, 0.025), vec3(0.17, 0.166, 0.099),
-	vec3(0.163, 0.157, 0.093), vec3(0.10, 0.15, 0.028), vec3(0.122, 0.168, 0.044),
+	vec3(0.129, 0.135, 0.101), vec3(0.10, 0.15, 0.028), vec3(0.122, 0.168, 0.044),
 	vec3(0.044, 0.073, 0.016), vec3(0.047, 0.069, 0.017));
 // The far colour of a biome class's floor, or r < 0 where the class grows no floor.
 vec3 understory_far_color(int id) {
