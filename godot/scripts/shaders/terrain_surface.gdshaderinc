@@ -403,17 +403,7 @@ vec3 terrain_debug_lod_color(float lod_step) {
 	return vec3(1.00, 0.12, 0.08);
 }
 
-// The floor set a biome class grows, as an index into understory_floor.gd SET_NAMES, or -1 where
-// the class is grass and grows no floor: the ground looks (VEG-45), matching BIOME_SETS there.
-int understory_set(int id) {
-	if (id == 0 || id == 1 || id == 4 || id == 5 || id == 10) return 0; // forest floor: mesic
-	if (id == 2 || id == 9) return 1; // rock heath: dry_heath
-	if (id == 3) return 2; // rock heath with bedrock: rocky
-	// Shore: lakeshore, and the dry rim of a water texel (an 8 m texel is water where its sample
-	// is, so the bank above the drawn waterline inside it is land; the bed colour covers the rest).
-	if (id == 7 || id == 11) return 6;
-	return -1;
-}
+#include "res://scripts/shaders/understory_share.gdshaderinc"
 // The forest floor's far colour (linear albedo) per set in SET_NAMES order: the DUFF far colours
 // in understory_floor.gd.
 const vec3 UNDERSTORY_FAR_COLORS[7] = vec3[7](vec3(0.05, 0.07, 0.025), vec3(0.17, 0.166, 0.099),
@@ -430,35 +420,6 @@ vec3 understory_far_color(int id) {
 vec3 understory_ground_detail(int id, vec2 xz, vec2 uv_dx, vec2 uv_dy) {
 	return understory_ground_layer_detail(understory_set(id), xz, uv_dx, uv_dy);
 }
-// The rock heath and shore sets grow their floor without the stand ramp (OPEN_CANOPY_SETS in
-// understory_floor.gd).
-bool understory_open_canopy(int id) {
-	int floor_set = understory_set(id);
-	return floor_set == 1 || floor_set == 2 || floor_set == 4 || floor_set == 6;
-}
-// The class at a point with the floor's border jitter (understory_floor.gd _set_at,
-// BORDER_JITTER_M), so the terrain's class edges wander with the floor's instead of following
-// the 8 m texels in straight steps.
-int understory_class_at(vec2 world_xz) {
-	vec2 jitter = vec2(sin(world_xz.x * 0.31 + sin(world_xz.y * 0.23) * 2.0),
-		cos(world_xz.y * 0.29 + sin(world_xz.x * 0.19) * 2.0));
-	return biome_class_at(world_xz + jitter * 3.5);
-}
-// The share of open-canopy classes over the stand's 3 x 3 taps. Taking the class at the pixel
-// alone switched the ramp off at each 8 m class texel's edge, and a rocky block in a sparse mesic
-// stand drew as a hard-edged square of floor colour.
-float understory_open_share(vec2 world_xz) {
-	float open = 0.0;
-	for (int j = -1; j <= 1; j++) {
-		for (int i = -1; i <= 1; i++) {
-			open += understory_open_canopy(understory_class_at(world_xz + vec2(float(i), float(j)) * 12.0))
-				? 1.0 : 0.0;
-		}
-	}
-	return open / 9.0;
-}
-// The floor's stand ramp over the crown cover's ~40 m mean (STAND_RAMP in understory_floor.gd).
-const vec2 UNDERSTORY_STAND_RAMP = vec2(0.015, 0.07);
 // The far floor's light against the near floor's plants, per term (RENDER-88). Its colour is lifted
 // so the sun and moon it takes match theirs; its ambient is scaled back by the share the plants
 // keep under screen-space ambient occlusion, which darkens the engine ambient they take and never
@@ -470,28 +431,6 @@ const float UNDERSTORY_FAR_AMBIENT = 0.348;
 // redder brown read as a rust ring round the lake), linear albedo, reached at LAKE_BED_DEPTH_M.
 const vec3 LAKE_BED_COLOR = vec3(0.040, 0.041, 0.029);
 const float LAKE_BED_DEPTH_M = 0.25;
-// Crown cover averaged over about 40 m, as the floor's stand grid averages the 5 x 5 texels around
-// its own (get_vegetation_stand_cover) and understory_floor.gd _stand_ramp reads it bilinear. Its
-// threshold jitter is left out: on the far ground's smooth blend it drew streaks across a
-// clearing's edge, where the near floor frays it into scattered plants. A 3 x 3 grid of bilinear taps 12 m (1.5 texels) apart,
-// weighted 2:1:2 on each axis, puts a fifth of the weight on each of those texels as the box does
-// (exact at a texel centre). Equal weights put a third on the middle one: over a gap between crowns
-// the mean dipped below the floor's, the far ground opened meadow where the near floor still grew,
-// and a clearing drew 1.6-2.0x the near one at every hour (RENDER-88). A sparse plus of taps two
-// texels out dipped wherever one tap fell in a gap, and the ground there lost the floor's colour.
-float understory_stand(vec2 world_xz, float here, vec2 uv) {
-	vec2 step_uv = vec2(12.0) / max(land_cover_world_bounds.zw, vec2(0.001));
-	float sum = here;
-	for (int j = -1; j <= 1; j++) {
-		for (int i = -1; i <= 1; i++) {
-			if (i != 0 || j != 0) {
-				sum += texture(land_cover_texture, uv + vec2(float(i), float(j)) * step_uv).r
-					* float((i == 0 ? 1 : 2) * (j == 0 ? 1 : 2));
-			}
-		}
-	}
-	return sum / 25.0;
-}
 
 // One colour per biome class id, in id order (rust/src/simulation/biome.rs).
 const vec3 BIOME_DEBUG_COLORS[12] = vec3[12](

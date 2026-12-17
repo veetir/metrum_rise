@@ -1893,12 +1893,14 @@ func _poll_land_covers() -> void:
 			_land_cover_landed[key] = data
 
 # A patch built without any land cover draws none (a 1x1 black texture shared by every such
-# patch, never written) until its own lands; its empty revisions are never current.
+# patch, never written) until its own lands; its empty revisions are never current. Its empty
+# bounds mark the cover as pending: the forest floor's classes draw a closed stand meanwhile
+# (understory_share.gdshaderinc understory_stand), not a meadow with grass on it.
 func _empty_land_cover_stage() -> Dictionary:
 	if _empty_land_cover.is_empty():
 		var image := Image.create_from_data(1, 1, false, Image.FORMAT_R8, PackedByteArray([0]))
 		_empty_land_cover = {"texture": ImageTexture.create_from_image(image),
-			"world_bounds": Vector4(0.0, 0.0, 1.0, 1.0), "generations": PackedInt64Array()}
+			"world_bounds": Vector4.ZERO, "generations": PackedInt64Array()}
 	return _empty_land_cover
 
 func _commit_patch_land_cover(patch: Dictionary, stage: Dictionary) -> void:

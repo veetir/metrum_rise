@@ -62,6 +62,7 @@ global uniform vec4 scene_floor_ambient_light : source_color;
 
 #define GRASS_BAKED_WORLD_NOISE
 #include "res://scripts/shaders/biome_class.gdshaderinc"
+#include "res://scripts/shaders/understory_share.gdshaderinc"
 #include "res://scripts/shaders/ground_grass.gdshaderinc"
 #include "res://scripts/shaders/terrain_grain.gdshaderinc"
 #include "res://scripts/shaders/weather_wind.gdshaderinc"
@@ -201,7 +202,13 @@ void vertex() {
 		root_position.y = surface.x - 0.025;
 		float cover = overlay_at(land_cover_texture, land_cover_world_bounds, xz);
 		forest_cover = cover * smoothstep(0.35, 0.7, cover) * (1.0 - field_cover);
-		keep = natural > 0.99 && textureLod(watermap, water_uv, 0.0).r < 0.001
+		// Where the terrain draws forest floor, no blade grows, whether or not the 3D floor has
+		// loaded there yet: the floor's cover mask alone let a fast zoom into a forest show a sward
+		// first. The share is the terrain's own (understory_share.gdshaderinc).
+		float floor_ground = biome_world_bounds.z > 0.0 ? understory_share_at(xz, cover,
+			(xz - land_cover_world_bounds.xy) / max(land_cover_world_bounds.zw, vec2(0.001))) : 0.0;
+		keep = cell_random(cell, 347u + part_salt) >= floor_ground && natural > 0.99
+			&& textureLod(watermap, water_uv, 0.0).r < 0.001
 			&& dot(surface.yz, surface.yz) < 0.36
 			&& overlay_at(coal_pit_texture, coal_pit_overlay_world_bounds, xz) < 0.01
 			&& cell_random(cell, 197u + part_salt) < mix(1.0, 0.24, forest_cover);
