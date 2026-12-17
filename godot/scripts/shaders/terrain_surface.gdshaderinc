@@ -471,20 +471,26 @@ const float UNDERSTORY_FAR_AMBIENT = 0.348;
 const vec3 LAKE_BED_COLOR = vec3(0.040, 0.041, 0.029);
 const float LAKE_BED_DEPTH_M = 0.25;
 // Crown cover averaged over about 40 m, as the floor's stand grid averages the 5 x 5 texels around
-// its own (get_vegetation_stand_cover): a 3 x 3 grid of bilinear taps 12 m (1.5 texels) apart,
-// whose support is those 5 x 5 texels, tent-weighted. A sparse plus of taps two texels out dipped
-// wherever one tap fell in a gap between crowns, and the ground there lost the floor's colour.
+// its own (get_vegetation_stand_cover) and understory_floor.gd _stand_ramp reads it bilinear. Its
+// threshold jitter is left out: on the far ground's smooth blend it drew streaks across a
+// clearing's edge, where the near floor frays it into scattered plants. A 3 x 3 grid of bilinear taps 12 m (1.5 texels) apart,
+// weighted 2:1:2 on each axis, puts a fifth of the weight on each of those texels as the box does
+// (exact at a texel centre). Equal weights put a third on the middle one: over a gap between crowns
+// the mean dipped below the floor's, the far ground opened meadow where the near floor still grew,
+// and a clearing drew 1.6-2.0x the near one at every hour (RENDER-88). A sparse plus of taps two
+// texels out dipped wherever one tap fell in a gap, and the ground there lost the floor's colour.
 float understory_stand(vec2 world_xz, float here, vec2 uv) {
 	vec2 step_uv = vec2(12.0) / max(land_cover_world_bounds.zw, vec2(0.001));
 	float sum = here;
 	for (int j = -1; j <= 1; j++) {
 		for (int i = -1; i <= 1; i++) {
 			if (i != 0 || j != 0) {
-				sum += texture(land_cover_texture, uv + vec2(float(i), float(j)) * step_uv).r;
+				sum += texture(land_cover_texture, uv + vec2(float(i), float(j)) * step_uv).r
+					* float((i == 0 ? 1 : 2) * (j == 0 ? 1 : 2));
 			}
 		}
 	}
-	return sum / 9.0;
+	return sum / 25.0;
 }
 
 // One colour per biome class id, in id order (rust/src/simulation/biome.rs).

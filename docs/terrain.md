@@ -568,7 +568,12 @@ tracing:
   night beside the dark stands, so all growing ground takes the plants' ambient, undesaturated
   (the day cycle note above). Measured far/near on two closed mesic stands, whole frame, at 12,
   18, 20, 22, 0 and 3 h: 0.79-1.17 on one, 1.07-1.61 on the other, where the rest is its
-  meadows, drawn brighter from afar at every hour, noon included.
+  meadows, drawn brighter from afar at every hour, noon included. Part of that was where the
+  clearings open: the terrain's stand mean (`understory_stand`) weighted its middle tap a third
+  where the floor's 5 x 5 texel box gives each texel a fifth, so over a gap it opened meadow
+  where the near floor still grew. Its taps now weigh 2:1:2 per axis, the box's weights at a
+  texel centre; the meadow core went from 1.25 to 1.15 far/near at noon and 1.53 to 1.39 at
+  midnight. The rest is the 3D floor's scattered patches in the near clearing.
 - **Loading after a zoom in (2026-12-14).** Near and far chunks had separate queues on one
   3 ms budget, the near first. After a zoom in, some 50 near chunks past 40 m (rocks and logs
   only, the patches carry the rest) thinned the grass before any patch under them was built,
