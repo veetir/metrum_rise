@@ -28857,7 +28857,15 @@ taps of the crown cover and 9 jittered taps of the biome texture per pixel, the 
 blade; one bilinear fetch now gives both, the same numbers for both. The cover is built three
 texels past the patch (one is published as the filter border), so a border texel's stand averages
 the neighbour patch's crowns rather than the grid's clamped edge, where the shader's taps had
-read the edge texel twice. The 3D floor still computes its own (slice 2). The floor's ground follows the
+read the edge texel twice. The 3D floor's chunks read the same field
+(`get_vegetation_floor_field`, the patch's bytes at every shared texel) and take the floor's
+share by one rule (`understory_ground_share`): the stand ramp over the crowns, the value wandering
+by up to `0.025` so the edge is no contour, then mixed toward 1 by the open share. The terrain had
+mixed first and ramped after, so one open-canopy tap in nine (`0.11`) passed the `0.07` ramp top
+and its `24 m` class blend was a hard edge; the floor had counted open-canopy classes over its
+3 x 3 biome texels without the jitter, and wandered alone. Its plants, the terrain's floor colour
+and the grass's gap ended at three slightly different edges. A chunk rebuilds for a biome stroke within about `32 m`
+of it, the open share's reach. The floor's ground follows the
 triangles the terrain draws (`terrain.gd drawn_ground`; the ungraded query is bilinear), so low
 plants no longer sink into half of each cell. The terrain reads the class through the floor's
 `3.5 m` border jitter, so past the fade a dry heath or rocky area among sparse mesic stand shows

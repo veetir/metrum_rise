@@ -16,12 +16,8 @@ int understory_set(int id) {
 	if (id == 7 || id == 11) return 6;
 	return -1;
 }
-// The rock heath and shore sets grow their floor without the stand ramp (OPEN_CANOPY_SETS in
-// understory_floor.gd).
-bool understory_open_canopy(int id) {
-	int floor_set = understory_set(id);
-	return floor_set == 1 || floor_set == 2 || floor_set == 4 || floor_set == 6;
-}
+// The rock heath and shore sets grow their floor without the stand ramp: the open-canopy share
+// that says where is built in Rust with the land cover (OPEN_CANOPY_CLASSES in land_cover.rs).
 // The class at a point with the floor's border jitter (understory_floor.gd _set_at,
 // BORDER_JITTER_M), so the terrain's class edges wander with the floor's instead of following
 // the 8 m texels in straight steps.
@@ -54,13 +50,24 @@ float understory_stand(vec2 uv) {
 	float root = texture(land_cover_texture, uv).g;
 	return root * root;
 }
-// The share of the ground at a point that is forest floor, not grass: 1 in a closed stand of a
-// floor class, ramping to 0 over the stand ramp; open-canopy classes take it without crowns.
+// The forest floor's share of the ground from the stand's crowns and the open-canopy share: the
+// stand ramp over the crowns (wandering by up to 0.025 so the edge is no contour of the 8 m
+// field), then mixed toward 1 by the open share, so an open-canopy class edge blends over the
+// share's 24 m. Mixed first and ramped after, one open tap in nine (0.11) passed the 0.07 ramp
+// top and the blend was a hard edge. The 3D floor's cover lattice takes the same
+// (understory_floor.gd _floor_share), so its plants, the terrain's floor colour and the grass's
+// gap end at one edge (VEG-52).
+float understory_ground_share(vec2 world_xz, float crowns, float open_share) {
+	float wander = sin(world_xz.x * 0.73 + sin(world_xz.y * 0.41) * 2.0)
+		* cos(world_xz.y * 0.67 + sin(world_xz.x * 0.37) * 2.0);
+	return mix(smoothstep(UNDERSTORY_STAND_RAMP.x, UNDERSTORY_STAND_RAMP.y, crowns - 0.025 * wander),
+		1.0, open_share);
+}
+// The share of the ground at a point that is forest floor, not grass, gated by the class there.
 // uv is the land cover texture's coordinate of the point.
 float understory_share_at(vec2 world_xz, vec2 uv) {
 	if (understory_set(understory_class_at(world_xz)) < 0) {
 		return 0.0;
 	}
-	return smoothstep(UNDERSTORY_STAND_RAMP.x, UNDERSTORY_STAND_RAMP.y,
-		mix(understory_stand(uv), 1.0, understory_open_share(uv)));
+	return understory_ground_share(world_xz, understory_stand(uv), understory_open_share(uv));
 }

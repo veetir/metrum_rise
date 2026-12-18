@@ -6,7 +6,8 @@
 ##
 ## Each chunk reads its ground once (get_floor_ground: heights and where wild cover may grow, off
 ## roads, paving, pads, fields and water), the biome grid (get_biome_grid, 8 m texels) and the
-## crown cover (get_vegetation_stand_cover). A plant stands where its own set is the biome's
+## forest floor field (get_vegetation_floor_field: the stand's crowns and the open-canopy share,
+## the terrain's own). A plant stands where its own set is the biome's
 ## (sampled with a jitter of a few metres, so set borders interleave instead of following the
 ## texels), the ground is open and the stand is closed enough (a ramp, so the floor frays into
 ## meadow). Each 12 m cell picks a tile variant, a quarter turn and a mirror from a hash.
@@ -119,10 +120,6 @@ const BIOME_SETS := {
 	7: "lakeshore", 9: "dry_heath", 10: "mesic", 11: "lakeshore",
 }
 const SET_NAMES := ["mesic", "dry_heath", "rocky", "spruce_mire", "pine_mire", "herb_rich", "lakeshore"]
-# Sets of open-canopy site types: heath, rock, open bog and shore stay what they are under a few
-# trees or none, so they grow wherever their biome is, without the crown cover ramp the
-# closed-stand sets take (terrain_surface.gdshaderinc understory_open_canopy matches).
-const OPEN_CANOPY_SETS := ["dry_heath", "rocky", "pine_mire", "lakeshore"]
 # A whole number of the 12 m tiles. Small, so the full models' share of a chunk that straddles
 # the small switch stays small.
 const CHUNK_M := 24.0
@@ -650,9 +647,11 @@ func _check_biome(was: int) -> void:
 		else:
 			_far_building = {}
 
-# The biome edits under the grid a chunk's build reads: its square padded as _begin pads it.
+# The biome edits under what a chunk's build reads: the field's open share reaches furthest, from a
+# texel centre up to 8 m outside the chunk by a 12 m tap and the border jitter to the 8 m texel the
+# tap lands in, whose class is the biome map's bilinear primary (8 m more). O(generation blocks).
 func _biome_generation(origin: Vector2, size: float) -> int:
-	var pad := BORDER_JITTER_M + 8.0
+	var pad := 8.0 + 12.0 + BORDER_JITTER_M + 8.0 + 8.0
 	return int(_sim.get_biome_generation(origin - Vector2.ONE * pad, size + 2.0 * pad))
 
 # A road, pad, field, grading or vegetation edit moves the land cover epoch (O(1) to read). Then
@@ -711,21 +710,20 @@ func _begin(key: Vector2i, level: int) -> Dictionary:
 	var pad := BORDER_JITTER_M + 8.0
 	var biome: Dictionary = _sim.get_biome_grid(Rect2(origin - Vector2.ONE * pad,
 		Vector2.ONE * (CHUNK_M + 2.0 * pad)))
-	var stand: Dictionary = _sim.get_vegetation_stand_cover(origin, CHUNK_M)
+	var field: Dictionary = _sim.get_vegetation_floor_field(origin, CHUNK_M)
 	var n := int(ground.get("n", 0))
 	var cover := PackedByteArray()
 	cover.resize(n * n)
 	var wet: bool = (biome.get("bytes", PackedByteArray()) as PackedByteArray).has(WATER_BIOME)
 	var build := {"key": key, "level": level, "origin": origin, "ground": ground, "biome": biome,
-		"stand": stand, "n": n, "cover": cover, "tile": 0, "transforms": {}, IMPOSTOR_KEY: [], WATER_IMPOSTOR_KEY: [],
+		"field": field, "n": n, "cover": cover, "tile": 0, "transforms": {}, IMPOSTOR_KEY: [], WATER_IMPOSTOR_KEY: [],
 		"wet": wet, "ground_revision": _ground_revision(origin, CHUNK_M, wet),
 		"biome_generation": _biome_generation(origin, CHUNK_M)}
 	if n == 0 or biome.is_empty():
 		build["tile"] = 1 << 20
 		return build
-	# The cover lattice first: open ground and stand ramp, for the grass mask and the duff.
+	# The cover lattice first: open ground and the floor's share, for the grass mask and the duff.
 	var open: PackedByteArray = ground["open"]
-	build["open_share"] = _open_shares(biome)
 	if wet:
 		build["plants"] = _plant_grid(origin, CHUNK_M)
 	for j in n:
@@ -734,7 +732,7 @@ func _begin(key: Vector2i, level: int) -> Dictionary:
 			var c := 0.0
 			var set_name := _set_at(build, xz) if open[j * n + i] == 1 else ""
 			if set_name != "":
-				c = lerpf(_stand_ramp(build, xz), 1.0, _open_share(build, xz))
+				c = _floor_share(build, xz)
 			cover[j * n + i] = int(c * 255.0)
 	return build
 
@@ -1056,7 +1054,10 @@ func _finish(build: Dictionary) -> void:
 	node.visible = _near_shown
 	add_child(node)
 	if _debug:
-		var stand_bytes: PackedByteArray = build["stand"].get("bytes", PackedByteArray())
+		var field_bytes: PackedByteArray = build["field"].get("bytes", PackedByteArray())
+		var stand_max := -1
+		for k in range(1, field_bytes.size(), 3):
+			stand_max = maxi(stand_max, field_bytes[k])
 		var biome_bytes: PackedByteArray = build["biome"].get("bytes", PackedByteArray())
 		var cover_bytes: PackedByteArray = build["cover"]
 		var open_bytes: PackedByteArray = build["ground"].get("open", PackedByteArray())
@@ -1066,7 +1067,7 @@ func _finish(build: Dictionary) -> void:
 		print("UNDERSTORY frame %d chunk %s level %d: %d plants; n %d, open %d, cover max %d, stand max %d, biome %s" % [
 			Engine.get_process_frames(), key, build["level"], count, build["n"], open_bytes.count(1),
 			Array(cover_bytes).max() if cover_bytes.size() > 0 else -1,
-			Array(stand_bytes).max() if stand_bytes.size() > 0 else -1, ids])
+			stand_max, ids])
 	chunks_built += 1
 	instances_drawn = count
 	_mask_dirty = true
@@ -1286,64 +1287,37 @@ static func _water_height(ground: Dictionary, origin: Vector2, step: float, xz: 
 	return maxf((ground["heights"] as PackedFloat32Array)[at],
 		(ground["water_level"] as PackedFloat32Array)[at] - WATER_ROOT_M)
 
-# The share of open-canopy sets over each biome texel and its eight neighbours, about the span of
-# the terrain's understory_open_share taps. Switching the ramp off by the set at the point alone
-# gave a rocky block in a sparse mesic stand a hard-edged square of duff and grass gap.
-static func _open_shares(biome: Dictionary) -> PackedFloat32Array:
-	var w: int = biome["width"]
-	var hh: int = biome["height"]
-	var bytes: PackedByteArray = biome["bytes"]
-	var shares := PackedFloat32Array()
-	shares.resize(w * hh)
-	for j in hh:
-		for i in w:
-			var open := 0.0
-			for dj in range(-1, 2):
-				for di in range(-1, 2):
-					var id := bytes[clampi(j + dj, 0, hh - 1) * w + clampi(i + di, 0, w - 1)]
-					if OPEN_CANOPY_SETS.has(BIOME_SETS.get(id, "")):
-						open += 1.0
-			shares[j * w + i] = open / 9.0
-	return shares
-
-# The open-canopy share at a point, bilinear over the biome texels' shares.
-static func _open_share(build: Dictionary, xz: Vector2) -> float:
-	var biome: Dictionary = build["biome"]
-	var shares: PackedFloat32Array = build["open_share"]
-	var o: Vector2 = biome["origin"]
-	var t: float = biome["texel_m"]
-	var w: int = biome["width"]
-	var hh: int = biome["height"]
-	var g := ((xz - o) / t - Vector2(0.5, 0.5)).clamp(Vector2.ZERO, Vector2(w - 1.001, hh - 1.001))
-	var i := int(g.x)
-	var j := int(g.y)
-	var f := g - Vector2(i, j)
-	var i1 := mini(i + 1, w - 1)
-	var j1 := mini(j + 1, hh - 1)
-	return lerpf(lerpf(shares[j * w + i], shares[j * w + i1], f.x),
-		lerpf(shares[j1 * w + i], shares[j1 * w + i1], f.x), f.y)
-
-# The crown cover ramp at a point, 0 to 1, jittered so the stand edge is no contour.
-func _stand_ramp(build: Dictionary, xz: Vector2) -> float:
-	var stand: Dictionary = build["stand"]
-	if stand.is_empty():
+# The forest floor's share at a point, 0 to 1: the terrain's understory_ground_share
+# (understory_share.gdshaderinc) over the same field (get_vegetation_floor_field, the terrain
+# patches' land cover: G the stand's crowns as a square root, B the open-canopy share), bilinear
+# between texel centres and clamped at the edge as the GPU samples it. One rule for the plants,
+# the terrain's floor colour and the grass's gap, so all three end at one edge (VEG-52). O(1).
+static func _floor_share(build: Dictionary, xz: Vector2) -> float:
+	var field: Dictionary = build["field"]
+	if field.is_empty():
 		return 0.0
-	var bounds: Vector4 = stand["world_bounds"]
-	var w: int = stand["width"]
-	var hh: int = stand["height"]
+	var bounds: Vector4 = field["world_bounds"]
+	var w: int = field["width"]
+	var hh: int = field["height"]
 	var g := Vector2((xz.x - bounds.x) / bounds.z * w - 0.5, (xz.y - bounds.y) / bounds.w * hh - 0.5)
-	g = g.clamp(Vector2.ZERO, Vector2(w - 1.001, hh - 1.001))
-	var i := int(g.x)
-	var j := int(g.y)
+	g = g.clamp(Vector2.ZERO, Vector2(w - 1, hh - 1))
+	var i := mini(int(g.x), w - 1)
+	var j := mini(int(g.y), hh - 1)
 	var f := g - Vector2(i, j)
-	var bytes: PackedByteArray = stand["bytes"]
 	var i1 := mini(i + 1, w - 1)
 	var j1 := mini(j + 1, hh - 1)
-	var a := lerpf(bytes[j * w + i], bytes[j * w + i1], f.x)
-	var b := lerpf(bytes[j1 * w + i], bytes[j1 * w + i1], f.x)
-	var value := lerpf(a, b, f.y) / 255.0
-	var jitter := sin(xz.x * 0.73 + sin(xz.y * 0.41) * 2.0) * cos(xz.y * 0.67 + sin(xz.x * 0.37) * 2.0)
-	return smoothstep(STAND_RAMP.x, STAND_RAMP.y, value - 0.025 * jitter)
+	var bytes: PackedByteArray = field["bytes"]
+	var root := _bilinear3(bytes, w, i, j, i1, j1, f, 1) / 255.0
+	var open_share := _bilinear3(bytes, w, i, j, i1, j1, f, 2) / 255.0
+	var wander := sin(xz.x * 0.73 + sin(xz.y * 0.41) * 2.0) * cos(xz.y * 0.67 + sin(xz.x * 0.37) * 2.0)
+	return lerpf(smoothstep(STAND_RAMP.x, STAND_RAMP.y, root * root - 0.025 * wander), 1.0, open_share)
+
+# Channel `c` of an RGB8 grid of width `w`, bilinear over the texels (i, j) to (i1, j1) at `f`.
+static func _bilinear3(bytes: PackedByteArray, w: int, i: int, j: int, i1: int, j1: int, f: Vector2,
+		c: int) -> float:
+	var a := lerpf(bytes[(j * w + i) * 3 + c], bytes[(j * w + i1) * 3 + c], f.x)
+	var b := lerpf(bytes[(j1 * w + i) * 3 + c], bytes[(j1 * w + i1) * 3 + c], f.x)
+	return lerpf(a, b, f.y)
 
 # The cover lattice, bilinear.
 func _cover_at(build: Dictionary, xz: Vector2) -> float:
@@ -1433,7 +1407,7 @@ func _begin_far(key: Vector2i) -> Dictionary:
 		Vector2.ONE * (FAR_CHUNK_M + 2.0 * pad)))
 	var wet: bool = (biome.get("bytes", PackedByteArray()) as PackedByteArray).has(WATER_BIOME)
 	var build := {"key": key, "origin": origin, "ground": ground, "biome": biome,
-		"stand": _sim.get_vegetation_stand_cover(origin, FAR_CHUNK_M), "n": int(ground.get("n", 0)),
+		"field": _sim.get_vegetation_floor_field(origin, FAR_CHUNK_M), "n": int(ground.get("n", 0)),
 		"step": FAR_STEP_M, "row": 0, "transforms": [], "layers": [], "revision": _biome_revision,
 		"water_transforms": [], "water_layers": [], "wet": wet,
 		"ground_revision": _ground_revision(origin, FAR_CHUNK_M, wet),
@@ -1446,8 +1420,6 @@ func _begin_far(key: Vector2i) -> Dictionary:
 	build["cover"] = cover
 	if n == 0 or biome.is_empty():
 		build["row"] = 1 << 20
-	else:
-		build["open_share"] = _open_shares(biome)
 	return build
 
 # The cover lattice's rows first (FAR_STEP_M, as a near chunk's cover at GROUND_STEP_M), then the
@@ -1519,7 +1491,7 @@ func _far_cover_row(build: Dictionary, j: int) -> void:
 	for i in n:
 		var xz := origin + Vector2(i, j) * FAR_STEP_M
 		if open[j * n + i] == 1 and _set_at(build, xz) != "":
-			cover[j * n + i] = int(lerpf(_stand_ramp(build, xz), 1.0, _open_share(build, xz)) * 255.0)
+			cover[j * n + i] = int(_floor_share(build, xz) * 255.0)
 
 # One PATCH_STEP_M cell: a patch of the set at a point moved from the cell's centre, wherever the
 # cover lattice within its reach has any; its variant, offset, turn and edge seed from the

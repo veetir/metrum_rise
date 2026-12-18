@@ -1096,8 +1096,7 @@ void fragment() {
 				// a pale band along every lake.
 				float lift = understory_set(understory_class) == UNDERSTORY_LAKESHORE_SET ? 1.0
 					: mix(UNDERSTORY_FAR_LIFT, 1.0, open_share * (1.0 - closed));
-				understory_share = smoothstep(UNDERSTORY_STAND_RAMP.x, UNDERSTORY_STAND_RAMP.y,
-					mix(crowns, 1.0, open_share));
+				understory_share = understory_ground_share(var_world_pos.xz, crowns, open_share);
 				color = mix(color, understory_far * lift, understory_share);
 			}
 #ifndef TERRAIN_BACKDROP

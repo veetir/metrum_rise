@@ -174,6 +174,23 @@ impl SimulationNode {
             .stand_grid(STAND_RADIUS_TEXELS)
     }
 
+    /// The forest floor field over a world square, without revisions: RGB8 on the 8 m land cover
+    /// grid with a one-texel border, as the terrain patches' land cover (crown cover, the 40 m
+    /// stand mean's square root, the open-canopy share). The 3D floor reads it once per chunk
+    /// build, so its plants and the terrain's floor colour end at the same edges (`VEG-52`).
+    /// O(K + A) like the terrain payload, plus O(texels * 9) biome reads. Empty for a bad square.
+    #[func]
+    pub fn get_vegetation_floor_field(&self, origin: Vector2, span: f32) -> VarDictionary {
+        jobs::count_main_thread_query();
+        if !span.is_finite() || span <= 0.0 || span > 1024.0 || !origin.is_finite() {
+            return VarDictionary::new();
+        }
+        let mut core = self.lock_core();
+        core.prepare_site_queries();
+        land_cover::Coverage::build_bordered(&*core, origin, span, land_cover::FLOOR_BORDER_TEXELS)
+            .floor_grid(core.biome_map())
+    }
+
     /// Advances whenever any terrain payload, water or vegetation patch generation does, so a
     /// renderer can skip its per-patch currency checks while it is unchanged. O(1), from the
     /// published per-frame values (`CODE-26`): never the core lock. Only comparable within one

@@ -38,8 +38,9 @@ pub(super) fn crown_radius(plant: &Plant) -> f32 {
 pub(super) const FLOOR_BORDER_TEXELS: usize = 1 + super::STAND_RADIUS_TEXELS;
 
 /// The biome classes the forest floor grows without the stand ramp: dry heath, rocky forest,
-/// lakeshore, esker and water (a water texel's dry rim is shore). `understory_open_canopy` in
-/// `understory_share.gdshaderinc` and `OPEN_CANOPY_SETS` in `understory_floor.gd`.
+/// lakeshore, esker and water (a water texel's dry rim is shore): the classes whose floor set
+/// (`understory_set` in `understory_share.gdshaderinc`, `BIOME_SETS` in `understory_floor.gd`) is
+/// dry heath, rocky or lakeshore.
 const OPEN_CANOPY_CLASSES: [Biome; 5] = [
     Biome::DryHeathForest,
     Biome::RockyForest,
@@ -246,6 +247,15 @@ impl Coverage {
             out.push(((open * 255 + 4) / 9) as u8);
         }
         out
+    }
+
+    /// The floor channels ([`Self::floor_bytes`]) in the bridge format, without revisions: the
+    /// 3D floor's chunk builds read the field the terrain and the grass draw by.
+    pub(super) fn floor_grid(&self, biomes: &BiomeMap) -> VarDictionary {
+        self.dictionary(
+            PackedByteArray::from(self.floor_bytes(biomes).as_slice()),
+            3,
+        )
     }
 
     /// The floor channels ([`Self::floor_bytes`]) in the bridge format, with `generations`.

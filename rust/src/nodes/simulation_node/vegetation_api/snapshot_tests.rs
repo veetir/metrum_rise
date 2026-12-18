@@ -610,6 +610,31 @@ fn assert_floor_channels(
         .count()
 }
 
+// The 3D floor's chunk field (`get_vegetation_floor_field`) holds the patch's land cover bytes at
+// every texel the two share, so the floor's plants and the terrain's floor colour read one field:
+// a 24 m chunk at the patch's corner and one straddling its far edge.
+fn assert_chunk_field_matches(core: &SimCore, origin: Vector2, span: f32, patch: &[u8]) {
+    let texel = land_cover::TEXEL_M;
+    let side = (span / texel).round() as usize + 2;
+    let biomes = core.biome_map();
+    for chunk in [origin, origin + Vector2::splat(span - 16.0)] {
+        let field = Coverage::build_bordered(core, chunk, 24.0, land_cover::FLOOR_BORDER_TEXELS)
+            .floor_bytes(biomes);
+        // Both grids start one texel before their square's world-aligned corner.
+        let first = ((chunk - origin) / texel).round();
+        let width = (24.0 / texel) as usize + 2;
+        for (i, values) in field.as_chunks::<3>().0.iter().enumerate() {
+            let x = first.x as i64 + (i % width) as i64;
+            let z = first.y as i64 + (i / width) as i64;
+            if x < 0 || z < 0 || x as usize >= side || z as usize >= side {
+                continue;
+            }
+            let at = (z as usize * side + x as usize) * 3;
+            assert_eq!(values, &patch[at..at + 3], "chunk {chunk:?} texel {x},{z}");
+        }
+    }
+}
+
 // A terrain patch's land cover built on the payload worker (`RENDER-32-M`) is the main-thread
 // query's, texel for texel, on every patch of the populated fixture.
 #[test]
@@ -640,6 +665,7 @@ fn terrain_land_cover_from_the_payload_snapshot_equals_the_live_query() {
             covered += live.iter().filter(|&&byte| byte > 0).count();
             borders +=
                 assert_floor_channels(&core, origin, layout.span, &live, prepared.floor_bytes());
+            assert_chunk_field_matches(&core, origin, layout.span, prepared.floor_bytes());
         }
     }
     assert!(covered > 100, "{covered} covered texels");
