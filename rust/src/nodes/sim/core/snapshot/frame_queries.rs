@@ -135,6 +135,8 @@ pub(crate) struct FrameQueries {
     pub(crate) terrain_payload_patch_generations: Arc<HashMap<(usize, usize), u64>>,
     /// Vegetation patch revisions by packed patch key; an absent key is zero.
     pub(crate) vegetation_patch_generations: Arc<HashMap<i64, u64>>,
+    /// The part of those revisions that biome strokes made, by packed patch key.
+    pub(crate) vegetation_biome_generations: Arc<HashMap<i64, u64>>,
     /// Revision of the committed coal pit visuals.
     pub(crate) coal_pit_overlay_revision: u64,
     /// The R/C/I growth summary (`DemandSystem::growth_display`).
@@ -177,9 +179,10 @@ impl FrameQueries {
 
     /// The forest floor's revision over the world rect `min..max`
     /// (`SimulationNode::get_floor_revision`): the sum, over the terrain render patches the rect
-    /// touches, of their terrain payload, water and vegetation revisions. All only grow, so the
-    /// sum moves exactly when a road, pad, field, grading, water or vegetation edit lands in one
-    /// of them. Water render patches share the terrain's grid.
+    /// touches, of their terrain payload, water and vegetation revisions, the vegetation's less
+    /// what biome strokes made (the floor follows those by `get_biome_generation`). All only
+    /// grow, so the sum moves exactly when a road, pad, field, grading, water or vegetation edit
+    /// lands in one of them. Water render patches share the terrain's grid.
     /// O(patches touched); 0 before the first publication.
     pub(crate) fn floor_revision(&self, min: Vector2, max: Vector2) -> i64 {
         let Some(surface) = &self.surface else {
@@ -196,11 +199,20 @@ impl FrameQueries {
                 .copied()
                 .unwrap_or(0)
                 .max(self.terrain_payload_global_generation);
+            // Biome strokes' share is left out: the floor follows those by the biome map's
+            // generations, so a stroke rebuilds only the chunks it reached, not its patches.
+            let key = pack_patch_key(x as i32, z as i32);
             let vegetation = self
                 .vegetation_patch_generations
-                .get(&pack_patch_key(x as i32, z as i32))
+                .get(&key)
                 .copied()
-                .unwrap_or(0);
+                .unwrap_or(0)
+                .wrapping_sub(
+                    self.vegetation_biome_generations
+                        .get(&key)
+                        .copied()
+                        .unwrap_or(0),
+                );
             let water = surface.water.render_patch_generation(x, z);
             sum.wrapping_add(terrain)
                 .wrapping_add(water)
@@ -354,6 +366,8 @@ impl SimCore {
         if world || moved(|k| k.vegetation_epoch) {
             queries.vegetation_patch_generations =
                 Arc::new(self.vegetation_edits.patch_generations().collect());
+            queries.vegetation_biome_generations =
+                Arc::new(self.vegetation_edits.biome_patch_generations().collect());
         }
         if previous.is_none_or(|p| p.growth != key.growth) {
             queries.growth = Arc::new(self.demand.growth_display());

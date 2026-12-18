@@ -36,7 +36,8 @@
 ## chunks that touch it. Near and far chunks build incrementally from one queue, nearest first,
 ## BUILD_BUDGET_US per frame (CATCH_UP_BUDGET_US while plants inside the patch switch are
 ## missing). Above their range the chunks hide rather than go, so a zoom back in shows them at
-## once. The grass thins under the floor through the cover mask (grass.gdshader understory_mask).
+## once. The grass thins under the floor by the field's share (grass.gdshader floor_ground), with
+## which the near chunks' cover mask agrees (understory_mask).
 extends Node3D
 
 const TreeSpecies := preload("res://scripts/renderers/tree_species.gd")
@@ -175,6 +176,8 @@ const BUILD_BUDGET_US := 3000
 const CATCH_UP_BUDGET_US := 9000
 # The crown cover's ramp, 0 to 1 of the 40 m average, over which the floor fades in.
 const STAND_RAMP := Vector2(0.015, 0.07)
+# Bytes a texel of the floor field (get_vegetation_floor_field): R crowns, G stand, B open, A spare.
+const FIELD_CHANNELS := 4
 const BORDER_JITTER_M := 3.5
 const MASK_TEXEL_M := 1.0
 # Duff colours, linear, per set: near (mottled between dark and light) and far (the carpet's lit
@@ -1056,7 +1059,7 @@ func _finish(build: Dictionary) -> void:
 	if _debug:
 		var field_bytes: PackedByteArray = build["field"].get("bytes", PackedByteArray())
 		var stand_max := -1
-		for k in range(1, field_bytes.size(), 3):
+		for k in range(1, field_bytes.size(), FIELD_CHANNELS):
 			stand_max = maxi(stand_max, field_bytes[k])
 		var biome_bytes: PackedByteArray = build["biome"].get("bytes", PackedByteArray())
 		var cover_bytes: PackedByteArray = build["cover"]
@@ -1307,16 +1310,16 @@ static func _floor_share(build: Dictionary, xz: Vector2) -> float:
 	var i1 := mini(i + 1, w - 1)
 	var j1 := mini(j + 1, hh - 1)
 	var bytes: PackedByteArray = field["bytes"]
-	var root := _bilinear3(bytes, w, i, j, i1, j1, f, 1) / 255.0
-	var open_share := _bilinear3(bytes, w, i, j, i1, j1, f, 2) / 255.0
+	var root := _field_bilinear(bytes, w, i, j, i1, j1, f, 1) / 255.0
+	var open_share := _field_bilinear(bytes, w, i, j, i1, j1, f, 2) / 255.0
 	var wander := sin(xz.x * 0.73 + sin(xz.y * 0.41) * 2.0) * cos(xz.y * 0.67 + sin(xz.x * 0.37) * 2.0)
 	return lerpf(smoothstep(STAND_RAMP.x, STAND_RAMP.y, root * root - 0.025 * wander), 1.0, open_share)
 
-# Channel `c` of an RGB8 grid of width `w`, bilinear over the texels (i, j) to (i1, j1) at `f`.
-static func _bilinear3(bytes: PackedByteArray, w: int, i: int, j: int, i1: int, j1: int, f: Vector2,
-		c: int) -> float:
-	var a := lerpf(bytes[(j * w + i) * 3 + c], bytes[(j * w + i1) * 3 + c], f.x)
-	var b := lerpf(bytes[(j1 * w + i) * 3 + c], bytes[(j1 * w + i1) * 3 + c], f.x)
+# Channel `c` of the RGBA8 field of width `w`, bilinear over the texels (i, j) to (i1, j1) at `f`.
+static func _field_bilinear(bytes: PackedByteArray, w: int, i: int, j: int, i1: int, j1: int,
+		f: Vector2, c: int) -> float:
+	var a := lerpf(bytes[(j * w + i) * FIELD_CHANNELS + c], bytes[(j * w + i1) * FIELD_CHANNELS + c], f.x)
+	var b := lerpf(bytes[(j1 * w + i) * FIELD_CHANNELS + c], bytes[(j1 * w + i1) * FIELD_CHANNELS + c], f.x)
 	return lerpf(a, b, f.y)
 
 # The cover lattice, bilinear.
@@ -1608,7 +1611,10 @@ func _update_mask(eye: Vector2) -> void:
 		_mask_texture = ImageTexture.create_from_image(image)
 	else:
 		_mask_texture.update(image)
-	var bounds := Vector4(origin.x, origin.y, size * MASK_TEXEL_M, size * MASK_TEXEL_M)
+	# Texel i holds lattice point origin + i * GROUND_STEP_M: the texture's texel centres sit on
+	# the lattice when its bounds start half a texel before the origin.
+	var corner := origin - Vector2.ONE * (0.5 * MASK_TEXEL_M)
+	var bounds := Vector4(corner.x, corner.y, size * MASK_TEXEL_M, size * MASK_TEXEL_M)
 	var grass: Node = get_parent().get_node_or_null("Grass")
 	if grass == null:
 		return

@@ -21781,9 +21781,9 @@ simulation core (`terrain_budget_save_test`).
 
 **What is counted.** A place is the texels one terrain patch and its water patch ask the device
 for, from the layout's own sizes (`terrain/budget.rs`): the height texture (R32F, the payload's
-four-texel border a side), the land cover (R8 at the vegetation's 8 m texel, a texel of border a
-side) and the water depth (R32F, a texel of border a side): 25,672 + 17,956 = 43,628 bytes at 8 m
-cells, the same at every detail step, an edge patch charged in full. The extras are reported by the
+four-texel border a side), the land cover (RGBA8 at the vegetation's 8 m texel, a texel of border
+a side; R8 until the forest floor field, `VEG-52`) and the water depth (R32F, a texel of border a
+side): 38,740 + 17,956 = 56,696 bytes at 8 m cells (43,628 with the R8 land cover), the same at every detail step, an edge patch charged in full. The extras are reported by the
 scripts once a frame as totals (`set_patch_extras`): the spare height and land cover textures of
 built patches, the bytes of the water meshes the built water patches hold (the arrays uploaded;
 since `TERRAIN-63` less the kept water meshes, counted apart in the room the places leave:
@@ -28849,10 +28849,12 @@ heath, esker, rocky forest, pine mire and lakeshore grow their floor under any c
 sets keep the `40 m` stand ramp, and both the floor and the terrain
 blend the two by the open-canopy share over about `24 m` of biome texels, so a class edge is no
 step. The terrain's and the grass's stand and open share come precomputed in the patch's land cover
-texture (`VEG-52`, 2026-12-18): it is RGB8, R the crown cover as before, G the crown cover averaged
-over the 5 x 5 texels (`40 m`) around each texel, stored as its square root so the narrow stand
-ramp spans about 35 levels, and B the open-canopy share of nine taps `12 m` apart through the
-border jitter (`Coverage::floor_bytes`, built on the payload worker with the cover). Each took 9
+texture (`VEG-52`, 2026-12-18): it is RGBA8, R the crown cover as before, G the crown cover averaged
+over the 5 x 5 texels (`40 m`) around each texel, stored as the square root of the exact mean so
+the narrow stand ramp spans about 35 levels, B the open-canopy share of nine taps `12 m` apart through the
+border jitter (`Coverage::floor_bytes`, built on the payload worker with the cover), and A
+reserved (0). It is stored and uploaded as RGBA8, the format the device keeps it in, so nothing
+converts it at an upload and the memory budget charges its real four bytes a texel. Each took 9
 taps of the crown cover and 9 jittered taps of the biome texture per pixel, the grass again per
 blade; one bilinear fetch now gives both, the same numbers for both. The cover is built three
 texels past the patch (one is published as the filter border), so a border texel's stand averages
@@ -28865,7 +28867,14 @@ mixed first and ramped after, so one open-canopy tap in nine (`0.11`) passed the
 and its `24 m` class blend was a hard edge; the floor had counted open-canopy classes over its
 3 x 3 biome texels without the jitter, and wandered alone. Its plants, the terrain's floor colour
 and the grass's gap ended at three slightly different edges. A chunk rebuilds for a biome stroke within about `32 m`
-of it, the open share's reach. The floor's ground follows the
+of it, the open share's reach: its floor revision leaves out the vegetation patch generations a
+biome stroke moved (the stroke's trees regrow there), so the chunk follows the stroke by the biome
+map's block generations alone. The grass takes one draw against the field's share, raised to the
+near chunks' cover mask where that is higher (only the look-dev tiles scene, which has no field);
+two independent draws had thinned near-camera grass twice at every floor edge. The graded cells
+follow a stroke's new biome texture (the material sync watches it), and the brush writes the
+biome map in place: the snapshot's reference is taken back before a stamp, where every stamp had
+copied the map's chunk directory and block generations. The floor's ground follows the
 triangles the terrain draws (`terrain.gd drawn_ground`; the ungraded query is bilinear), so low
 plants no longer sink into half of each cell. The terrain reads the class through the floor's
 `3.5 m` border jitter, so past the fade a dry heath or rocky area among sparse mesic stand shows

@@ -244,9 +244,13 @@ impl SimCore {
             return;
         };
         let cell = self.biome_map.cell_m();
-        self.invalidate_vegetation_over((
+        // Counted as the biome's, so the forest floor's ground check leaves them to its biome
+        // check, which rebuilds only the chunks the stroke reached (`VEG-41`).
+        for key in self.vegetation_patches_over((
             Vector2::new(min_x - cell, min_z - cell),
             Vector2::new(max_x + cell, max_z + cell),
-        ));
+        )) {
+            self.vegetation_edits.bump_patch_for_biome(key);
+        }
     }
 }

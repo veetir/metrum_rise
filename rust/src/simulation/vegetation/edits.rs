@@ -156,6 +156,9 @@ pub(crate) struct CellEdit {
 pub struct VegetationEdits {
     cells: HashMap<VegetationCell, CellEdit>,
     patch_generations: HashMap<i64, u64>,
+    // The part of each patch generation that biome strokes made (`bump_patch_for_biome`): the
+    // forest floor tracks those by the biome map's own generations, only where a stroke reached.
+    biome_patch_generations: HashMap<i64, u64>,
     blocks: HashSet<(VegetationLayer, i32, i32)>,
     // Advances with every patch generation, so one comparison says whether any moved.
     epoch: u64,
@@ -176,6 +179,14 @@ impl VegetationEdits {
     /// `O(edited patches)`.
     pub(crate) fn patch_generations(&self) -> impl Iterator<Item = (i64, u64)> + '_ {
         self.patch_generations.iter().map(|(&key, &generation)| (key, generation))
+    }
+
+    /// The part of each patch revision that biome strokes made, as (packed key, count), for the
+    /// patches a stroke reached. `O(stroked patches)`.
+    pub(crate) fn biome_patch_generations(&self) -> impl Iterator<Item = (i64, u64)> + '_ {
+        self.biome_patch_generations
+            .iter()
+            .map(|(&key, &count)| (key, count))
     }
 
     /// Advances whenever any patch generation does, and never otherwise.
@@ -252,6 +263,14 @@ impl VegetationEdits {
         let generation = self.patch_generations.entry(key).or_default();
         *generation = generation.wrapping_add(1);
         self.epoch = self.epoch.wrapping_add(1);
+    }
+
+    /// [`Self::bump_patch`] for a biome stroke or its undo, counted apart as well, so a reader
+    /// that follows the biome map's generations can leave these out.
+    pub(crate) fn bump_patch_for_biome(&mut self, key: i64) {
+        self.bump_patch(key);
+        let count = self.biome_patch_generations.entry(key).or_default();
+        *count = count.wrapping_add(1);
     }
 
     /// Sets a generated-cell tombstone, pruning a restored cell with no additions.

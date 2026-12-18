@@ -113,9 +113,9 @@ impl SimulationNode {
     }
 
     /// The asked land covers that are current by the published revisions, at most `max`: each an
-    /// RGB8 texture on the fixed 8 m world grid with a filter border (`width`, `height`,
+    /// RGBA8 texture on the fixed 8 m world grid with a filter border (`width`, `height`,
     /// `channels`, `bytes`, `world_bounds`): R the crown cover, G and B the forest floor's stand
-    /// and open-canopy share (`Coverage::floor_bytes`); the revisions of the nine contributing
+    /// and open-canopy share, A reserved (`Coverage::floor_bytes`); the revisions of the nine contributing
     /// patches (`generations`) and its patch `key`. The terrain payload's `land_cover` has the
     /// same form.
     /// A result made stale since its snapshot is rebuilt without being asked again.
@@ -174,7 +174,7 @@ impl SimulationNode {
             .stand_grid(STAND_RADIUS_TEXELS)
     }
 
-    /// The forest floor field over a world square, without revisions: RGB8 on the 8 m land cover
+    /// The forest floor field over a world square, without revisions: RGBA8 on the 8 m land cover
     /// grid with a one-texel border, as the terrain patches' land cover (crown cover, the 40 m
     /// stand mean's square root, the open-canopy share). The 3D floor reads it once per chunk
     /// build, so its plants and the terrain's floor colour end at the same edges (`VEG-52`).

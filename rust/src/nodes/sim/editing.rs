@@ -2627,17 +2627,24 @@ impl SimCore {
     /// generation, because both move ground; a field only paints it, so it advances the
     /// vegetation revision itself. One increment per covered patch, evaluating no plants.
     pub(crate) fn invalidate_vegetation_over(&mut self, bounds: (Vector2, Vector2)) {
-        let (min, max) = bounds;
-        let keys = self.heightmap.render_patch_keys_for_world_bounds(
-            min.x - CANOPY_CLEAR_RADIUS_M,
-            min.y - CANOPY_CLEAR_RADIUS_M,
-            max.x + CANOPY_CLEAR_RADIUS_M,
-            max.y + CANOPY_CLEAR_RADIUS_M,
-        );
-        for (patch_x, patch_z) in keys {
-            self.vegetation_edits
-                .bump_patch(pack_patch_key(patch_x as i32, patch_z as i32));
+        for key in self.vegetation_patches_over(bounds) {
+            self.vegetation_edits.bump_patch(key);
         }
+    }
+
+    // The packed vegetation patch keys whose trees a change in `bounds` can reach.
+    pub(crate) fn vegetation_patches_over(&self, bounds: (Vector2, Vector2)) -> Vec<i64> {
+        let (min, max) = bounds;
+        self.heightmap
+            .render_patch_keys_for_world_bounds(
+                min.x - CANOPY_CLEAR_RADIUS_M,
+                min.y - CANOPY_CLEAR_RADIUS_M,
+                max.x + CANOPY_CLEAR_RADIUS_M,
+                max.y + CANOPY_CLEAR_RADIUS_M,
+            )
+            .into_iter()
+            .map(|(patch_x, patch_z)| pack_patch_key(patch_x as i32, patch_z as i32))
+            .collect()
     }
 
     /// Removes an unfinalized industry area placement before its polygon is committed.

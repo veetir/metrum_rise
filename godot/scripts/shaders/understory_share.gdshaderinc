@@ -33,22 +33,23 @@ int understory_class_at(vec2 world_xz) {
 // the grass again per blade; one bilinear fetch now gives both, the same numbers for the terrain
 // and the grass. The stand ramp below is the floor's (STAND_RAMP in understory_floor.gd).
 const vec2 UNDERSTORY_STAND_RAMP = vec2(0.015, 0.07);
+// The callers fetch the land cover texel once (`texture(land_cover_texture, uv)`) and read its
+// channels through these.
 // The share of open-canopy classes around a point: taking the class at the pixel alone switched
 // the ramp off at each 8 m class texel's edge, and a rocky block in a sparse mesic stand drew as a
-// hard-edged square of floor colour. uv is the land cover texture's coordinate of the point.
-float understory_open_share(vec2 uv) {
-	return texture(land_cover_texture, uv).b;
+// hard-edged square of floor colour.
+float understory_open_share(vec4 land_cover) {
+	return land_cover.b;
 }
-// The stand's crown cover over about 40 m at uv, 0 to 1. Empty bounds: the patch's cover is still
-// being built (terrain.gd _empty_land_cover_stage). Read as no crowns, a forest that a fast zoom
-// reached first drew a meadow with grass on it until its cover landed; the floor's classes are
-// forest, so they draw closed meanwhile.
-float understory_stand(vec2 uv) {
+// The stand's crown cover over about 40 m, 0 to 1. Empty bounds: the patch's cover is still being
+// built (terrain.gd _empty_land_cover_stage). Read as no crowns, a forest that a fast zoom reached
+// first drew a meadow with grass on it until its cover landed; the floor's classes are forest, so
+// they draw closed meanwhile.
+float understory_stand(vec4 land_cover) {
 	if (land_cover_world_bounds.z <= 0.0) {
 		return 1.0;
 	}
-	float root = texture(land_cover_texture, uv).g;
-	return root * root;
+	return land_cover.g * land_cover.g;
 }
 // The forest floor's share of the ground from the stand's crowns and the open-canopy share: the
 // stand ramp over the crowns (wandering by up to 0.025 so the edge is no contour of the 8 m
@@ -69,5 +70,7 @@ float understory_share_at(vec2 world_xz, vec2 uv) {
 	if (understory_set(understory_class_at(world_xz)) < 0) {
 		return 0.0;
 	}
-	return understory_ground_share(world_xz, understory_stand(uv), understory_open_share(uv));
+	vec4 land_cover = texture(land_cover_texture, uv);
+	return understory_ground_share(world_xz, understory_stand(land_cover),
+		understory_open_share(land_cover));
 }

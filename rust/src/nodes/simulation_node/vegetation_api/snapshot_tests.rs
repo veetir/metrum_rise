@@ -551,7 +551,8 @@ fn vegetation_snapshot_on_a_saved_city() {
 
 // The forest floor channels (`VEG-52`) against references built here: R the crown cover; G the
 // stand mean of a build four texels wider still, so a patch's border texels average real
-// neighbours and not the clamped grid edge; B the open-canopy share of the nine jittered taps.
+// neighbours and not the clamped grid edge, from its exact sums; B the open-canopy share of the
+// nine jittered taps; A reserved, 0.
 // Returns how many texels lie on an open-canopy border (B strictly between 0 and 1).
 fn assert_floor_channels(
     core: &SimCore,
@@ -560,22 +561,25 @@ fn assert_floor_channels(
     crowns: &[u8],
     floor: &[u8],
 ) -> usize {
-    assert_eq!(floor.len(), crowns.len() * 3);
+    assert_eq!(floor.len(), crowns.len() * land_cover::FLOOR_CHANNELS);
     let wide = land_cover::FLOOR_BORDER_TEXELS + 4;
-    let (stand, width, _, _) =
-        Coverage::build_bordered(core, origin, span, wide).stand_parts(STAND_RADIUS_TEXELS);
+    let coverage = Coverage::build_bordered(core, origin, span, wide);
+    let (_, width, _, _) = coverage.stand_parts(STAND_RADIUS_TEXELS);
+    let stand = coverage.stand_sums(STAND_RADIUS_TEXELS);
     let side = width - 2 * (wide - 1);
     let biomes = core.biome_map();
-    let (texels, _) = floor.as_chunks::<3>();
+    let (texels, _) = floor.as_chunks::<{ land_cover::FLOOR_CHANNELS }>();
     for (i, texel) in texels.iter().enumerate() {
         let (x, z) = (i % side, i / side);
         assert_eq!(texel[0], crowns[i]);
-        let mean = f32::from(stand[(z + wide - 1) * width + x + wide - 1]) / 255.0;
+        let (filled, capacity) = stand[(z + wide - 1) * width + x + wide - 1];
+        assert_eq!(capacity, 25 * 64, "a full square at {x},{z}");
         assert_eq!(
             texel[1],
-            (mean.sqrt() * 255.0).round() as u8,
+            ((filled as f32 / 1600.0).sqrt() * 255.0).round() as u8,
             "stand at {x},{z}"
         );
+        assert_eq!(texel[3], 0, "the reserved A at {x},{z}");
         let centre =
             origin + (Vector2::new(x as f32, z as f32) - Vector2::splat(0.5)) * land_cover::TEXEL_M;
         let open = (0..9)
@@ -623,14 +627,24 @@ fn assert_chunk_field_matches(core: &SimCore, origin: Vector2, span: f32, patch:
         // Both grids start one texel before their square's world-aligned corner.
         let first = ((chunk - origin) / texel).round();
         let width = (24.0 / texel) as usize + 2;
-        for (i, values) in field.as_chunks::<3>().0.iter().enumerate() {
+        let channels = land_cover::FLOOR_CHANNELS;
+        for (i, values) in field
+            .as_chunks::<{ land_cover::FLOOR_CHANNELS }>()
+            .0
+            .iter()
+            .enumerate()
+        {
             let x = first.x as i64 + (i % width) as i64;
             let z = first.y as i64 + (i / width) as i64;
             if x < 0 || z < 0 || x as usize >= side || z as usize >= side {
                 continue;
             }
-            let at = (z as usize * side + x as usize) * 3;
-            assert_eq!(values, &patch[at..at + 3], "chunk {chunk:?} texel {x},{z}");
+            let at = (z as usize * side + x as usize) * channels;
+            assert_eq!(
+                values,
+                &patch[at..at + channels],
+                "chunk {chunk:?} texel {x},{z}"
+            );
         }
     }
 }

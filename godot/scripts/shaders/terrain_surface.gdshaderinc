@@ -952,10 +952,12 @@ void fragment() {
 		// Preserve the authored sky floor without disabling window light spill (SSIL).
 		IRRADIANCE = vec4(0.0, 0.0, 0.0, 1.0);
 		RADIANCE = vec4(0.0, 0.0, 0.0, 1.0);
-		// Rust publishes accepted crown coverage. One bilinear fetch; no stand-field mirror.
+		// Rust publishes accepted crown coverage (R) with the forest floor's channels (G, B, read
+		// below). One bilinear fetch; no stand-field mirror.
 		vec2 cover_uv = (var_world_pos.xz - land_cover_world_bounds.xy)
 			/ max(land_cover_world_bounds.zw, vec2(0.001));
-		float land_cover = texture(land_cover_texture, cover_uv).r;
+		vec4 land_cover_texel = texture(land_cover_texture, cover_uv);
+		float land_cover = land_cover_texel.r;
 		// A lone crown fills at most about 0.45 of its 8 m texel, and bilinear filtering spreads it
 		// over 16 m. Its own shadow is smaller than that and lies off to one side, so as floor it
 		// drew a blurred brown disc larger than the tree. Litter and shade therefore follow only
@@ -1084,9 +1086,9 @@ void fragment() {
 			if (understory_far.r >= 0.0) {
 				understory_far *= understory_ground_detail(understory_class, var_world_pos.xz,
 					understory_dx, understory_dy);
-				float crowns = understory_stand(cover_uv);
+				float crowns = understory_stand(land_cover_texel);
 				float closed = smoothstep(UNDERSTORY_STAND_RAMP.x, UNDERSTORY_STAND_RAMP.y, crowns);
-				float open_share = understory_open_share(cover_uv);
+				float open_share = understory_open_share(land_cover_texel);
 				// The terrain's own canopy shade darkens it further than the floor's duff, which
 				// the plants' light reaches; UNDERSTORY_FAR_LIFT matches the two at the ring edge.
 				// Open-canopy ground with no crowns over it has no such shade, and lifted it drew

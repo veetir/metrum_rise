@@ -1855,8 +1855,9 @@ func _stage_patch_land_cover(
 	var owned := image != null
 	if not owned:
 		image = Image.new()
-	# R crown cover, G and B the forest floor's stand and open-ground shares (understory_share).
-	image.set_data(int(data["width"]), int(data["height"]), false, Image.FORMAT_RGB8, data["bytes"])
+	# R crown cover, G and B the forest floor's stand and open-ground shares (understory_share), A
+	# reserved: RGBA8 as the device stores it, so nothing converts it on upload.
+	image.set_data(int(data["width"]), int(data["height"]), false, Image.FORMAT_RGBA8, data["bytes"])
 	# The empty land cover's texture is shared: only a spare with its own image is written.
 	var texture: ImageTexture = spare.get("texture", null) as ImageTexture if owned else null
 	if texture != null and texture.get_width() == image.get_width() and texture.get_height() == image.get_height():
@@ -1899,7 +1900,7 @@ func _poll_land_covers() -> void:
 # (understory_share.gdshaderinc understory_stand), not a meadow with grass on it.
 func _empty_land_cover_stage() -> Dictionary:
 	if _empty_land_cover.is_empty():
-		var image := Image.create_from_data(1, 1, false, Image.FORMAT_R8, PackedByteArray([0]))
+		var image := Image.create_from_data(1, 1, false, Image.FORMAT_RGBA8, PackedByteArray([0, 0, 0, 0]))
 		_empty_land_cover = {"texture": ImageTexture.create_from_image(image),
 			"world_bounds": Vector4.ZERO, "generations": PackedInt64Array()}
 	return _empty_land_cover

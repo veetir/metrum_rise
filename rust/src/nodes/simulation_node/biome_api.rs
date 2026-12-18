@@ -118,6 +118,10 @@ impl SimulationNode {
             return out;
         };
         let class = u8::try_from(class).unwrap_or(u8::MAX);
+        // The published map is the core's, shared: taken back first, the stamp writes the map in
+        // place instead of copying it (`Arc::make_mut`). A payload worker's reader still holding
+        // it makes the copy, as before. Readers meanwhile take the core's map.
+        drop(self.snapshot.write().unwrap().biome_map.take());
         let result = core.paint_biome_internal(pos, radius, class, stroke as u64);
         let map = Arc::clone(&core.biome_map);
         drop(core);
@@ -137,12 +141,12 @@ impl SimulationNode {
     #[func]
     pub fn end_biome_stroke(&self) -> bool {
         let mut core = self.lock_core();
+        // Taken back first as in `paint_biome`, so the revision moves without a copy.
+        drop(self.snapshot.write().unwrap().biome_map.take());
         let moved = core.end_biome_stroke_internal();
         let map = Arc::clone(&core.biome_map);
         drop(core);
-        if moved {
-            self.publish_biome_map(map);
-        }
+        self.publish_biome_map(map);
         moved
     }
 

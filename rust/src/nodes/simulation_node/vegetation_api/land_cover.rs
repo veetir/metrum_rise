@@ -32,6 +32,10 @@ pub(super) fn crown_radius(plant: &Plant) -> f32 {
         .map_or(plant.scale, |radius| radius * canopy_cover_scale(plant))
 }
 
+/// Bytes a texel of the floor field ([`Coverage::floor_bytes`]): an RGBA8 texture, uploaded as it
+/// is stored, its A reserved.
+pub(super) const FLOOR_CHANNELS: usize = 4;
+
 /// Texels a terrain patch's land cover is built past its published one-texel border: the floor
 /// channels' stand mean reaches [`super::STAND_RADIUS_TEXELS`] texels around each published
 /// texel, and must find real crowns there rather than the clamped grid edge.
@@ -217,19 +221,20 @@ impl Coverage {
         self.published().map(|i| self.byte(i)).collect()
     }
 
-    /// The terrain's and the grass's forest floor inputs per published texel, three bytes each
-    /// (an RGB8 texture, `VEG-52`): R the crown cover ([`Self::byte`]); G the stand, the cover
-    /// averaged over the 5 x 5 texels around it ([`Self::stand_bytes`]'s square), stored as
-    /// `sqrt(stand)` so the floor's narrow ramp near 0.015-0.07 spans about 35 levels; B the
-    /// share of open-canopy classes among nine taps 12 m apart, each through the floor's border
-    /// jitter, the class of the 8 m texel a tap lands in (the biome texture's). The shaders took
-    /// both with 9 taps each per pixel. Needs a build of [`FLOOR_BORDER_TEXELS`].
+    /// The terrain's and the grass's forest floor inputs per published texel,
+    /// [`FLOOR_CHANNELS`] bytes each (an RGBA8 texture, `VEG-52`): R the crown cover
+    /// ([`Self::byte`]); G the stand, the cover averaged over the 5 x 5 texels around it
+    /// ([`Self::stand_sums`]' square), stored as `sqrt(stand)` of the exact mean so the floor's
+    /// narrow ramp near 0.015-0.07 spans about 35 levels; B the share of open-canopy classes
+    /// among nine taps 12 m apart, each through the floor's border jitter, the class of the 8 m
+    /// texel a tap lands in (the biome texture's); A reserved, 0. The shaders took both with 9
+    /// taps each per pixel. Needs a build of [`FLOOR_BORDER_TEXELS`].
     /// O(texels * 34), no core reads.
     pub(super) fn floor_bytes(&self, biomes: &BiomeMap) -> Vec<u8> {
         let radius = super::STAND_RADIUS_TEXELS;
         debug_assert!(self.extra >= radius, "the stand mean needs the wider build");
-        let stand = self.stand_bytes(radius);
-        let mut out = Vec::with_capacity(self.samples.len() * 3);
+        let stand = self.stand_sums(radius);
+        let mut out = Vec::with_capacity(self.samples.len() * FLOOR_CHANNELS);
         for i in self.published() {
             let (x, z) = (i % self.width, i / self.width);
             let centre =
@@ -241,10 +246,11 @@ impl Coverage {
                     open += u32::from(OPEN_CANOPY_CLASSES.contains(&floor_class(biomes, tap)));
                 }
             }
-            let stand = f32::from(stand[i]) / 255.0;
+            let (filled, capacity) = stand[i];
             out.push(self.byte(i));
-            out.push((stand.sqrt() * 255.0).round() as u8);
+            out.push(((filled as f32 / capacity as f32).sqrt() * 255.0).round() as u8);
             out.push(((open * 255 + 4) / 9) as u8);
+            out.push(0);
         }
         out
     }
@@ -254,13 +260,13 @@ impl Coverage {
     pub(super) fn floor_grid(&self, biomes: &BiomeMap) -> VarDictionary {
         self.dictionary(
             PackedByteArray::from(self.floor_bytes(biomes).as_slice()),
-            3,
+            FLOOR_CHANNELS as i32,
         )
     }
 
     /// The floor channels ([`Self::floor_bytes`]) in the bridge format, with `generations`.
     pub(super) fn floor_payload(&self, bytes: &[u8], generations: [i64; 18]) -> VarDictionary {
-        let mut data = self.dictionary(PackedByteArray::from(bytes), 3);
+        let mut data = self.dictionary(PackedByteArray::from(bytes), FLOOR_CHANNELS as i32);
         data.set(
             "generations",
             PackedInt64Array::from(generations.as_slice()),
@@ -282,6 +288,15 @@ impl Coverage {
     /// the grid edge. A lone crown fills most of one texel and little of the square; a closed
     /// stand fills both. O(texels * (2 * radius + 1)^2).
     fn stand_bytes(&self, radius: usize) -> Vec<u8> {
+        self.stand_sums(radius)
+            .into_iter()
+            .map(|(filled, capacity)| ((filled * 255 + capacity / 2) / capacity) as u8)
+            .collect()
+    }
+
+    /// The stand mean's exact parts per texel: the filled cells of the square
+    /// ([`Self::stand_bytes`]) and the square's capacity, 64 cells a texel.
+    pub(super) fn stand_sums(&self, radius: usize) -> Vec<(u32, u32)> {
         let fill: Vec<u32> = self
             .samples
             .iter()
@@ -297,7 +312,7 @@ impl Coverage {
                     .flat_map(|zz| xs.clone().map(move |xx| zz * self.width + xx))
                     .map(|j| fill[j])
                     .sum();
-                ((filled * 255 + texels * 32) / (texels * 64)) as u8
+                (filled, texels * 64)
             })
             .collect()
     }
@@ -351,7 +366,7 @@ pub(crate) struct PatchLandCover {
     span: f32,
     generations: [i64; 18],
     coverage: Option<Coverage>,
-    // The floor channels, three bytes a published texel ([`Coverage::floor_bytes`]).
+    // The floor channels, four bytes a published texel ([`Coverage::floor_bytes`]).
     floor: Vec<u8>,
 }
 
@@ -412,7 +427,7 @@ impl PatchLandCover {
         &self.floor
     }
 
-    /// The bridge dictionary (dimensions, the floor channels' `bytes`, three a texel, world
+    /// The bridge dictionary (dimensions, the floor channels' `bytes`, four a texel, world
     /// bounds, revisions), once baked.
     pub(crate) fn payload(&self) -> Option<VarDictionary> {
         self.coverage

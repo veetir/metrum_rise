@@ -284,3 +284,44 @@ fn a_stroke_moves_the_generation_only_where_it_painted_and_keeps_the_installed_r
     core.resolve_biome_map_internal();
     assert_ne!(core.biome_map.installed_revision(), installed, "a new map");
 }
+
+// A stroke's trees regrow in its vegetation patches, but the forest floor follows those by the
+// biome map's generations (`VEG-41`): the floor revision of a chunk across the same patch
+// keeps still through the stroke and its undo, and so does its biome generation, so the chunk is
+// not rebuilt. A vegetation edit there still moves it.
+#[test]
+fn a_stroke_leaves_the_floor_revision_of_a_chunk_it_did_not_reach() {
+    let mut core = world();
+    core.refresh_frame_queries();
+    let (min_x, min_z, max_x, max_z) = core.heightmap.render_patch_world_bounds(0, 0).unwrap();
+    assert!(max_x - min_x >= 256.0, "a patch wide enough for both");
+    // The stroke near one corner, the chunk at the other, in other generation blocks.
+    let stroke = Vector2::new(min_x + 40.0, min_z + 40.0);
+    let chunk = (
+        Vector2::new(max_x - 64.0, max_z - 64.0),
+        Vector2::new(max_x - 40.0, max_z - 40.0),
+    );
+    // The floor pads a chunk's biome generation by 39.5 m (understory_floor.gd).
+    let generation = |core: &SimCore| {
+        core.biome_map.generation_over(
+            (chunk.0.x - 39.5, chunk.0.y - 39.5),
+            (chunk.1.x + 39.5, chunk.1.y + 39.5),
+        )
+    };
+    let floor = |core: &SimCore| core.frame_queries().floor_revision(chunk.0, chunk.1);
+    let (revision, biome) = (floor(&core), generation(&core));
+    for step in [0.0, 10.0] {
+        let at = stroke + Vector2::new(step, 0.0);
+        core.paint_biome_internal(at, 20.0, Biome::RockyForest as u8, 0)
+            .unwrap();
+    }
+    core.refresh_frame_queries();
+    assert_eq!(floor(&core), revision, "the stroke's stamps");
+    assert_eq!(generation(&core), biome);
+    assert!(core.undo_action_internal());
+    core.refresh_frame_queries();
+    assert_eq!(floor(&core), revision, "the undo");
+    core.invalidate_vegetation_over(chunk);
+    core.refresh_frame_queries();
+    assert_ne!(floor(&core), revision, "a vegetation edit under the chunk");
+}

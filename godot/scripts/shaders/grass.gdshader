@@ -207,20 +207,23 @@ void vertex() {
 		// first. The share is the terrain's own (understory_share.gdshaderinc).
 		float floor_ground = biome_world_bounds.z > 0.0 ? understory_share_at(xz,
 			(xz - land_cover_world_bounds.xy) / max(land_cover_world_bounds.zw, vec2(0.001))) : 0.0;
+		// The 3D floor's cover mask, where one is set, near the camera: in the game the floor's
+		// share of the same field, never above floor_ground; a look-dev scene without the biome
+		// field thins by it alone. One draw against the larger, so a blade is not rejected twice.
+		if (understory_world_bounds.z > 0.0) {
+			vec2 floor_uv = (xz - understory_world_bounds.xy) / understory_world_bounds.zw;
+			if (all(greaterThanEqual(floor_uv, vec2(0.0))) && all(lessThan(floor_uv, vec2(1.0)))) {
+				float near = 1.0 - smoothstep(understory_fade_m.x, understory_fade_m.y,
+					distance(root_position, MAIN_CAM_INV_VIEW_MATRIX[3].xyz));
+				floor_ground = max(floor_ground,
+					textureLod(understory_mask, floor_uv, 0.0).r * near);
+			}
+		}
 		keep = cell_random(cell, 347u + part_salt) >= floor_ground && natural > 0.99
 			&& textureLod(watermap, water_uv, 0.0).r < 0.001
 			&& dot(surface.yz, surface.yz) < 0.36
 			&& overlay_at(coal_pit_texture, coal_pit_overlay_world_bounds, xz) < 0.01
 			&& cell_random(cell, 197u + part_salt) < mix(1.0, 0.24, forest_cover);
-		if (understory_world_bounds.z > 0.0) {
-			vec2 floor_uv = (xz - understory_world_bounds.xy) / understory_world_bounds.zw;
-			if (all(greaterThanEqual(floor_uv, vec2(0.0))) && all(lessThan(floor_uv, vec2(1.0)))) {
-				float floor_share = 1.0 - smoothstep(understory_fade_m.x, understory_fade_m.y,
-					distance(root_position, MAIN_CAM_INV_VIEW_MATRIX[3].xyz));
-				keep = keep && cell_random(cell, 331u + part_salt)
-					>= textureLod(understory_mask, floor_uv, 0.0).r * floor_share;
-			}
-		}
 	}
 	if (keep) {
 		// Grain stands 0.8 to 1 m. Meadow height follows its patch (tall where the meadow is
