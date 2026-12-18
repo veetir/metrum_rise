@@ -25,7 +25,8 @@ uniform float volume_wrap_gain = 1.0;
 // The height, in the plant's own frame, below which a quad corner would stand in the ground.
 const float FOOT_Y = 0.02;
 // Metres a quad laid on the ground (a patch, or a low mat's impostor) stands nearer along the
-// view: a base, and a share of its distance.
+// view: a base, and a share of its distance. A land plant's upright impostor takes it too, so
+// the floor's impostors keep their order among themselves.
 const vec2 PATCH_PULL = vec2(0.15, 0.003);
 // The most a floating pad's corner slides along the view onto its plane, in quad sizes: a view
 // down to a degree above the water.
@@ -162,11 +163,17 @@ void vertex() {
 		// A low mat that lies along the ground (lichen, moss, litter; INSTANCE_CUSTOM.y, its
 		// transform already tilted to the slope): standing, a grazing view sank most of the quad
 		// and the mats between 24 and 40 m left bare ground. It lies on its own ground plane as a
-		// patch does.
-		VERTEX += view * clamp((FOOT_Y - VERTEX.y) / max(view.y, 0.001), -size, size);
+		// patch does, at its own bounds' centre height: on one plane for every mat the litter,
+		// the most numerous, drew over the lichen that lies on it (VEG-51).
+		VERTEX += view * clamp((centre.y - VERTEX.y) / max(view.y, 0.001), -size, size);
 		VERTEX += view * (PATCH_PULL.x + PATCH_PULL.y * length(camera_object - VERTEX));
-	} else if (VERTEX.y < FOOT_Y) {
-		VERTEX += view * min((FOOT_Y - VERTEX.y) / max(view.y, 0.001), size);
+	} else {
+		if (VERTEX.y < FOOT_Y) {
+			VERTEX += view * min((FOOT_Y - VERTEX.y) / max(view.y, 0.001), size);
+		}
+		// The mats' pull too, so a shrub keeps standing in front of the litter and lichen it
+		// grows from; without it the pulled mats covered crowberry and heather (VEG-51).
+		VERTEX += view * (PATCH_PULL.x + PATCH_PULL.y * length(camera_object - VERTEX));
 	}
 	if (INSTANCE_CUSTOM.z > 0.0) {
 		// An upright plant that sways (INSTANCE_CUSTOM.z its height, as its models' floor_sway_height_m)
