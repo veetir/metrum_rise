@@ -1084,9 +1084,9 @@ void fragment() {
 			if (understory_far.r >= 0.0) {
 				understory_far *= understory_ground_detail(understory_class, var_world_pos.xz,
 					understory_dx, understory_dy);
-				float crowns = understory_stand(var_world_pos.xz, land_cover, cover_uv);
+				float crowns = understory_stand(cover_uv);
 				float closed = smoothstep(UNDERSTORY_STAND_RAMP.x, UNDERSTORY_STAND_RAMP.y, crowns);
-				float open_share = understory_open_share(var_world_pos.xz);
+				float open_share = understory_open_share(cover_uv);
 				// The terrain's own canopy shade darkens it further than the floor's duff, which
 				// the plants' light reaches; UNDERSTORY_FAR_LIFT matches the two at the ring edge.
 				// Open-canopy ground with no crowns over it has no such shade, and lifted it drew

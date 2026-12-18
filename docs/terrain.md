@@ -28848,7 +28848,16 @@ clearcut; dry heath for dry heath, esker and pine mire; rocky for rocky forest; 
 heath, esker, rocky forest, pine mire and lakeshore grow their floor under any crown cover; the closed-stand
 sets keep the `40 m` stand ramp, and both the floor and the terrain
 blend the two by the open-canopy share over about `24 m` of biome texels, so a class edge is no
-step. The terrain's stand takes a 3 x 3 grid of taps `12 m` apart. The floor's ground follows the
+step. The terrain's and the grass's stand and open share come precomputed in the patch's land cover
+texture (`VEG-52`, 2026-12-18): it is RGB8, R the crown cover as before, G the crown cover averaged
+over the 5 x 5 texels (`40 m`) around each texel, stored as its square root so the narrow stand
+ramp spans about 35 levels, and B the open-canopy share of nine taps `12 m` apart through the
+border jitter (`Coverage::floor_bytes`, built on the payload worker with the cover). Each took 9
+taps of the crown cover and 9 jittered taps of the biome texture per pixel, the grass again per
+blade; one bilinear fetch now gives both, the same numbers for both. The cover is built three
+texels past the patch (one is published as the filter border), so a border texel's stand averages
+the neighbour patch's crowns rather than the grid's clamped edge, where the shader's taps had
+read the edge texel twice. The 3D floor still computes its own (slice 2). The floor's ground follows the
 triangles the terrain draws (`terrain.gd drawn_ground`; the ungraded query is bilinear), so low
 plants no longer sink into half of each cell. The terrain reads the class through the floor's
 `3.5 m` border jitter, so past the fade a dry heath or rocky area among sparse mesic stand shows

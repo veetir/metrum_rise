@@ -1799,7 +1799,7 @@ static func _patch_spare_bytes(patch: Dictionary) -> int:
 		bytes += int(patch.get("spare_height_texture_width", 0)) * int(patch.get("spare_height_texture_height", 0)) * 4
 	var image: Image = (patch.get("spare_land_cover", {}) as Dictionary).get("image", null) as Image
 	if image != null:
-		bytes += image.get_width() * image.get_height()
+		bytes += image.get_data_size()
 	return bytes
 
 # Keeps the running sum of spare bytes after `patch`'s spares may have changed. O(1).
@@ -1855,7 +1855,8 @@ func _stage_patch_land_cover(
 	var owned := image != null
 	if not owned:
 		image = Image.new()
-	image.set_data(int(data["width"]), int(data["height"]), false, Image.FORMAT_R8, data["bytes"])
+	# R crown cover, G and B the forest floor's stand and open-ground shares (understory_share).
+	image.set_data(int(data["width"]), int(data["height"]), false, Image.FORMAT_RGB8, data["bytes"])
 	# The empty land cover's texture is shared: only a spare with its own image is written.
 	var texture: ImageTexture = spare.get("texture", null) as ImageTexture if owned else null
 	if texture != null and texture.get_width() == image.get_width() and texture.get_height() == image.get_height():

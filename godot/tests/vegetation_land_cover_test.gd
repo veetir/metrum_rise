@@ -15,9 +15,11 @@ func _expect(condition: bool, message: String) -> void:
 		_failures += 1
 		push_error(message)
 
+# Whether any texel has crown cover: the RGB8 land cover's R bytes (G and B are the forest floor's
+# stand and open-ground shares, which the biome classes move without a crown).
 func _nonzero(data: PackedByteArray) -> bool:
-	for value in data:
-		if value > 0:
+	for i in range(0, data.size(), 3):
+		if data[i] > 0:
 			return true
 	return false
 
@@ -83,7 +85,7 @@ func _run() -> void:
 	_expect(await _settle(terrain, simulation), "the neighbour's coverage must land")
 	for key in keys:
 		var cover: Dictionary = terrain.patches[key]["land_cover"]
-		_expect(cover["image"].get_format() == Image.FORMAT_R8, "coverage must upload as R8")
+		_expect(cover["image"].get_format() == Image.FORMAT_RGB8, "coverage must upload as RGB8")
 		_expect(_nonzero(cover["image"].get_data()), "crown must contribute across the patch boundary")
 		_expect(simulation.is_vegetation_land_cover_current(key, cover["generations"]), "both edited patches must refresh")
 	_expect(simulation.remove_vegetation_at(target, 0.01, 0) == 1, "remove boundary tree")

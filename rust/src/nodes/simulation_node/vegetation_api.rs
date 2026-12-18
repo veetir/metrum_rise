@@ -113,9 +113,11 @@ impl SimulationNode {
     }
 
     /// The asked land covers that are current by the published revisions, at most `max`: each an
-    /// R8 forest-floor texture on the fixed 8 m world grid with a filter border (`width`,
-    /// `height`, `bytes`, `world_bounds`), the revisions of the nine contributing patches
-    /// (`generations`) and its patch `key`; the terrain payload's `land_cover` has the same form.
+    /// RGB8 texture on the fixed 8 m world grid with a filter border (`width`, `height`,
+    /// `channels`, `bytes`, `world_bounds`): R the crown cover, G and B the forest floor's stand
+    /// and open-canopy share (`Coverage::floor_bytes`); the revisions of the nine contributing
+    /// patches (`generations`) and its patch `key`. The terrain payload's `land_cover` has the
+    /// same form.
     /// A result made stale since its snapshot is rebuilt without being asked again.
     /// Starts the next snapshot when keys wait. Never waits for the core; `O(landed)`.
     #[func]

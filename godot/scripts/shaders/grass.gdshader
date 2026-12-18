@@ -205,7 +205,7 @@ void vertex() {
 		// Where the terrain draws forest floor, no blade grows, whether or not the 3D floor has
 		// loaded there yet: the floor's cover mask alone let a fast zoom into a forest show a sward
 		// first. The share is the terrain's own (understory_share.gdshaderinc).
-		float floor_ground = biome_world_bounds.z > 0.0 ? understory_share_at(xz, cover,
+		float floor_ground = biome_world_bounds.z > 0.0 ? understory_share_at(xz,
 			(xz - land_cover_world_bounds.xy) / max(land_cover_world_bounds.zw, vec2(0.001))) : 0.0;
 		keep = cell_random(cell, 347u + part_salt) >= floor_ground && natural > 0.99
 			&& textureLod(watermap, water_uv, 0.0).r < 0.001
