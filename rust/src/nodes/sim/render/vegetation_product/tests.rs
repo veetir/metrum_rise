@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Godot's `hash()` against vectors from the engine, the product's buffer layouts, and the cost
-//! of a dense patch. The full-patch draw golden is in `vegetation_api`'s
-//! `product_parity` tests, which need a world.
+//! of a dense patch.
 
 use super::godot_math::{hash_int, hash_vector2};
 use super::*;

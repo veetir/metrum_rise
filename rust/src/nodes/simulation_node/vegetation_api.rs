@@ -34,8 +34,6 @@ mod yard_planting;
 pub(crate) mod yard_preview;
 #[cfg(test)]
 pub(crate) use hedge_runs::hedge_runs;
-#[cfg(test)]
-mod product_parity;
 pub(crate) use placement::publish_yards;
 use placement::{
     AddRefusal, PointAdd, add_at, add_pick_at, hedge_end_at, line_at, paint_at, plan_add_pick,

@@ -25,9 +25,9 @@ const SETTINGS: ProductSettings = ProductSettings {
     rock_range_m: 420.0,
 };
 
-// The renderer's catalogue as the golden writer packed it.
+// The renderer's mesh catalogue as the bridge packs it, captured once from a rendered Godot.
 fn catalogue() -> ProductCatalogue {
-    let line = include_str!("product_golden.txt").lines().next().unwrap();
+    let line = include_str!("product_catalogue.txt").lines().next().unwrap();
     let hex = line.strip_prefix("C ").unwrap();
     let lanes: Vec<f32> = (0..hex.len() / 8)
         .map(|i| {
