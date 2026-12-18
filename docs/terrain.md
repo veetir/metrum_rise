@@ -29117,6 +29117,51 @@ class (at the floor's jittered borders, one tap on steep pixels) is rocky forest
 their own paint. Ground with no biome texture (the backdrop, a patch before its first) has no
 slope rock, as it has no floor colour.
 
+Exposed granite, first slices (`VEG-48`, 2026-12-19): rocky forest drew one hard-edged pale
+blob from the air, the rocky floor set's reindeer-lichen carpet over every mapped polygon, and
+the slope's grey paint sat under the litter and floor colour that the shader laid after it.
+Rock is now ground with its own share, from one field:
+
+- **The exposure field** (`biome/bedrock.rs`): a byte a biome sample, derived in Rust from the
+  source terrain, the baseline water, the final classes and the vegetation seed, never from the
+  crowns. Not saved: a new game, a load and the world definition derive it; a biome stroke, a
+  terrain stroke and their undos rebuild it over the changed rectangle plus
+  `EXPOSURE_REACH_M` (`48 m`), bit for bit what a load derives (a core test checks a knoll and a
+  stroke over it). Sources, combined by max: inland, on rocky forest by its 3 x 3 share, from
+  grain-rotated value noise, the ground's convexity against a `16 m` ring and its grade;
+  genuine faces (grade over about `0.75`); a shore, needing a rising bank or a convex point
+  within about `16 m` of water and a few metres above it; and low islets the water nearly
+  surrounds. Meadow takes only shore and islet, esker half the shore and its faces, mires and
+  water none; a wet sample takes its dry neighbours' largest, so the rock reaches the line.
+  O(samples x 50), parallel; Kuopio's whole map in under a second.
+- **Calibration on Kuopio** (`metrum-game biomes WORLD --layer bedrock [--crop ...]`): the
+  inland ramp `0.30-0.56` gives about `16%` of the large inland rocky polygon at
+  `(2300-2800, 4300-4800)` exposed, `27%` of all rocky forest with its shores and islets,
+  `8%` of lakeshore and `0.3%` of mesic forest. A shore is gated by the grain noise
+  (`smoothstep(0.30, 0.62, N)`): most forest shores rise past the bank ramp, and the design's
+  `0.80 + 0.20 N` drew a pale band round every island. At Rönönsalmi the meadow bank at
+  `(2736, 2392)` peaks at `134/255`, the mapped rocky point at `(2728, 2416)` at `127/255`, and
+  the flat meadow at `(2680, 2336)` stays `0`.
+- **The floor field's A** carries it (`Coverage::floor_bytes`). The ground splits three ways
+  (`understory_rock_share`): granite `E`, floor `(1 - E) F`, grass `(1 - E)(1 - F)`, with `E`
+  the exposure, its `8 m` contours broken by the floor's wander (`0.16 x 4A(1 - A)`: most at half
+  exposure, none at either end). The 3D floor (`_floor_share`), the terrain's floor colour and
+  the grass's gap take the same split; the grass counts the granite on ground of any class, so
+  a meadow's rock shore grows no blade.
+- **Rocky forest grows the mesic floor** on its soil (`understory_set`, `BIOME_SETS`) and is no
+  longer an open-canopy class: its floor follows its stand like mesic forest's. The rocky set
+  stays loaded and unused.
+- **The terrain** composites a constant dry granite (`0.185, 0.177, 0.170` linear, roughness
+  `0.69`) over the finished soil ground, before the lake bed; the granite takes no grass detail,
+  turf, shore green, wind sheen or cliff tint. The slope's grey paint is gone; cliff faces keep
+  theirs. The backdrop's cover is R8, so it draws no granite yet.
+- **The far floor patches' fray** hashes its `0.3 m` cells in 32-bit integers
+  (`patch_fray_hash`). Its sine hash took dot products near `6e6` across the map, where float32
+  steps by `0.5`, and a floor at partial cover beside the granite drew a regular grid of dots.
+
+Still to come: thinning trees, bushes and boulders by exposure; the granite material with its
+waterline band; and the backdrop's exposure channel.
+
 Pine mire leaves rock heath (`VEG-46`, 2026-12-15): räme is a wet pine bog of sphagnum and dwarf
 shrubs on peat, never lichen, so drawing it with the lichen heath said the wrong thing. It now
 draws the forest floor, as spruce mire does; rock heath is the dry pine ground only (dry heath,

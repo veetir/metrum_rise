@@ -33,7 +33,7 @@ pub(super) fn crown_radius(plant: &Plant) -> f32 {
 }
 
 /// Bytes a texel of the floor field ([`Coverage::floor_bytes`]): an RGBA8 texture, uploaded as it
-/// is stored, its A reserved.
+/// is stored; A is the exposed bedrock at the texel's centre (`VEG-48`).
 pub(super) const FLOOR_CHANNELS: usize = 4;
 
 /// Texels a terrain patch's land cover is built past its published one-texel border: the floor
@@ -41,13 +41,13 @@ pub(super) const FLOOR_CHANNELS: usize = 4;
 /// texel, and must find real crowns there rather than the clamped grid edge.
 pub(super) const FLOOR_BORDER_TEXELS: usize = 1 + super::STAND_RADIUS_TEXELS;
 
-/// The biome classes the forest floor grows without the stand ramp: dry heath, rocky forest,
-/// lakeshore, esker and water (a water texel's dry rim is shore): the classes whose floor set
-/// (`understory_set` in `understory_share.gdshaderinc`, `BIOME_SETS` in `understory_floor.gd`) is
-/// dry heath, rocky or lakeshore.
-const OPEN_CANOPY_CLASSES: [Biome; 5] = [
+/// The biome classes the forest floor grows without the stand ramp: dry heath, lakeshore, esker
+/// and water (a water texel's dry rim is shore): the classes whose floor set (`understory_set` in
+/// `understory_share.gdshaderinc`, `BIOME_SETS` in `understory_floor.gd`) is dry heath or
+/// lakeshore. Rocky forest grows the mesic floor under its stand; its rock is the exposed bedrock
+/// (`VEG-48`).
+const OPEN_CANOPY_CLASSES: [Biome; 4] = [
     Biome::DryHeathForest,
-    Biome::RockyForest,
     Biome::Lakeshore,
     Biome::Esker,
     Biome::Water,
@@ -227,8 +227,8 @@ impl Coverage {
     /// ([`Self::stand_sums`]' square), stored as `sqrt(stand)` of the exact mean so the floor's
     /// narrow ramp near 0.015-0.07 spans about 35 levels; B the share of open-canopy classes
     /// among nine taps 12 m apart, each through the floor's border jitter, the class of the 8 m
-    /// texel a tap lands in (the biome texture's); A reserved, 0. The shaders took both with 9
-    /// taps each per pixel. Needs a build of [`FLOOR_BORDER_TEXELS`].
+    /// texel a tap lands in (the biome texture's); A the exposed bedrock at the texel centre
+    /// ([`BiomeMap::exposure_at`], `VEG-48`). The shaders took both with 9 taps each per pixel. Needs a build of [`FLOOR_BORDER_TEXELS`].
     /// O(texels * 34), no core reads.
     pub(super) fn floor_bytes(&self, biomes: &BiomeMap) -> Vec<u8> {
         let radius = super::STAND_RADIUS_TEXELS;
@@ -250,7 +250,7 @@ impl Coverage {
             out.push(self.byte(i));
             out.push(((filled as f32 / capacity as f32).sqrt() * 255.0).round() as u8);
             out.push(((open * 255 + 4) / 9) as u8);
-            out.push(0);
+            out.push((biomes.exposure_at(centre.x, centre.y) * 255.0).round() as u8);
         }
         out
     }

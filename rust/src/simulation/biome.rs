@@ -19,6 +19,7 @@
 //!   stores it, so a loaded game reads exactly the map it was saved with, whatever terrain edits
 //!   happened since the world was created.
 
+pub(crate) mod bedrock;
 pub(crate) mod derive;
 
 use crate::simulation::core::config::WorldConfig;
@@ -321,6 +322,9 @@ pub(crate) struct BiomeMap {
     // a product that reads a few blocks keys on their sum ([`Self::generation_over`]) and is
     // rebuilt only where a stroke reached.
     block_generations: HashMap<(usize, usize), u64>,
+    // Exposed bedrock per sample, 0..=255 ([`bedrock`], `VEG-48`): derived from the terrain,
+    // water and classes, never saved; a load or an edit rebuilds it.
+    exposure: SparseChunkGrid<u8>,
 }
 
 impl BiomeMap {
@@ -341,6 +345,12 @@ impl BiomeMap {
             installed_revision: 0,
             edit_generation: 0,
             block_generations: HashMap::new(),
+            exposure: SparseChunkGrid::new(
+                lattice.width,
+                lattice.height,
+                config.terrain_storage_chunk_cells(),
+                0,
+            ),
         }
     }
 
@@ -426,6 +436,67 @@ impl BiomeMap {
             }
         }
         self.edit_generation += 1;
+    }
+
+    /// Replaces every sample's exposed bedrock from row-major bytes ([`bedrock`]).
+    pub(crate) fn replace_exposure_from_dense(&mut self, dense: &[u8]) -> Result<(), String> {
+        self.exposure.replace_from_dense(dense)
+    }
+
+    /// Writes the exposure of a rectangle of samples, `width` wide from `(x0, z0)`, row-major,
+    /// advancing the edit generation and the generation of every block where a byte changed.
+    /// Returns the world rectangle `[min_x, min_z, max_x, max_z]` of the changed samples, `None`
+    /// when none changed. O(samples).
+    pub(crate) fn write_exposure_rect(
+        &mut self,
+        (x0, z0): (usize, usize),
+        width: usize,
+        bytes: &[u8],
+    ) -> Option<[f32; 4]> {
+        let mut bounds: Option<[usize; 4]> = None;
+        for (i, &byte) in bytes.iter().enumerate() {
+            let (x, z) = (x0 + i % width, z0 + i / width);
+            if self.exposure.get(x, z) == byte {
+                continue;
+            }
+            self.exposure.set(x, z, byte);
+            *self
+                .block_generations
+                .entry((x / GENERATION_BLOCK, z / GENERATION_BLOCK))
+                .or_default() += 1;
+            bounds = Some(bounds.map_or([x, z, x, z], |[a, b, c, d]| {
+                [a.min(x), b.min(z), c.max(x), d.max(z)]
+            }));
+        }
+        let [a, b, c, d] = bounds?;
+        self.edit_generation += 1;
+        let (min_x, min_z) = self.sample_position(a, b);
+        let (max_x, max_z) = self.sample_position(c, d);
+        Some([min_x, min_z, max_x, max_z])
+    }
+
+    /// One sample's exposed bedrock byte.
+    pub(crate) fn exposure_byte(&self, x: usize, z: usize) -> u8 {
+        self.exposure.get(x, z)
+    }
+
+    /// Exposed bedrock at a world point, 0..=1: the bilinear blend of the four surrounding
+    /// samples' bytes. O(1), no allocation.
+    #[inline]
+    pub(crate) fn exposure_at(&self, world_x: f32, world_z: f32) -> f32 {
+        let (gx, gz) = self.lattice.grid_coords(world_x, world_z);
+        let x0 = gx.floor() as usize;
+        let z0 = gz.floor() as usize;
+        let x1 = (x0 + 1).min(self.lattice.width.saturating_sub(1));
+        let z1 = (z0 + 1).min(self.lattice.height.saturating_sub(1));
+        let (fx, fz) = (gx - x0 as f32, gz - z0 as f32);
+        let [a, b, c, d] = self
+            .exposure
+            .get_bilinear_cells(x0, x1, z0, z1)
+            .map(f32::from);
+        let top = a + (b - a) * fx;
+        let bottom = c + (d - c) * fx;
+        (top + (bottom - top) * fz) / 255.0
     }
 
     /// World position of sample `(x, z)`.

@@ -552,7 +552,7 @@ fn vegetation_snapshot_on_a_saved_city() {
 // The forest floor channels (`VEG-52`) against references built here: R the crown cover; G the
 // stand mean of a build four texels wider still, so a patch's border texels average real
 // neighbours and not the clamped grid edge, from its exact sums; B the open-canopy share of the
-// nine jittered taps; A reserved, 0.
+// nine jittered taps; A the exposed bedrock at the texel centre (`VEG-48`).
 // Returns how many texels lie on an open-canopy border (B strictly between 0 and 1).
 fn assert_floor_channels(
     core: &SimCore,
@@ -579,9 +579,13 @@ fn assert_floor_channels(
             ((filled as f32 / 1600.0).sqrt() * 255.0).round() as u8,
             "stand at {x},{z}"
         );
-        assert_eq!(texel[3], 0, "the reserved A at {x},{z}");
         let centre =
             origin + (Vector2::new(x as f32, z as f32) - Vector2::splat(0.5)) * land_cover::TEXEL_M;
+        assert_eq!(
+            texel[3],
+            (biomes.exposure_at(centre.x, centre.y) * 255.0).round() as u8,
+            "the exposed bedrock at {x},{z}"
+        );
         let open = (0..9)
             .filter(|&tap| {
                 let at =
@@ -594,11 +598,7 @@ fn assert_floor_channels(
                 let texel_centre = (p + Vector2::splat(0.5)) * land_cover::TEXEL_M;
                 matches!(
                     biomes.biome_at(texel_centre.x, texel_centre.y).primary,
-                    Biome::DryHeathForest
-                        | Biome::RockyForest
-                        | Biome::Lakeshore
-                        | Biome::Esker
-                        | Biome::Water
+                    Biome::DryHeathForest | Biome::Lakeshore | Biome::Esker | Biome::Water
                 )
             })
             .count() as u32;
@@ -654,9 +654,14 @@ fn assert_chunk_field_matches(core: &SimCore, origin: Vector2, span: f32, patch:
 #[test]
 fn terrain_land_cover_from_the_payload_snapshot_equals_the_live_query() {
     let mut core = populated();
-    // A rocky stand on the mesic fixture, so the open-canopy share has a border to measure.
-    core.paint_biome_internal(Vector2::new(40.0, 40.0), 60.0, Biome::RockyForest as u8, 1)
-        .unwrap();
+    // A dry heath stand on the mesic fixture, so the open-canopy share has a border to measure.
+    core.paint_biome_internal(
+        Vector2::new(40.0, 40.0),
+        60.0,
+        Biome::DryHeathForest as u8,
+        1,
+    )
+    .unwrap();
     core.end_biome_stroke_internal();
     let layout = super::PatchLayout::new(&core);
     let (cols, rows) = (
@@ -683,7 +688,7 @@ fn terrain_land_cover_from_the_payload_snapshot_equals_the_live_query() {
         }
     }
     assert!(covered > 100, "{covered} covered texels");
-    assert!(borders > 20, "{borders} texels on the rocky stand's border");
+    assert!(borders > 20, "{borders} texels on the heath stand's border");
     assert!(super::PatchLandCover::take(&mut core, Vector2i::new(cols, 0)).is_none());
 }
 

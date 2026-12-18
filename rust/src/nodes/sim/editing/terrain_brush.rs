@@ -4,6 +4,7 @@
 
 use super::SlopeAnchors;
 use crate::nodes::sim::core::SimCore;
+use crate::simulation::core::sparse_chunk_grid::SparseChunkGrid;
 use crate::simulation::terrain::{TerrainSystem, rect_clip::clip_triangle_to_rect};
 use godot::prelude::{Vector2, Vector3};
 use std::collections::{HashMap, HashSet};
@@ -728,7 +729,7 @@ impl SimCore {
         }
         // An undone stroke's restore rebuilds its own dependents.
         if self.record_game_terrain_stroke(Box::new(heights)) {
-            self.finish_game_terrain_dependents();
+            self.finish_game_terrain_dependents(bounds);
         }
         true
     }
@@ -986,10 +987,11 @@ impl SimCore {
             x1 + margin,
             z1 + margin,
         ]);
-        self.finish_game_terrain_dependents();
+        self.finish_game_terrain_dependents(heights.bounds);
     }
 
-    fn finish_game_terrain_dependents(&mut self) {
+    // `bounds`: the source samples the stroke or its restore changed.
+    fn finish_game_terrain_dependents(&mut self, bounds: GridRect) {
         // The editor re-grades the whole RegionGraph with sync_to_terrain. Gameplay keeps the
         // source under road beds unless "Roads follow" moved the roads locally at release, and
         // that move placed their doors itself (`place_doors_on_lifted_lanes`). Entrances read
@@ -997,7 +999,37 @@ impl SimCore {
         // O(the stroke's lot regions), independent of the city (`TERRAIN-67`).
         self.prepare_cell_lots_internal();
         // The authored water follows the changed ground in place (`TERRAIN-37`/`38`).
+        let water_before = self.watermap.baseline_depth_snapshot();
         self.refresh_authored_water_after_terrain_change();
+        self.rebuild_bedrock_after_terrain(bounds, &water_before);
+    }
+
+    // The exposed bedrock (`VEG-48`) around the changed ground, and around every water chunk
+    // whose depths moved: a lake level the stroke changed can reach far past it. O(the stroke's
+    // rectangle and each moved water chunk, grown by the exposure's reach).
+    fn rebuild_bedrock_after_terrain(
+        &mut self,
+        [x0, z0, x1, z1]: GridRect,
+        water_before: &SparseChunkGrid<f32>,
+    ) {
+        let mut changed = self.rebuild_bedrock_over((x0, x1), (z0, z1));
+        let water = self.watermap.baseline_depth_grid();
+        let mut chunks = Vec::new();
+        water.diverged_chunks_since(water_before, &mut chunks);
+        chunks.sort_unstable();
+        let size = water.chunk_size();
+        let (width, height) = self.biome_map.grid_dimensions();
+        for (cx, cz) in chunks {
+            let (a, b) = (cx * size, cz * size);
+            if a < width && b < height {
+                let xs = (a, (a + size - 1).min(width - 1));
+                let zs = (b, (b + size - 1).min(height - 1));
+                changed |= self.rebuild_bedrock_over(xs, zs);
+            }
+        }
+        if changed {
+            Arc::make_mut(&mut self.biome_map).advance_revision();
+        }
     }
 }
 

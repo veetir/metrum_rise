@@ -12,11 +12,12 @@
 //! ([`SimCore::end_biome_stroke_internal`]), when another stroke's stamp arrives, or before an
 //! undo or a save. Inside a stroke every stamp advances the map's edit generation and the
 //! generations of the storage chunks it wrote, which the live views key on. One undo entry
-//! holds the whole stroke. Cost: O(samples in the disc) a stamp, at most 257 x 257 at the
+//! holds the whole stroke. A stamp rebuilds the exposed bedrock its classes reach
+//! ([`SimCore::rebuild_bedrock_over`], `VEG-48`). Cost: O(samples in the disc) a stamp, at most 257 x 257 at the
 //! 256 m bound on a 2 m world.
 
 use crate::nodes::sim::core::{SimCore, SimulationRuntimeSnapshot, SimulationSnapshot};
-use crate::simulation::biome::{BIOME_PAINTED, Biome, decode_authored};
+use crate::simulation::biome::{BIOME_PAINTED, Biome, bedrock, decode_authored};
 use godot::prelude::Vector2;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -161,6 +162,7 @@ impl SimCore {
             Arc::make_mut(&mut self.biome_map).write_samples(&writes);
             self.open_biome_stroke = Some(stroke);
             self.invalidate_biome_vegetation(stamp.bounds);
+            self.rebuild_bedrock_for(&writes);
         }
         self.push_biome_undo(undo);
         if stroke == 0 {
@@ -201,10 +203,44 @@ impl SimCore {
         if writes.is_empty() {
             return;
         }
-        let map = Arc::make_mut(&mut self.biome_map);
-        map.write_samples(&writes);
-        map.advance_revision();
+        Arc::make_mut(&mut self.biome_map).write_samples(&writes);
         self.invalidate_biome_vegetation(undo.bounds);
+        self.rebuild_bedrock_for(&writes);
+        Arc::make_mut(&mut self.biome_map).advance_revision();
+    }
+
+    // The exposed bedrock the written samples' classes reach.
+    fn rebuild_bedrock_for(&mut self, writes: &[(usize, usize, u8)]) {
+        let (mut xs, mut zs) = ((usize::MAX, 0), (usize::MAX, 0));
+        for &(x, z, _) in writes {
+            xs = (xs.0.min(x), xs.1.max(x));
+            zs = (zs.0.min(z), zs.1.max(z));
+        }
+        if !writes.is_empty() {
+            self.rebuild_bedrock_over(xs, zs);
+        }
+    }
+
+    /// Rebuilds the exposed bedrock (`VEG-48`) that a change of terrain, water or classes over
+    /// the samples `x0..=x1` x `z0..=z1` reached, from the current inputs, and regrows the trees
+    /// over every sample whose exposure changed. Returns whether one did; the caller moves the
+    /// map's revision. O(the rectangle grown by twice the exposure's reach), so the live map
+    /// always equals what a load derives from the same terrain, water and classes.
+    pub(in crate::nodes::sim) fn rebuild_bedrock_over(
+        &mut self,
+        xs: (usize, usize),
+        zs: (usize, usize),
+    ) -> bool {
+        let changed = bedrock::rebuild_around(
+            Arc::make_mut(&mut self.biome_map),
+            &self.heightmap,
+            &self.watermap,
+            self.vegetation.config.seed,
+            xs,
+            zs,
+        );
+        self.invalidate_biome_vegetation(changed);
+        changed.is_some()
     }
 
     // One undo entry a stroke, as the vegetation brush folds its stamps.

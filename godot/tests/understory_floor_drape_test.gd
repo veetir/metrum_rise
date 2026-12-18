@@ -11,6 +11,8 @@
 ## And the floor's far colour is one constant: the terrain's mirrors the duff's, and the rock
 ## heath's is what its patches draw (VEG-46). And the stand ramp's wander is the shader's value
 ## noise bit for bit (values from understory_share.gdshaderinc's 32-bit hash, worked by hand).
+## And the exposed bedrock takes its share of the ground from the floor: none at zero exposure,
+## all of it at full (VEG-48).
 extends SceneTree
 
 const Floor := preload("res://scripts/renderers/understory_floor.gd")
@@ -51,6 +53,7 @@ func _initialize() -> void:
 	_water_rim()
 	_far_colours()
 	_wander()
+	_rock()
 	if _failures > 0:
 		push_error("understory_floor_drape_test: %d failures" % _failures)
 		quit(1)
@@ -64,6 +67,23 @@ func _wander() -> void:
 	for case: Array in [[Vector2(0.0, 0.0), -1.0], [Vector2(2.25, 1.1), -0.329419],
 			[Vector2(-1165.3, 3160.7), -0.966238], [Vector2(8123.9, -2040.2), -0.561752]]:
 		_near(Floor._wander(case[0]), case[1], "wander at %s" % case[0])
+
+# One texel of a closed stand (G 255, B 0) at exposure A: the floor's share is the soil's
+# (1 - E), and E is exact at both ends whatever the wander.
+func _rock() -> void:
+	for wander: float in [-1.0, 0.0, 1.0]:
+		_near(Floor._rock_share(0.0, wander), 0.0, "no rock at no exposure, wander %s" % wander)
+		_near(Floor._rock_share(1.0, wander), 1.0, "all rock at full exposure, wander %s" % wander)
+	_near(Floor._rock_share(0.5, 1.0), 0.66, "half exposure wanders by its 0.16")
+	var xz := Vector2(2.25, 1.1)
+	for exposure: int in [0, 128, 255]:
+		var build := {"field": {"world_bounds": Vector4(0, 0, 8, 8), "width": 1, "height": 1,
+			"bytes": PackedByteArray([0, 255, 0, exposure])}}
+		var rock := Floor._rock_share(exposure / 255.0, Floor._wander(xz))
+		_near(Floor._floor_share(build, xz), 1.0 - rock, "floor beside rock at %d" % exposure)
+	var bare := {"field": {"world_bounds": Vector4(0, 0, 8, 8), "width": 1, "height": 1,
+		"bytes": PackedByteArray([0, 255, 0, 255])}}
+	_near(Floor._floor_share(bare, xz), 0.0, "no floor on bare rock")
 
 func _water_forms() -> void:
 	_expect(Floor._water_kind("lily_white_a") == 2, "a lily floats")
@@ -105,7 +125,7 @@ func _water_forms() -> void:
 # gentle slopes, two at a grade of 1.5, three at 3, each cell's spread along the fall line.
 func _steep_patches() -> void:
 	var floor_node: Node3D = Floor.new()
-	floor_node._patch_sets = {"rocky": [0, 1, 2, 3, 4, 5]}
+	floor_node._patch_sets = {"dry_heath": [0, 1, 2, 3, 4, 5]}
 	for case: Array in [[0.0, 1], [0.7, 1], [1.5, 2], [3.0, 3]]:
 		var grade: float = case[0]
 		var n := 9
@@ -119,7 +139,7 @@ func _steep_patches() -> void:
 		var build := {"origin": Vector2.ZERO, "n": n, "step": Floor.FAR_STEP_M,
 			"ground": {"heights": heights}, "cover": cover, "transforms": [], "layers": [],
 			"biome": {"origin": Vector2(-50, -50), "texel_m": 200.0, "width": 1, "height": 1,
-				"bytes": PackedByteArray([3])}}
+				"bytes": PackedByteArray([2])}}
 		for cell in [Vector2i(1, 1), Vector2i(2, 1), Vector2i(1, 2), Vector2i(2, 2)]:
 			floor_node._place_patch(build, cell)
 		var placed: Array = build["transforms"]

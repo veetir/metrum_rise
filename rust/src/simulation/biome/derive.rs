@@ -22,11 +22,15 @@
 //! make one. A world with surveyed biomes takes its forest and open land from the map
 //! ([`LandCover::Surveyed`]); one without keeps the stand field's ([`LandCover::StandField`]).
 //!
+//! The exposed bedrock ([`super::bedrock`]) is derived from the same buffers and the resolved
+//! classes once they stand.
+//!
 //! Cost: O(samples x (relief window side + shore band)), all passes parallel over rows with
 //! Rayon, and a few dense row-major buffers of the world's sample count (about 5.3 million on
 //! the shipped Kuopio) that live only for the call. Every sample's value depends only on fixed
 //! inputs, so the result does not depend on scheduling.
 
+use super::bedrock::{ExposureInputs, exposure_dense};
 use super::{AuthoredBiomes, BIOME_COUNT, Biome, BiomeMap, LandCover, decode_authored};
 use crate::simulation::core::config::WorldConfig;
 use crate::simulation::terrain::TerrainSystem;
@@ -100,6 +104,18 @@ pub(crate) fn resolve_biome_map(
     );
     map.replace_from_dense(&classes)
         .expect("resolved biome classes are valid ids");
+    let exposure = exposure_dense(&ExposureInputs {
+        width,
+        height,
+        cell_m: grid.cell_m,
+        origin: (origin_x, origin_z),
+        heights: &heights,
+        depths: &depths,
+        classes: &classes,
+        seed: vegetation.config.seed,
+    });
+    map.replace_exposure_from_dense(&exposure)
+        .expect("exposure covers the biome lattice");
     map
 }
 

@@ -108,16 +108,16 @@ const LAKESHORE_BIOME := 7
 const TILT_REACH_M := 1.5
 # Biome id (biome.rs) to floor set: the ground looks (VEG-45, terrain.md "Ground looks"). Forest
 # floor: mesic, herb-rich, spruce mire, pine mire (a wet bog of sphagnum and dwarf shrubs, never
-# lichen) and clearcut. Rock heath: dry heath and esker, and rocky forest with the same plants
-# and its bedrock. Shore: lakeshore, and water: a water texel is water where its 8 m sample is,
+# lichen), clearcut and rocky forest, whose rock is the exposed bedrock share (_floor_share), not
+# a lichen carpet over the whole class (VEG-48). Rock heath: dry heath and esker. Shore: lakeshore, and water: a water texel is water where its 8 m sample is,
 # so the bank above the drawn waterline inside it is dry land, which grew nothing and showed the
 # terrain's bare grass as stepped squares beside the water. Land forms keep to open (dry) points,
 # so only that rim grows the shore. Every other class (open mire, meadow) is grass and grows no
-# floor. The sets no look uses (herb_rich, spruce_mire, pine_mire) stay loaded from the
+# floor. The sets no look uses (rocky, herb_rich, spruce_mire, pine_mire) stay loaded from the
 # pack until one does.
 # terrain_surface.gdshaderinc understory_set matches.
 const BIOME_SETS := {
-	0: "mesic", 1: "mesic", 2: "dry_heath", 3: "rocky", 4: "mesic", 5: "mesic",
+	0: "mesic", 1: "mesic", 2: "dry_heath", 3: "mesic", 4: "mesic", 5: "mesic",
 	7: "lakeshore", 9: "dry_heath", 10: "mesic", 11: "lakeshore",
 }
 const SET_NAMES := ["mesic", "dry_heath", "rocky", "spruce_mire", "pine_mire", "herb_rich", "lakeshore"]
@@ -179,8 +179,12 @@ const STAND_RAMP := Vector2(0.015, 0.07)
 # The ramp's wander (understory_share.gdshaderinc UNDERSTORY_WANDER_M and UNDERSTORY_WANDER).
 const WANDER_M := 4.5
 const WANDER := 0.018
+# How far the bedrock share wanders at half exposure (understory_share.gdshaderinc
+# UNDERSTORY_ROCK_WANDER).
+const ROCK_WANDER := 0.16
 const MASK_32 := 0xffffffff
-# Bytes a texel of the floor field (get_vegetation_floor_field): R crowns, G stand, B open, A spare.
+# Bytes a texel of the floor field (get_vegetation_floor_field): R crowns, G stand, B open, A the
+# exposed bedrock.
 const FIELD_CHANNELS := 4
 const BORDER_JITTER_M := 3.5
 const MASK_TEXEL_M := 1.0
@@ -1297,8 +1301,10 @@ static func _water_height(ground: Dictionary, origin: Vector2, step: float, xz: 
 # The forest floor's share at a point, 0 to 1: the terrain's understory_ground_share
 # (understory_share.gdshaderinc) over the same field (get_vegetation_floor_field, the terrain
 # patches' land cover: G the stand's crowns as a square root, B the open-canopy share), bilinear
-# between texel centres and clamped at the edge as the GPU samples it. One rule for the plants,
-# the terrain's floor colour and the grass's gap, so all three end at one edge (VEG-52). O(1).
+# between texel centres and clamped at the edge as the GPU samples it, on the ground the exposed
+# bedrock leaves (A, understory_rock_share: the floor's share is (1 - E) F, VEG-48). One rule for
+# the plants, the terrain's floor colour and the grass's gap, so all three end at one edge
+# (VEG-52). O(1).
 static func _floor_share(build: Dictionary, xz: Vector2) -> float:
 	var field: Dictionary = build["field"]
 	if field.is_empty():
@@ -1316,8 +1322,16 @@ static func _floor_share(build: Dictionary, xz: Vector2) -> float:
 	var bytes: PackedByteArray = field["bytes"]
 	var root := _field_bilinear(bytes, w, i, j, i1, j1, f, 1) / 255.0
 	var open_share := _field_bilinear(bytes, w, i, j, i1, j1, f, 2) / 255.0
-	return lerpf(smoothstep(STAND_RAMP.x, STAND_RAMP.y, root * root - WANDER * _wander(xz)), 1.0,
+	var exposure := _field_bilinear(bytes, w, i, j, i1, j1, f, 3) / 255.0
+	var wander := _wander(xz)
+	var soil := lerpf(smoothstep(STAND_RAMP.x, STAND_RAMP.y, root * root - WANDER * wander), 1.0,
 		open_share)
+	return (1.0 - _rock_share(exposure, wander)) * soil
+
+# The exposed bedrock's share from the exposure and the wander at a point:
+# understory_share.gdshaderinc understory_rock_share. O(1).
+static func _rock_share(exposure: float, wander: float) -> float:
+	return clampf(exposure + ROCK_WANDER * 4.0 * exposure * (1.0 - exposure) * wander, 0.0, 1.0)
 
 # The stand ramp's wander, -1 to 1: understory_share.gdshaderinc understory_wander bit for bit
 # (its 32-bit lattice hash masked to 32 bits here), value noise on a WANDER_M lattice. O(1).

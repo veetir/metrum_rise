@@ -433,6 +433,9 @@ const float UNDERSTORY_FAR_AMBIENT = 0.348;
 // A shore's bed under shallow water: dark brownish-olive humus silt, low in saturation (a
 // redder brown read as a rust ring round the lake), linear albedo, reached at LAKE_BED_DEPTH_M.
 const vec3 LAKE_BED_COLOR = vec3(0.040, 0.041, 0.029);
+// Dry grey granite, linear albedo (VEG-48): a constant until the granite material lands.
+const vec3 GRANITE_DRY_COLOR = vec3(0.185, 0.177, 0.170);
+const float GRANITE_DRY_ROUGHNESS = 0.69;
 const float LAKE_BED_DEPTH_M = 0.25;
 
 // One colour per biome class id, in id order (rust/src/simulation/biome.rs).
@@ -959,6 +962,9 @@ void fragment() {
 			/ max(land_cover_world_bounds.zw, vec2(0.001));
 		vec4 land_cover_texel = texture(land_cover_texture, cover_uv);
 		float land_cover = land_cover_texel.r;
+		// The exposed bedrock's share (VEG-48): it takes no grass detail, turf or shore green below
+		// and is composited over the finished soil ground.
+		float granite = understory_rock_share(var_world_pos.xz, land_cover_texel);
 		// A lone crown fills at most about 0.45 of its 8 m texel, and bilinear filtering spreads it
 		// over 16 m. Its own shadow is smaller than that and lies off to one side, so as floor it
 		// drew a blurred brown disc larger than the tree. Litter and shade therefore follow only
@@ -995,18 +1001,10 @@ void fragment() {
 		float cliff_face = cliff.x;
 		float cliff_top = cliff.y;
 		float cliff_toe = cliff.z;
-		float rock_mask = smoothstep(terrain_rock_slope_start, terrain_rock_slope_end, slope);
-		// Steepness alone is not rock: a grassy or forested hillside of grade 0.5-0.8 drew pale
-		// grey smears 20-40 m across (`VEG-48`). The slope paints rock only where the biome map
-		// says rocky forest (its class at the floor's jittered borders: one tap, on steep pixels
-		// only); a real face keeps the cliff paint below. Ground with no biome texture (the
-		// backdrop, a patch before its first) has no class and so no slope rock, as it has no
-		// floor colour.
-		if (rock_mask > 0.0 && understory_class_at(var_world_pos.xz) != BIOME_ROCKY_FOREST) {
-			rock_mask = 0.0;
-		}
-		rock_mask *= mix(0.75, 1.0, ruggedness);
-		rock_mask = max(rock_mask, cliff_face * 0.92);
+		// Only a real face paints rock here. Exposed bedrock is the granite share, composited after
+		// the floor: a slope blend at this point was overwritten by the litter and floor colour
+		// that followed, and steepness alone drew grassy hillsides as grey smears (`VEG-48`).
+		float rock_mask = cliff_face * 0.92;
 		vec3 rock_color = mix(vec3(0.31, 0.29, 0.25), vec3(0.46, 0.45, 0.43), macro_mask);
 		color = mix(color, rock_color, rock_mask);
 #ifdef TERRAIN_BACKDROP
@@ -1018,7 +1016,8 @@ void fragment() {
 #endif
 		float shore_flatness = 1.0 - smoothstep(terrain_rock_slope_start, terrain_rock_slope_end + 0.10, slope);
 		vec3 shore_color = mix(vec3(0.28, 0.39, 0.23), vec3(0.18, 0.32, 0.18), ruggedness);
-		color = mix(color, shore_color, shore_mask * shore_flatness * terrain_shore_blend_strength);
+		color = mix(color, shore_color,
+			shore_mask * shore_flatness * terrain_shore_blend_strength * (1.0 - granite));
 		color = apply_natural_land_variation(
 			color,
 			var_world_pos.xz,
@@ -1028,7 +1027,7 @@ void fragment() {
 			cliff_face,
 			shore_mask * shore_flatness
 		);
-		float grass_detail_mask = (1.0 - rock_mask) * (1.0 - cliff_face * 0.80);
+		float grass_detail_mask = (1.0 - rock_mask) * (1.0 - cliff_face * 0.80) * (1.0 - granite);
 		grass_detail_mask *= 1.0 - shore_mask * shore_flatness * terrain_shore_blend_strength;
 		if (terrain_visual_debug_mode > 0) {
 			vec3 debug_color = terrain_visual_debug_color(
@@ -1102,6 +1101,10 @@ void fragment() {
 				understory_share = understory_ground_share(var_world_pos.xz, crowns, open_share);
 				color = mix(color, understory_far * lift, understory_share);
 			}
+			// The exposed bedrock over the finished soil ground; the floor keeps the rest of its
+			// share, which takes the floor plants' light below.
+			color = mix(color, GRANITE_DRY_COLOR, granite);
+			understory_share *= 1.0 - granite;
 #ifndef TERRAIN_BACKDROP
 			// Under water the ground is a lake bed, not the grass or the floor colour of the bank:
 			// the shallows' alpha fades to nothing at the waterline (water.gdshader shore_mask),
@@ -1254,9 +1257,9 @@ void fragment() {
 			// Wind waves rolling over the grass and grain; the forest floor is sheltered and the
 			// coal pit bare.
 			color *= mix(grass_wind_sheen(var_world_pos.xz, length(fwidth(var_world_pos.xz)),
-				field_mask, floor_cover), 1.0, coal_pit_mask);
+				field_mask, floor_cover), 1.0, max(coal_pit_mask, granite));
 			float hillshade = hillshade_mask(normal);
-			color = mix(color, cliff_face_color, cliff_face * cliff_face_strength);
+			color = mix(color, cliff_face_color, cliff_face * cliff_face_strength * (1.0 - granite));
 			vec3 hillshade_tint = mix(hillshade_shadow_tint, hillshade_light_tint, hillshade);
 			color *= mix(vec3(1.0), hillshade_tint, hillshade_strength);
 
@@ -1318,7 +1321,8 @@ void fragment() {
 			// its green blue as it does theirs. Washed grey it drew the bright meadow grass
 			// near-white beside green trees (RENDER-88).
 			// Wet before the ambient floor is emitted from it, so rain darkens both.
-			float ground_roughness = mix(mix(0.96, 0.76, rock_mask), 0.90, cliff_face * 0.70);
+			float ground_roughness = mix(mix(mix(0.96, 0.76, rock_mask), 0.90, cliff_face * 0.70),
+				GRANITE_DRY_ROUGHNESS, granite);
 			weather_wet_surface(weather_wetness((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y), 1.0,
 				color, ground_roughness);
 			ALBEDO = color;

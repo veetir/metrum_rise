@@ -8,9 +8,10 @@ use super::super::street_scene::{blank_world, scene_core};
 use super::temp_save_path;
 use crate::nodes::sim::core::SimCore;
 use crate::nodes::sim::editing::BiomePaintRefusal;
-use crate::simulation::biome::{BIOME_PAINTED, BIOME_UNKNOWN, Biome, LandCover};
+use crate::nodes::sim::editing::TerrainBrushMode;
+use crate::simulation::biome::{BIOME_PAINTED, BIOME_UNKNOWN, Biome, BiomeMap, LandCover, bedrock};
 use crate::simulation::vegetation::VegetationConfig;
-use godot::prelude::Vector2;
+use godot::prelude::{Vector2, Vector3};
 
 fn world() -> SimCore {
     let mut core = blank_world(|_| {});
@@ -324,4 +325,52 @@ fn a_stroke_leaves_the_floor_revision_of_a_chunk_it_did_not_reach() {
     core.invalidate_vegetation_over(chunk);
     core.refresh_frame_queries();
     assert_ne!(floor(&core), revision, "a vegetation edit under the chunk");
+}
+
+// The exposed bedrock (`VEG-48`) that a terrain stroke, a biome stroke and their undos leave
+// equals what a load derives from the same terrain, water and classes.
+#[test]
+fn the_bedrock_after_strokes_and_their_undos_equals_a_fresh_derivation() {
+    let mut core = world();
+    let bytes = |map: &BiomeMap| -> Vec<u8> {
+        let (w, h) = map.grid_dimensions();
+        (0..h)
+            .flat_map(|z| (0..w).map(move |x| (x, z)))
+            .map(|(x, z)| map.exposure_byte(x, z))
+            .collect()
+    };
+    let fresh = |core: &SimCore| {
+        let mut map = (*core.biome_map).clone();
+        let seed = core.vegetation.config.seed;
+        bedrock::rebuild_all(&mut map, &core.heightmap, &core.watermap, seed);
+        bytes(&map)
+    };
+    let flat = bytes(&core.biome_map);
+    assert_eq!(flat, fresh(&core));
+    // A knoll, then rocky forest over it: rock shows on its crown and flanks.
+    let hill = Vector2::new(-20.0, 15.0);
+    core.begin_game_terrain_stroke(
+        TerrainBrushMode::Raise,
+        hill,
+        50.0,
+        2.0,
+        Vector3::ZERO,
+        Vector3::ZERO,
+    );
+    for _ in 0..60 {
+        core.game_terrain_stroke_step(hill, 1.0 / 30.0);
+    }
+    assert!(core.finish_game_terrain_stroke());
+    let raised = bytes(&core.biome_map);
+    assert_eq!(raised, fresh(&core), "after the terrain stroke");
+    core.paint_biome_internal(hill, 70.0, Biome::RockyForest as u8, 9)
+        .unwrap();
+    assert!(core.end_biome_stroke_internal());
+    let painted = bytes(&core.biome_map);
+    assert_ne!(painted, raised, "rocky forest on a knoll shows rock");
+    assert_eq!(painted, fresh(&core), "after the biome stroke");
+    assert!(core.undo_action_internal());
+    assert_eq!(bytes(&core.biome_map), raised, "the biome undo");
+    assert!(core.undo_action_internal());
+    assert_eq!(bytes(&core.biome_map), flat, "the terrain undo");
 }

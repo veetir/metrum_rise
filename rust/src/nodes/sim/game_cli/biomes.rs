@@ -10,8 +10,11 @@
 //! (pale under 2 m), reed beds dark olive and lily pads bright green by density, land in its
 //! biome colour dimmed; its summary counts the samples with each. `--layer exposure` draws the
 //! water's exposure that the plants read, black a closed pond to white open water, and its
-//! summary counts the water samples within 150 m of a shore by exposure tenth. `--crop MINX,MINZ,MAXX,MAXZ`
-//! (world metres) draws only that rectangle.
+//! summary counts the water samples within 150 m of a shore by exposure tenth. `--layer bedrock`
+//! draws the exposed bedrock (`VEG-48`) as granite grey over the biome colours by its share, and
+//! its summary gives the exposed area per class (the bytes' sum, in square metres) and its share
+//! of the class's ground, the largest
+//! byte and the bytes' hash, over the crop if one is given, else the whole map. `--crop MINX,MINZ,MAXX,MAXZ` (world metres) draws only that rectangle.
 
 use super::output::{answer, sha256};
 use super::packs::guard_path;
@@ -27,18 +30,21 @@ use rayon::prelude::*;
 use serde_json::json;
 use std::path::Path;
 
-/// Runs `biomes WORLD [--png FILE] [--step N] [--layer biomes|plants] [--crop MINX,MINZ,MAXX,MAXZ]`.
+/// Runs `biomes WORLD [--png FILE] [--step N] [--layer biomes|plants|exposure|bedrock]
+/// [--crop MINX,MINZ,MAXX,MAXZ]`.
 pub(super) fn command(args: &Args) -> Outcome<(String, i32)> {
     args.known(&["--png", "--step", "--rows", "--where", "--layer", "--crop"])?;
     let plants = match args.value("--layer") {
-        None | Some("biomes") => false,
+        None | Some("biomes" | "bedrock") => false,
         Some("plants" | "exposure") => true,
         Some(other) => {
-            return Err(
-                format!("--layer expects biomes, plants or exposure, not '{other}'").into(),
-            );
+            return Err(format!(
+                "--layer expects biomes, plants, exposure or bedrock, not '{other}'"
+            )
+            .into());
         }
     };
+    let bedrock_layer = args.value("--layer") == Some("bedrock");
     let exposure_layer = args.value("--layer") == Some("exposure");
     let crop = args.value("--crop").map(parse_crop).transpose()?;
     let world = Path::new(args.positional(1, "world definition (.sqlite)")?);
@@ -88,16 +94,64 @@ pub(super) fn command(args: &Args) -> Outcome<(String, i32)> {
         summary["lily_samples"] = json!(lily.iter().filter(|&&l| l > 0).count());
         summary["plants_sha256"] = json!(sha256(&[reed.as_slice(), lily.as_slice()].concat()));
     }
+    let bedrock: Option<Vec<u8>> = bedrock_layer.then(|| {
+        (0..height)
+            .flat_map(|z| (0..width).map(move |x| (x, z)))
+            .map(|(x, z)| map.exposure_byte(x, z))
+            .collect()
+    });
+    if let Some(bytes) = &bedrock {
+        let (x0, x1, z0, z1) = sample_window(&core, crop);
+        let area = f64::from(map.cell_m()).powi(2) / 255.0;
+        let mut by_class = [0u64; BIOME_COUNT];
+        let mut samples = [0u64; BIOME_COUNT];
+        let (mut exposed, mut largest) = (0usize, 0u8);
+        for z in z0..z1 {
+            for x in x0..x1 {
+                let (class, byte) = (classes[z * width + x], bytes[z * width + x]);
+                by_class[usize::from(class)] += u64::from(byte);
+                samples[usize::from(class)] += 1;
+                exposed += usize::from(byte > 0);
+                largest = largest.max(byte);
+            }
+        }
+        summary["bedrock_m2"] = json!(by_class.iter().sum::<u64>() as f64 * area);
+        summary["bedrock_samples"] = json!(exposed);
+        summary["bedrock_max"] = json!(largest);
+        summary["bedrock_m2_by_class"] = json!(
+            Biome::ALL
+                .iter()
+                .map(|&b| (
+                    b.name().to_owned(),
+                    json!(by_class[b as usize] as f64 * area)
+                ))
+                .collect::<serde_json::Map<_, _>>()
+        );
+        summary["bedrock_share_by_class"] = json!(
+            Biome::ALL
+                .iter()
+                .filter(|&&b| samples[b as usize] > 0)
+                .map(|&b| {
+                    let share = by_class[b as usize] as f64 / (255 * samples[b as usize]) as f64;
+                    (b.name().to_owned(), json!(share))
+                })
+                .collect::<serde_json::Map<_, _>>()
+        );
+        summary["bedrock_sha256"] = json!(sha256(bytes));
+    }
     if let Some(png) = args.value("--png") {
         guard_path(Path::new(png))?;
         let window = sample_window(&core, crop);
-        let layer = field.as_ref().map(|(reed, lily, exposure)| {
-            if exposure_layer {
-                Layer::Exposure(exposure)
-            } else {
-                Layer::Plants(reed, lily)
-            }
-        });
+        let layer = field
+            .as_ref()
+            .map(|(reed, lily, exposure)| {
+                if exposure_layer {
+                    Layer::Exposure(exposure)
+                } else {
+                    Layer::Plants(reed, lily)
+                }
+            })
+            .or(bedrock.as_deref().map(Layer::Bedrock));
         let (image_w, image_h, pixels) = draw(&core, step, window, layer);
         let bytes = rgb_png(image_w, image_h, &pixels)?;
         std::fs::write(png, bytes).map_err(|e| format!("{png}: {e}"))?;
@@ -206,6 +260,7 @@ fn exposure_tenths(water: &WaterSystem, exposure: &[u8]) -> [usize; 10] {
 enum Layer<'a> {
     Plants(&'a [u8], &'a [u8]),
     Exposure(&'a [u8]),
+    Bedrock(&'a [u8]),
 }
 
 // The plants layer's colour of one sample over its biome colour `rgb`: land dimmed; water blue,
@@ -259,6 +314,14 @@ fn draw(
                     0 => class.map(|c| f32::from(c) * 0.6),
                     e => [f32::from(e); 3],
                 },
+                Some(Layer::Bedrock(bytes)) => {
+                    const GRANITE: [f32; 3] = [235.0, 222.0, 214.0];
+                    let t = f32::from(bytes[at]) / 255.0;
+                    std::array::from_fn(|i| {
+                        let soil = f32::from(class[i]) * 0.7;
+                        soil + (GRANITE[i] - soil) * t
+                    })
+                }
                 None => class.map(f32::from),
             };
             let at = |x: usize, z: usize| terrain.get_height(x.min(width - 1), z.min(height - 1));

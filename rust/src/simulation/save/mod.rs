@@ -685,7 +685,15 @@ pub(crate) fn load_from_sqlite(
     let terrain = world::load_terrain(&conn, &config)?;
     let water = world::load_water(&conn, &config, terrain.width, terrain.height)?;
     let resource_deposits = world::load_resource_deposits(&conn, &config)?;
-    let biome_map = world::load_biome_map(&conn, &config)?;
+    let mut biome_map = world::load_biome_map(&conn, &config)?;
+    // The exposed bedrock is derived, not saved: rebuilt from what the save holds, as the live
+    // game keeps it through its edits (`VEG-48`).
+    crate::simulation::biome::bedrock::rebuild_all(
+        &mut biome_map,
+        &terrain,
+        &water,
+        vegetation.seed,
+    );
     let demand_row = conn.query_row(
         "SELECT households_to_admit_today, households_to_remove_today, persistent_exit_action_credit, upgrade_action_credit_residential, upgrade_action_credit_commercial, upgrade_action_credit_industrial, downgrade_action_credit_residential, downgrade_action_credit_commercial, downgrade_action_credit_industrial, despawn_action_credit_residential, despawn_action_credit_commercial, despawn_action_credit_industrial, cheat_max_demands_enabled, exit_eligible_today FROM demand_state LIMIT 1",
         [],

@@ -40,6 +40,20 @@ const float FLOAT_SLIDE = 50.0;
 uniform sampler2D patch_cover : filter_linear, repeat_disable;
 uniform vec4 patch_cover_bounds = vec4(0.0, 0.0, 1.0, 1.0);
 const float PATCH_FRAY_M = 0.3;
+// A PATCH_FRAY_M cell's hash, 0 to 1, salted, from 32-bit integer arithmetic. The sine hash it
+// replaced took dot products near 6e6 at the far side of a 20 km map, where float32 steps by
+// 0.5: its values fell into a lattice, and a floor at partial cover (beside exposed bedrock,
+// VEG-48) drew a regular grid of dots.
+float patch_fray_hash(vec2 cell, uint salt) {
+	uvec2 p = uvec2(ivec2(cell));
+	uint mixed = (p.x * 0x27d4eb2du) ^ (p.y * 0x165667b1u) ^ (salt * 0x9e3779b9u);
+	mixed ^= mixed >> 15u;
+	mixed *= 0x2c1b3c6du;
+	mixed ^= mixed >> 12u;
+	mixed *= 0x297a2d39u;
+	mixed ^= mixed >> 15u;
+	return float(mixed & 0xffffffu) / 16777215.0;
+}
 // The patch kept: a rounded square (superellipse of power 4) of PATCH_EDGE_M half-width, its rim
 // ragged inward by up to PATCH_RAGGED of it per PATCH_FRAY_M cell, from a hash seeded per patch
 // (INSTANCE_CUSTOM.w), so scattered patches overlap without straight seams.
@@ -236,12 +250,13 @@ void fragment() {
 #ifdef FLOOR_IMPOSTOR_FLAT
 	float cover = texture(patch_cover, (patch_ground.xz - patch_cover_bounds.xy) / patch_cover_bounds.zw).r;
 	vec2 cell = floor(patch_ground.xz / PATCH_FRAY_M);
-	if (fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453) >= cover) {
+	if (patch_fray_hash(cell, 0u) >= cover) {
 		discard;
 	}
 	vec2 rim = abs(patch_frame.xy) / PATCH_EDGE_M;
 	rim *= rim;
-	float ragged = fract(sin(dot(cell + patch_frame.z * 97.0, vec2(269.5, 183.3))) * 43758.5453);
+	// Seeded per patch: its INSTANCE_CUSTOM.w, thousandths 0 to 0.999 (understory_floor.gd).
+	float ragged = patch_fray_hash(cell, uint(patch_frame.z * 1000.0 + 0.5) + 1u);
 	if (sqrt(sqrt(dot(rim, rim))) > 1.0 - PATCH_RAGGED * ragged) {
 		discard;
 	}
