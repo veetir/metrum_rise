@@ -49,15 +49,9 @@ const UNDERSTORY_CELL_RATIO: f32 = 0.25;
 /// Smallest canopy grid cell the renderer is allowed to be asked for, in metres.
 ///
 /// This is what caps density, and it is a renderer limit rather than a generator one: halving
-/// the cell quadruples canopy instances. 4 m, about 490 stems per hectare, is the closed-canopy
-/// density test (`VEG-51`): a managed Kuopio stand holds 400-1000, and only the brush reached
-/// it before. `RENDER-04` owns what such a canopy costs.
-const MIN_CANOPY_CELL_M: f32 = 4.0;
-
-/// Canopy cell the understory grid stops following, in metres. Below it the understory keeps
-/// the grid of an 8 m canopy, so the closed-canopy density does not also multiply the bushes
-/// and rocks sixteenfold.
-const UNDERSTORY_FLOOR_CANOPY_CELL_M: f32 = 8.0;
+/// the cell quadruples canopy instances and sixteens the understory. `RENDER-04` raises the
+/// ceiling when distant canopy stops costing a full mesh per stem.
+const MIN_CANOPY_CELL_M: f32 = 8.0;
 
 /// Largest canopy grid cell accepted, in metres, so a positive density cannot vanish.
 const MAX_CANOPY_CELL_M: f32 = 64.0;
@@ -117,8 +111,8 @@ impl VegetationConfig {
     /// stems per hectare.
     pub const LESS_FOREST_CANOPY_STEMS_PER_HA: f32 = 10_000.0 * CANOPY_STAND_ACCEPT / (11.0 * 11.0);
 
-    /// Canopy density of the new-game dialog's "More" forest: the renderer ceiling, a 4 m
-    /// canopy grid at about 490 stems per hectare.
+    /// Canopy density of the new-game dialog's "More" forest: the renderer ceiling, an 8 m
+    /// canopy grid at about 122 stems per hectare.
     pub const MORE_FOREST_CANOPY_STEMS_PER_HA: f32 = Self::MAX_CANOPY_STEMS_PER_HA;
 
     /// Highest canopy density the renderer currently accepts, in stems per hectare.
@@ -200,8 +194,7 @@ impl VegetationGenerator {
         Self {
             config,
             canopy_cell_m,
-            understory_cell_m: canopy_cell_m.max(UNDERSTORY_FLOOR_CANOPY_CELL_M)
-                * UNDERSTORY_CELL_RATIO,
+            understory_cell_m: canopy_cell_m * UNDERSTORY_CELL_RATIO,
             feature_m,
             threshold,
         }
@@ -360,7 +353,7 @@ mod tests {
         ];
         assert!(densities[0] < densities[1]);
         const { assert!(VegetationConfig::DEFAULT_COVERAGE < VegetationConfig::MORE_COVERAGE) };
-        for (density, spacing) in densities.into_iter().zip([11.0, 4.0]) {
+        for (density, spacing) in densities.into_iter().zip([11.0, 8.0]) {
             assert!(
                 (VegetationConfig::MIN_CANOPY_STEMS_PER_HA
                     ..=VegetationConfig::MAX_CANOPY_STEMS_PER_HA)
@@ -408,8 +401,7 @@ mod tests {
             &w,
         );
         assert_eq!(beyond.canopy_cell_m, MIN_CANOPY_CELL_M);
-        assert!((beyond.understory_cell_m - 2.0).abs() < 1e-4);
-        assert!((VegetationConfig::MAX_CANOPY_STEMS_PER_HA - 487.5).abs() < 1e-3);
+        assert!((VegetationConfig::MAX_CANOPY_STEMS_PER_HA - 121.875).abs() < 1e-3);
     }
 
     #[test]

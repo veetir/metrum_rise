@@ -3280,11 +3280,11 @@ load the shipped values, so an existing city keeps the forest it was built in.
 world inside a stand. It only moves a threshold, so it is free: instance count follows the area
 it selects. Density is canopy stems per hectare, and it is delivered by sizing the grid cell
 rather than by changing the acceptance rate, so the accepted fraction of candidates stays put and
-only the spacing moves. Halving the cell quadruples canopy instances; below an `8 m` canopy cell
-the understory keeps the `8 m` cell's `2 m` grid instead of following it. Density is clamped at
-`487.5` stems/ha (a `4 m` cell), the closed-canopy test of `VEG-51` (2026-12-18): a real Finnish
-stand is `500-1500` stems/ha, and before it only the tree brush reached that. The earlier
-`121.875` (`8 m`) ceiling was the renderer's cost limit, and that cost is still `RENDER-04`'s. The default `30.46875` stems/ha is the shipped `16 m` grid at `0.78` acceptance kept
+only the spacing moves. Halving the cell quadruples canopy instances and sixteens the understory,
+which is why density is clamped at `121.875` stems/ha (an `8 m` cell, four times the shipped
+grid). That ceiling is a renderer limit and not a generator one: a real Finnish stand is
+`500-1500` stems/ha, which needs a `2.6-4.5 m` cell and `13-38x` the instances. `RENDER-04`
+raises it. The default `30.46875` stems/ha is the shipped `16 m` grid at `0.78` acceptance kept
 exact, so the default world generates the population every measurement in this file was taken
 against. Cell size is quantised to the millimetre, because the spacing decides how many candidate
 cells a patch covers and a float ulp either side of a round number could change that count at a
