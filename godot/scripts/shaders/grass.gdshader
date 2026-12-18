@@ -65,6 +65,7 @@ global uniform vec4 scene_floor_ambient_light : source_color;
 #include "res://scripts/shaders/understory_share.gdshaderinc"
 #include "res://scripts/shaders/ground_grass.gdshaderinc"
 #include "res://scripts/shaders/terrain_grain.gdshaderinc"
+#include "res://scripts/shaders/water_contour.gdshaderinc"
 #include "res://scripts/shaders/weather_wind.gdshaderinc"
 #include "res://scripts/shaders/grass_wind.gdshaderinc"
 #include "res://scripts/shaders/weather_clouds.gdshaderinc"
@@ -220,7 +221,9 @@ void vertex() {
 			}
 		}
 		keep = cell_random(cell, 347u + part_salt) >= floor_ground && natural > 0.99
-			&& textureLod(watermap, water_uv, 0.0).r < 0.001
+			// Dry where the water as drawn does not reach: the bilinear depth is above zero over
+			// the whole cell beside a wet sample, which left a bare band up to 8 m wide inland.
+			&& terrain_bed_depth(water_uv, surface.x) < 0.0
 			&& dot(surface.yz, surface.yz) < 0.36
 			&& overlay_at(coal_pit_texture, coal_pit_overlay_world_bounds, xz) < 0.01
 			&& cell_random(cell, 197u + part_salt) < mix(1.0, 0.24, forest_cover);

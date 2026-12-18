@@ -28760,7 +28760,8 @@ Two layers:
 
 Resolution, per sample, in this order: under water (baseline depth above 1 mm) water; a painted
 class; within 16 m (8-neighbour steps) of water and at most 2 m above its level lakeshore, unless
-the authored class is a mire; the authored class; else terrain rules on slope (central differences of the
+the authored class is a mire or a meadow (a field or park keeps its grass to the water,
+2026-12-18); the authored class; else terrain rules on slope (central differences of the
 ground, the water surface over water) and relief (height minus the mean within 48 m): slope
 0.7 or more, or relief 6 m or more with slope 0.2 or more, rocky; relief 2.5 m or more dry
 heath; -2 m or less herb-rich; mesic otherwise. On a world with authored biomes every mire and
@@ -28968,7 +28969,11 @@ density choice still sets the grid). Open mire is open either way.
 | open mire (forest or not) | 0.03 | 1 | 0 | - | 0.20 | 0 | 0.40 |
 
 Outside a forest every other class keeps the open-country rates (canopy 0.06, shrubs 0.05,
-rocks 0.010) and the generic mix. Height multiplies the candidate's scale. A named mix pins the
+rocks 0.010) and the generic mix. The rock rates are set on the 4 m understory grid of the
+shipped 16 m canopy (`ROCK_REFERENCE_CELL_M`); on another grid a rock candidate's acceptance
+scales by its cell's area against that one, so rocks per hectare do not follow the forest
+density dial (2026-12-18; before, halving the stems per hectare cut the rocks to a quarter).
+Height multiplies the candidate's scale. A named mix pins the
 mesh variant (biased by one) among the twelve the appearance seed could draw: the third of
 every three is spruce (aspen), the other two pine (birch), each chosen by the cell's hash, so a
 stand keeps the renderer's variety within the tree it names. The generic profile is the
@@ -29334,6 +29339,29 @@ the beds to the patches' end, and the water takes their colour beyond:
   only its near rim carries impostors.
 - revisions: a chunk whose biome grid holds water keys its floor revision over the field's
   512 m reach, so a water edit within it rebuilds the chunk's beds.
+
+Shore and boulders (2026-12-18, after the floor field review):
+
+- A black ring ran round every lake, and a bare band up to 8 m inland. The lake bed and the
+  grass's keep test read the watermap's bilinear depth, which stays positive across a shore
+  cell up to its dry corner, so the silt reached dry bank and the grass stopped short of the
+  water. Both now read the depth under the drawn surface (`terrain_bed_depth`,
+  water_contour.gdshaderinc): the mean level of the four surrounding wet texels, as
+  water.gdshader draws a shoreline cell, less the ground, capped by the bilinear depth. A point
+  above the drawn water is dry: no silt, and grass grows to the waterline. Four texel fetch
+  pairs a pixel, only on the terrain's and grass's own passes.
+- The lakeshore band overrode authored meadow, so a field ran lime to a dark olive belt 16 m
+  wide with an 8 m jagged edge between, and the belt sat on the bank like a stain. A meadow
+  now keeps its class on a low bank, as a mire did. Forest shores keep the lakeshore class. On
+  the shipped Kuopio 2,961 samples move from lakeshore (now 2.11 %) to meadow (2.19 %;
+  `classes_sha256` 3b5ebfd8...bb5e, with dry heath and esker parked as mesic).
+- A rock's origin sat 0.25 m under the ground at its centre, so on any slope steeper than the
+  sink over its half-width (0.4 for the 0.6 m mean model) its downhill edge floated. A
+  generated or painted rock now beds on the lowest of its centre and four points at 0.6 m x its
+  scale along and across its yaw (`rock_seat`, five height reads), then takes the same sink.
+  The lean stays a seeded tilt; orientation to the slope is left for the rock models (`VEG-48`).
+- Rock density followed the understory grid, which the forest density dial sets; it is now per
+  area (above).
 
 Order: the table and grass by default (`VEG-45`), the forest floor finished as one set against
 the birch concept, including the open `VEG-43` faults (`VEG-46`), the shore (`VEG-47`), rocks

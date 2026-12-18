@@ -11,7 +11,7 @@ use crate::simulation::vegetation::edits::{
     VegetationLayer, canopy_model_height_m, pack_patch_key,
 };
 use crate::simulation::vegetation::site::{self, CanopyMix};
-use crate::simulation::vegetation::{hash, unit};
+use crate::simulation::vegetation::{ROCK_REFERENCE_CELL_M, hash, unit};
 use brush::preset;
 pub(crate) use jobs::VegetationJobs;
 pub(crate) use land_cover::PatchLandCover;
@@ -1187,7 +1187,14 @@ pub(crate) fn scatter_layer(
                     ground_height(core, x, z)
                 }
             };
-            let y = height(x, z);
+            // A rock beds on the lowest ground under its footprint, not on its centre: at the
+            // centre with the fixed sink, a boulder's downhill edge floated on any slope steeper
+            // than the sink over its half-width.
+            let y = if brush::PlantClass::of(species, variant) == brush::PlantClass::Rock {
+                rock_seat(&height, x, z, yaw, scale)
+            } else {
+                height(x, z)
+            };
             // A hedge module is never scaled, so its scale lane carries the ground's rise along
             // the row across its one metre instead, and the renderer shears the module to it.
             // Without it every module sat level at its own centre and a row climbed in steps.
@@ -1219,6 +1226,24 @@ fn ground_height(core: &impl VegetationWorld, x: f32, z: f32) -> f32 {
 }
 
 // A tree's root flare covers slopes; a hedge or yard shrub only settles into the lawn.
+// The half-width of a typical rock model at scale 1, metres: the pack's six run from 0.29 to 1.36
+// and the renderer picks one from the plant's seed, after placement.
+const ROCK_SEAT_RADIUS_M: f32 = 0.6;
+
+// The ground a rock beds on: the lowest of its centre and four points at its footprint's
+// half-width along and across its yaw. O(1), five height reads.
+fn rock_seat(height: &impl Fn(f32, f32) -> f32, x: f32, z: f32, yaw: f32, scale: f32) -> f32 {
+    let r = ROCK_SEAT_RADIUS_M * scale;
+    let (along, across) = (
+        (yaw.cos() * r, -yaw.sin() * r),
+        (yaw.sin() * r, yaw.cos() * r),
+    );
+    [along, (-along.0, -along.1), across, (-across.0, -across.1)]
+        .into_iter()
+        .map(|(dx, dz)| height(x + dx, z + dz))
+        .fold(height(x, z), f32::min)
+}
+
 // How far a plant's origin sits below the ground. Trunks and rocks go 0.25 m deep so they stay
 // seated on a slope; the ground layer's dwarf shrubs are 6-15 cm tall, so they sit only deep
 // enough to hide their base (a 0.25 m sink buried them whole).
@@ -1271,8 +1296,14 @@ fn generated_candidate(
     } else if hash(cx, cz, salt.wrapping_add(5)).is_multiple_of(8) {
         // Rocks are an accent, not ground cover: at bush density they read as
         // scattered debris across every open field. They are geology rather than
-        // forest, so the density dial does not move them.
-        (SPECIES_ROCK, VARIANT_FROM_SEED, profile.rock)
+        // forest, so the density dial does not move them: the rate is per area, scaled
+        // by the grid's cell against the one it was set on.
+        let area = (cell_m / ROCK_REFERENCE_CELL_M).powi(2);
+        (
+            SPECIES_ROCK,
+            VARIANT_FROM_SEED,
+            (profile.rock * area).min(1.0),
+        )
     } else {
         // Undergrowth fills the forest floor, which is where the sparse canopy
         // currently reads as isolated trees standing on lawn.

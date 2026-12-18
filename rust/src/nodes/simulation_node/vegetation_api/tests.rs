@@ -2404,3 +2404,50 @@ fn floor_base_range_stays_on_the_map() {
     assert_eq!(super::floor_base_range(150.0, 190.0, 16, 101), (100, 100));
     assert_eq!(super::floor_base_range(-60.0, -20.0, 16, 101), (0, 16));
 }
+
+// Rocks are geology: their rate is per area, so a forest density dial that coarsens the
+// understory grid four times in area keeps the rocks per hectare (it had cut them to a quarter).
+#[test]
+fn vegetation_rocks_per_area_do_not_follow_the_density_dial() {
+    let rocks = |stems_per_ha: f32| {
+        let core = super::super::tests::vegetation_test_core(VegetationConfig {
+            canopy_stems_per_ha: stems_per_ha,
+            ..VegetationConfig::default()
+        });
+        let (cell_m, _) = grid(&core, VegetationLayer::Understory);
+        let count = scatter(&core, false)
+            .as_chunks::<6>()
+            .0
+            .iter()
+            .filter(|record| record[5] as u16 & ((1 << SPECIES_BITS) - 1) == SPECIES_ROCK as u16)
+            .count();
+        (cell_m, count as f32)
+    };
+    let (fine_cell, fine) = rocks(VegetationConfig::DEFAULT_CANOPY_STEMS_PER_HA);
+    let (coarse_cell, coarse) = rocks(VegetationConfig::DEFAULT_CANOPY_STEMS_PER_HA / 4.0);
+    assert!(
+        (coarse_cell / fine_cell - 2.0).abs() < 0.01,
+        "{fine_cell} {coarse_cell}"
+    );
+    assert!(fine >= 15.0, "enough rocks to compare: {fine}");
+    let ratio = coarse / fine;
+    assert!((0.6..1.6).contains(&ratio), "{coarse} rocks against {fine}");
+}
+
+// A rock on a slope beds on the downhill side of its footprint, wherever its yaw points.
+#[test]
+fn rock_seat_takes_the_lowest_ground_under_the_footprint() {
+    let slope = |x: f32, z: f32| 0.3 * x + 0.1 * z;
+    for yaw in [0.0, 0.7, 2.0] {
+        let seat = super::rock_seat(&slope, 0.0, 0.0, yaw, 2.0);
+        // On a plane the four points at radius r reach at least r * |gradient| / sqrt 2 below
+        // the centre, and never further than the circle's lowest point, r * |gradient|.
+        let drop = super::ROCK_SEAT_RADIUS_M * 2.0 * 0.3f32.hypot(0.1);
+        assert!(
+            seat <= -drop * std::f32::consts::FRAC_1_SQRT_2 + 1e-4,
+            "{yaw} {seat}"
+        );
+        assert!(seat >= -drop - 1e-4, "{yaw} {seat}");
+    }
+    assert_eq!(super::rock_seat(&|_, _| 5.0, 1.0, 2.0, 0.3, 1.0), 5.0);
+}

@@ -220,6 +220,7 @@ vec2 watermap_centered_uv(vec2 patch_uv) {
 }
 
 #include "res://scripts/shaders/terrain_grain.gdshaderinc"
+#include "res://scripts/shaders/water_contour.gdshaderinc"
 
 float sample_world_height(vec2 uv) {
 	vec2 clamped_uv = clamp(uv, vec2(0.0), vec2(1.0));
@@ -1104,11 +1105,11 @@ void fragment() {
 #ifndef TERRAIN_BACKDROP
 			// Under water the ground is a lake bed, not the grass or the floor colour of the bank:
 			// the shallows' alpha fades to nothing at the waterline (water.gdshader shore_mask),
-			// and the bank's lit colour showed through as a flat lime sheet on the water. The
-			// watermap's depth is bilinear over its cells, so the bed comes in smoothly over the
-			// first LAKE_BED_DEPTH_M and the waterline's dry corners take a damp margin.
-			color = mix(color, LAKE_BED_COLOR,
-				smoothstep(0.0, LAKE_BED_DEPTH_M, texture(watermap, var_water_uv).r));
+			// and the bank's lit colour showed through as a flat lime sheet on the water. The bed
+			// comes in over the first LAKE_BED_DEPTH_M of the water as drawn, the bank a damp
+			// margin 5 cm above the level (terrain_bed_depth).
+			color = mix(color, LAKE_BED_COLOR, smoothstep(-0.05, LAKE_BED_DEPTH_M,
+				terrain_bed_depth(var_water_uv, var_world_pos.y)));
 #endif
 			// Past the cascades there are no tree shadows left to supply it, and the floor of a
 			// closed stand returned to open-meadow brightness while the crowns standing on it kept

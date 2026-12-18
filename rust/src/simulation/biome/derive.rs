@@ -8,7 +8,9 @@
 //! 1. under water (baseline depth above [`WET_DEPTH_M`]): [`Biome::Water`];
 //! 2. a class the biome brush painted ([`BIOME_PAINTED`](super::BIOME_PAINTED));
 //! 3. the shore band, land within [`SHORE_BAND_M`] of water and at most [`SHORE_RISE_M`] above
-//!    its level: [`Biome::Lakeshore`], unless the authored class is a mire;
+//!    its level: [`Biome::Lakeshore`], unless the authored class is a mire or a meadow (open
+//!    grassland keeps its grass to the water, where the shore's sedge-and-willow floor drew a
+//!    dark belt between the meadow and the lake);
 //! 4. the authored class, where the world definition has one;
 //! 5. terrain rules from slope and local relief (the sample's height above the mean within
 //!    [`RELIEF_RADIUS_M`]). On a world with surveyed biomes every mire, field and meadow is
@@ -147,7 +149,8 @@ fn resolve_classes(
                     class
                 } else if shore_level[i].is_finite()
                     && surface[i] <= shore_level[i] + SHORE_RISE_M
-                    && !authored_class.is_some_and(Biome::is_mire)
+                    && !authored_class
+                        .is_some_and(|class| class.is_mire() || class == Biome::Meadow)
                 {
                     Biome::Lakeshore
                 } else if let Some(class) = authored_class {
@@ -359,7 +362,7 @@ mod tests {
     }
 
     #[test]
-    fn biome_water_and_shore_take_precedence_except_over_mires() {
+    fn biome_water_and_shore_take_precedence_except_over_mires_and_meadows() {
         let (grid, heights, depths) = lake_world();
         let w = grid.width;
         let mut authored = vec![BIOME_UNKNOWN; w * grid.height];
@@ -385,7 +388,7 @@ mod tests {
         assert_eq!(at(8, 5), Biome::Lakeshore);
         assert_eq!(at(9, 5), Biome::Lakeshore);
         assert_ne!(at(10, 5), Biome::Lakeshore);
-        assert_eq!(at(8, 0), Biome::Lakeshore);
+        assert_eq!(at(8, 0), Biome::Meadow);
         assert_eq!(at(20, 0), Biome::Meadow);
         assert_eq!(at(8, 1), Biome::OpenMire);
         assert_eq!(at(20, 1), Biome::OpenMire);
