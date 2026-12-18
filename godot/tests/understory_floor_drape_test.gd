@@ -9,7 +9,8 @@
 ## And past the patch switch a water form keeps its impostor, which no patch replaces, and the dry
 ## rim of a water texel grows the shore while a tile with no open ground walks no land set (VEG-47).
 ## And the floor's far colour is one constant: the terrain's mirrors the duff's, and the rock
-## heath's is what its patches draw (VEG-46).
+## heath's is what its patches draw (VEG-46). And the stand ramp's wander is the shader's value
+## noise bit for bit (values from understory_share.gdshaderinc's 32-bit hash, worked by hand).
 extends SceneTree
 
 const Floor := preload("res://scripts/renderers/understory_floor.gd")
@@ -49,12 +50,20 @@ func _initialize() -> void:
 	_water_kept()
 	_water_rim()
 	_far_colours()
+	_wander()
 	if _failures > 0:
 		push_error("understory_floor_drape_test: %d failures" % _failures)
 		quit(1)
 		return
 	print("understory_floor_drape_test: ok")
 	quit(0)
+
+# understory_wander at these points, from the shader's uint arithmetic: a mismatch moves the
+# 3D floor's edge off the terrain's and the grass's.
+func _wander() -> void:
+	for case: Array in [[Vector2(0.0, 0.0), -1.0], [Vector2(2.25, 1.1), -0.329419],
+			[Vector2(-1165.3, 3160.7), -0.966238], [Vector2(8123.9, -2040.2), -0.561752]]:
+		_near(Floor._wander(case[0]), case[1], "wander at %s" % case[0])
 
 func _water_forms() -> void:
 	_expect(Floor._water_kind("lily_white_a") == 2, "a lily floats")

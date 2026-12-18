@@ -2451,3 +2451,28 @@ fn rock_seat_takes_the_lowest_ground_under_the_footprint() {
     }
     assert_eq!(super::rock_seat(&|_, _| 5.0, 1.0, 2.0, 0.3, 1.0), 5.0);
 }
+
+// The preview and the render product share one root height: a rock seats on its footprint's
+// lowest ground, any other plant on its centre, both then sunk by their class.
+#[test]
+fn root_height_seats_rocks_on_the_footprint_and_plants_on_their_centre() {
+    let slope = |x: f32, _z: f32| 0.4 * x;
+    let plant = |species: f32| Plant {
+        x: 0.0,
+        z: 0.0,
+        yaw: 0.0,
+        scale: 1.0,
+        species: species as u8,
+        variant: 1,
+    };
+    let rock = plant(SPECIES_ROCK);
+    let expected =
+        super::rock_seat(&slope, 0.0, 0.0, 0.0, 1.0) - super::plant_sink(rock.species, 1);
+    assert_eq!(super::root_height(&slope, &rock), expected);
+    assert!(expected < -super::plant_sink(rock.species, 1));
+    let bush = plant(SPECIES_BUSH);
+    assert_eq!(
+        super::root_height(&slope, &bush),
+        -super::plant_sink(bush.species, 1)
+    );
+}

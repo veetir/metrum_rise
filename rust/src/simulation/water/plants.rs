@@ -84,24 +84,28 @@ const WIND_BIAS: f32 = 0.5;
 
 // Depth bands, metres: (zero below, full from, full to, zero past). Reeds stand on the bed from
 // the waterline to 1.3 m and are densest in 0.1-0.9 m (a sheltered bed reaches 0.1 m 10 m out);
-// lilies root in 0.6-2.2 m, just past them.
+// yellow and white water lilies root from about 0.3 m to 2.2 m, so on a sheltered bed they start
+// 25 m out, right behind the reed belt. From 0.6 m they first stood 60 m out, past an empty
+// band behind the reeds, and most bays showed no lilies at all.
 const REED_DEPTH_M: [f32; 4] = [0.0, 0.1, 0.9, 1.3];
-const LILY_DEPTH_M: [f32; 4] = [0.6, 0.9, 1.8, 2.2];
+const LILY_DEPTH_M: [f32; 4] = [0.25, 0.45, 1.8, 2.2];
 // The littoral profile's bed slope (depth per metre out) by exposure: the first below the first
 // exposure, the importer's synthetic slope (`tools/dem_water.py`, 0.15) past the second.
 const LITTORAL_SLOPE: (f32, f32) = (0.01, 0.15);
 const LITTORAL_EXPOSURE: (f32, f32) = (0.40, 0.70);
-// Distance out from the shore, metres: full to the first, none past the second. Lilies reach
-// 110-150 m out where the water stays shallow. Reeds keep to a belt along the bank: a reach as
-// wide as the lilies' filled a sheltered pond with reed bed from shore to shore, its open water
-// left as gaps between beds (`VEG-51`).
-const SHORE_REACH_M: (f32, f32) = (110.0, 150.0);
+// Distance out from the shore, metres: full to the first, none past the second. Lilies keep to
+// a fringe 50-90 m wide where the water stays shallow: with lilies from 0.25 m, a 110-150 m reach
+// filled half of a sheltered pond with pads and left little open water to read as a lake. Reeds
+// keep to a belt along the bank: a reach as wide as the lilies' filled a sheltered pond with reed
+// bed from shore to shore, its open water left as gaps between beds (`VEG-51`).
+const SHORE_REACH_M: (f32, f32) = (50.0, 90.0);
 const REED_SHORE_M: (f32, f32) = (12.0, 32.0);
 // Exposure: full shelter below the first, none past the second. On Kuopio a closed bay reads
 // about 0.2-0.4, the water within 150 m of a shore has its median at 0.5, and a point or the
-// open side of an island reads 0.7 and more. Lilies want calmer water.
+// open side of an island reads 0.7 and more. Lilies want calmer water, but an island's lee
+// still holds some.
 const REED_EXPOSURE: (f32, f32) = (0.42, 0.62);
-const LILY_EXPOSURE: (f32, f32) = (0.36, 0.54);
+const LILY_EXPOSURE: (f32, f32) = (0.40, 0.60);
 // The patch noise: two octaves of value noise on the world position, metres per lattice cell.
 const NOISE_M: (f32, f32) = (64.0, 24.0);
 const NOISE_WEIGHTS: (f32, f32) = (0.65, 0.35);

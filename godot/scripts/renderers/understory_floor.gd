@@ -176,6 +176,10 @@ const BUILD_BUDGET_US := 3000
 const CATCH_UP_BUDGET_US := 9000
 # The crown cover's ramp, 0 to 1 of the 40 m average, over which the floor fades in.
 const STAND_RAMP := Vector2(0.015, 0.07)
+# The ramp's wander (understory_share.gdshaderinc UNDERSTORY_WANDER_M and UNDERSTORY_WANDER).
+const WANDER_M := 4.5
+const WANDER := 0.018
+const MASK_32 := 0xffffffff
 # Bytes a texel of the floor field (get_vegetation_floor_field): R crowns, G stand, B open, A spare.
 const FIELD_CHANNELS := 4
 const BORDER_JITTER_M := 3.5
@@ -1312,8 +1316,26 @@ static func _floor_share(build: Dictionary, xz: Vector2) -> float:
 	var bytes: PackedByteArray = field["bytes"]
 	var root := _field_bilinear(bytes, w, i, j, i1, j1, f, 1) / 255.0
 	var open_share := _field_bilinear(bytes, w, i, j, i1, j1, f, 2) / 255.0
-	var wander := sin(xz.x * 0.73 + sin(xz.y * 0.41) * 2.0) * cos(xz.y * 0.67 + sin(xz.x * 0.37) * 2.0)
-	return lerpf(smoothstep(STAND_RAMP.x, STAND_RAMP.y, root * root - 0.025 * wander), 1.0, open_share)
+	return lerpf(smoothstep(STAND_RAMP.x, STAND_RAMP.y, root * root - WANDER * _wander(xz)), 1.0,
+		open_share)
+
+# The stand ramp's wander, -1 to 1: understory_share.gdshaderinc understory_wander bit for bit
+# (its 32-bit lattice hash masked to 32 bits here), value noise on a WANDER_M lattice. O(1).
+static func _wander(xz: Vector2) -> float:
+	var p := xz / WANDER_M
+	var c := Vector2i(floori(p.x), floori(p.y))
+	var f := p - Vector2(c)
+	var u := f * f * (Vector2(3.0, 3.0) - 2.0 * f)
+	var a := lerpf(_wander_hash(c.x, c.y), _wander_hash(c.x + 1, c.y), u.x)
+	var b := lerpf(_wander_hash(c.x, c.y + 1), _wander_hash(c.x + 1, c.y + 1), u.x)
+	return lerpf(a, b, u.y) * 2.0 - 1.0
+
+static func _wander_hash(x: int, z: int) -> float:
+	var h := (((x & MASK_32) * 0x27d4eb2d) & MASK_32) ^ (((z & MASK_32) * 0x165667b1) & MASK_32)
+	h ^= h >> 15
+	h = (h * 0x2c1b3c6d) & MASK_32
+	h ^= h >> 12
+	return float(h & 0xffff) / 65535.0
 
 # Channel `c` of the RGBA8 field of width `w`, bilinear over the texels (i, j) to (i1, j1) at `f`.
 static func _field_bilinear(bytes: PackedByteArray, w: int, i: int, j: int, i1: int, j1: int,

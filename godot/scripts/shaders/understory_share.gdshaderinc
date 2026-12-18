@@ -51,18 +51,38 @@ float understory_stand(vec4 land_cover) {
 	}
 	return land_cover.g * land_cover.g;
 }
+// The stand ramp's wander: smooth value noise on a 4.5 m lattice, -1 to 1, from a 32-bit lattice
+// hash that understory_floor.gd _wander repeats bit for bit. Not periodic: the sine product it
+// replaced repeated every 8-9 m and drew rows of curved marks across every thin stand.
+const float UNDERSTORY_WANDER_M = 4.5;
+const float UNDERSTORY_WANDER = 0.018;
+float understory_wander_hash(ivec2 p) {
+	uint mixed = (uint(p.x) * 0x27d4eb2du) ^ (uint(p.y) * 0x165667b1u);
+	mixed ^= mixed >> 15u;
+	mixed *= 0x2c1b3c6du;
+	mixed ^= mixed >> 12u;
+	return float(mixed & 0xffffu) / 65535.0;
+}
+float understory_wander(vec2 world_xz) {
+	vec2 p = world_xz / UNDERSTORY_WANDER_M;
+	ivec2 c = ivec2(floor(p));
+	vec2 f = p - floor(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(understory_wander_hash(c), understory_wander_hash(c + ivec2(1, 0)), u.x),
+		mix(understory_wander_hash(c + ivec2(0, 1)), understory_wander_hash(c + ivec2(1, 1)), u.x),
+		u.y) * 2.0 - 1.0;
+}
 // The forest floor's share of the ground from the stand's crowns and the open-canopy share: the
-// stand ramp over the crowns (wandering by up to 0.025 so the edge is no contour of the 8 m
-// field), then mixed toward 1 by the open share, so an open-canopy class edge blends over the
+// stand ramp over the crowns (wandering by up to UNDERSTORY_WANDER so the edge is no contour of
+// the 8 m field), then mixed toward 1 by the open share, so an open-canopy class edge blends over the
 // share's 24 m. Mixed first and ramped after, one open tap in nine (0.11) passed the 0.07 ramp
 // top and the blend was a hard edge. The 3D floor's cover lattice takes the same
 // (understory_floor.gd _floor_share), so its plants, the terrain's floor colour and the grass's
 // gap end at one edge (VEG-52).
 float understory_ground_share(vec2 world_xz, float crowns, float open_share) {
-	float wander = sin(world_xz.x * 0.73 + sin(world_xz.y * 0.41) * 2.0)
-		* cos(world_xz.y * 0.67 + sin(world_xz.x * 0.37) * 2.0);
-	return mix(smoothstep(UNDERSTORY_STAND_RAMP.x, UNDERSTORY_STAND_RAMP.y, crowns - 0.025 * wander),
-		1.0, open_share);
+	float wander = understory_wander(world_xz);
+	return mix(smoothstep(UNDERSTORY_STAND_RAMP.x, UNDERSTORY_STAND_RAMP.y,
+		crowns - UNDERSTORY_WANDER * wander), 1.0, open_share);
 }
 // The share of the ground at a point that is forest floor, not grass, gated by the class there.
 // uv is the land cover texture's coordinate of the point.

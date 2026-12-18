@@ -28863,7 +28863,10 @@ the neighbour patch's crowns rather than the grid's clamped edge, where the shad
 read the edge texel twice. The 3D floor's chunks read the same field
 (`get_vegetation_floor_field`, the patch's bytes at every shared texel) and take the floor's
 share by one rule (`understory_ground_share`): the stand ramp over the crowns, the value wandering
-by up to `0.025` so the edge is no contour, then mixed toward 1 by the open share. The terrain had
+by up to `0.018` so the edge is no contour, then mixed toward 1 by the open share. The wander is
+value noise on a `4.5 m` lattice from a 32-bit hash the shader and `understory_floor.gd` work bit
+for bit (2026-12-18); the sine product it replaced repeated every `8-9 m` at `0.025` and drew rows
+of curved dark marks over every thin stand and clearing. The terrain had
 mixed first and ramped after, so one open-canopy tap in nine (`0.11`) passed the `0.07` ramp top
 and its `24 m` class blend was a hard edge; the floor had counted open-canopy classes over its
 3 x 3 biome texels without the jitter, and wandered alone. Its plants, the terrain's floor colour
@@ -29270,8 +29273,10 @@ lily density, 0-255, on every water sample, from three measures of the water's b
   Kallavesi system has no depth chart), and a chart has no contour shallower than 1.5 m. A
   sheltered bay silts up and stays under 1.5 m for 100 m and more. The cap only makes water
   shallower, so an exposed shore keeps the importer's drop-off;
-- bands: reeds from the waterline to `1.3 m` (full `0.1-0.9 m`), out to `110-150 m` from the shore, full shelter
-  below exposure `0.42` and none past `0.62`; lilies in `0.6-2.2 m`, calmer (`0.36-0.54`), and
+- bands: reeds from the waterline to `1.3 m` (full `0.1-0.9 m`), in a belt `12-32 m` from the shore, full shelter
+  below exposure `0.42` and none past `0.62`; lilies in `0.25-2.2 m` (full from `0.45 m`), calmer (`0.40-0.60`), out to
+  `50-90 m` from the shore (2026-12-18: from `0.6 m` and to `110-150 m` they stood 60 m and more out, past an empty
+  band behind the reeds, and Kuopio drew a tenth as many lily samples as reed samples), and
   only where the reeds leave room (`x (1 - reed)`), so they float just past and between the beds.
   A two-octave value noise on the world position (64 and 24 m) times the suitability, through an
   edge of one sample, makes the beds patchy with clear edges: at full suitability about two

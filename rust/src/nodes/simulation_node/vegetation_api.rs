@@ -432,9 +432,12 @@ impl SimulationNode {
             Ok((_, plant)) => (plant, None),
             Err((reason, plant)) => (plant, Some(reason)),
         };
+        // The ghost stands where the placed plant will: an authored plant on the visible
+        // surface, seated as the render product seats it.
+        let surface = |x: f32, z: f32| core.surface_height(Vector2::new(x, z));
         let mut record = [
             plant.x,
-            core.surface_height(pos) - plant_sink(plant.species, plant.variant),
+            root_height(&surface, &plant),
             plant.z,
             plant.yaw,
             plant.scale,
@@ -1187,14 +1190,6 @@ pub(crate) fn scatter_layer(
                     ground_height(core, x, z)
                 }
             };
-            // A rock beds on the lowest ground under its footprint, not on its centre: at the
-            // centre with the fixed sink, a boulder's downhill edge floated on any slope steeper
-            // than the sink over its half-width.
-            let y = if brush::PlantClass::of(species, variant) == brush::PlantClass::Rock {
-                rock_seat(&height, x, z, yaw, scale)
-            } else {
-                height(x, z)
-            };
             // A hedge module is never scaled, so its scale lane carries the ground's rise along
             // the row across its one metre instead, and the renderer shears the module to it.
             // Without it every module sat level at its own centre and a row climbed in steps.
@@ -1206,7 +1201,7 @@ pub(crate) fn scatter_layer(
             };
             packed.extend_from_slice(&[
                 x,
-                y - plant_sink(species, variant),
+                root_height(&height, plant),
                 z,
                 yaw,
                 lane_four,
@@ -1226,6 +1221,28 @@ fn ground_height(core: &impl VegetationWorld, x: f32, z: f32) -> f32 {
 }
 
 // A tree's root flare covers slopes; a hedge or yard shrub only settles into the lawn.
+// Where a plant's origin stands on the ground `height` answers: a rock on the lowest ground
+// under its footprint, not on its centre (at the centre with the fixed sink, a boulder's downhill
+// edge floated on any slope steeper than the sink over its half-width), every other plant on its
+// centre; then sunk. The render product and the placement preview both take it, so a placed
+// plant lands where its ghost stood.
+fn root_height(height: &impl Fn(f32, f32) -> f32, plant: &Plant) -> f32 {
+    let &Plant {
+        x,
+        z,
+        yaw,
+        scale,
+        species,
+        variant,
+    } = plant;
+    let y = if brush::PlantClass::of(species, variant) == brush::PlantClass::Rock {
+        rock_seat(height, x, z, yaw, scale)
+    } else {
+        height(x, z)
+    };
+    y - plant_sink(species, variant)
+}
+
 // The half-width of a typical rock model at scale 1, metres: the pack's six run from 0.29 to 1.36
 // and the renderer picks one from the plant's seed, after placement.
 const ROCK_SEAT_RADIUS_M: f32 = 0.6;
