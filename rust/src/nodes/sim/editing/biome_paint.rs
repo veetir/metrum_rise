@@ -155,6 +155,8 @@ impl SimCore {
         }
         stamp.changed = writes.len();
         undo.bounds = stamp.bounds;
+        // Let go of the read handle first: held, it made every stamp copy the map below.
+        drop(map);
         if !writes.is_empty() {
             Arc::make_mut(&mut self.biome_map).write_samples(&writes);
             self.open_biome_stroke = Some(stroke);

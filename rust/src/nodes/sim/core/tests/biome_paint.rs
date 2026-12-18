@@ -260,3 +260,27 @@ fn the_save_and_the_world_definition_keep_the_painting() {
     assert_eq!(reloaded.biome_map.land_cover(), LandCover::StandField);
     assert_eq!(reloaded.biome_map.clone_dense(), painted);
 }
+
+// The forest floor restamps only what a stroke reached (`VEG-41`): the generation over a square
+// moves for a stroke inside it and stands for one far off, and the installed revision stands
+// through paint and undo and moves when the map is rederived.
+#[test]
+fn a_stroke_moves_the_generation_only_where_it_painted_and_keeps_the_installed_revision() {
+    let mut core = world();
+    let installed = core.biome_map.installed_revision();
+    let at = |core: &SimCore, x: f32, z: f32| {
+        core.biome_map
+            .generation_over((x - 12.0, z - 12.0), (x + 12.0, z + 12.0))
+    };
+    let (here, far) = (at(&core, 0.0, 0.0), at(&core, 400.0, 400.0));
+    core.paint_biome_internal(Vector2::ZERO, 20.0, Biome::RockyForest as u8, 0)
+        .unwrap();
+    assert_ne!(at(&core, 0.0, 0.0), here, "the painted square moved");
+    assert_eq!(at(&core, 400.0, 400.0), far, "a square 400 m off did not");
+    let painted = at(&core, 0.0, 0.0);
+    assert!(core.undo_action_internal());
+    assert_ne!(at(&core, 0.0, 0.0), painted, "the undo moved it again");
+    assert_eq!(core.biome_map.installed_revision(), installed);
+    core.resolve_biome_map_internal();
+    assert_ne!(core.biome_map.installed_revision(), installed, "a new map");
+}

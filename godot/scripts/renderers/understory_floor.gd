@@ -217,6 +217,8 @@ class Chunk:
 	var ground_revision := 0
 	## Whether its biome grid holds water, so its revision reaches FIELD_REACH_M around it.
 	var wet := false
+	## get_biome_generation over the biome grid it read, when its build began.
+	var biome_generation := 0
 
 ## Per set: Array of tiles, each a Dictionary of PackedArrays (model, x, z, yaw, size).
 var _sets := {}
@@ -269,6 +271,8 @@ var _budget_us := BUILD_BUDGET_US
 # This frame's budget: _budget_us, or the catch-up budget (_process).
 var _frame_budget_us := BUILD_BUDGET_US
 var _biome_revision := -1
+# get_biome_map_installed_revision at the last biome check: a new value is a new map.
+var _biome_installed := -1
 # get_land_cover_epoch when the chunks were last checked against their ground.
 var _land_cover_epoch := -1
 var _debug := not OS.get_environment("METRUM_UNDERSTORY_DEBUG").is_empty()
@@ -380,14 +384,11 @@ func _process(_delta: float) -> void:
 		print("UNDERSTORY frame: camera %s sim %s sets %d chunks %d" % [camera != null, _sim != null, _sets.size(), _chunks.size()])
 	if camera == null or _sim == null or _sets.is_empty():
 		return
-	# A biome edit (or a new world) restamps every chunk, nearest first.
 	var revision := int(_sim.get_biome_map_revision())
 	if revision != _biome_revision:
+		var was := _biome_revision
 		_biome_revision = revision
-		for key: Vector2i in _chunks.keys():
-			(_chunks[key] as Chunk).level = -1
-		_building = {}
-		_far_building = {}
+		_check_biome(was)
 	_check_ground()
 	var eye := Vector2(camera.global_position.x, camera.global_position.z)
 	# The rings follow the ground under the camera; a camera high above sees no floor detail.
@@ -617,17 +618,59 @@ func _next_chunk(wanted: Dictionary, eye: Vector2, height: float) -> Vector2i:
 			best = key
 	return best
 
+# A new biome map (a world load, a rederivation) restamps every chunk, nearest first. A brush
+# stroke or its undo restamps only the chunks whose biome grid it changed: each compares
+# get_biome_generation over the grid it read (O(generation blocks) a chunk) and the rest keep
+# their draw, a far chunk current at revision `was` taking the new one as its own (one marked stale
+# by its ground stays stale). A build under way restarts only if the stroke reached it.
+func _check_biome(was: int) -> void:
+	var installed := int(_sim.get_biome_map_installed_revision())
+	if installed != _biome_installed:
+		_biome_installed = installed
+		for chunk: Chunk in _chunks.values():
+			chunk.level = -1
+		_building = {}
+		_far_building = {}
+		return
+	for chunk: Chunk in _chunks.values():
+		if chunk.biome_generation != _biome_generation(Vector2(chunk.key) * CHUNK_M, CHUNK_M):
+			chunk.level = -1
+	if not _building.is_empty() and int(_building["biome_generation"]) \
+			!= _biome_generation(_building["origin"], CHUNK_M):
+		_building = {}
+	for key: Vector2i in _far:
+		var entry: Dictionary = _far[key]
+		if int(entry["revision"]) == was and int(entry.get("biome", -1)) \
+				== _biome_generation(Vector2(key) * FAR_CHUNK_M, FAR_CHUNK_M):
+			entry["revision"] = _biome_revision
+	if not _far_building.is_empty():
+		if int(_far_building["revision"]) == was and int(_far_building["biome_generation"]) \
+				== _biome_generation(_far_building["origin"], FAR_CHUNK_M):
+			_far_building["revision"] = _biome_revision
+		else:
+			_far_building = {}
+
+# The biome edits under the grid a chunk's build reads: its square padded as _begin pads it.
+func _biome_generation(origin: Vector2, size: float) -> int:
+	var pad := BORDER_JITTER_M + 8.0
+	return int(_sim.get_biome_generation(origin - Vector2.ONE * pad, size + 2.0 * pad))
+
 # A road, pad, field, grading or vegetation edit moves the land cover epoch (O(1) to read). Then
 # each chunk compares its ground's revision with the one it was built at, and one whose ground
 # changed is rebuilt in place: its old draw stays until the new one replaces it. A build under
-# way restarts, as its ground may have changed after it began.
+# way restarts only if its own ground changed after it began: an edit elsewhere (a biome stroke
+# regrowing trees across the map) leaves it running.
 func _check_ground() -> void:
 	var epoch := int(_sim.get_land_cover_epoch())
 	if epoch == _land_cover_epoch:
 		return
 	_land_cover_epoch = epoch
-	_building = {}
-	_far_building = {}
+	if not _building.is_empty() and int(_building["ground_revision"]) \
+			!= _ground_revision(_building["origin"], CHUNK_M, _building["wet"]):
+		_building = {}
+	if not _far_building.is_empty() and int(_far_building["ground_revision"]) \
+			!= _ground_revision(_far_building["origin"], FAR_CHUNK_M, _far_building["wet"]):
+		_far_building = {}
 	for chunk: Chunk in _chunks.values():
 		if chunk.ground_revision != _ground_revision(Vector2(chunk.key) * CHUNK_M, CHUNK_M, chunk.wet):
 			chunk.level = -1
@@ -675,7 +718,8 @@ func _begin(key: Vector2i, level: int) -> Dictionary:
 	var wet: bool = (biome.get("bytes", PackedByteArray()) as PackedByteArray).has(WATER_BIOME)
 	var build := {"key": key, "level": level, "origin": origin, "ground": ground, "biome": biome,
 		"stand": stand, "n": n, "cover": cover, "tile": 0, "transforms": {}, IMPOSTOR_KEY: [], WATER_IMPOSTOR_KEY: [],
-		"wet": wet, "ground_revision": _ground_revision(origin, CHUNK_M, wet)}
+		"wet": wet, "ground_revision": _ground_revision(origin, CHUNK_M, wet),
+		"biome_generation": _biome_generation(origin, CHUNK_M)}
 	if n == 0 or biome.is_empty():
 		build["tile"] = 1 << 20
 		return build
@@ -1008,6 +1052,7 @@ func _finish(build: Dictionary) -> void:
 	chunk.cover = build["cover"]
 	chunk.ground_revision = build["ground_revision"]
 	chunk.wet = build["wet"]
+	chunk.biome_generation = build["biome_generation"]
 	node.visible = _near_shown
 	add_child(node)
 	if _debug:
@@ -1391,7 +1436,8 @@ func _begin_far(key: Vector2i) -> Dictionary:
 		"stand": _sim.get_vegetation_stand_cover(origin, FAR_CHUNK_M), "n": int(ground.get("n", 0)),
 		"step": FAR_STEP_M, "row": 0, "transforms": [], "layers": [], "revision": _biome_revision,
 		"water_transforms": [], "water_layers": [], "wet": wet,
-		"ground_revision": _ground_revision(origin, FAR_CHUNK_M, wet)}
+		"ground_revision": _ground_revision(origin, FAR_CHUNK_M, wet),
+		"biome_generation": _biome_generation(origin, FAR_CHUNK_M)}
 	if wet and _far_water_material != null:
 		build["plants"] = _plant_grid(origin, FAR_CHUNK_M)
 	var n: int = build["n"]
@@ -1551,7 +1597,7 @@ func _finish_far(build: Dictionary) -> void:
 		node.name = "Far_%d_%d" % [key.x, key.y]
 		add_child(node)
 	_far[key] = {"node": node, "revision": build["revision"], "ground": build["ground_revision"],
-		"wet": build["wet"]}
+		"wet": build["wet"], "biome": build["biome_generation"]}
 	if _debug:
 		print("UNDERSTORY frame %d far %s water %d" % [Engine.get_process_frames(), key,
 			water_list.size()])

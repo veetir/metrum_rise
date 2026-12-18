@@ -192,6 +192,27 @@ impl SimulationNode {
     pub fn get_biome_map_revision(&self) -> i64 {
         self.biome_map().revision() as i64
     }
+
+    /// The revision the biome map was installed at: it moves when the map is rederived or a
+    /// world loads, never with the brush or its undo. While it stands, a product compares
+    /// [`Self::get_biome_generation`] over what it read to know whether a stroke reached it.
+    #[func]
+    pub fn get_biome_map_installed_revision(&self) -> i64 {
+        self.biome_map().installed_revision() as i64
+    }
+
+    /// Changes exactly when the biome brush or an undo changed a sample in the `span` metre
+    /// square at `origin` (`VEG-41`), also inside a stroke; -1 for a bad rect. O(generation
+    /// blocks under the square), from the render snapshot without the core lock.
+    #[func]
+    pub fn get_biome_generation(&self, origin: Vector2, span: f32) -> i64 {
+        if !origin.is_finite() || !span.is_finite() || span <= 0.0 {
+            return -1;
+        }
+        self.biome_map()
+            .generation_over((origin.x, origin.y), (origin.x + span, origin.y + span))
+            as i64
+    }
 }
 
 // The sum of the edit generations under a patch's texels and the one sample past them that

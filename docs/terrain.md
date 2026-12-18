@@ -28891,6 +28891,20 @@ built patches whose generation moved; the biome view re-uploads its map at most 
 while it changes. So the classes show while the stroke is painted, and products keyed on the
 revision (the forest floor's chunks) rebuild once when it ends.
 
+The forest floor rebuilds only what a stroke reached (2026-12-18). It had restamped every
+resident chunk, near and far, and dropped the builds under way, on every stroke and undo, so
+painting a small disc rebuilt the whole floor around the camera; any land cover epoch move (a
+stroke regrowing trees anywhere) dropped the builds under way too. Each chunk now keeps
+`get_biome_generation(origin, span)` over the biome grid its build read (its square padded as
+the build pads it; O(generation blocks), from the render snapshot). When the revision moves, a
+chunk whose value moved rebuilds in place and the rest keep their draw; a far chunk still
+current takes the new revision. A new map (a world load, a rederivation) still restamps
+everything: the map's `installed_revision` (`get_biome_map_installed_revision`), stamped when a
+map is installed and left by paint and undo, tells the two apart. A build under way restarts
+only when the stroke, or for a land cover move its own ground revision, reached it. The stamp
+also lets go of its read handle on the map before writing, which had made every stamp copy the
+map's chunk directory and block generations.
+
 The trees follow at once: a stamp restales the vegetation patches over the written samples
 (`invalidate_vegetation_over`, one sample past them for the blend), which regrow with the new
 class's mix and density. One undo entry holds a stroke (`BiomeEditUndo`: each written sample's

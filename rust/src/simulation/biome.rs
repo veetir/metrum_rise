@@ -311,6 +311,9 @@ pub(crate) struct BiomeMap {
     classes: SparseChunkGrid<u8>,
     land_cover: LandCover,
     revision: u64,
+    // The revision this map was installed at by a rederivation or load (`with_revision`); paint
+    // and undo leave it, so it names the map a product's per-block generations count from.
+    installed_revision: u64,
     // Advances with every painted stamp and undo (`VEG-41`), inside a stroke as well, while the
     // revision moves once a stroke: what a live view of the painting keys on.
     edit_generation: u64,
@@ -335,6 +338,7 @@ impl BiomeMap {
             ),
             land_cover: LandCover::StandField,
             revision: 0,
+            installed_revision: 0,
             edit_generation: 0,
             block_generations: HashMap::new(),
         }
@@ -359,7 +363,15 @@ impl BiomeMap {
     /// Returns this map stamped with `revision`.
     pub(crate) fn with_revision(mut self, revision: u64) -> Self {
         self.revision = revision;
+        self.installed_revision = revision;
         self
+    }
+
+    /// The revision the map was installed at: it moves when the map is rederived or loaded, never
+    /// with paint, so a product whose [`Self::generation_over`] stands is current only while this
+    /// does too.
+    pub(crate) fn installed_revision(&self) -> u64 {
+        self.installed_revision
     }
 
     /// Moves the revision on by one: a painted stroke ended or an undo restored samples.
