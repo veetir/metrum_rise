@@ -95,8 +95,11 @@ void fragment() {
 	}
 	float lichen = smoothstep(0.52, 0.74, 0.28 * broad + 0.29 * flakes + 0.24 * fleck + 0.19 * grit + 0.06 * crystals);
 	float seams = 1.0 - smoothstep(0.07, 0.54, UV.x + (flakes - 0.5) * 0.46 + (weathering - 0.5) * 0.44);
-	float dry = smoothstep(0.27, 0.41, UV.y + 0.08 * (flakes - 0.5));
-	float washed = 1.0 - smoothstep(0.51, 0.81, UV.y + 0.17 * (broad - 0.5));
+	// UV.y is signed elevation relative to the local lake. Darken the
+	// damp rock gradually, then let the water pass absorb the view ray.
+	float dry = smoothstep(-0.15, 0.66, UV.y + 0.12 * (flakes - 0.5));
+	float submerged = 1.0 - exp(-max(-UV.y, 0.0) * 1.15);
+	float washed = 1.0 - smoothstep(0.12, 1.02, UV.y + 0.17 * (broad - 0.5));
 	vec3 base = stone * (0.61 + 0.34 * broad + 0.24 * flakes + 0.19 * streak
 		+ 0.31 * (grit - 0.5) + 0.27 * (fleck - 0.5));
 	base = mix(base, vec3(0.057, 0.062, 0.051), lichen * 0.72);
@@ -105,7 +108,8 @@ void fragment() {
 	base = mix(base, vec3(0.054, 0.061, 0.032), seams * 0.88);
 	base = mix(base, stone * 1.21, washed * 0.50);
 	base = mix(base, vec3(0.24, 0.26, 0.19), spots * 0.64);
-	ALBEDO = base * clamp(1.0 + crystals, 0.24, 2.1) * mix(0.18, 1.0, dry);
-	ROUGHNESS = mix(0.39, 0.91, dry);
+	base *= clamp(1.0 + crystals, 0.24, 2.1) * mix(0.64, 1.0, dry);
+	ALBEDO = mix(base, vec3(0.034, 0.039, 0.023), submerged);
+	ROUGHNESS = mix(0.56, 0.91, dry);
 	SPECULAR = specular;
 }
