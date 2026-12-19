@@ -169,6 +169,8 @@ pub(super) struct Slabs {
     normals: Vec<Vector3>,
     // Signed rise for soil cover and height relative to the nearest wet sample.
     heights: Vec<Vector2>,
+    // MultiMesh transforms on dry benches, heather then young pines.
+    ledges: [Vec<f32>; 2],
     near: Vec<i32>,
     far: Vec<i32>,
 }
@@ -247,6 +249,11 @@ impl Slabs {
                 "slab_heights",
                 PackedVector2Array::from(self.heights.as_slice()),
             );
+            for (name, transforms) in ["heather", "pine"].into_iter().zip(&self.ledges) {
+                if !transforms.is_empty() {
+                    data.set(name, PackedFloat32Array::from(transforms.as_slice()));
+                }
+            }
             data.set("slab_near", PackedInt32Array::from(self.near.as_slice()));
             data.set("slab_far", PackedInt32Array::from(self.far.as_slice()));
         }

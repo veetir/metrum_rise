@@ -1866,6 +1866,7 @@ func _stage_patch_land_cover(
 	else:
 		texture = ImageTexture.create_from_image(image)
 	spare = {"image": image, "texture": texture, "slabs": _slab_mesh(data),
+		"heather": _shelf_plants(data, "heather"), "pine": _shelf_plants(data, "pine"),
 		"world_bounds": data["world_bounds"], "generations": data["generations"]}
 	patch["spare_land_cover"] = spare
 	_note_spares(patch)
@@ -1924,7 +1925,25 @@ func _slab_mesh(data: Dictionary) -> ArrayMesh:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods)
 	return mesh
 
-func _commit_slabs(parent: MeshInstance3D, mesh: ArrayMesh) -> void:
+# Two optional batches per cut patch. Rust seats the transforms on the
+# shelf triangles, so replacing the mesh also replaces every rooted plant.
+func _shelf_plants(data: Dictionary, kind: String) -> MultiMesh:
+	if not data.has(kind):
+		return null
+	var transforms: PackedFloat32Array = data[kind]
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	if kind == "pine":
+		batch.mesh = TreeSpecies._canopy_tree(TreeSpecies.CONIFER, 0, 0)
+	else:
+		batch.mesh = TreeSpecies._authored_mesh(TreeSpecies.UNDERSTORY_MODEL_DIR,
+			"understory.json", "heather_0", TreeSpecies.SHRUB_SWAY_PER_M)
+	batch.instance_count = transforms.size() / 12
+	batch.buffer = transforms
+	return batch
+
+func _commit_slabs(parent: MeshInstance3D, stage: Dictionary) -> void:
+	var mesh: ArrayMesh = stage.get("slabs")
 	var slabs := parent.get_node_or_null(^"Bedrock") as MeshInstance3D
 	if slabs == null:
 		if mesh == null:
@@ -1936,11 +1955,23 @@ func _commit_slabs(parent: MeshInstance3D, mesh: ArrayMesh) -> void:
 		slabs.material_override = material
 		parent.add_child(slabs)
 	slabs.position = -parent.position
+	if slabs.mesh == mesh:
+		return
 	slabs.mesh = mesh
+	for kind in ["heather", "pine"]:
+		var plants := slabs.get_node_or_null(NodePath(kind)) as MultiMeshInstance3D
+		var batch: MultiMesh = stage.get(kind)
+		if plants == null:
+			if batch == null:
+				continue
+			plants = MultiMeshInstance3D.new()
+			plants.name = kind
+			slabs.add_child(plants)
+		plants.multimesh = batch
 
 func _commit_patch_land_cover(patch: Dictionary, stage: Dictionary) -> void:
 	_graded_material_changed(patch.get("key"))
-	_commit_slabs(patch["node"], stage.get("slabs"))
+	_commit_slabs(patch["node"], stage)
 	if stage == patch.get("land_cover", {}):
 		return
 	patch["spare_land_cover"] = patch.get("land_cover", {})

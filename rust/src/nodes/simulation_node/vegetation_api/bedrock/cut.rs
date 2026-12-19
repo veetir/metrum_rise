@@ -111,6 +111,40 @@ impl Slabs {
         i
     }
 
+    // Anchor each clump inside its actual triangle, never on a vertical
+    // riser or a sliver. Only dry, broad soil pockets can carry a sapling.
+    fn plant_shelf(&mut self, a: Vector3, b: Vector3, c: Vector3) {
+        let normal = (c - a).cross(b - a);
+        if normal.y < 0.065 || normal.y < 0.70 * normal.length() {
+            return;
+        }
+        let root = (a + b + c) / 3.0;
+        let x = (root.x * 16.0).floor() as i32;
+        let z = (root.z * 16.0).floor() as i32;
+        let roll = unit(x, z, 732);
+        if roll > 0.72 {
+            return;
+        }
+        let pine = roll < 0.09 && normal.y > 0.17;
+        let scale = (0.82 + 0.48 * unit(x, z, 733)) * if pine { 0.105 } else { 1.38 };
+        let (s, c) = (unit(x, z, 734) * std::f32::consts::TAU).sin_cos();
+        // MultiMesh 3D basis and translation, three rows of four.
+        self.ledges[usize::from(pine)].extend([
+            scale * c,
+            0.0,
+            scale * s,
+            root.x,
+            0.0,
+            scale,
+            0.0,
+            root.y - 0.045,
+            -scale * s,
+            0.0,
+            scale * c,
+            root.z,
+        ]);
+    }
+
     fn wall(&mut self, world: &impl VegetationWorld, rim: [i32; 2]) {
         let [left, right] = rim.map(|i| {
             let p = self.positions[i as usize];
@@ -130,11 +164,14 @@ impl Slabs {
             if normal.length_squared() < 1e-12 {
                 continue;
             }
+            let ledge = !planar && matches!(row, 1 | 3);
+            if ledge && a.1.y.min(b.1.y).min(c.1.y) > 0.1 {
+                self.plant_shelf(a.0, b.0, c.0);
+            }
             let k = self.positions.len() as i32;
             for (p, uv) in [a, b, c, d] {
                 self.positions.push(p);
                 // Negative tag separates split wall normals from smooth backs.
-                let ledge = !planar && matches!(row, 1 | 3);
                 self.heights
                     .push(Vector2::new(if ledge { -11.0 } else { -12.0 }, uv.y));
             }
