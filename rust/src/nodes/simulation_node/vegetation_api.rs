@@ -266,10 +266,16 @@ impl SimulationNode {
         )
     }
 
+    /// Height for a loose stone on a natural slab, using the camera's triangle query.
+    #[func]
+    pub fn get_slab_height(&self, pos: Vector2) -> f32 {
+        self.camera_ground(pos)
+    }
+
     /// The forest floor's ground over the `span` metre square at `origin`, on a lattice of
     /// `step` metres, `n = round(span / step) + 1` points a side, row-major from `origin`:
     /// `heights` (PackedFloat32Array, the graded ground) and `open` (PackedByteArray, 1 where
-    /// wild ground cover may grow, 2 marks exposed slabs. Both require natural ground: not a road deck, paving, a building pad, a field or water,
+    /// wild ground cover may grow, 2 for loose stones only. Both require natural ground: not a road deck, paving, a building pad, a field or water,
     /// the predicates `check_site` applies to wild plants, and not within a road's verge:
     /// Finnish roads run between cleared verges, so the floor keeps off them and the grass
     /// shows; a road's verge grows with its carriageway width, 1.5 to 6 m, else
@@ -1591,7 +1597,7 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
         }
     });
     let mut open = floor_open(&blocked, &road, n, k, step);
-    // Reserve dry exposed locations in the grass mask. No exposed
+    // Keep the dry, verge-cleared locations for loose stones. No exposed
     // sample supplies a plant root, a duff texel or a water impostor.
     for (index, kind) in open.iter_mut().enumerate() {
         if *kind == 0 && water_depth[index] == 0.0 {

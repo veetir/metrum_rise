@@ -29185,9 +29185,12 @@ City cuts and painting (`VEG-48`, 2026-12-19). Mixed 8 m tiles clip metre triang
 against road bands, pads, paving and oriented lots. Two stepped benches face the
 nearest exposed band, leaving roughly 1–1.5 m of crushed stone. A broken crest
 tapers over 8 m. Dry shelves carry two optional patch batches of heather and pine.
-The rim
-extends below grade. Both detail levels use the same cut. Fill buries rock and
-removal rebuilds the natural back. The terrain cursor reaches the forest floor.
+The rim extends below grade. Both detail levels use the same cut. Fill buries
+rock and removal rebuilds the natural back. Soil pockets retain heath. Loose
+stones on slabs fade with their full models at 33–36 m. Forest scatter leaves
+the four ground forms to the floor pack, retaining the original juniper and
+spruce seed slots. Brush and yard forms stay available.
+The terrain cursor reaches the forest floor.
 Bedrock uses the biome brush's local stamps and undo. The saved class byte keeps the
 class in bits 0–3, exposure or soil in bits 4 or 5 (mutually exclusive, neither for
 natural), and the authored paint bit at 6. An override without an authored class
