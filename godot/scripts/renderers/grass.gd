@@ -22,10 +22,10 @@ const WINDOW_CELLS := 177
 # Near layer: a second grid of cards at a finer spacing, between the far layer's, so the sward is
 # dense where the camera can see single blades. It fades out
 # over NEAR_FADE_M, inside its window, and costs only its own few thousand instances.
-const NEAR_CELL_M := 0.5
+const NEAR_CELL_M := 0.65
 const NEAR_RADIUS_M := 24.0
 const NEAR_FADE_M := Vector2(14.0, 22.0)
-const NEAR_WINDOW_CELLS := 97
+const NEAR_WINDOW_CELLS := 75
 const NEAR_LAYER_SALT := 1
 const MASK_SIZE := 1024
 const PATCH_SLOTS := 4

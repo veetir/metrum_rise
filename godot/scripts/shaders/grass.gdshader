@@ -99,6 +99,7 @@ varying float grass_cloud_sun;
 varying float blade_near;
 // Tone and dryness of the blade in [0, 1], from the 38 m patch field (0.5 on grain).
 varying float blade_tone;
+varying flat float meadow;
 // Across the card in thin blades, and the card's seed.
 varying vec2 card_blade;
 
@@ -179,6 +180,7 @@ void vertex() {
 		&& all(greaterThanEqual(patch_uv, vec2(0.0))) && all(lessThan(patch_uv, vec2(1.0)));
 	blade_near = density;
 	blade_tone = 0.5;
+	meadow = 0.0;
 	forest_cover = 0.0;
 	grass_sheen = 1.0;
 	blade_height = UV.y;
@@ -217,6 +219,7 @@ void vertex() {
 		// loaded there yet: the floor's cover mask alone let a fast zoom into a forest show a sward
 		// first. The share is the terrain's own (understory_share.gdshaderinc).
 		int floor_set = biome_world_bounds.z > 0.0 ? understory_set(understory_class_at(xz)) : -1;
+		meadow = float(even && floor_set < 0 && cover < 0.35);
 		float floor_ground = biome_world_bounds.z > 0.0 ? understory_share_at(xz, land, floor_set) : 0.0;
 		// The resident mask can uncover a gap between shrubs even under a closed crown.
 		// Keep only scattered, low blades in actual skylights, independent of floor streaming.
@@ -254,11 +257,13 @@ void vertex() {
 	}
 	if (keep) {
 		// Grain stands 0.8 to 1 m. Meadow height follows its patch (tall where the meadow is
-		// drier), a tenth either way per card, 0.27 to 0.48 m; lower on the forest floor.
+		// drier), with shorter and taller stems interleaved; lower on the forest floor.
 		float height = mix(0.8, 1.0, cell_random(cell, 257u));
 		if (even) {
 			blade_tone = grass_patch(xz);
-			height = mix(0.27, 0.48, blade_tone) * mix(0.9, 1.1, cell_random(cell, 229u + part_salt))
+			float stem = cell_random(cell, 229u + part_salt);
+			float tall = mix(0.38, 0.79, blade_tone) * mix(0.66, 1.24, stem);
+			height = mix(mix(0.27, 0.48, blade_tone) * mix(0.9, 1.1, stem), tall, meadow)
 				* mix(1.0, 0.55, forest_cover) * smoothstep(0.0, 0.85, density);
 		}
 		float angle = cell_random(cell, 293u + part_salt) * TAU;
@@ -313,6 +318,7 @@ void fragment() {
 	float slot_x = card_blade.x / slot_w;
 	float cover = 0.0;
 	float blade_id = 0.0;
+	vec2 head = vec2(0.0);
 	for (float k = -1.0; k <= 1.0; k += 1.0) {
 		float slot = floor(slot_x) + k;
 		vec2 h = hash22(vec2(slot + card_blade.y * 17.0, slot_w * 3.0 + card_blade.y));
@@ -320,10 +326,15 @@ void fragment() {
 		float t = blade_height / top;
 		float centre = slot + 0.5 + (h.y - 0.5) * 0.5 + (h.y - 0.5) * 1.6 * t * t;
 		float half_width = mix(0.36, 0.05, t) * step(t, 1.0);
+		// Only the tallest stems carry a spindle or a rare round flower.
+		float spike = max(0.0, 1.0 - abs(t - 0.92) * 13.0) * step(0.78, h.x);
+		float bloom = max(0.0, 1.0 - abs(t - 0.965) * 30.0) * step(0.997, h.x);
+		half_width += meadow * (0.18 * spike + 0.54 * bloom);
 		float c = half_width - abs(slot_x - centre);
 		if (c > cover) {
 			cover = c;
 			blade_id = h.x;
+			head = vec2(spike, bloom);
 		}
 	}
 	if (cover <= 0.0) {
@@ -346,6 +357,8 @@ void fragment() {
 	// Drier tips where the patch is tall; grain is its own colour.
 	vec3 dry = color * vec3(1.18, 1.10, 0.72);
 	color = mix(color, dry, (0.05 + 0.2 * blade_tone) * blade_height * (1.0 - field_cover) * blade_near);
+	color = mix(color, vec3(0.51, 0.39, 0.21), meadow * blade_near * min(1.0, head.x * 2.0));
+	color = mix(color, vec3(0.86, 0.81, 0.64), meadow * blade_near * min(1.0, head.y * 3.0));
 	// From the sward's shade at the base, the ground's own value under the blades, to a light tip,
 	// toned by the patch; a blade that has shrunk with distance is the ground's mean colour.
 	color *= mix(1.0, mix(GRASS_TURF_SHADE, BLADE_TIP_VALUE, blade_height) * mix(0.96, 1.04, blade_tone),
