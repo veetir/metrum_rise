@@ -128,18 +128,17 @@ void fragment() {
 	float washed = 1.0 - smoothstep(0.12, 1.02, UV.y + 0.17 * (broad - 0.5));
 	vec3 base = stone * (0.61 + 0.34 * broad + 0.24 * flakes + 0.19 * streak
 		+ 0.31 * (grit - 0.5) + 0.27 * (fleck - 0.5));
-	base = mix(base, vec3(0.057, 0.062, 0.051), lichen * 0.72);
+	// Newly split stone carries less lichen and staining than its back.
+	float age = UV.x < -10.0 ? 0.28 : 1.0;
+	base = mix(base, vec3(0.057, 0.062, 0.051), lichen * 0.72 * age);
 	float dark = 1.0 - smoothstep(0.24, 0.49, weathering * 0.65 + 0.21 * flakes + 0.14 * broad);
-	base *= 1.0 - 0.36 * dark;
+	base *= 1.0 - 0.36 * dark * age;
 	vec3 litter = mix(vec3(0.048, 0.038, 0.021), vec3(0.109, 0.086, 0.046), grit);
 	vec3 moss = mix(vec3(0.039, 0.049, 0.021), vec3(0.100, 0.111, 0.043), fleck);
 	vec3 soil = mix(litter, moss, smoothstep(0.23, 0.62, 0.65 * flakes + 0.35 * streak));
 	float creep = 1.0 - smoothstep(0.08, 0.28, margin - 0.09 * lichen);
 	if (cut_axis != 0.0) {
-		// The cleaved plane is brighter than the weathered back. Vertical
-		// drainage stains break at the benches, which collect soil instead.
-		float runoff = stain(p * vec2(1.7, 0.28) + flakes * 0.27);
-		base *= mix(0.75, 1.86, smoothstep(0.15, 0.69, runoff));
+		base = mix(base, stone, 0.22) * 1.23;
 	} else {
 		// A bench inherits only a fraction of the uncut margin's cover.
 		// Rust packs the dry pocket strength into the shelf tag.

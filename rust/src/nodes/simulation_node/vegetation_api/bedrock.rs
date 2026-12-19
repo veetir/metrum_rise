@@ -192,8 +192,8 @@ fn back_height(roads: &RoadbedSystem, p: Vector2, exposure: f32) -> f32 {
     let distance = offset.length() as f32;
     let rim = ((8.0 - distance) / 4.0).min(1.0) * (distance - 0.5).clamp(0.0, 1.0);
     let joint = value_noise(p.x * 0.48, p.y * 0.48, 641);
-    let blocks = (joint * 4.0).floor() * 0.46;
-    h + rim * (h * 4.0).min(1.0) * (1.42 + blocks)
+    let blocks = (joint * 4.0).floor() * 0.26;
+    h + rim * (h * 0.95).min(1.0) * (0.72 + blocks)
 }
 
 // Keep the crest of exposed granite when the grader cuts below it. Fill

@@ -174,7 +174,8 @@ impl Slabs {
                 continue;
             }
             let ledge = !planar && matches!(row, 1 | 3);
-            let pocket = if ledge && a.1.y.min(b.1.y).min(c.1.y) > 0.66 {
+            let shelf = ledge && normal.y > 0.70 * normal.length();
+            let pocket = if shelf && a.1.y.min(b.1.y).min(c.1.y) > 0.66 {
                 cover * ((c.0 - a.0).length() * 4.0 - 0.9).clamp(0.0, 1.0)
             } else {
                 0.0
@@ -182,7 +183,7 @@ impl Slabs {
             if pocket > 0.0 {
                 self.plant_shelf(a.0, b.0, c.0, pocket);
             }
-            let tag = if ledge { -11.0 + 0.8 * pocket } else { -12.0 };
+            let tag = if shelf { -11.0 + 0.8 * pocket } else { -12.0 };
             let k = self.positions.len() as i32;
             for (p, uv) in [a, b, c, d] {
                 self.positions.push(p);
@@ -220,19 +221,29 @@ fn column(world: &impl VegetationWorld, p: Vector3, h: Vector2) -> [(Vector3, Ve
     let joint = value_noise(p.x * 1.35, p.z * 1.35, 299);
     let rise = h.x.max(0.0);
     let width = (radius as f32 - 1.10) * (0.78 + 0.22 * joint);
+    // Each course runs out independently into an inclined split plane.
+    // Pinch both ends onto that plane without changing the common rim or toe.
+    let seam = value_noise(p.x * 0.24, p.z * 0.24, 913);
+    let high = ((seam - 0.48) * 4.5).clamp(0.0, 1.0);
+    let low = ((0.51 - seam) * 4.5).clamp(0.0, 1.0);
     let upper = rise * (0.09 + 0.42 * block);
     let lower = rise * (0.55 + 0.32 * joint);
     let at = |drop: f32, out: f32| {
         let pos = p + toward * (width * out) + Vector3::DOWN * drop;
         (pos, h - Vector2::splat(drop))
     };
+    let toe = 0.77 + 0.18 * joint;
+    let split = |drop: f32, step: f32, strength: f32| {
+        let slope = toe * drop / rise.max(0.001);
+        at(drop, slope + strength * (step - slope))
+    };
     [
         at(0.0, 0.0),
-        at(upper, 0.12 * joint),
-        at(upper + 0.035 * rise, 0.06 + 0.42 * block),
-        at(lower, 0.34 + 0.16 * joint),
-        at(lower + 0.04 * rise, 0.44 + 0.43 * joint),
-        at(rise, 0.77 + 0.18 * joint),
+        split(upper, 0.10 * joint, high),
+        split(upper + 0.035 * rise, 0.28 + 0.17 * block, high),
+        split(lower, 0.32 + 0.12 * joint, low),
+        split(lower + 0.04 * rise, 0.63 + 0.18 * joint, low),
+        at(rise, toe),
         at(rise + 0.55, 1.0),
     ]
 }
