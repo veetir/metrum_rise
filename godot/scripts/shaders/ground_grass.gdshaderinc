@@ -234,10 +234,10 @@ uniform sampler2D grass_care : hint_default_black, repeat_disable, filter_linear
 vec3 cared_turf(vec3 color, vec2 xz, float care) {
 	if (care <= 0.0) return color;
 	float worn_patch = noise2d(xz * 0.39);
-	float wear = smoothstep(0.55, 0.84, worn_patch + 0.22 * (noise2d(xz * 1.15) - 0.5));
-	vec3 green = mix(color, vec3(0.215, 0.321, 0.138), 0.63 * care);
+	float wear = smoothstep(0.67, 0.96, worn_patch + 0.33 * (noise2d(xz * 1.15) - 0.5));
+	vec3 green = mix(color, vec3(0.180, 0.276, 0.136), 0.63 * care);
 	green *= mix(vec3(1.09, 1.03, 0.98), vec3(0.87, 1.08, 1.02), care);
-	vec3 worn = mix(green, vec3(0.34, 0.288, 0.19), wear * (1.0 - care * care));
+	vec3 worn = mix(green, vec3(0.34, 0.288, 0.19), wear * (1.0 - care));
 	return mix(color, worn, smoothstep(0.0, 0.62, care));
 }
 
@@ -250,8 +250,8 @@ float summer_stand(vec2 xz) {
 
 // The albedo detail is strongly yellow. Cool both its ground and the blade roots
 // after luminance matching, leaving the dry end of the patch field warmer.
-vec3 summer_grass(vec3 color, vec2 xz) {
-	float dry = smoothstep(0.37, 0.71, summer_stand(xz));
+vec3 summer_grass(vec3 color, float stand) {
+	float dry = smoothstep(0.37, 0.71, stand);
 	return color * mix(vec3(0.66, 0.80, 1.04), vec3(1.05, 0.96, 1.10), dry);
 }
 
@@ -358,7 +358,7 @@ vec3 apply_grass_detail(vec3 color, vec3 grass_position, float grass_mask) {
 			* micro_visibility
 	);
 	float detail_mask = grass_mask * micro_visibility;
-	return mix(color, summer_grass(color, grass_position.xz), grass_mask) * mix(
+	return mix(color, summer_grass(color, summer_stand(grass_position.xz)), grass_mask) * mix(
 		1.0,
 		grass_detail_brightness(micro_grass, mid_grass, height_detail, grass_position.xz),
 		detail_mask
@@ -376,7 +376,7 @@ vec3 apply_grass_detail(vec3 color, vec3 grass_position, float grass_mask) {
 const float GRASS_TURF_SCALE = 1.25;
 // Distances over which the turf layer and the sward's shade fade out; the blades thin over the
 // same range (grass.gdshader), so the ground returns to its far colour where they end.
-const vec2 GRASS_TURF_FADE_M = vec2(28.0, 60.0);
+const vec2 GRASS_TURF_FADE_M = vec2(28.0, 52.0);
 // Value swing of the turf layer about its mean: blade tips light, the gaps between them dark.
 const float GRASS_TURF_CONTRAST = 1.1;
 // The ground between standing blades is their shaded depth; blade bases start from this value.
@@ -415,7 +415,7 @@ vec3 sample_grass_albedo_stochastic_lod(vec2 uv, float salt, float lod) {
 // three photo layers, each read at the mip whose texel spans GRASS_MEAN_SPAN_M of ground. A blade
 // takes this at its root: apply_grass_detail there would read mip 0 (a root has no screen
 // derivative), one random texel of the photo a blade, a different value and hue each.
-vec3 grass_ground_mean(vec3 color, vec3 grass_position) {
+vec3 grass_ground_mean(vec3 color, vec3 grass_position, float tone) {
 	float texels = float(textureSize(terrain_grass_albedo, 0).x) * GRASS_MEAN_SPAN_M;
 	vec3 macro_grass = sample_grass_albedo_stochastic_lod(grass_position.xz * terrain_grass_macro_scale, 11.0,
 		max(log2(texels * terrain_grass_macro_scale), 0.0));
@@ -430,7 +430,7 @@ vec3 grass_ground_mean(vec3 color, vec3 grass_position) {
 		master_strength * clamp(terrain_grass_mid_strength, 0.0, 1.0));
 	color = mix(color, grass_material_layer(color, micro_grass, grass_position.xz, 1.35, 0.42),
 		master_strength * clamp(terrain_grass_micro_strength, 0.0, 1.0));
-	return summer_grass(color, grass_position.xz);
+	return summer_grass(color, tone);
 }
 
 // Share of the turf layer at a distance from the camera.

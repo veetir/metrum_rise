@@ -13,7 +13,7 @@ const GRADED_MASK_SHADER := preload("res://scripts/shaders/grass_graded_mask.gds
 const GradedTiles := preload("res://scripts/renderers/terrain_graded_tiles.gd")
 const PipelineTemplate := preload("res://scripts/renderers/pipeline_template.gd")
 const CELL_M := 0.8
-# Farthest a card draws (grain; meadow shrinks into the ground by 60 m, see grass.gdshader). The
+# Farthest a card draws (grain; meadow shrinks into the ground by 52 m, see grass.gdshader). The
 # vertex shader runs for every cell of the window whether its cards draw or not, so the window is no larger
 # than the fade, and it shrinks as the camera rises: a camera RADIUS_M above the ground draws
 # none, and the terrain's wind waves (grass_wind.gdshaderinc) carry the wind from there.

@@ -170,7 +170,7 @@ void vertex() {
 	float ground_y = surface.x;
 	root_position = vec3(xz.x, ground_y - 0.025, xz.y);
 	float distance_m = length(CAMERA_POSITION_WORLD - root_position);
-	float density = 1.0 - smoothstep(mix(28.0, 45.0, field_cover), mix(60.0, 70.0, field_cover), distance_m);
+	float density = 1.0 - smoothstep(mix(GRASS_TURF_FADE_M.x, 45.0, field_cover), mix(GRASS_TURF_FADE_M.y, 70.0, field_cover), distance_m);
 	if (near_fade_m.y > 0.0) {
 		// Grain keeps the far layer's rows; a finer grid between them would break them.
 		density = (1.0 - smoothstep(near_fade_m.x, near_fade_m.y, distance_m)) * (1.0 - field_cover);
@@ -342,9 +342,9 @@ void fragment() {
 		float centre = slot + 0.5 + (h.y - 0.5) * 0.5 + (h.y - 0.5) * 1.6 * t * t;
 		float half_width = mix(0.36, 0.05, t) * step(t, 1.0);
 		// Only the tallest stems carry a spindle or a rare round flower.
-		float spike = max(0.0, 1.0 - abs(t - 0.92) * 13.0) * step(0.78, h.x);
+		float spike = max(0.0, 1.0 - abs(t - 0.92) * 13.0) * step(0.93 - 0.075 * blade_tone, h.x);
 		float bloom = max(0.0, 1.0 - abs(t - 0.965) * 30.0) * step(0.997, h.x);
-		half_width += meadow * (0.18 * spike + 0.54 * bloom);
+		half_width += meadow * (0.11 * spike + 0.54 * bloom);
 		float c = half_width - abs(slot_x - centre);
 		if (c > cover) {
 			cover = c;
@@ -358,7 +358,7 @@ void fragment() {
 	float macro = macro_variation(root_position.xz);
 	vec3 color = terrain_surface_color(root_position.y, macro, 0.0);
 	color = apply_natural_land_variation(color, root_position.xz, 0.0, 0.0, 0.0, 0.0, 0.0);
-	color = cared_turf(grass_ground_mean(color, root_position), root_position.xz, care);
+	color = cared_turf(grass_ground_mean(color, root_position, blade_tone), root_position.xz, care);
 	vec3 floor_color = mix(vec3(0.26, 0.33, 0.20), vec3(0.25, 0.37, 0.24), macro);
 	floor_color *= dot(color, vec3(0.2126, 0.7152, 0.0722)) / dot(floor_color, vec3(0.2126, 0.7152, 0.0722));
 	color = mix(color, floor_color * 0.72, forest_cover);
@@ -372,7 +372,7 @@ void fragment() {
 	// Drier tips where the patch is tall; grain is its own colour.
 	vec3 dry = color * vec3(1.18, 1.10, 0.72);
 	color = mix(color, dry, (0.05 + 0.2 * blade_tone) * blade_height * (1.0 - field_cover) * blade_near);
-	color = mix(color, vec3(0.51, 0.39, 0.21), meadow * blade_near * min(1.0, head.x * 2.0));
+	color = mix(color, vec3(0.45, 0.35, 0.19), meadow * blade_near * head.x);
 	color = mix(color, vec3(0.86, 0.81, 0.64), meadow * blade_near * min(1.0, head.y * 3.0));
 	// From the sward's shade at the base, the ground's own value under the blades, to a light tip,
 	// toned by the patch; a blade that has shrunk with distance is the ground's mean colour.
