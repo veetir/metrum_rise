@@ -29165,8 +29165,13 @@ keeps normals continuous across tiles. Generated trees, bushes and boulders skip
 rock. The mesh clears engineered ground and local parcel bounds. Parcel geometry changes
 invalidate cover through the existing land chunk revision walk. Picking keeps the base
 surface. The patch draws two index levels with cloud lighting, lichen and a wet and washed
-waterline. Relief sinks into the far granite between 230 and 430 m. Backdrop exposure
-and separate loose blocks remain open.
+waterline. Backdrop exposure and separate loose blocks remain open.
+
+Player review (`VEG-48`, 2026-12-19). The camera samples the jittered near triangles on
+natural terrain, including on load. The floor lattice, vegetation and grass reserve the
+exposure fringe from 0.10. Engineering picks retain the underlying grade. Resident patches
+keep the coarse slab over humus at distance. Filtered mineral grains and lichen replace
+the drawn fissures. The geometry supplies the joints.
 
 Pine mire leaves rock heath (`VEG-46`, 2026-12-15): räme is a wet pine bog of sphagnum and dwarf
 shrubs on peat, never lichen, so drawing it with the lichen heath said the wrong thing. It now

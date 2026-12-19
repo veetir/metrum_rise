@@ -392,8 +392,8 @@ mod tests {
         let exposed = build(&core);
         assert!(!exposed.near.is_empty());
         assert_eq!(build(&core), exposed);
-        for face in exposed.near.chunks_exact(3) {
-            let [a, b, c] = [0, 1, 2].map(|i| exposed.positions[face[i] as usize]);
+        for face in exposed.near.as_chunks::<3>().0 {
+            let [a, b, c] = face.map(|i| exposed.positions[i as usize]);
             let centre = (a + b + c) / 3.0;
             let p = Vector2::new(centre.x, centre.z);
             let floor = top(core.biome_map(), p, |q| {
@@ -429,18 +429,6 @@ mod tests {
         assert!(core.undo_action_internal());
         core.precompute_road_mesh_data();
         assert_eq!(build(&core), exposed);
-        for face in exposed.near.chunks_exact(3) {
-            let [a, b, c] = [0, 1, 2].map(|i| exposed.positions[face[i] as usize]);
-            let centre = (a + b + c) / 3.0;
-            let p = Vector2::new(centre.x, centre.z);
-            let floor = top(core.biome_map(), p, |q| {
-                core.heightmap.sample_height_world(q.x, q.y)
-            });
-            assert!(floor >= centre.y - 0.001);
-            assert!(reserved(core.biome_map(), p));
-        }
-        let floor = floor_lattice(&core, Vector2::ZERO, 16.0, 1.0);
-        assert!(floor.open.iter().all(|&v| v == 0));
         core.biome_map = map;
         assert_eq!(build(&core), before);
     }

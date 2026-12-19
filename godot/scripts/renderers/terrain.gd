@@ -1934,7 +1934,6 @@ func _commit_slabs(parent: MeshInstance3D, mesh: ArrayMesh) -> void:
 		var material := ShaderMaterial.new()
 		material.shader = BEDROCK_SHADER
 		slabs.material_override = material
-		slabs.visibility_range_end = 450.0
 		parent.add_child(slabs)
 	slabs.position = -parent.position
 	slabs.mesh = mesh

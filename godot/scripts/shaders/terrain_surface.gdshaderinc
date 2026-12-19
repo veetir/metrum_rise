@@ -433,8 +433,6 @@ const float UNDERSTORY_FAR_AMBIENT = 0.348;
 // A shore's bed under shallow water: dark brownish-olive humus silt, low in saturation (a
 // redder brown read as a rust ring round the lake), linear albedo, reached at LAKE_BED_DEPTH_M.
 const vec3 LAKE_BED_COLOR = vec3(0.040, 0.041, 0.029);
-// Dry grey granite, linear albedo (VEG-48): a constant until the granite material lands.
-const vec3 GRANITE_DRY_COLOR = vec3(0.185, 0.177, 0.170);
 const float GRANITE_DRY_ROUGHNESS = 0.69;
 const float LAKE_BED_DEPTH_M = 0.25;
 
@@ -1101,10 +1099,9 @@ void fragment() {
 				understory_share = understory_ground_share(var_world_pos.xz, crowns, open_share);
 				color = mix(color, understory_far * lift, understory_share);
 			}
-			// Dark humus in the gaps. The flat granite takes over as the raised slabs recede.
-			vec3 rock_base = mix(vec3(0.083, 0.085, 0.054), GRANITE_DRY_COLOR,
-				smoothstep(230.0, 410.0, var_view_distance_m));
-			color = mix(color, rock_base, granite);
+			// The patch's coarse slab still owns the distant backs. Only
+			// the humus between them is visible on the terrain.
+			color = mix(color, vec3(0.083, 0.085, 0.054), granite);
 			understory_share *= 1.0 - granite;
 #ifndef TERRAIN_BACKDROP
 			// Under water the ground is a lake bed, not the grass or the floor colour of the bank:

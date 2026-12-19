@@ -10,14 +10,17 @@ varying vec3 rock_world;
 
 void vertex() {
 	rock_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	float retreat = smoothstep(230.0, 430.0, distance(CAMERA_POSITION_WORLD, rock_world));
-	VERTEX.y -= retreat * (max(UV.x, 0.0) + 0.6);
 }
 
+// Hash integer cells before conversion to float. At map scale small mineral
+// cells lose most of their low bits in a floating-point hash.
 float grain_hash(vec2 p) {
-	vec3 q = fract(p.xyx * vec3(0.1031, 0.1030, 0.0973));
-	q += dot(q, q.yzx + 33.33);
-	return fract((q.x + q.y) * q.z);
+	uvec2 cell = uvec2(ivec2(p));
+	uint h = cell.x * 0x27d4eb2du ^ cell.y * 0x165667b1u;
+	h ^= h >> 15u;
+	h *= 0x2c1b3c6du;
+	h ^= h >> 12u;
+	return float(h & 65535u) / 65535.0;
 }
 
 float grain(vec2 p) {
@@ -34,35 +37,41 @@ void fragment() {
 	NORMAL = normalize(mix(NORMAL, face, 0.26));
 	vec2 p = rock_world.xz;
 	vec2 g = vec2(dot(p, vec2(0.868, 0.497)), dot(p, vec2(-0.497, 0.868)));
-	float footprint = max(0.015, length(fwidth(p)));
+	float footprint = length(fwidth(p));
 	float weathering = grain(g * vec2(0.072, 0.19));
 	float broad = grain(g * vec2(0.21, 0.63));
-	float streak = grain(g * vec2(0.42, 3.3) + 1.4 * broad);
-	float flakes = mix(grain(p * 2.6), 0.5, smoothstep(0.23, 0.90, footprint));
-	float grit = mix(grain(p * 13.0), 0.5, smoothstep(0.045, 0.19, footprint));
-	float lichen = smoothstep(0.56, 0.69, 0.32 * broad + 0.36 * flakes + 0.32 * grit);
+	float streak = mix(grain(g * vec2(0.42, 3.3) + 1.4 * broad), 0.5,
+		smoothstep(0.10, 0.39, footprint));
+	float flakes = mix(grain(p * 2.6), 0.5, smoothstep(0.15, 0.51, footprint));
+	// Rotated bands of feldspar and mica. Average each octave to neutral
+	// independently as the pixel comes to span a mineral cell.
+	vec2 q = vec2(dot(p, vec2(0.6, 0.8)), dot(p, vec2(-0.8, 0.6)));
+	float grit = mix(grain(q * 15.0), 0.5, smoothstep(0.03, 0.084, footprint));
+	float crystals = 0.0;
+	float spots = 0.0;
+	if (footprint < 0.04) {
+		float chips = grain(p * 47.0 + grit * 0.83);
+		float dust = grain(q * 127.0);
+		float fines = grain(p * 289.0);
+		float chip_weight = 1.0 - smoothstep(0.009, 0.04, footprint);
+		float dust_weight = 1.0 - smoothstep(0.003, 0.015, footprint);
+		float fine_weight = 1.0 - smoothstep(0.0015, 0.006, footprint);
+		crystals = (smoothstep(0.25, 0.75, chips) - 0.5) * chip_weight * 0.72
+			+ (dust - 0.5) * dust_weight * 1.33 + (fines - 0.5) * fine_weight * 1.25;
+		spots = smoothstep(0.65, 0.76, 0.52 * grit + 0.33 * chips + 0.15 * dust) * chip_weight;
+	}
+	float lichen = smoothstep(0.52, 0.74, 0.32 * broad + 0.36 * flakes + 0.32 * grit + 0.13 * crystals);
 	float seams = 1.0 - smoothstep(0.07, 0.54, UV.x + (flakes - 0.5) * 0.46 + (weathering - 0.5) * 0.44);
 	float dry = smoothstep(0.27, 0.41, UV.y + 0.08 * (flakes - 0.5));
 	float washed = 1.0 - smoothstep(0.51, 0.81, UV.y + 0.17 * (broad - 0.5));
-	vec3 base = stone * (0.36 + 0.54 * broad + 0.37 * flakes + 0.38 * streak + 0.65 * (grit - 0.5));
-	base = mix(base, vec3(0.32, 0.33, 0.27), lichen * 0.79);
-	// Fine dark mineral seams crossing the much wider, modelled joints.
-	vec2 fault = vec2(g.x + 0.37 * g.y, g.y - 0.08 * g.x)
-		+ vec2(2.2, -1.6) * weathering + 0.49 * broad + 0.11 * flakes;
-	vec2 spacing = vec2(8.7, 5.2);
-	vec2 band = floor(fault / spacing);
-	vec2 offset = vec2(grain_hash(vec2(band.x, 3.0)), grain_hash(vec2(7.0, band.y)));
-	vec2 line = abs(fract(fault / spacing) - (0.19 + 0.62 * offset)) * spacing;
-	vec2 cracks = 1.0 - smoothstep(vec2(0.009), vec2(0.029 + footprint), line);
-	// Let one set die away where the other is strong, avoiding a continuous grid.
-	float broken = smoothstep(0.32, 0.68, weathering + 0.33 * (broad - 0.5));
-	base *= 1.0 - 0.76 * mix(cracks.x, cracks.y, broken)
-		* smoothstep(0.29, 0.61, streak) * min(1.0, 0.067 / footprint);
+	vec3 base = stone * (0.54 + 0.43 * broad + 0.29 * flakes + 0.21 * streak + 0.37 * (grit - 0.5));
+	base = mix(base, vec3(0.30, 0.32, 0.25), lichen * 0.76);
 	float dark = 1.0 - smoothstep(0.24, 0.49, weathering * 0.65 + 0.21 * flakes + 0.14 * broad);
 	base *= 1.0 - 0.44 * dark;
 	base = mix(base, vec3(0.069, 0.076, 0.037), seams * 0.86);
 	base = mix(base, stone * 1.49, washed * 0.75);
-	ALBEDO = base * mix(0.18, 1.0, dry);
+	base = mix(base, vec3(0.39, 0.41, 0.29), spots * 0.81);
+	ALBEDO = base * clamp(1.0 + crystals, 0.24, 2.1) * mix(0.18, 1.0, dry);
 	ROUGHNESS = mix(0.39, 0.91, dry);
 	SPECULAR = specular;
 }
