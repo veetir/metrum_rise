@@ -7,7 +7,7 @@ render_mode cull_disabled;
 #endif
 
 uniform float specular = 0.22;
-uniform vec3 stone = vec3(0.178, 0.186, 0.202);
+uniform vec3 stone = vec3(0.118, 0.125, 0.137);
 #include "res://scripts/shaders/standard_light.gdshaderinc"
 
 varying vec3 rock_world;
@@ -97,13 +97,14 @@ void fragment() {
 	float seams = 1.0 - smoothstep(0.07, 0.54, UV.x + (flakes - 0.5) * 0.46 + (weathering - 0.5) * 0.44);
 	float dry = smoothstep(0.27, 0.41, UV.y + 0.08 * (flakes - 0.5));
 	float washed = 1.0 - smoothstep(0.51, 0.81, UV.y + 0.17 * (broad - 0.5));
-	vec3 base = stone * (0.54 + 0.43 * broad + 0.29 * flakes + 0.21 * streak + 0.31 * (grit - 0.5) + 0.33 * (fleck - 0.5));
-	base = mix(base, vec3(0.30, 0.32, 0.25), lichen * 0.76);
+	vec3 base = stone * (0.61 + 0.34 * broad + 0.24 * flakes + 0.19 * streak
+		+ 0.31 * (grit - 0.5) + 0.27 * (fleck - 0.5));
+	base = mix(base, vec3(0.057, 0.062, 0.051), lichen * 0.72);
 	float dark = 1.0 - smoothstep(0.24, 0.49, weathering * 0.65 + 0.21 * flakes + 0.14 * broad);
-	base *= 1.0 - 0.44 * dark;
-	base = mix(base, vec3(0.069, 0.076, 0.037), seams * 0.86);
-	base = mix(base, stone * 1.49, washed * 0.75);
-	base = mix(base, vec3(0.39, 0.41, 0.29), spots * 0.81);
+	base *= 1.0 - 0.36 * dark;
+	base = mix(base, vec3(0.054, 0.061, 0.032), seams * 0.88);
+	base = mix(base, stone * 1.21, washed * 0.50);
+	base = mix(base, vec3(0.24, 0.26, 0.19), spots * 0.64);
 	ALBEDO = base * clamp(1.0 + crystals, 0.24, 2.1) * mix(0.18, 1.0, dry);
 	ROUGHNESS = mix(0.39, 0.91, dry);
 	SPECULAR = specular;
