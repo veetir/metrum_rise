@@ -161,7 +161,7 @@ impl Slabs {
         } else {
             let mid = (left[0].0 + right[0].0) * 0.5;
             let exposure = world.biome_map().exposure_at(mid.x, mid.z);
-            let back = rise(Vector2::new(mid.x, mid.z), exposure);
+            let back = rise(world.biome_map(), Vector2::new(mid.x, mid.z), exposure);
             ((0.53 - back) / 0.49).clamp(0.0, 1.0)
         };
         for row in 0..if planar { 1 } else { last } {

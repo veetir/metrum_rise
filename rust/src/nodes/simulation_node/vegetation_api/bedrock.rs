@@ -4,6 +4,7 @@
 
 use super::*;
 
+use crate::simulation::biome::BiomeMap;
 use crate::simulation::network::roadbed::{RoadVec2, RoadbedSystem};
 use crate::simulation::vegetation::value_noise;
 pub(in crate::nodes::simulation_node) use picking::pick;
@@ -32,7 +33,7 @@ fn rib(t: f32, lee: f32) -> f32 {
     x * (2.0 - x)
 }
 
-pub(super) fn rise(p: Vector2, exposure: f32) -> f32 {
+fn rise(map: &BiomeMap, p: Vector2, exposure: f32) -> f32 {
     if exposure < 0.085 {
         return -0.45;
     }
@@ -49,7 +50,22 @@ pub(super) fn rise(p: Vector2, exposure: f32) -> f32 {
         (u + 0.37 * v + 5.0 * fold + 1.8 * shear) / (LAKE.spacing * 1.28),
         0.45,
     );
-    let dome = a * (0.20 + 0.80 * b);
+    let mut dome = a * (0.20 + 0.80 * b);
+    // Wide strokes remove the natural interruptions between ribs. Cross
+    // them with broader oblique beds and let some panels lie nearly flat.
+    let paint = if exposure > 0.65 {
+        map.painted_rock_share(p.x, p.y) * ((exposure - 0.65) / 0.35).min(1.0)
+    } else {
+        0.0
+    };
+    if paint > 0.0 {
+        let grain = value_noise(u / 22.0, v / 26.0, 504);
+        let bed = rib((u - 0.62 * v + 8.0 * shear) / (1.85 * LAKE.spacing), 0.58);
+        let cross = ((grain - 0.18) * 1.65).clamp(0.0, 1.0);
+        let strength = ((fold + 0.4 * grain - 0.42) * 1.9).clamp(0.0, 1.0);
+        let panel = (dome + (bed - dome) * cross) * strength;
+        dome += (panel - dome) * paint;
+    }
     // A transverse fracture leaves an occasional upstanding block at the joint.
     let block = ((shear + breakage - 1.23) * 3.5).clamp(0.0, 1.0);
     let crest = dome + (1.0 - LAKE.roundness) * dome * (1.0 - dome);
@@ -122,7 +138,7 @@ fn top(
         let q = vertex_xz(anchor + Vector2::new(x - 1.0, z - 1.0));
         *point = Vector3::new(
             q.x,
-            height(q) + back_height(roads, q, map.exposure_at(q.x, q.y)),
+            height(q) + back_height(roads, map, q, map.exposure_at(q.x, q.y)),
             q.y,
         );
     }
@@ -181,8 +197,8 @@ fn natural(class: GroundClass, road: bool, occupied: bool) -> bool {
 
 // A blasted lip leaves a broken course of blocks on existing exposed
 // backs. Fade it into the natural relief within one biome texel.
-fn back_height(roads: &RoadbedSystem, p: Vector2, exposure: f32) -> f32 {
-    let h = rise(p, exposure);
+fn back_height(roads: &RoadbedSystem, map: &BiomeMap, p: Vector2, exposure: f32) -> f32 {
+    let h = rise(map, p, exposure);
     if h <= 0.0 {
         return h;
     }
@@ -199,7 +215,7 @@ fn back_height(roads: &RoadbedSystem, p: Vector2, exposure: f32) -> f32 {
 // Keep the crest of exposed granite when the grader cuts below it. Fill
 // buries the slab. Do not turn buried hollows into rock on an excavated bank.
 fn relief(world: &impl VegetationWorld, p: Vector2, ground: f32, exposure: f32) -> f32 {
-    let h = back_height(world.roadbed(), p, exposure);
+    let h = back_height(world.roadbed(), world.biome_map(), p, exposure);
     let delta = world.terrain().sample_height_world(p.x, p.y) - ground;
     h + delta.min(0.0) + delta.max(0.0) * (h * 5.0).clamp(0.0, 1.0)
 }
@@ -419,6 +435,14 @@ mod tests {
             local
         };
         let flat = compare(&mut core);
+        let paint = crate::simulation::biome::ROCK_ADD;
+        core.paint_biome_internal(Vector2::ZERO, 48.0, paint, 8)
+            .unwrap();
+        assert!(core.end_biome_stroke_internal());
+        assert_eq!(core.biome_map.painted_rock_share(0.0, 0.0), 1.0);
+        assert!(!compare(&mut core).near.is_empty());
+        assert!(core.undo_action_internal());
+        assert_eq!(compare(&mut core), flat);
         core.begin_game_terrain_stroke(
             TerrainBrushMode::Raise,
             Vector2::ZERO,

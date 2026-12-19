@@ -29184,7 +29184,11 @@ Earthworks still target the source grade.
 City cuts and painting (`VEG-48`, 2026-12-19). Mixed 8 m tiles clip metre triangles
 against road bands, pads, paving and oriented lots. Two stepped benches face the
 nearest exposed band, leaving roughly 1–1.5 m of crushed stone. A broken crest
-tapers over 8 m. Dry shelves carry two optional patch batches of heather and pine.
+tapers over 8 m. Fresh cuts (2026-12-19) taper each course into bare granite.
+Wide, dry shelves can carry a sparse crowberry batch where the uncut rock
+would hold soil. Filtered grey grit fills the shoulder. Explicit exposure
+strokes blend in broad oblique beds and flatter panels through the same
+height function for mesh, plant clearance, camera and picking.
 The rim extends below grade. Both detail levels use the same cut. Fill buries
 rock and removal rebuilds the natural back. Soil pockets retain heath. Loose
 stones on slabs fade with their full models at 33–36 m. Forest scatter leaves

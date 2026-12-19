@@ -523,19 +523,34 @@ impl BiomeMap {
     /// samples' bytes. O(1), no allocation.
     #[inline]
     pub(crate) fn exposure_at(&self, world_x: f32, world_z: f32) -> f32 {
+        self.bilinear_byte(&self.exposure, world_x, world_z, f32::from) / 255.0
+    }
+
+    /// Bilinear influence of explicit expose strokes, fading to zero on natural backs.
+    pub(crate) fn painted_rock_share(&self, x: f32, z: f32) -> f32 {
+        self.bilinear_byte(&self.classes, x, z, |byte| {
+            f32::from(rock_bits(byte) == ROCK_ADD)
+        })
+    }
+
+    #[inline]
+    fn bilinear_byte(
+        &self,
+        grid: &SparseChunkGrid<u8>,
+        world_x: f32,
+        world_z: f32,
+        decode: impl Fn(u8) -> f32,
+    ) -> f32 {
         let (gx, gz) = self.lattice.grid_coords(world_x, world_z);
         let x0 = gx.floor() as usize;
         let z0 = gz.floor() as usize;
         let x1 = (x0 + 1).min(self.lattice.width.saturating_sub(1));
         let z1 = (z0 + 1).min(self.lattice.height.saturating_sub(1));
         let (fx, fz) = (gx - x0 as f32, gz - z0 as f32);
-        let [a, b, c, d] = self
-            .exposure
-            .get_bilinear_cells(x0, x1, z0, z1)
-            .map(f32::from);
+        let [a, b, c, d] = grid.get_bilinear_cells(x0, x1, z0, z1).map(decode);
         let top = a + (b - a) * fx;
         let bottom = c + (d - c) * fx;
-        (top + (bottom - top) * fz) / 255.0
+        top + (bottom - top) * fz
     }
 
     /// World position of sample `(x, z)`.
