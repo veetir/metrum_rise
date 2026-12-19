@@ -489,9 +489,9 @@ func _run() -> void:
 		"8 opens every land type")
 	slots[7][1].call()
 	_expect(biome.option_index == 1 and panel._option_buttons[1].button_pressed, "8 again steps to the next land type")
-	panel._option_buttons[3].pressed.emit()
-	_expect(biome.option_index == 3 and biome.OPTIONS[3].label == "Rocky forest", "a land type tile picks itself")
-	_expect(biome.option_color(3).is_equal_approx(Color8(143, 143, 153)), "a land type shows the biome view's colour")
+	panel._option_buttons[2].pressed.emit()
+	_expect(biome.option_index == 2 and biome.OPTIONS[2].label == "Rocky forest", "a land type tile picks itself")
+	_expect(biome.option_color(2).is_equal_approx(Color8(143, 143, 153)), "a land type shows the biome view's colour")
 	_expect(MetrumDebug.visual_mode_index("terrain_visual") == 15 or get_root().get_node_or_null("DebugConsole") == null,
 		"the biome brush turns the biome view on")
 	panel._biome_button.pressed.emit()

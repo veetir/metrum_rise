@@ -12,20 +12,17 @@ signal option_changed(index: int)
 
 const UIStyle := preload("res://scripts/ui/ui_style.gd")
 const RoadHUD := preload("res://scripts/ui/road_tool_hud.gd")
-## The paintable classes in menu order: the class id (`Biome` in `simulation/biome.rs`), the name
-## and what it is. Water is the lakes' own and never painted.
+## The paintable classes in menu order: the class id (`Biome` in `simulation/biome.rs`), the name,
+## what it is and its menu picture under `assets/ui/biomes/`. Water is the lakes' own and never
+## painted. Only the classes the current art covers are offered; herb-rich forest (1), the three
+## mires (4-6), esker (9) and clearcut (10) still load, draw and generate, but are not painted
+## from the menu until their look is worked on.
 const OPTIONS := [
-	{"class": 0, "label": "Mesic forest", "detail": "Spruce and pine over bilberry and moss"},
-	{"class": 1, "label": "Herb-rich forest", "detail": "Birch, spruce and aspen over ferns and herbs"},
-	{"class": 2, "label": "Dry heath", "detail": "Pine over lingonberry, heather and lichen"},
-	{"class": 3, "label": "Rocky forest", "detail": "Thin pine on bedrock and lichen"},
-	{"class": 4, "label": "Spruce mire", "detail": "Spruce on peat and sphagnum"},
-	{"class": 5, "label": "Pine mire", "detail": "Low pine on bog and dwarf shrubs"},
-	{"class": 6, "label": "Open mire", "detail": "Sedge and sphagnum, no trees"},
-	{"class": 7, "label": "Lakeshore", "detail": "Sedge, reeds and stones by the water"},
-	{"class": 8, "label": "Meadow", "detail": "Grass and herbs, no forest"},
-	{"class": 9, "label": "Esker", "detail": "Pine on a dry gravel ridge"},
-	{"class": 10, "label": "Clearcut", "detail": "Felled ground and young regrowth"},
+	{"class": 0, "label": "Mesic forest", "detail": "Spruce and pine over bilberry and moss", "picture": "mesic_forest"},
+	{"class": 2, "label": "Dry heath", "detail": "Pine over lingonberry, heather and lichen", "picture": "dry_heath"},
+	{"class": 3, "label": "Rocky forest", "detail": "Thin pine on bedrock and lichen", "picture": "rocky_forest"},
+	{"class": 7, "label": "Lakeshore", "detail": "Sedge, reeds and stones by the water", "picture": "lakeshore"},
+	{"class": 8, "label": "Meadow", "detail": "Grass and herbs, no forest", "picture": "meadow"},
 ]
 ## The terrain debug view that colours the land by class (`terrain_biome_debug.gd`).
 const BIOME_VIEW := "15"
@@ -33,6 +30,8 @@ const BIOME_VIEW := "15"
 const ROCK_ADD := 16
 const ROCK_ERASE := 32
 const ROCK_LABELS := {ROCK_ADD: "Expose rock", ROCK_ERASE: "Cover rock"}
+## The menu pictures of the exposure instructions, under `assets/ui/biomes/`.
+const ROCK_PICTURES := {ROCK_ADD: "expose_rock", ROCK_ERASE: "cover_rock"}
 const MIN_RADIUS_M := 8.0
 const DEFAULT_RADIUS_M := 32.0
 # Geometric, as the vegetation brush steps.
