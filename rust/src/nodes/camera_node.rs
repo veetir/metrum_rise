@@ -200,6 +200,17 @@ impl CameraNode {
         self.water_clearance_pending = true;
     }
 
+    /// Recheck a saved eye against newly derived relief while load owns the simulation bind.
+    pub(crate) fn clear_loaded_ground(&mut self, simulation: &SimulationNode) {
+        let offset = self.camera_offset();
+        if self.terrain_clearance_enabled && offset.y >= 0.0 {
+            let eye = self.pivot + offset;
+            let floor = simulation.camera_ground(Vector2::new(eye.x, eye.z));
+            self.pivot.y += (floor + self.terrain_camera_clearance_m - eye.y).max(0.0);
+            self.apply_camera_transform(offset);
+        }
+    }
+
     /// The orbit view as `[pivot_x, pivot_y, pivot_z, yaw, pitch, distance, orthogonal]`, so a
     /// caller such as a benchmark can return to exactly this view with `set_view_state`.
     #[func]
@@ -471,7 +482,7 @@ impl CameraNode {
         self.simulation_node.as_ref().map(|simulation| {
             simulation
                 .bind()
-                .get_height_at(Vector2::new(world_x, world_z))
+                .camera_ground(Vector2::new(world_x, world_z))
         })
     }
 

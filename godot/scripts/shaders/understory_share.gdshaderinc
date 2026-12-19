@@ -108,6 +108,10 @@ float understory_rock_share(vec2 world_xz, vec4 land_cover) {
 // shore grows no blade. uv is the land cover texture's coordinate of the point.
 float understory_share_at(vec2 world_xz, vec2 uv) {
 	vec4 land_cover = texture(land_cover_texture, uv);
+	// Match bedrock::reserved at the root before drawing a grass clump.
+	if (land_cover.a >= 0.10) {
+		return 1.0;
+	}
 	float granite = understory_rock_share(world_xz, land_cover);
 	float floor_share = understory_set(understory_class_at(world_xz)) < 0 ? 0.0
 		: understory_ground_share(world_xz, understory_stand(land_cover),

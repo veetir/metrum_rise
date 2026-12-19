@@ -97,7 +97,9 @@ impl SimulationNode {
                 self.clear_runtime_render_async_jobs();
                 self.refresh_snapshot_from_core();
                 if let (Some(state), Some(mut camera)) = (camera_state, self.active_game_camera()) {
-                    camera.bind_mut().restore_saved_state(state);
+                    let mut camera = camera.bind_mut();
+                    camera.restore_saved_state(state);
+                    camera.clear_loaded_ground(self);
                 }
                 true
             }

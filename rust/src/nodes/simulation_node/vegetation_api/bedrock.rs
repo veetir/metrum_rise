@@ -57,6 +57,78 @@ pub(super) fn rise(p: Vector2, exposure: f32) -> f32 {
         .max(-0.45)
 }
 
+fn vertex_xz(q: Vector2) -> Vector2 {
+    let jitter = |salt| (unit(q.x as i32, q.y as i32, salt) - 0.5) * 0.48;
+    q + Vector2::new(
+        if q.x as i32 % 8 == 0 {
+            0.0
+        } else {
+            jitter(381)
+        },
+        if q.y as i32 % 8 == 0 {
+            0.0
+        } else {
+            jitter(932)
+        },
+    )
+}
+
+// Even maximum breakage cannot lift a vertex below (0.88 - 0.48) / 2.55.
+// Reserve the fringe too, for jitter, coarse triangles and the plant's footprint.
+pub(super) fn reserved(map: &crate::simulation::biome::BiomeMap, p: Vector2) -> bool {
+    map.exposure_at(p.x, p.y) >= 0.10
+}
+
+// Reproduce the near mesh's diagonal and barycentric height. Jitter is under
+// a quarter metre so only cells touching this 3 x 3 neighbourhood can contain p.
+fn top(
+    map: &crate::simulation::biome::BiomeMap,
+    p: Vector2,
+    height: impl Fn(Vector2) -> f32,
+) -> f32 {
+    let ground = height(p);
+    let mut points = [Vector3::ZERO; 16];
+    for (i, point) in points.iter_mut().enumerate() {
+        let q = vertex_xz(p.floor() + Vector2::new((i % 4) as f32 - 1.0, (i / 4) as f32 - 1.0));
+        *point = Vector3::new(q.x, height(q) + rise(q, map.exposure_at(q.x, q.y)), q.y);
+    }
+    for k in [0, 1, 2, 4, 5, 6, 8, 9, 10] {
+        let [a, b, c, d] = [k, k + 1, k + 4, k + 5].map(|i| points[i]);
+        let faces = if (a.y - d.y).abs() < (b.y - c.y).abs() {
+            [[a, b, d], [a, d, c]]
+        } else {
+            [[a, b, c], [b, d, c]]
+        };
+        for [a, b, c] in faces {
+            let xz = |v: Vector3| Vector2::new(v.x, v.z);
+            let u = xz(b - a);
+            let v = xz(c - a);
+            let w = p - xz(a);
+            let x = w.cross(v) / u.cross(v);
+            let y = u.cross(w) / u.cross(v);
+            if x >= -0.00001 && y >= -0.00001 && x + y <= 1.00001 {
+                return ground.max(a.y + x * (b.y - a.y) + y * (c.y - a.y));
+            }
+        }
+    }
+    ground
+}
+
+impl SimulationNode {
+    /// Camera clearance uses the published world even before patch streaming starts.
+    pub(crate) fn camera_ground(&self, p: Vector2) -> f32 {
+        let snapshot = self.snapshot.read().unwrap();
+        let Some(surface) = &snapshot.queries.surface else {
+            return 0.0;
+        };
+        let height = |q| surface.height_at(q);
+        match &snapshot.biome_map {
+            Some(map) if map.exposure_at(p.x, p.y) > 0.0 => top(map, p, height),
+            _ => height(p),
+        }
+    }
+}
+
 #[derive(Default, Debug, PartialEq)]
 pub(super) struct Slabs {
     positions: Vec<Vector3>,
@@ -160,11 +232,7 @@ impl Slabs {
                     for z in -1..=9 {
                         for x in -1..=9 {
                             let q = at(x, z);
-                            let jitter = |salt| (unit(q.x as i32, q.y as i32, salt) - 0.5) * 0.48;
-                            let p = q + Vector2::new(
-                                if x % 8 == 0 { 0.0 } else { jitter(381) },
-                                if z % 8 == 0 { 0.0 } else { jitter(932) },
-                            );
+                            let p = vertex_xz(q);
                             let px = p.x.into();
                             let pz = p.y.into();
                             let ground = surface.ground_height_near(px, pz, scratch) as f32;
@@ -324,6 +392,18 @@ mod tests {
         let exposed = build(&core);
         assert!(!exposed.near.is_empty());
         assert_eq!(build(&core), exposed);
+        for face in exposed.near.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| exposed.positions[face[i] as usize]);
+            let centre = (a + b + c) / 3.0;
+            let p = Vector2::new(centre.x, centre.z);
+            let floor = top(core.biome_map(), p, |q| {
+                core.heightmap.sample_height_world(q.x, q.y)
+            });
+            assert!(floor >= centre.y - 0.001);
+            assert!(reserved(core.biome_map(), p));
+        }
+        let floor = floor_lattice(&core, Vector2::ZERO, 16.0, 1.0);
+        assert!(floor.open.iter().all(|&v| v == 0));
         let lot = [(Vector2::new(8.0, 8.0), Vector2::new(24.0, 24.0))];
         let vacant = Slabs::build(&core, Vector2::ZERO, 32.0, &lot);
         assert!(vacant.near.len() < exposed.near.len());
@@ -349,6 +429,18 @@ mod tests {
         assert!(core.undo_action_internal());
         core.precompute_road_mesh_data();
         assert_eq!(build(&core), exposed);
+        for face in exposed.near.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| exposed.positions[face[i] as usize]);
+            let centre = (a + b + c) / 3.0;
+            let p = Vector2::new(centre.x, centre.z);
+            let floor = top(core.biome_map(), p, |q| {
+                core.heightmap.sample_height_world(q.x, q.y)
+            });
+            assert!(floor >= centre.y - 0.001);
+            assert!(reserved(core.biome_map(), p));
+        }
+        let floor = floor_lattice(&core, Vector2::ZERO, 16.0, 1.0);
+        assert!(floor.open.iter().all(|&v| v == 0));
         core.biome_map = map;
         assert_eq!(build(&core), before);
     }

@@ -104,6 +104,11 @@ fn check_authored_site(
     footprint_scale: f32,
 ) -> Result<(), AddRefusal> {
     let class = PlantClass::of(plant.species, plant.variant);
+    if plant.species != SPECIES_ROCK as u8
+        && bedrock::reserved(core.biome_map(), Vector2::new(plant.x, plant.z))
+    {
+        return Err(AddRefusal::Occupied);
+    }
     let in_planting =
         class == PlantClass::Tree && core.in_yard_planting(Vector2::new(plant.x, plant.z));
     let relief = match class {

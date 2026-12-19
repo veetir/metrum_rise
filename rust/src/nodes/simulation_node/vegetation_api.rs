@@ -1331,7 +1331,7 @@ fn generated_candidate(
         return None;
     }
 
-    if bedrock::rise(Vector2::new(x, z), biome_map.exposure_at(x, z)) > 0.02 {
+    if bedrock::reserved(biome_map, Vector2::new(x, z)) {
         return None;
     }
 
@@ -1562,13 +1562,16 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
                 let on_road = matches!(class, GroundClass::Road) || piece.is_some();
                 let built = !matches!(class, GroundClass::Natural | GroundClass::Graded);
                 let inside = inside_world(world, p.x, p.y);
+                let rock = inside && bedrock::reserved(world.biome_map(), p);
                 // Read only where it decides, as before: off pads, roads and the map's edge.
-                let depth = if built || on_road || !inside {
+                let depth = if built || on_road || !inside || rock {
                     0.0
                 } else {
                     floor_water_depth(world, surface, scratch, p)
                 };
-                blocked.push(built || on_road || !inside || depth > 0.001 || world.field_covers(p));
+                blocked.push(
+                    built || on_road || !inside || rock || depth > 0.001 || world.field_covers(p),
+                );
                 road.push(if on_road {
                     road_verge_m(world, piece, &mut pieces)
                 } else {
