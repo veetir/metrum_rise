@@ -14,9 +14,13 @@ uniform vec3 stone = vec3(0.118, 0.125, 0.137);
 #include "res://scripts/shaders/standard_light.gdshaderinc"
 
 varying vec3 rock_world;
+varying flat float cut_axis;
 
 void vertex() {
 	rock_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	// Cut walls own separate vertices with horizontal normals. Project
+	// along the dominant axis so a vertical face gets real mineral grain.
+	cut_axis = NORMAL.y == 0.0 ? (abs(NORMAL.x) > abs(NORMAL.z) ? 1.0 : -1.0) : 0.0;
 }
 
 // Hash integer cells before conversion to float. At map scale small mineral
@@ -71,7 +75,8 @@ void fragment() {
 	standard_light_cloud_sun = standard_light_cloud(VERTEX, INV_VIEW_MATRIX);
 	vec3 face = normalize(cross(dFdy(VERTEX), dFdx(VERTEX)));
 	NORMAL = normalize(mix(NORMAL, face, 0.26));
-	vec2 p = rock_world.xz;
+	vec2 p = cut_axis == 0.0 ? rock_world.xz
+		: vec2(cut_axis > 0.0 ? rock_world.z : rock_world.x, rock_world.y);
 	vec2 g = vec2(dot(p, vec2(0.868, 0.497)), dot(p, vec2(-0.497, 0.868)));
 	float footprint = max(length(dFdx(p)), length(dFdy(p)));
 	vec2 q = vec2(dot(p, vec2(0.6, 0.8)), dot(p, vec2(-0.8, 0.6)));

@@ -1103,6 +1103,15 @@ void fragment() {
 			// the humus between them is visible on the terrain.
 			color = mix(color, vec3(0.083, 0.085, 0.054), granite);
 			understory_share *= 1.0 - granite;
+#ifdef TERRAIN_GRADED
+			// Crushed granite along the road cut, measured from the baked
+			// road footprint. Site paving still takes precedence below.
+			if (granite > 0.0 && cell_mask_here.sdf < 1.25) {
+				float chips = noise2d(var_world_pos.xz * 9.0);
+				vec3 gravel = vec3(0.113, 0.104, 0.086) * (0.66 + 0.68 * chips);
+				color = mix(color, gravel, granite * (1.0 - smoothstep(0.80, 1.25, cell_mask_here.sdf)));
+			}
+#endif
 #ifndef TERRAIN_BACKDROP
 			// Under water the ground is a lake bed, not the grass or the floor colour of the bank:
 			// the shallows' alpha fades to nothing at the waterline (water.gdshader shore_mask),

@@ -4,6 +4,7 @@
 
 use super::*;
 
+use crate::simulation::network::roadbed::RoadVec2;
 use crate::simulation::vegetation::value_noise;
 pub(in crate::nodes::simulation_node) use picking::pick;
 
@@ -171,6 +172,14 @@ fn natural(class: GroundClass, road: bool, occupied: bool) -> bool {
     matches!(class, GroundClass::Natural | GroundClass::Graded) && !road && !occupied
 }
 
+// Keep the crest of exposed granite when the grader cuts below it. Fill
+// buries the slab. Do not turn buried hollows into rock on an excavated bank.
+fn relief(world: &impl VegetationWorld, p: Vector2, ground: f32, exposure: f32) -> f32 {
+    let h = rise(p, exposure);
+    let delta = world.terrain().sample_height_world(p.x, p.y) - ground;
+    h + delta.min(0.0) + delta.max(0.0) * (h * 5.0).clamp(0.0, 1.0)
+}
+
 fn available(
     world: &impl VegetationWorld,
     surface: &GradedSurface<'_>,
@@ -179,7 +188,11 @@ fn available(
 ) -> bool {
     natural(
         surface.mask_near(p.x.into(), p.y.into(), scratch),
-        world.roadbed().exposed_piece_at(p.x, p.y).is_some(),
+        world.roadbed().any_exposed_band_near_disc(
+            RoadVec2::new(p.x.into(), p.y.into()),
+            0.96,
+            |_| true,
+        ),
         world.field_covers(p) || world.blocks_yard_plant(p) || world.in_yard_planting(p),
     )
 }
@@ -278,7 +291,7 @@ impl Slabs {
                             let px = p.x.into();
                             let pz = p.y.into();
                             let ground = surface.ground_height_near(px, pz, scratch) as f32;
-                            let h = rise(p, exposure(p));
+                            let h = relief(world, p, ground, exposure(p));
                             let point = Vector3::new(p.x, ground + h, p.y);
                             samples[((z + 1) * 11 + x + 1) as usize] = point;
                             if !(0..=8).contains(&x) || !(0..=8).contains(&z) {

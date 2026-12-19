@@ -99,7 +99,7 @@ impl Ray {
             for x in *xs.start()..=*xs.end() + 1 {
                 let p = vertex_xz(at(x, z));
                 let y = surface.ground_height_near(p.x.into(), p.y.into(), scratch) as f32;
-                let lift = rise(p, map.exposure_at(p.x, p.y));
+                let lift = relief(core, p, y, map.exposure_at(p.x, p.y));
                 points[9 * z + x] = Vector3::new(p.x, y + lift, p.y);
                 raised[9 * z + x] = lift > 0.0;
             }
