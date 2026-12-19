@@ -1913,13 +1913,14 @@ func _slab_mesh(data: Dictionary) -> ArrayMesh:
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = data["slabs"]
+	arrays[Mesh.ARRAY_NORMAL] = data["slab_normals"]
 	arrays[Mesh.ARRAY_TEX_UV] = data["slab_heights"]
 	arrays[Mesh.ARRAY_INDEX] = data["slab_near"]
 	var mesh := ArrayMesh.new()
 	var far: PackedInt32Array = data["slab_far"]
 	var lods := {}
 	if not far.is_empty() and far.size() < (data["slab_near"] as PackedInt32Array).size():
-		lods[0.24] = far
+		lods[0.55] = far
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods)
 	return mesh
 

@@ -13,9 +13,9 @@ struct Profile {
 }
 
 const LAKE: Profile = Profile {
-    spacing: 10.5,
+    spacing: 12.5,
     roundness: 0.62,
-    relief: 1.65,
+    relief: 1.50,
     scarp: 0.32,
 };
 
@@ -34,15 +34,23 @@ pub(super) fn rise(p: Vector2, exposure: f32) -> f32 {
     let v = p.y * 0.868 - p.x * 0.497;
     let fold = value_noise(u / 23.0, v / 17.0, 831);
     let breakage = value_noise(u / 6.0, v / 3.0, 931);
+    let shear = value_noise(u / 13.0, v / 9.0, 291);
     let a = rib(
-        (v + 7.0 * fold + 0.65 * breakage) / LAKE.spacing,
+        (v + 10.0 * fold + 1.15 * breakage + 2.8 * shear) / LAKE.spacing,
         LAKE.scarp,
     );
-    let b = rib((u + 0.31 * v + 4.0 * fold) / (LAKE.spacing * 1.93), 0.45);
-    let dome = a * (0.53 + 0.47 * b);
+    let b = rib(
+        (u + 0.37 * v + 5.0 * fold + 1.8 * shear) / (LAKE.spacing * 1.28),
+        0.45,
+    );
+    let dome = a * (0.20 + 0.80 * b);
+    // A transverse fracture leaves an occasional upstanding block at the joint.
+    let block = ((shear + breakage - 1.23) * 3.5).clamp(0.0, 1.0);
     let crest = dome + (1.0 - LAKE.roundness) * dome * (1.0 - dome);
-    let edge = (exposure * 2.45 + breakage * 0.48 - 0.92).clamp(-0.45, 1.0);
-    (LAKE.relief * (0.12 + crest * (0.48 + 0.61 * fold) + 0.16 * breakage) * edge.max(0.0)
+    let edge = (exposure * 2.55 + breakage * 0.48 - 0.88).clamp(-0.45, 1.0);
+    (LAKE.relief
+        * (0.18 + crest * (0.42 + 0.76 * fold) + 0.13 * breakage + 0.34 * block)
+        * edge.max(0.0)
         + edge.min(0.0)
         - 0.34
         + 0.14 * breakage)
@@ -52,6 +60,7 @@ pub(super) fn rise(p: Vector2, exposure: f32) -> f32 {
 #[derive(Default, Debug, PartialEq)]
 pub(super) struct Slabs {
     positions: Vec<Vector3>,
+    normals: Vec<Vector3>,
     // Signed rise for distance retreat and height relative to the nearest wet sample.
     heights: Vec<Vector2>,
     near: Vec<i32>,
@@ -62,9 +71,32 @@ fn natural(class: GroundClass, road: bool, occupied: bool) -> bool {
     matches!(class, GroundClass::Natural) && !road && !occupied
 }
 
+// Conservative metre mask of local parcel bounds. Rasterise only on a patch bake,
+// outside the simulation lock. Leave an extra metre for triangles crossing the edge.
+fn parcel_mask(origin: Vector2, span: usize, parcels: &[(Vector2, Vector2)]) -> Vec<bool> {
+    if parcels.is_empty() {
+        return Vec::new();
+    }
+    let stride = span + 1;
+    let mut mask = vec![false; stride * stride];
+    for &(min, max) in parcels {
+        let start = (min - origin - Vector2::ONE).floor();
+        let end = (max - origin + Vector2::ONE).ceil();
+        for row in start.y as usize..=(end.y as usize).min(span) {
+            let base = row * stride;
+            mask[base + start.x as usize..=base + (end.x as usize).min(span)].fill(true);
+        }
+    }
+    mask
+}
+
 impl Slabs {
     pub(super) fn publish(&self, data: &mut VarDictionary) {
         if !self.near.is_empty() {
+            data.set(
+                "slab_normals",
+                PackedVector3Array::from(self.normals.as_slice()),
+            );
             data.set("slabs", PackedVector3Array::from(self.positions.as_slice()));
             data.set(
                 "slab_heights",
@@ -77,7 +109,13 @@ impl Slabs {
 
     // One cheap field rejection per 8 m cell, then a metre lattice only over exposure.
     // Tile border samples are repeated so adjacent jobs need no neighbour mesh.
-    pub(super) fn build(world: &impl VegetationWorld, origin: Vector2, span: f32) -> Self {
+    pub(super) fn build(
+        world: &impl VegetationWorld,
+        origin: Vector2,
+        span: f32,
+        parcels: &[(Vector2, Vector2)],
+    ) -> Self {
+        let mask = parcel_mask(origin, span as usize, parcels);
         let map = world.biome_map();
         let mut mesh = Self::default();
         let exposure = |p: Vector2| map.exposure_at(p.x, p.y);
@@ -117,24 +155,48 @@ impl Slabs {
                     }
                     let base = mesh.positions.len() as i32;
                     let mut open = [true; 81];
-                    for z in 0..=8 {
-                        for x in 0..=8 {
-                            let p = at(x, z);
+                    // A one-sample halo gives identical normals on both sides of every tile.
+                    let mut samples = [Vector3::ZERO; 121];
+                    for z in -1..=9 {
+                        for x in -1..=9 {
+                            let q = at(x, z);
+                            let jitter = |salt| (unit(q.x as i32, q.y as i32, salt) - 0.5) * 0.48;
+                            let p = q + Vector2::new(
+                                if x % 8 == 0 { 0.0 } else { jitter(381) },
+                                if z % 8 == 0 { 0.0 } else { jitter(932) },
+                            );
                             let px = p.x.into();
                             let pz = p.y.into();
                             let ground = surface.ground_height_near(px, pz, scratch) as f32;
-                            let free = natural(
-                                surface.mask_near(px, pz, scratch),
-                                world.roadbed().exposed_piece_at(p.x, p.y).is_some(),
-                                world.field_covers(p)
-                                    || world.blocks_yard_plant(p)
-                                    || world.in_yard_planting(p),
-                            );
+                            let h = rise(p, exposure(p));
+                            let point = Vector3::new(p.x, ground + h, p.y);
+                            samples[((z + 1) * 11 + x + 1) as usize] = point;
+                            if !(0..=8).contains(&x) || !(0..=8).contains(&z) {
+                                continue;
+                            }
+                            let parcel = !mask.is_empty()
+                                && mask[(j * 8 + z) as usize * (span as usize + 1)
+                                    + (i * 8 + x) as usize];
+                            let free = !parcel
+                                && natural(
+                                    surface.mask_near(px, pz, scratch),
+                                    world.roadbed().exposed_piece_at(p.x, p.y).is_some(),
+                                    world.field_covers(p)
+                                        || world.blocks_yard_plant(p)
+                                        || world.in_yard_planting(p),
+                                );
                             open[(9 * z + x) as usize] = free;
-                            let h = if free { rise(p, exposure(p)) } else { -0.45 };
-                            mesh.positions.push(Vector3::new(p.x, ground + h, p.y));
+                            mesh.positions.push(point);
                             mesh.heights
                                 .push(Vector2::new(h, (ground + h - lake).clamp(-10.0, 10.0)));
+                        }
+                    }
+                    for z in 1..=9 {
+                        for x in 1..=9 {
+                            let k = 11 * z + x;
+                            let dx = samples[k + 1] - samples[k - 1];
+                            let dz = samples[k + 11] - samples[k - 11];
+                            mesh.normals.push(dz.cross(dx).normalized());
                         }
                     }
                     for (step, indices) in [(1, &mut mesh.near), (2, &mut mesh.far)] {
@@ -152,12 +214,22 @@ impl Slabs {
                                     .iter()
                                     .any(|&n| mesh.heights[n as usize].x > 0.0)
                                 {
-                                    indices.extend([a, b, c, b, d, c]);
+                                    let delta = |l: i32, r: i32| {
+                                        (mesh.positions[l as usize].y
+                                            - mesh.positions[r as usize].y)
+                                            .abs()
+                                    };
+                                    if delta(a, d) < delta(b, c) {
+                                        indices.extend([a, b, d, a, d, c]);
+                                    } else {
+                                        indices.extend([a, b, c, b, d, c]);
+                                    }
                                 }
                             }
                         }
                     }
                     if mesh.near.last().is_none_or(|&n| n < base) {
+                        mesh.normals.truncate(base as usize);
                         mesh.positions.truncate(base as usize);
                         mesh.heights.truncate(base as usize);
                     }
@@ -183,13 +255,66 @@ mod tests {
     }
 
     #[test]
+    fn bedrock_mesh_after_strokes_and_undo_matches_fresh_exposure() {
+        use crate::nodes::sim::editing::TerrainBrushMode;
+        use crate::simulation::biome::{Biome, BiomeMap, bedrock::rebuild_all};
+        use std::sync::Arc;
+
+        let mut core = super::super::tests::core();
+        core.biome_map = Arc::new(BiomeMap::from_world_config(&core.config));
+        prepare_sites(&mut core);
+        let fresh = |core: &SimCore| {
+            let mut map = (*core.biome_map).clone();
+            rebuild_all(
+                &mut map,
+                &core.heightmap,
+                &core.watermap,
+                core.vegetation.config.seed,
+            );
+            Arc::new(map)
+        };
+        core.biome_map = fresh(&core);
+        let compare = |core: &mut SimCore| {
+            let build = |core: &SimCore| Slabs::build(core, Vector2::splat(-32.0), 64.0, &[]);
+            let local = build(core);
+            let saved = core.biome_map.clone();
+            core.biome_map = fresh(core);
+            assert_eq!(build(core), local);
+            core.biome_map = saved;
+            local
+        };
+        let flat = compare(&mut core);
+        core.begin_game_terrain_stroke(
+            TerrainBrushMode::Raise,
+            Vector2::ZERO,
+            50.0,
+            2.0,
+            Vector3::ZERO,
+            Vector3::ZERO,
+        );
+        for _ in 0..60 {
+            core.game_terrain_stroke_step(Vector2::ZERO, 1.0 / 30.0);
+        }
+        assert!(core.finish_game_terrain_stroke());
+        let raised = compare(&mut core);
+        core.paint_biome_internal(Vector2::ZERO, 70.0, Biome::RockyForest as u8, 9)
+            .unwrap();
+        assert!(core.end_biome_stroke_internal());
+        assert!(!compare(&mut core).near.is_empty());
+        assert!(core.undo_action_internal());
+        assert_eq!(compare(&mut core), raised);
+        assert!(core.undo_action_internal());
+        assert_eq!(compare(&mut core), flat);
+    }
+
+    #[test]
     fn bedrock_rebuild_is_repeatable() {
         let mut core = super::super::tests::core();
         core.biome_map = std::sync::Arc::new(
             crate::simulation::biome::BiomeMap::from_world_config(&core.config),
         );
         prepare_sites(&mut core);
-        let build = |core: &SimCore| Slabs::build(core, Vector2::ZERO, 32.0);
+        let build = |core: &SimCore| Slabs::build(core, Vector2::ZERO, 32.0, &[]);
         let before = build(&core);
         let map = core.biome_map.clone();
         let (w, h) = map.grid_dimensions();
@@ -199,6 +324,13 @@ mod tests {
         let exposed = build(&core);
         assert!(!exposed.near.is_empty());
         assert_eq!(build(&core), exposed);
+        let lot = [(Vector2::new(8.0, 8.0), Vector2::new(24.0, 24.0))];
+        let vacant = Slabs::build(&core, Vector2::ZERO, 32.0, &lot);
+        assert!(vacant.near.len() < exposed.near.len());
+        assert!(vacant.near.iter().chain(&vacant.far).all(|&i| {
+            let p = vacant.positions[i as usize];
+            !(8.0..=24.0).contains(&p.x) || !(8.0..=24.0).contains(&p.z)
+        }));
         super::super::tests::commit_vegetation_test_road(
             &mut core,
             [

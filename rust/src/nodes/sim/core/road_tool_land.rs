@@ -274,9 +274,30 @@ impl SimCore {
             if new_world {
                 land.chunks.clear();
             }
+            // The same changed parcel chunks also invalidate the bedrock clearance mask.
+            // Reuse this revision walk so frames without parcel edits have no extra scan.
+            let mut invalidate = |(x, z): (i32, i32)| {
+                let span = RegionGraph::CHUNK_SIZE;
+                let min = Vector2::new(x as f32, z as f32) * span;
+                for (i, j) in self.heightmap.render_patch_keys_for_world_bounds(
+                    min.x,
+                    min.y,
+                    min.x + span,
+                    min.y + span,
+                ) {
+                    self.vegetation_edits.bump_patch(
+                        crate::simulation::vegetation::edits::pack_patch_key(i as i32, j as i32),
+                    );
+                }
+            };
             // Chunks the store no longer lists (a cleared store) have no revision.
-            land.chunks
-                .retain(|&chunk, _| parcels.chunk_revision(chunk) != 0);
+            land.chunks.retain(|&chunk, _| {
+                let keep = parcels.chunk_revision(chunk) != 0;
+                if !keep {
+                    invalidate(chunk);
+                }
+                keep
+            });
             let handles = &allocator.building_handles;
             for (chunk, revision) in parcels.chunk_revisions() {
                 if land.chunks.get(&chunk).map(|held| held.revision) == Some(revision) {
@@ -288,6 +309,16 @@ impl SimCore {
                     .map(|parcel| land_parcel(parcel, handles, allocator, &mut walls))
                     .collect();
                 held.sort_unstable_by_key(|parcel| parcel.id);
+                if !new_world {
+                    let old = land
+                        .chunks
+                        .get(&chunk)
+                        .map_or(&[][..], |c| c.parcels.as_slice());
+                    let bounds = |p: &LandParcel| (p.aabb_min, p.aabb_max);
+                    if old.iter().map(bounds).ne(held.iter().map(bounds)) {
+                        invalidate(chunk);
+                    }
+                }
                 land.chunks.insert(
                     chunk,
                     Arc::new(LandChunk {

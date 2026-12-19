@@ -1101,9 +1101,10 @@ void fragment() {
 				understory_share = understory_ground_share(var_world_pos.xz, crowns, open_share);
 				color = mix(color, understory_far * lift, understory_share);
 			}
-			// The exposed bedrock over the finished soil ground; the floor keeps the rest of its
-			// share, which takes the floor plants' light below.
-			color = mix(color, GRANITE_DRY_COLOR, granite);
+			// Dark humus in the gaps. The flat granite takes over as the raised slabs recede.
+			vec3 rock_base = mix(vec3(0.083, 0.085, 0.054), GRANITE_DRY_COLOR,
+				smoothstep(230.0, 410.0, var_view_distance_m));
+			color = mix(color, rock_base, granite);
 			understory_share *= 1.0 - granite;
 #ifndef TERRAIN_BACKDROP
 			// Under water the ground is a lake bed, not the grass or the floor colour of the bank:

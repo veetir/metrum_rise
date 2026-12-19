@@ -29159,8 +29159,14 @@ Rock is now ground with its own share, from one field:
   (`patch_fray_hash`). Its sine hash took dot products near `6e6` across the map, where float32
   steps by `0.5`, and a floor at partial cover beside the granite drew a regular grid of dots.
 
-Still to come: thinning trees, bushes and boulders by exposure; the granite material with its
-waterline band; and the backdrop's exposure channel.
+Raised Kuopio slabs (`VEG-48`, 2026-12-19). The land-cover worker rejects unexposed 8 m
+cells, then samples asymmetric backs and crossing joints on a jittered metre grid. A halo
+keeps normals continuous across tiles. Generated trees, bushes and boulders skip raised
+rock. The mesh clears engineered ground and local parcel bounds. Parcel geometry changes
+invalidate cover through the existing land chunk revision walk. Picking keeps the base
+surface. The patch draws two index levels with cloud lighting, lichen and a wet and washed
+waterline. Relief sinks into the far granite between 230 and 430 m. Backdrop exposure
+and separate loose blocks remain open.
 
 Pine mire leaves rock heath (`VEG-46`, 2026-12-15): räme is a wet pine bog of sphagnum and dwarf
 shrubs on peat, never lichen, so drawing it with the lichen heath said the wrong thing. It now
