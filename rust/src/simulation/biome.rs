@@ -33,11 +33,53 @@ pub(crate) const BIOME_UNKNOWN: u8 = 0xFF;
 /// gave (`VEG-41`): stored as `class | BIOME_PAINTED`.
 pub(crate) const BIOME_PAINTED: u8 = 0x40;
 
+// The low nibble remains a class. Bits 4 and 5 are mutually exclusive
+// exposure overrides in saved and authored samples, also used as brush ids.
+/// Expose the bedrock regardless of natural outcrop density.
+pub(crate) const ROCK_ADD: u8 = 0x10;
+/// Keep soil even where the derivation would expose rock.
+pub(crate) const ROCK_ERASE: u8 = 0x20;
+/// Mask to remove before interpreting a sample as a class.
+pub(crate) const ROCK_MASK: u8 = ROCK_ADD | ROCK_ERASE;
+// An override on an unsurveyed cell leaves its underlying class procedural.
+const UNCLASSIFIED: u8 = 0x0f;
+
+/// Exposure instruction on a stored biome byte.
+pub(crate) fn rock_bits(byte: u8) -> u8 {
+    if byte == BIOME_UNKNOWN {
+        0
+    } else {
+        byte & ROCK_MASK
+    }
+}
+
+/// Change only the exposure instruction on an authored sample.
+pub(crate) fn with_rock(byte: u8, bits: u8) -> u8 {
+    let source = if byte == BIOME_UNKNOWN {
+        UNCLASSIFIED
+    } else {
+        byte & !ROCK_MASK
+    };
+    source | bits
+}
+
+/// Whether a stored authored sample is valid, including an override on unknown land.
+pub(crate) fn valid_source(byte: u8) -> bool {
+    byte == BIOME_UNKNOWN
+        || (rock_bits(byte) != ROCK_MASK
+            && (decode_authored(byte).is_some()
+                || (rock_bits(byte) != 0 && byte & !ROCK_MASK == UNCLASSIFIED)))
+}
+
+fn valid_sample(byte: u8) -> bool {
+    byte & ROCK_MASK != ROCK_MASK && Biome::from_id(byte & !ROCK_MASK).is_some()
+}
+
 /// An authored sample's class and whether the brush painted it; `None` for an unknown sample or
 /// a byte no class has.
 pub(crate) fn decode_authored(byte: u8) -> Option<(Biome, bool)> {
     let painted = byte != BIOME_UNKNOWN && byte & BIOME_PAINTED != 0;
-    Biome::from_id(if painted { byte & !BIOME_PAINTED } else { byte }).map(|class| (class, painted))
+    Biome::from_id(byte & !(BIOME_PAINTED | ROCK_MASK)).map(|class| (class, painted))
 }
 
 // Side of the sample blocks whose edits `BiomeMap::generation_over` counts: 128 m on an 8 m
@@ -249,7 +291,7 @@ impl AuthoredBiomes {
 
     /// Sets one sample's stored byte, as [`Self::stored`] gives it.
     pub(crate) fn set_stored(&mut self, x: usize, z: usize, byte: u8) {
-        debug_assert!(byte == BIOME_UNKNOWN || decode_authored(byte).is_some());
+        debug_assert!(valid_source(byte));
         self.classes.set(x, z, byte);
     }
 
@@ -271,10 +313,7 @@ impl AuthoredBiomes {
 
     /// Replaces every sample from row-major stored bytes; an id no class has is refused.
     pub(crate) fn replace_from_dense(&mut self, dense: &[u8]) -> Result<(), String> {
-        if let Some(bad) = dense
-            .iter()
-            .find(|&&id| id != BIOME_UNKNOWN && decode_authored(id).is_none())
-        {
+        if let Some(bad) = dense.iter().find(|&&id| !valid_source(id)) {
             return Err(format!("unknown authored biome id {bad}"));
         }
         self.classes.replace_from_dense(dense)
@@ -426,7 +465,7 @@ impl BiomeMap {
         }
         let mut last = None;
         for &(x, z, id) in samples {
-            debug_assert!(Biome::from_id(id).is_some());
+            debug_assert!(valid_sample(id));
             self.classes.set(x, z, id);
             let key = (x / GENERATION_BLOCK, z / GENERATION_BLOCK);
             // Samples come in runs along a row; count each block once a run.
@@ -543,7 +582,7 @@ impl BiomeMap {
     #[inline]
     pub(crate) fn class_at_sample(&self, x: usize, z: usize) -> Biome {
         // Every stored byte passed `replace_from_dense`'s check.
-        Biome::from_id(self.classes.get(x, z)).unwrap_or(Biome::MesicForest)
+        Biome::from_id(self.packed_at(x, z) & !ROCK_MASK).unwrap_or(Biome::MesicForest)
     }
 
     /// The class of the sample nearest a world point. O(1), no allocation.
@@ -573,7 +612,7 @@ impl BiomeMap {
             (1.0 - fx) * fz,
             fx * fz,
         ];
-        blend_corners(cells, weights)
+        blend_corners(cells.map(|id| id & !ROCK_MASK), weights)
     }
 
     /// Fills `out[iz * nx + ix]` with [`Self::biome_at`] at `(origin_x + ix * step_m,
@@ -601,14 +640,29 @@ impl BiomeMap {
         self.classes.chunk_size()
     }
 
-    /// Row-major class ids of every sample. O(samples).
-    pub(crate) fn clone_dense(&self) -> Vec<u8> {
+    /// Class and rock instruction for a save, exposure bake or undo.
+    pub(crate) fn packed_at(&self, x: usize, z: usize) -> u8 {
+        self.classes.get(x, z)
+    }
+
+    /// Row-major class and rock bytes for persistence and derivation.
+    pub(crate) fn packed_dense(&self) -> Vec<u8> {
         self.classes.clone_dense()
+    }
+
+    /// Row-major class ids without edit flags for visualisation and tools.
+    pub(crate) fn clone_dense(&self) -> Vec<u8> {
+        let mut classes = self.packed_dense();
+        crate::thread_pools::install(|| {
+            use rayon::prelude::*;
+            classes.par_iter_mut().for_each(|id| *id &= !ROCK_MASK);
+        });
+        classes
     }
 
     /// Replaces every sample from row-major class ids; an id no class has is refused.
     pub(crate) fn replace_from_dense(&mut self, dense: &[u8]) -> Result<(), String> {
-        if let Some(bad) = dense.iter().find(|&&id| Biome::from_id(id).is_none()) {
+        if let Some(bad) = dense.iter().find(|&&id| !valid_sample(id)) {
             return Err(format!("unknown biome id {bad}"));
         }
         self.classes.replace_from_dense(dense)

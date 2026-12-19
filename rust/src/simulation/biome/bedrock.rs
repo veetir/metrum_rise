@@ -114,12 +114,18 @@ impl ExposureInputs<'_> {
 
     #[inline]
     fn rocky(&self, x: isize, z: isize) -> bool {
-        self.classes[self.index(x, z)] == Biome::RockyForest as u8
+        self.classes[self.index(x, z)] & !super::ROCK_MASK == Biome::RockyForest as u8
     }
 
     // Exposure of one dry sample, 0..1.
     fn land(&self, x: isize, z: isize) -> f32 {
-        let class = Biome::from_id(self.classes[self.index(x, z)]).unwrap_or(Biome::MesicForest);
+        let sample = self.classes[self.index(x, z)];
+        match super::rock_bits(sample) {
+            super::ROCK_ADD => return 1.0,
+            super::ROCK_ERASE => return 0.0,
+            _ => {}
+        }
+        let class = Biome::from_id(sample & !super::ROCK_MASK).unwrap_or(Biome::MesicForest);
         if class.is_mire() || class == Biome::Water {
             return 0.0;
         }
@@ -156,10 +162,12 @@ impl ExposureInputs<'_> {
         let score = 0.46 * noise
             + 0.32 * smoothstep(0.20, 1.60, convexity)
             + 0.22 * smoothstep(0.10, 0.38, grade);
-        // Ramp calibrated on Kuopio (`metrum-game biomes --layer bedrock`): about 17% of the
-        // large inland rocky polygon at (2300-2800, 4300-4800) exposed, 28% of all rocky forest
-        // with its shores and islets, mesic forest under 1% (the targets: 15-30%, under 1%).
-        let inland = rocky * smoothstep(0.30, 0.56, score);
+        // A flat rocky heath has no convexity or grade. Let the strongest
+        // elongated ribs break through there, without lifting the whole biome.
+        let flat = smoothstep(0.56, 0.80, noise)
+            * (1.0 - smoothstep(0.03, 0.13, grade))
+            * smoothstep(-0.75, -0.05, convexity);
+        let inland = rocky * smoothstep(0.30, 0.56, score).max(flat);
         let face = smoothstep(0.75, 1.30, grade);
 
         // The nearest wet sample in the near box: its distance and its water level. Ties go to
@@ -302,7 +310,7 @@ pub(crate) fn rebuild_all(
     let (width, height) = map.grid_dimensions();
     let heights = terrain.clone_source_dense();
     let depths = water.clone_baseline_depth_dense();
-    let classes = map.clone_dense();
+    let classes = map.packed_dense();
     let inputs = ExposureInputs {
         width,
         height,
@@ -346,7 +354,7 @@ pub(crate) fn rebuild_around(
         for x in ix0..ix1 {
             heights.push(terrain.get_height(x, z));
             depths.push(depth_grid.get(x, z));
-            classes.push(map.class_at_sample(x, z) as u8);
+            classes.push(map.packed_at(x, z));
         }
     }
     let (origin_x, origin_z) = map.sample_position(ix0, iz0);

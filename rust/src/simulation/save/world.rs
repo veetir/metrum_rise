@@ -1220,7 +1220,7 @@ pub(super) fn save_biome_map(tx: &Transaction, biome_map: &BiomeMap) -> SaveLoad
         "INSERT INTO biome_chunks(chunk_x, chunk_z, width_samples, height_samples, class_blob_u8) VALUES (?1, ?2, ?3, ?4, ?5)",
     )?;
     for row in biome_chunk_rows(
-        &biome_map.clone_dense(),
+        &biome_map.packed_dense(),
         biome_map.grid_dimensions(),
         biome_map.chunk_size(),
         Biome::MesicForest as u8,

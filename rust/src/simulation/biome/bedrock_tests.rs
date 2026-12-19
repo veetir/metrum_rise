@@ -226,3 +226,13 @@ fn a_window_with_the_reach_as_margin_equals_the_whole_world_bitwise() {
     assert_eq!(window, expected);
     assert!(expected.iter().any(|&b| b > 0) && expected.contains(&0));
 }
+
+#[test]
+fn flat_rocky_forest_has_outcrops_and_soil() {
+    let bytes = World::new(Biome::RockyForest, |_, _| 80.0, |_, _| 0.0).exposure();
+    let backs = bytes.iter().filter(|&&b| b > 110).count();
+    assert!(
+        backs > bytes.len() / 20 && backs < bytes.len() / 2,
+        "{backs}"
+    );
+}

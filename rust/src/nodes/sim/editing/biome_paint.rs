@@ -17,7 +17,9 @@
 //! 256 m bound on a 2 m world.
 
 use crate::nodes::sim::core::{SimCore, SimulationRuntimeSnapshot, SimulationSnapshot};
-use crate::simulation::biome::{BIOME_PAINTED, Biome, bedrock, decode_authored};
+use crate::simulation::biome::{
+    BIOME_PAINTED, Biome, ROCK_ADD, ROCK_ERASE, bedrock, rock_bits, valid_source, with_rock,
+};
 use godot::prelude::Vector2;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -108,9 +110,10 @@ impl SimCore {
         class: u8,
         stroke: u64,
     ) -> Result<BiomeStamp, BiomePaintRefusal> {
-        let class = Biome::from_id(class)
-            .filter(|&class| class != Biome::Water)
-            .ok_or(BiomePaintRefusal::Class)?;
+        let rock = matches!(class, ROCK_ADD | ROCK_ERASE);
+        if !rock && Biome::from_id(class).is_none_or(|id| id == Biome::Water) {
+            return Err(BiomePaintRefusal::Class);
+        }
         if !pos.is_finite() || !(radius > 0.0 && radius <= MAX_BIOME_BRUSH_RADIUS_M) {
             return Err(BiomePaintRefusal::OutsideWorld);
         }
@@ -121,8 +124,6 @@ impl SimCore {
         let (xs, zs) = map
             .sample_range((pos.x, pos.y), radius)
             .ok_or(BiomePaintRefusal::OutsideWorld)?;
-        let id = class as u8;
-        let painted = id | BIOME_PAINTED;
         let mut undo = BiomeEditUndo::for_stroke(stroke);
         let mut writes = Vec::new();
         let (mut land, mut stamp) = (0usize, BiomeStamp::default());
@@ -138,14 +139,21 @@ impl SimCore {
                 }
                 land += 1;
                 let stored = self.authored_biomes.stored(x, z);
-                if old == class && stored == painted {
+                let previous = map.packed_at(x, z);
+                let (id, painted) = if rock {
+                    (old as u8 | class, with_rock(stored, class))
+                } else {
+                    let id = class | rock_bits(previous);
+                    (id, id | BIOME_PAINTED)
+                };
+                if previous == id && stored == painted {
                     continue;
                 }
                 undo.samples
                     .entry((x as u32, z as u32))
-                    .or_insert((old as u8, stored));
+                    .or_insert((previous, stored));
                 self.authored_biomes.set_stored(x, z, painted);
-                if old != class {
+                if previous != id {
                     writes.push((x, z, id));
                     stamp.bounds = union(stamp.bounds, Some([wx, wz, wx, wz]));
                 }
@@ -191,12 +199,9 @@ impl SimCore {
         let mut writes = Vec::with_capacity(samples.len());
         for &((x, z), (class, stored)) in &samples {
             let (x, z) = (x as usize, z as usize);
-            debug_assert!(
-                stored == crate::simulation::biome::BIOME_UNKNOWN
-                    || decode_authored(stored).is_some()
-            );
+            debug_assert!(valid_source(stored));
             self.authored_biomes.set_stored(x, z, stored);
-            if self.biome_map.class_at_sample(x, z) as u8 != class {
+            if self.biome_map.packed_at(x, z) != class {
                 writes.push((x, z, class));
             }
         }

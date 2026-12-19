@@ -29181,6 +29181,16 @@ and click rays walk crossed 8 m tiles to the nearest surface and test exposed ne
 triangles with local clearance. Authored stones and their ghosts seat on the relief.
 Earthworks still target the source grade.
 
+City cuts and painting (`VEG-48`, 2026-12-19). Mixed 8 m tiles clip metre triangles
+against road bands with a 0.96 m shoulder, pads, paving and oriented lots. The rim
+extends below grade. Both detail levels use the same cut. Fill buries rock and
+removal rebuilds the natural back. The terrain cursor reaches the forest floor.
+Bedrock uses the biome brush's local stamps and undo. The saved class byte keeps the
+class in bits 0–3, exposure or soil in bits 4 or 5 (mutually exclusive, neither for
+natural), and the authored paint bit at 6. An override without an authored class
+uses low nibble 15. Unedited unknown stays 255. Flat rocky forest exposes the
+strongest ridges even without a hill.
+
 Pine mire leaves rock heath (`VEG-46`, 2026-12-15): räme is a wet pine bog of sphagnum and dwarf
 shrubs on peat, never lichen, so drawing it with the lichen heath said the wrong thing. It now
 draws the forest floor, as spruce mire does; rock heath is the dry pine ground only (dry heath,

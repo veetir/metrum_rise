@@ -29,6 +29,10 @@ const OPTIONS := [
 ]
 ## The terrain debug view that colours the land by class (`terrain_biome_debug.gd`).
 const BIOME_VIEW := "15"
+# Wire values of the exposure instructions in simulation/biome.rs.
+const ROCK_ADD := 16
+const ROCK_ERASE := 32
+const ROCK_LABELS := {ROCK_ADD: "Expose rock", ROCK_ERASE: "Cover rock"}
 const MIN_RADIUS_M := 8.0
 const DEFAULT_RADIUS_M := 32.0
 # Geometric, as the vegetation brush steps.
@@ -59,6 +63,16 @@ var radius := _session_radius:
 		_session_radius = radius
 var stroke_button := MOUSE_BUTTON_NONE
 var active := false
+# Zero selects ordinary land paint. Exposed rock keeps the natural view.
+var rock_mode := 0:
+	set(value):
+		if value == rock_mode:
+			return
+		interrupt()
+		rock_mode = value
+		_preview_color_set = false
+		if active:
+			_set_view()
 
 var _manager: Node
 var _sim: Node
@@ -122,13 +136,17 @@ func set_active(enabled: bool) -> void:
 	var console := get_node_or_null("/root/DebugConsole")
 	if enabled:
 		_previous_view = MetrumDebug.visual_mode("terrain_visual")
-		if console != null:
-			console.set_visual_mode("terrain_visual", BIOME_VIEW)
+		_set_view()
 		return
 	interrupt()
 	_notice_left = 0.0
 	if console != null and not _previous_view.is_empty():
 		console.set_visual_mode("terrain_visual", _previous_view)
+
+func _set_view() -> void:
+	var console := get_node_or_null("/root/DebugConsole")
+	if console != null:
+		console.set_visual_mode("terrain_visual", BIOME_VIEW if rock_mode == 0 else _previous_view)
 
 ## Ctrl (radius) or Shift (land type) with a wheel or a two-finger scroll; whether it was one.
 func apply_gesture(event: InputEvent) -> bool:
@@ -150,6 +168,9 @@ func apply_gesture(event: InputEvent) -> bool:
 		return false
 	if event.ctrl_pressed:
 		step_radius(direction)
+	elif rock_mode != 0:
+		rock_mode = ROCK_ERASE if rock_mode == ROCK_ADD else ROCK_ADD
+		option_changed.emit(option_index)
 	else:
 		option_index += direction
 	return true
@@ -221,7 +242,8 @@ func _process(delta: float) -> void:
 
 # One stamp at `pos`; a drag's (`wait` false) is kept for the next frame while the core is busy.
 func _stamp(pos: Vector2, wait: bool) -> void:
-	var result: Dictionary = _sim.paint_biome(pos, radius, OPTIONS[option_index]["class"], _stroke, wait)
+	var paint_id: int = rock_mode if rock_mode != 0 else OPTIONS[option_index]["class"]
+	var result: Dictionary = _sim.paint_biome(pos, radius, paint_id, _stroke, wait)
 	if bool(result.get("busy", false)):
 		_pending = pos
 		return
@@ -256,11 +278,14 @@ func _show_preview(pos: Vector2, mouse: Vector2) -> void:
 		RenderingServer.global_shader_parameter_set("vegetation_brush_footprint", footprint)
 	if not _preview_color_set:
 		_preview_color_set = true
-		RenderingServer.global_shader_parameter_set("vegetation_brush_color", option_color(option_index))
+		var color := option_color(option_index)
+		if rock_mode != 0:
+			color = Color.LIGHT_GRAY if rock_mode == ROCK_ADD else Color.CORAL
+		RenderingServer.global_shader_parameter_set("vegetation_brush_color", color)
 	if not _preview_visible:
 		_preview_visible = true
 		RenderingServer.global_shader_parameter_set("vegetation_brush_enabled", true)
-	var content := "%s\n%.0f m" % [OPTIONS[option_index]["label"], radius * 2.0]
+	var content := "%s\n%.0f m" % [ROCK_LABELS.get(rock_mode, OPTIONS[option_index]["label"]), radius * 2.0]
 	if _notice_left > 0.0:
 		content += "\n" + _notice
 	if _label.text != content:

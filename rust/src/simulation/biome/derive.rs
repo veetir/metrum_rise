@@ -76,7 +76,9 @@ pub(crate) fn resolve_biome_map(
 ) -> BiomeMap {
     let authored_dense = authored.clone_dense();
     // Open data stores plain class ids; painting and gaps leave none.
-    let surveyed = authored_dense.iter().any(|&byte| usize::from(byte) < BIOME_COUNT);
+    let surveyed = authored_dense
+        .iter()
+        .any(|&byte| usize::from(byte & !super::ROCK_MASK) < BIOME_COUNT);
     let land_cover = if surveyed {
         LandCover::Surveyed
     } else {
@@ -157,6 +159,7 @@ fn resolve_classes(
         classes.par_chunks_mut(w).enumerate().for_each(|(z, row)| {
             for (x, out) in row.iter_mut().enumerate() {
                 let i = z * w + x;
+                let rock = super::rock_bits(authored[i]);
                 let authored = decode_authored(authored[i]);
                 let authored_class = authored.map(|(class, _)| class);
                 let biome = if depths[i] > WET_DEPTH_M {
@@ -190,7 +193,7 @@ fn resolve_classes(
                         },
                     )
                 };
-                *out = drawn_class(biome) as u8;
+                *out = drawn_class(biome) as u8 | rock;
             }
         });
         classes

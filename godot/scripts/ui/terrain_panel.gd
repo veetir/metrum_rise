@@ -29,6 +29,7 @@ const VegetationTool = preload("res://scripts/tools/vegetation_tool.gd")
 const BiomeBrushTool = preload("res://scripts/tools/biome_brush_tool.gd")
 ## The open category id of the biome brush's land types.
 const BIOME_GROUP := "biome"
+const BEDROCK_GROUP := "bedrock"
 # Side of a land type's swatch picture, in pixels.
 const SWATCH_PX := 48
 ## Where the baked pictures live; see `picture_path`.
@@ -118,6 +119,12 @@ func build(input_manager: Node) -> void:
 	HudIcons.set_picture(_biome_button, _swatch([0, 2, 3, 4]))
 	_biome_button.pressed.connect(func(): _on_group_pressed(BIOME_GROUP))
 	categories.add_child(_biome_button)
+	var bedrock := HudIcons.icon_button("brush", "Bedrock",
+		"Expose rock or cover it with soil", CATEGORY_TILE)
+	bedrock.toggle_mode = true
+	bedrock.pressed.connect(func(): _on_group_pressed(BEDROCK_GROUP))
+	categories.add_child(bedrock)
+	_group_buttons[BEDROCK_GROUP] = bedrock
 
 	# The open category's options, beside the categories in the same shell.
 	var options := HBoxContainer.new()
@@ -154,9 +161,11 @@ func refresh_marks() -> void:
 	for id in _group_buttons:
 		HudIcons.mark(_group_buttons[id], _options_panel.visible and id == _open_group)
 	var painting: bool = current == InputManager.Tool.BIOME
-	HudIcons.mark(_biome_button, painting or (_options_panel.visible and _open_group == BIOME_GROUP))
+	HudIcons.mark(_biome_button, (painting and _biome.rock_mode == 0) or (_options_panel.visible and _open_group == BIOME_GROUP))
 	var selected: int = _biome.option_index if _open_group == BIOME_GROUP else _tool.option_index
-	var marking := painting if _open_group == BIOME_GROUP else planting
+	if _open_group == BEDROCK_GROUP:
+		selected = _biome.rock_mode
+	var marking := painting if _open_group in [BIOME_GROUP, BEDROCK_GROUP] else planting
 	for index in _option_buttons:
 		HudIcons.mark(_option_buttons[index], marking and index == selected)
 
@@ -228,7 +237,8 @@ func _on_group_pressed(id: String) -> void:
 			_input_manager._cancel_active_tool()
 		refresh_marks()
 		return
-	if id == BIOME_GROUP:
+	if id in [BIOME_GROUP, BEDROCK_GROUP]:
+		_biome.rock_mode = BiomeBrushTool.ROCK_ADD if id == BEDROCK_GROUP else 0
 		_open(id)
 		_paint_biome()
 		return
@@ -241,6 +251,10 @@ func _on_group_pressed(id: String) -> void:
 	_plant()
 
 func _on_option_pressed(index: int) -> void:
+	if _open_group == BEDROCK_GROUP:
+		_biome.rock_mode = index
+		_paint_biome()
+		return
 	if _open_group == BIOME_GROUP:
 		_biome.option_index = index
 		_paint_biome()
@@ -255,8 +269,9 @@ func _paint_biome() -> void:
 
 # Shift + wheel steps the land types; the menu shows them.
 func _follow_biome_option() -> void:
-	if visible and _open_group != BIOME_GROUP:
-		_open(BIOME_GROUP)
+	var group := BEDROCK_GROUP if _biome.rock_mode != 0 else BIOME_GROUP
+	if visible and _open_group != group:
+		_open(group)
 	refresh_marks()
 
 func _on_remove_pressed() -> void:
@@ -290,6 +305,18 @@ func _open(id: String) -> void:
 		_option_row.remove_child(child)
 		child.queue_free()
 	_option_buttons.clear()
+	if id == BEDROCK_GROUP:
+		for key: int in BiomeBrushTool.ROCK_LABELS:
+			var add := key == BiomeBrushTool.ROCK_ADD
+			var button := HudIcons.icon_button("brush" if add else "uproot",
+				BiomeBrushTool.ROCK_LABELS[key],
+				"Paint exposed granite" if add else "Erase exposed granite", HudIcons.TILE_SIZE)
+			button.toggle_mode = true
+			button.pressed.connect(_on_option_pressed.bind(key))
+			_option_row.add_child(button)
+			_option_buttons[key] = button
+		_options_panel.show()
+		return
 	if id == BIOME_GROUP:
 		for index in BiomeBrushTool.OPTIONS.size():
 			var option: Dictionary = BiomeBrushTool.OPTIONS[index]

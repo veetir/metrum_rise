@@ -74,15 +74,7 @@ func _shoot(shot: Dictionary) -> void:
 	var records: Array = []
 	_patch = null
 	_tiles = null
-	for i in shot.get("biome_paint", []).size():
-		var paint: Dictionary = shot["biome_paint"][i]
-		var at := Vector2(paint["at"][0], paint["at"][1])
-		var result: Dictionary = _sim.paint_biome(at, float(paint["radius"]), int(paint["class"]), i + 1, true)
-		_sim.end_biome_stroke()
-		print("STILLS biome paint %s r %s class %s: %s" % [at, paint["radius"], paint["class"], result])
-		if int(result.get("refusal", 0)) != 0 or int(result.get("changed", 0)) == 0:
-			_failed = true
-			push_error("STILLS: the biome paint at %s changed nothing: %s" % [at, result])
+	_paint_samples(shot)
 	if shot.has("patch"):
 		# Debug: the modelled forest-floor study patch on the terrain (understory_patch.gd).
 		var spec: Dictionary = shot["patch"]
@@ -316,6 +308,18 @@ func _view_cost() -> Dictionary:
 	return {"triangles": triangles / COST_FRAMES, "draws": draws / COST_FRAMES,
 		"frame_ms": frame_ms, "gpu_ms": gpu_ms / COST_FRAMES}
 
+# Uses the live stroke path for shot setup and same-camera edit sequences.
+func _paint_samples(shot: Dictionary) -> void:
+	for i in shot.get("biome_paint", []).size():
+		var paint: Dictionary = shot["biome_paint"][i]
+		var at := Vector2(paint["at"][0], paint["at"][1])
+		var result: Dictionary = _sim.paint_biome(at, float(paint["radius"]), int(paint["class"]), i + 1, true)
+		_sim.end_biome_stroke()
+		print("STILLS biome paint %s r %s class %s: %s" % [at, paint["radius"], paint["class"], result])
+		if int(result.get("refusal", 0)) != 0 or int(result.get("changed", 0)) == 0:
+			_failed = true
+			push_error("STILLS: the biome paint at %s changed nothing: %s" % [at, result])
+
 # A view's edits before it is shot, so a run of views can show the world before and after one:
 # `remove` ({at: [x, z], radius}) clears the plants in a disc as the vegetation tool's Remove
 # does, and `brush` ({at: [x, z], radius}, or false) shows or hides the brush footprint the
@@ -323,6 +327,7 @@ func _view_cost() -> Dictionary:
 # range probe override (0 for the authored range) and restarts its patches, so one pose can show
 # a yard's hedge modules and, nearer than the authored range, its distant hedge boxes.
 func _view_edits(view: Dictionary) -> void:
+	_paint_samples(view)
 	if view.has("vegetation_near_m"):
 		var vegetation: Node = _scene.get_node("Vegetation")
 		vegetation.near_range_override_m = float(view["vegetation_near_m"])

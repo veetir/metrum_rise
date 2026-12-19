@@ -374,3 +374,54 @@ fn the_bedrock_after_strokes_and_their_undos_equals_a_fresh_derivation() {
     assert!(core.undo_action_internal());
     assert_eq!(bytes(&core.biome_map), flat, "the terrain undo");
 }
+
+#[test]
+fn bedrock_paint_survives_reload_and_undo_preserves_land_type() {
+    use crate::simulation::biome::{ROCK_ADD, ROCK_ERASE};
+
+    let mut core = world();
+    let before = core.biome_map.packed_dense();
+    let classes = core.biome_map.clone_dense();
+    let far = |core: &SimCore| {
+        core.biome_map
+            .generation_over((380.0, 380.0), (410.0, 410.0))
+    };
+    let untouched = far(&core);
+    let stamp = |core: &mut SimCore, id| {
+        assert!(
+            core.paint_biome_internal(Vector2::ZERO, 24.0, id, 0)
+                .unwrap()
+                .changed
+                > 0
+        );
+    };
+    stamp(&mut core, ROCK_ADD);
+    assert_eq!(core.biome_map.exposure_at(0.0, 0.0), 1.0);
+    assert_eq!(core.biome_map.clone_dense(), classes);
+    let painted = core.biome_map.packed_dense();
+    let path = temp_save_path("bedrock_paint");
+    core.save_game_settled_at(path.to_str().unwrap(), None, 0)
+        .unwrap();
+    let mut loaded = scene_core();
+    loaded.load_game_internal(path.to_str().unwrap()).unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(loaded.biome_map.packed_dense(), painted);
+    assert_eq!(loaded.biome_map.exposure_at(0.0, 0.0), 1.0);
+    stamp(&mut core, ROCK_ERASE);
+    assert_eq!(core.biome_map.exposure_at(0.0, 0.0), 0.0);
+    core.save_world_definition_internal(path.to_str().unwrap(), "covered")
+        .unwrap();
+    loaded
+        .load_world_definition_internal(path.to_str().unwrap(), VegetationConfig::default())
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(
+        loaded.biome_map.packed_dense(),
+        core.biome_map.packed_dense()
+    );
+    assert!(core.undo_action_internal());
+    assert_eq!(core.biome_map.packed_dense(), painted);
+    assert!(core.undo_action_internal());
+    assert_eq!(core.biome_map.packed_dense(), before);
+    assert_eq!(far(&core), untouched);
+}
