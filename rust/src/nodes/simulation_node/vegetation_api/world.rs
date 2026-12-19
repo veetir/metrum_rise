@@ -34,6 +34,8 @@ pub(crate) trait VegetationWorld: Sync {
     fn edits(&self) -> &VegetationEdits;
     /// The world's biome map, which sets what the generator grows where (`VEG-03`).
     fn biome_map(&self) -> &BiomeMap;
+    /// Source heights under natural slab triangles, shared by live and worker queries.
+    fn terrain(&self) -> &TerrainSystem;
     /// The heightmap's world size, metres.
     fn world_size(&self) -> (f32, f32);
     /// The compiled roadbed.
@@ -76,6 +78,10 @@ impl VegetationWorld for SimCore {
 
     fn biome_map(&self) -> &BiomeMap {
         &self.biome_map
+    }
+
+    fn terrain(&self) -> &TerrainSystem {
+        &self.heightmap
     }
 
     fn world_size(&self) -> (f32, f32) {
@@ -215,6 +221,10 @@ impl VegetationWorld for VegetationPatchInputs {
 
     fn biome_map(&self) -> &BiomeMap {
         &self.biome_map
+    }
+
+    fn terrain(&self) -> &TerrainSystem {
+        &self.terrain
     }
 
     fn world_size(&self) -> (f32, f32) {

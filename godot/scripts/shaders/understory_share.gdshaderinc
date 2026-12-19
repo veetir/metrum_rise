@@ -108,7 +108,7 @@ float understory_rock_share(vec2 world_xz, vec4 land_cover) {
 // shore grows no blade. uv is the land cover texture's coordinate of the point.
 float understory_share_at(vec2 world_xz, vec2 uv) {
 	vec4 land_cover = texture(land_cover_texture, uv);
-	// Match bedrock::reserved at the root before drawing a grass clump.
+	// Conservative fallback until the local triangle mask is ready.
 	if (land_cover.a >= 0.10) {
 		return 1.0;
 	}

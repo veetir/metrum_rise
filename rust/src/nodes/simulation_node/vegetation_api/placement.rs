@@ -105,7 +105,7 @@ fn check_authored_site(
 ) -> Result<(), AddRefusal> {
     let class = PlantClass::of(plant.species, plant.variant);
     if plant.species != SPECIES_ROCK as u8
-        && bedrock::reserved(core.biome_map(), Vector2::new(plant.x, plant.z))
+        && bedrock::reserved(core, Vector2::new(plant.x, plant.z))
     {
         return Err(AddRefusal::Occupied);
     }

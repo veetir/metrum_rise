@@ -1338,12 +1338,7 @@ fn generated_candidate(
     }
 
     let pos = Vector2::new(x, z);
-    let excluded = if species == SPECIES_ROCK {
-        bedrock::rise(pos, biome_map.exposure_at(x, z)) > 0.02
-    } else {
-        bedrock::reserved(biome_map, pos)
-    };
-    if excluded {
+    if bedrock::reserved(core, pos) {
         return None;
     }
 
@@ -1604,7 +1599,7 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
             continue;
         }
         let p = origin + Vector2::new((index % n) as f32, (index / n) as f32) * step;
-        if bedrock::reserved(world.biome_map(), p) {
+        if bedrock::reserved(world, p) {
             *kind *= 2;
             water_depth[index] = 0.0;
             water_level[index] = 0.0;

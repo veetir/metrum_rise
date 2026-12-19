@@ -216,8 +216,14 @@ void vertex() {
 			if (all(greaterThanEqual(floor_uv, vec2(0.0))) && all(lessThan(floor_uv, vec2(1.0)))) {
 				float near = 1.0 - smoothstep(understory_fade_m.x, understory_fade_m.y,
 					distance(root_position, MAIN_CAM_INV_VIEW_MATRIX[3].xyz));
-				floor_ground = max(floor_ground,
-					textureLod(understory_mask, floor_uv, 0.0).r * near);
+				// A resident lattice resolves the actual slab edge. The coarse
+				// field above protects unstreamed patches during fast moves.
+				ivec2 cell_uv = ivec2(floor_uv * vec2(textureSize(understory_mask, 0)) - 0.5);
+				float local = texelFetch(understory_mask, cell_uv, 0).r;
+				if (local > 0.0) {
+					float soil = textureLod(understory_mask, floor_uv, 0.0).r;
+					floor_ground = mix(floor_ground, local == 1.0 ? 1.0 : soil, near);
+				}
 			}
 		}
 		keep = cell_random(cell, 347u + part_salt) >= floor_ground && natural > 0.99

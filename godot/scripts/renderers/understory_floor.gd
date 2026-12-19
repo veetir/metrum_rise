@@ -219,7 +219,7 @@ class Chunk:
 	var key: Vector2i
 	var level := -1
 	var node: Node3D
-	## Cover per GROUND_STEP_M lattice point, 0 to 255, for the grass mask.
+	## Grass exclusion per metre. Zero means missing, 1..254 soil, 255 slab.
 	var cover: PackedByteArray
 	## get_floor_revision over the chunk when its build began.
 	var ground_revision := 0
@@ -1069,7 +1069,16 @@ func _finish(build: Dictionary) -> void:
 		chunk.node.queue_free()
 	chunk.node = node
 	chunk.level = build["level"]
-	chunk.cover = build["cover"]
+	# After duff and placement consume the cover, reuse the lattice for grass.
+	# Reserve zero for chunks which have not streamed in yet.
+	var mask: PackedByteArray = build["cover"]
+	var open: PackedByteArray = build["ground"]["open"]
+	var side: int = build["n"]
+	for j in side - 1:
+		for i in side - 1:
+			var k := j * side + i
+			mask[k] = 255 if _touches_slab(open, k, side) else clampi(mask[k], 1, 254)
+	chunk.cover = mask
 	chunk.ground_revision = build["ground_revision"]
 	chunk.wet = build["wet"]
 	chunk.biome_generation = build["biome_generation"]
@@ -1309,14 +1318,9 @@ static func _water_height(ground: Dictionary, origin: Vector2, step: float, xz: 
 	return maxf((ground["heights"] as PackedFloat32Array)[at],
 		(ground["water_level"] as PackedFloat32Array)[at] - WATER_ROOT_M)
 
-# The forest floor's share at a point, 0 to 1: the terrain's understory_ground_share
-# (understory_share.gdshaderinc) over the same field (get_vegetation_floor_field, the terrain
-# patches' land cover: G the stand's crowns as a square root, B the open-canopy share), bilinear
-# between texel centres and clamped at the edge as the GPU samples it, on the ground the exposed
-# bedrock leaves (A, understory_rock_share: the floor's share is (1 - E) F, VEG-48). One rule for
-# the plants, the terrain's floor colour and the grass's gap, so all three end at one edge
-# (VEG-52). O(1).
-static func _floor_share(build: Dictionary, xz: Vector2) -> float:
+# The lattice already closes the actual stone. Keep the full soil share
+# in joints; only the loose-stone distribution uses broad exposure.
+static func _floor_share(build: Dictionary, xz: Vector2, stone := false) -> float:
 	var field: Dictionary = build["field"]
 	if field.is_empty():
 		return 0.0
@@ -1333,10 +1337,12 @@ static func _floor_share(build: Dictionary, xz: Vector2) -> float:
 	var bytes: PackedByteArray = field["bytes"]
 	var root := _field_bilinear(bytes, w, i, j, i1, j1, f, 1) / 255.0
 	var open_share := _field_bilinear(bytes, w, i, j, i1, j1, f, 2) / 255.0
-	var exposure := _field_bilinear(bytes, w, i, j, i1, j1, f, 3) / 255.0
 	var wander := _wander(xz)
 	var soil := lerpf(smoothstep(STAND_RAMP.x, STAND_RAMP.y, root * root - WANDER * wander), 1.0,
 		open_share)
+	if not stone:
+		return soil
+	var exposure := _field_bilinear(bytes, w, i, j, i1, j1, f, 3) / 255.0
 	return (1.0 - _rock_share(exposure, wander)) * soil
 
 # The exposed bedrock's share from the exposure and the wander at a point:
@@ -1369,6 +1375,11 @@ static func _field_bilinear(bytes: PackedByteArray, w: int, i: int, j: int, i1: 
 	var b := lerpf(bytes[(j1 * w + i) * FIELD_CHANNELS + c], bytes[(j1 * w + i1) * FIELD_CHANNELS + c], f.x)
 	return lerpf(a, b, f.y)
 
+# A clump spans its ground cell. Keep a root on the soil side from
+# pushing leaves up through the adjacent lip. The grass uses the same cells.
+static func _touches_slab(open: PackedByteArray, k: int, n: int) -> bool:
+	return open[k] == 2 or open[k + 1] == 2 or open[k + n] == 2 or open[k + n + 1] == 2
+
 # The cover lattice, bilinear.
 func _cover_at(build: Dictionary, xz: Vector2, stone: bool) -> float:
 	var n: int = build["n"]
@@ -1381,7 +1392,9 @@ func _cover_at(build: Dictionary, xz: Vector2, stone: bool) -> float:
 	var open: PackedByteArray = build["ground"]["open"]
 	var kind := open[int(round(g.y)) * n + int(round(g.x))]
 	if kind != 1:
-		return _floor_share(build, xz) if stone and kind == 2 else 0.0
+		return _floor_share(build, xz, true) if stone and kind == 2 else 0.0
+	if not stone and _touches_slab(open, j * n + i, n):
+		return 0.0
 	return lerpf(lerpf(cover[j * n + i], cover[j * n + i + 1], f.x),
 		lerpf(cover[(j + 1) * n + i], cover[(j + 1) * n + i + 1], f.x), f.y) / 255.0
 

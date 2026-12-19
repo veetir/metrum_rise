@@ -73,10 +73,15 @@ fn vertex_xz(q: Vector2) -> Vector2 {
     )
 }
 
-// Even maximum breakage cannot lift a vertex below (0.88 - 0.48) / 2.55.
-// Reserve the fringe too, for jitter, coarse triangles and the plant's footprint.
-pub(super) fn reserved(map: &crate::simulation::biome::BiomeMap, p: Vector2) -> bool {
-    map.exposure_at(p.x, p.y) >= 0.10
+// Exposure only gates the triangle query. In particular a high-exposure
+// hollow below the soil surface must still admit roots and litter.
+pub(super) fn reserved(world: &impl VegetationWorld, p: Vector2) -> bool {
+    let map = world.biome_map();
+    if map.exposure_at(p.x, p.y) == 0.0 {
+        return false;
+    }
+    let height = |q: Vector2| world.terrain().sample_height_world(q.x, q.y);
+    top(map, p, height) > height(p)
 }
 
 // Reproduce the near mesh's diagonal and barycentric height. Jitter is under
@@ -88,11 +93,26 @@ fn top(
 ) -> f32 {
     let ground = height(p);
     let mut points = [Vector3::ZERO; 16];
+    // Skip vertices which cannot belong to a containing cell even
+    // under maximum jitter. Most roots need only four heights.
+    let anchor = p.floor();
+    let min = (p - anchor + Vector2::splat(0.76)).floor();
+    let max = (p - anchor + Vector2::splat(1.24)).floor();
     for (i, point) in points.iter_mut().enumerate() {
-        let q = vertex_xz(p.floor() + Vector2::new((i % 4) as f32 - 1.0, (i / 4) as f32 - 1.0));
+        let x = (i % 4) as f32;
+        let z = (i / 4) as f32;
+        if x < min.x || z < min.y || x > max.x + 1.0 || z > max.y + 1.0 {
+            continue;
+        }
+        let q = vertex_xz(anchor + Vector2::new(x - 1.0, z - 1.0));
         *point = Vector3::new(q.x, height(q) + rise(q, map.exposure_at(q.x, q.y)), q.y);
     }
     for k in [0, 1, 2, 4, 5, 6, 8, 9, 10] {
+        let x = (k % 4) as f32;
+        let z = (k / 4) as f32;
+        if x < min.x || z < min.y || x > max.x || z > max.y {
+            continue;
+        }
         let [a, b, c, d] = [k, k + 1, k + 4, k + 5].map(|i| points[i]);
         let faces = if (a.y - d.y).abs() < (b.y - c.y).abs() {
             [[a, b, d], [a, d, c]]
@@ -386,6 +406,13 @@ mod tests {
         let before = build(&core);
         let map = core.biome_map.clone();
         let (w, h) = map.grid_dimensions();
+        // This fringe exceeded the old 10% cutoff but cannot lift any vertex.
+        std::sync::Arc::make_mut(&mut core.biome_map)
+            .replace_exposure_from_dense(&vec![32; w * h])
+            .unwrap();
+        let soil = floor_lattice(&core, Vector2::ZERO, 16.0, 1.0);
+        assert!(soil.open.contains(&1));
+        assert!(!soil.open.contains(&2));
         std::sync::Arc::make_mut(&mut core.biome_map)
             .replace_exposure_from_dense(&vec![255; w * h])
             .unwrap();
@@ -400,7 +427,10 @@ mod tests {
                 core.heightmap.sample_height_world(q.x, q.y)
             });
             assert!(floor >= centre.y - 0.001);
-            assert!(reserved(core.biome_map(), p));
+            let ground = core.heightmap.sample_height_world(p.x, p.y);
+            if (centre.y - ground).abs() > 0.001 {
+                assert_eq!(reserved(&core, p), centre.y > ground);
+            }
         }
         let floor = floor_lattice(&core, Vector2::ZERO, 16.0, 1.0);
         assert!(!floor.open.contains(&1));
