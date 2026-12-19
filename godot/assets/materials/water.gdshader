@@ -730,7 +730,11 @@ void fragment() {
 	// a wet corner drew water over the hollow and the two without one did not, which left a dark
 	// cross of water on dry land. On an ordinary shore the rising terrain meets the surface first.
 	contour_depth_m = min(contour_depth_m, sample_raw_water_depth(var_centered_uv));
-	float depth_m = contour_depth_m;
+	// The heightmap misses raised slabs. Where the opaque scene is nearer
+	// than the bed, limit the tint and its opacity by the actual ray length.
+	// Keep the water footprint, foam and mirror coverage on the lake contour.
+	float thickness = water_view_thickness(SCREEN_UV, VERTEX, INV_PROJECTION_MATRIX);
+	float depth_m = min(contour_depth_m, thickness);
 	float shore_mask = smoothstep(0.0, max(shore_softness_m, 0.001), contour_depth_m);
 	float depth_factor = smoothstep(0.12, max(water_deep_color_depth_m, 0.121), depth_m);
 	vec3 surface_field = water_surface_field(var_world_pos.xz);
@@ -761,10 +765,10 @@ void fragment() {
 	float foam_amount = clamp(shore_foam * 0.16, 0.0, 0.34);
 	// Light from the bed decays with the water it crosses; the colour ramp alone capped opacity
 	// below one, so tree shadows on the bed showed through even deep water.
-	float absorbed = 1.0 - exp(-water_view_thickness(SCREEN_UV, VERTEX, INV_PROJECTION_MATRIX)
-		/ max(water_visibility_m, 0.01));
-	float final_alpha = max(mix(shallow_water_color.a, deep_water_color.a, depth_factor), absorbed)
-		* shore_mask;
+	float absorbed = 1.0 - exp(-thickness / max(water_visibility_m, 0.01));
+	float tint_alpha = mix(shallow_water_color.a, deep_water_color.a, depth_factor);
+	float contact = smoothstep(0.0, max(0.55, shore_softness_m), thickness);
+	float final_alpha = max(tint_alpha * contact, absorbed) * shore_mask;
 	final_alpha = clamp(final_alpha, 0.0, WATER_MAX_ALPHA);
 
 	// The level surface's normal is world up. NORMAL is not: the patch triangles face away from a
