@@ -1097,11 +1097,15 @@ void fragment() {
 				float lift = understory_set(understory_class) == UNDERSTORY_LAKESHORE_SET ? 1.0
 					: mix(UNDERSTORY_FAR_LIFT, 1.0, open_share * (1.0 - closed));
 				understory_share = understory_ground_share(var_world_pos.xz, crowns, open_share);
+#ifndef TERRAIN_BACKDROP
+				// Match the floor lattice on soil between exposed backs.
+				understory_share = max(understory_share, 0.88 * smoothstep(0.035, 0.23, land_cover_texel.a));
+#endif
 				color = mix(color, understory_far * lift, understory_share);
 			}
 			// The patch's coarse slab still owns the distant backs. Only
 			// the humus between them is visible on the terrain.
-			color = mix(color, vec3(0.083, 0.085, 0.054), granite);
+			color = mix(color, vec3(0.056, 0.057, 0.029), granite);
 			understory_share *= 1.0 - granite;
 #ifdef TERRAIN_GRADED
 			// Crushed granite along the road cut, measured from the baked

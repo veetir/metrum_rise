@@ -179,9 +179,6 @@ const STAND_RAMP := Vector2(0.015, 0.07)
 # The ramp's wander (understory_share.gdshaderinc UNDERSTORY_WANDER_M and UNDERSTORY_WANDER).
 const WANDER_M := 4.5
 const WANDER := 0.018
-# How far the bedrock share wanders at half exposure (understory_share.gdshaderinc
-# UNDERSTORY_ROCK_WANDER).
-const ROCK_WANDER := 0.16
 const MASK_32 := 0xffffffff
 # Bytes a texel of the floor field (get_vegetation_floor_field): R crowns, G stand, B open, A the
 # exposed bedrock.
@@ -233,8 +230,6 @@ var _sets := {}
 var _models: PackedStringArray = []
 # Per model index, 1 for a form that lies along the ground (LIES_FLAT) rather than stands up.
 var _lies_flat := PackedByteArray()
-# Loose stones share the tile's placement seed but can sit on exposed rock.
-var _loose_stone := PackedByteArray()
 # Per model index: 0 for a land form, 1 for a water form on the bed, 2 for one at the surface.
 var _water_form := PackedByteArray()
 # Per mesh name, its height when it sways (SWAY_FORMS), else 0 (_sway_height); per model index,
@@ -375,7 +370,6 @@ func _pack_tiles(data: Dictionary) -> Array:
 				_models.append(name)
 				_lies_flat.append(int(LIES_FLAT.has(name.get_slice("_", 0))))
 				_water_form.append(_water_kind(name))
-				_loose_stone.append(int(name.get_slice("_", 0) == "rock"))
 			if SHADOW_FORMS.has(name.get_slice("_", 0)) or _water_form[index] > 0:
 				kept.append(model.size())
 			model.append(index)
@@ -851,8 +845,7 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 	# A tile with no open ground holds no land plants: its land sets' walk is skipped, as the
 	# open lakes (water grows the shore set on its dry rim) would otherwise walk every shore
 	# placement only to reject it. O(tile lattice points).
-	var ground_kind := _tile_ground(build, tile_lo, tile_m) if not present.is_empty() else 0
-	if ground_kind == 0:
+	if not present.is_empty() and not _tile_has_soil(build, tile_lo, tile_m):
 		present.clear()
 	if shore_water:
 		present[BIOME_SETS[LAKESHORE_BIOME]] = true
@@ -868,7 +861,7 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 	var s_ := sin(turn * PI / 2.0)
 	var band_keys := _band_keys(band)
 	# Past the patch switch only rocks, bedrock, logs and water forms draw: walk just those.
-	var only_kept: bool = ground_kind == 2 or (band > 0
+	var only_kept: bool = (band > 0
 		and BANDS_M[band - 1] >= PATCH_SWITCH_M and not _patch_sets.is_empty())
 	for set_name: String in present:
 		var tiles: Array = _sets.get(set_name, [])
@@ -906,26 +899,12 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 				if is_nan(y):
 					continue
 			else:
-				var stone := _loose_stone[model[i]] == 1
-				var cover := _cover_at(build, xz, stone)
+				var cover := _cover_at(build, xz)
 				if cover <= 0.0 or _random(xz) >= cover or _set_at(build, xz) != set_name:
 					continue
 				y = _height_at(build, xz)
 			var basis := Basis(Vector3.UP, yaw + turn * PI / 2.0).scaled(Vector3.ONE * sizes[i])
-			var on_slab := false
-			if _loose_stone[model[i]] == 1:
-				var top: float = _sim.get_slab_height(xz)
-				if top > y:
-					# Bed the same fraction of each stone in the slab and align
-					# its foot with the local relief, including on the reduced mesh.
-					var bounds := _mesh(_models[model[i]]).get_aabb()
-					var reach := maxf(0.1, bounds.size.x * sizes[i] * 0.5)
-					var dx: float = _sim.get_slab_height(xz + Vector2(reach, 0.0)) - _sim.get_slab_height(xz - Vector2(reach, 0.0))
-					var dz: float = _sim.get_slab_height(xz + Vector2(0.0, reach)) - _sim.get_slab_height(xz - Vector2(0.0, reach))
-					basis = Basis(Quaternion(Vector3.UP, Vector3(-dx, 2.0 * reach, -dz).normalized())) * basis
-					y = maxf(y, top - bounds.end.y * sizes[i] * 0.32)
-					on_slab = true
-			if not on_slab and _lies_flat[model[i]] == 1:
+			if _lies_flat[model[i]] == 1:
 				basis = _ground_tilt(build, xz) * basis
 			_place(build, cell, model[i], keys, Transform3D(basis, Vector3(xz.x, y, xz.y)))
 
@@ -982,20 +961,17 @@ static func _lattice_point(point: Vector2i, step: float, jitter: float, h: int) 
 static func _unit(h: int) -> float:
 	return float(h % 10007) / 10007.0
 
-# Any soil wins. A stone-only tile walks just the kept placements.
-static func _tile_ground(build: Dictionary, lo: Vector2, size: float) -> int:
-	var kind := 0
+# Skip wholly covered tiles, including loose floor stones on bare slabs.
+static func _tile_has_soil(build: Dictionary, lo: Vector2, size: float) -> bool:
 	var n: int = build["n"]
 	var open: PackedByteArray = build["ground"]["open"]
 	var first := ((lo - (build["origin"] as Vector2)) / GROUND_STEP_M).round()
 	var span := int(size / GROUND_STEP_M)
 	for j in range(maxi(int(first.y), 0), mini(int(first.y) + span + 1, n)):
 		for i in range(maxi(int(first.x), 0), mini(int(first.x) + span + 1, n)):
-			var sample := open[j * n + i]
-			if sample == 1:
-				return 1
-			kind = maxi(kind, sample)
-	return kind
+			if open[j * n + i] == 1:
+				return true
+	return false
 
 # The camera distance past which a level keeps none of its plants (floor_fade.gdshaderinc): the
 # full model's switch, and a reduced model's impostor switch; 0 for the levels that last to the
@@ -1331,9 +1307,9 @@ static func _water_height(ground: Dictionary, origin: Vector2, step: float, xz: 
 	return maxf((ground["heights"] as PackedFloat32Array)[at],
 		(ground["water_level"] as PackedFloat32Array)[at] - WATER_ROOT_M)
 
-# The lattice already closes the actual stone. Keep the full soil share
-# in joints; only the loose-stone distribution uses broad exposure.
-static func _floor_share(build: Dictionary, xz: Vector2, stone := false) -> float:
+# Slab triangles close the actual stone. Soil pockets near the rim
+# keep heath even where sparse trees no longer supply enough shade.
+static func _floor_share(build: Dictionary, xz: Vector2) -> float:
 	var field: Dictionary = build["field"]
 	if field.is_empty():
 		return 0.0
@@ -1353,15 +1329,8 @@ static func _floor_share(build: Dictionary, xz: Vector2, stone := false) -> floa
 	var wander := _wander(xz)
 	var soil := lerpf(smoothstep(STAND_RAMP.x, STAND_RAMP.y, root * root - WANDER * wander), 1.0,
 		open_share)
-	if not stone:
-		return soil
 	var exposure := _field_bilinear(bytes, w, i, j, i1, j1, f, 3) / 255.0
-	return (1.0 - _rock_share(exposure, wander)) * soil
-
-# The exposed bedrock's share from the exposure and the wander at a point:
-# understory_share.gdshaderinc understory_rock_share. O(1).
-static func _rock_share(exposure: float, wander: float) -> float:
-	return clampf(exposure + ROCK_WANDER * 4.0 * exposure * (1.0 - exposure) * wander, 0.0, 1.0)
+	return maxf(soil, 0.88 * smoothstep(0.035, 0.23, exposure))
 
 # The stand ramp's wander, -1 to 1: understory_share.gdshaderinc understory_wander bit for bit
 # (its 32-bit lattice hash masked to 32 bits here), value noise on a WANDER_M lattice. O(1).
@@ -1394,7 +1363,7 @@ static func _touches_slab(open: PackedByteArray, k: int, n: int) -> bool:
 	return open[k] == 2 or open[k + 1] == 2 or open[k + n] == 2 or open[k + n + 1] == 2
 
 # The cover lattice, bilinear.
-func _cover_at(build: Dictionary, xz: Vector2, stone: bool) -> float:
+func _cover_at(build: Dictionary, xz: Vector2) -> float:
 	var n: int = build["n"]
 	var g: Vector2 = ((xz - (build["origin"] as Vector2)) / GROUND_STEP_M).clamp(Vector2.ZERO, Vector2.ONE * (n - 1.001))
 	var i := int(g.x)
@@ -1404,9 +1373,7 @@ func _cover_at(build: Dictionary, xz: Vector2, stone: bool) -> float:
 	# The nearest lattice point must be open ground, so plants keep off a road's edge.
 	var open: PackedByteArray = build["ground"]["open"]
 	var kind := open[int(round(g.y)) * n + int(round(g.x))]
-	if kind != 1:
-		return _floor_share(build, xz, true) if stone and kind == 2 else 0.0
-	if not stone and _touches_slab(open, j * n + i, n):
+	if kind != 1 or _touches_slab(open, j * n + i, n):
 		return 0.0
 	return lerpf(lerpf(cover[j * n + i], cover[j * n + i + 1], f.x),
 		lerpf(cover[(j + 1) * n + i], cover[(j + 1) * n + i + 1], f.x), f.y) / 255.0

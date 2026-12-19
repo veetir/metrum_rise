@@ -75,7 +75,9 @@ void fragment() {
 	standard_light_cloud_sun = standard_light_cloud(VERTEX, INV_VIEW_MATRIX);
 	vec3 face = normalize(cross(dFdy(VERTEX), dFdx(VERTEX)));
 	float crown = smoothstep(1.48, 2.60, UV.x);
-	NORMAL = normalize(mix(NORMAL, face, 0.26 + 0.58 * crown));
+	// Retain the facets of shore toes without hardening inland backs.
+	float shore = 1.0 - smoothstep(0.7, 3.2, abs(UV.y));
+	NORMAL = normalize(mix(NORMAL, face, 0.26 + max(0.58 * crown, 0.43 * shore)));
 	vec2 p = cut_axis == 0.0 ? rock_world.xz
 		: vec2(cut_axis > 0.0 ? rock_world.z : rock_world.x, rock_world.y);
 	vec2 g = vec2(dot(p, vec2(0.868, 0.497)), dot(p, vec2(-0.497, 0.868)));
@@ -83,18 +85,29 @@ void fragment() {
 	vec2 q = vec2(dot(p, vec2(0.6, 0.8)), dot(p, vec2(-0.8, 0.6)));
 	float weathering = stain(g * vec2(0.052, 0.11));
 	float broad = stain(g * vec2(0.13, 0.29) + weathering * 0.57);
-	float streak = mix(stain(g * vec2(0.23, 1.32) + broad * 0.51), 0.5,
-		smoothstep(0.16, 0.49, footprint));
-	float flakes = mix(stain(p * 1.74 + streak * 0.34), 0.5, smoothstep(0.11, 0.38, footprint));
-	// Preserve progressively finer speckle between stains and individual crystals.
-	float fleck = mix(stain(q * 4.8 + flakes * 0.36), 0.5, smoothstep(0.05, 0.14, footprint));
-	float grit = mix(stain(g * 11.7 + fleck * 0.31), 0.5, smoothstep(0.018, 0.064, footprint));
+	// Stop evaluating octaves once their contribution reaches zero.
+	float streak = 0.5;
+	float flakes = 0.5;
+	float fleck = 0.5;
+	float grit = 0.5;
+	if (footprint < 0.49) {
+		streak = mix(stain(g * vec2(0.23, 1.32) + broad * 0.51), 0.5, smoothstep(0.16, 0.49, footprint));
+	}
+	if (footprint < 0.38) {
+		flakes = mix(stain(p * 1.74 + streak * 0.34), 0.5, smoothstep(0.11, 0.38, footprint));
+	}
+	if (footprint < 0.14) {
+		fleck = mix(stain(q * 4.8 + flakes * 0.36), 0.5, smoothstep(0.05, 0.14, footprint));
+	}
+	if (footprint < 0.064) {
+		grit = mix(stain(g * 11.7 + fleck * 0.31), 0.5, smoothstep(0.018, 0.064, footprint));
+	}
 	float crystals = 0.0;
 	float spots = 0.0;
 	if (footprint < 0.04) {
 		float chips = grain(p * 47.0 + grit * 0.58);
-		float dust = grain(q * 127.0 + chips * 0.42);
-		float fines = grain(p * 289.0 + dust * 0.31);
+		float dust = footprint < 0.015 ? grain(q * 127.0 + chips * 0.42) : 0.5;
+		float fines = footprint < 0.006 ? grain(p * 289.0 + dust * 0.31) : 0.5;
 		float chip_weight = 1.0 - smoothstep(0.009, 0.04, footprint);
 		float dust_weight = 1.0 - smoothstep(0.003, 0.015, footprint);
 		float fine_weight = 1.0 - smoothstep(0.0015, 0.006, footprint);
@@ -134,7 +147,9 @@ void fragment() {
 		base = mix(base, soil, max(creep, seams * 0.78) * dry);
 		base = mix(base, heath, shelf * (0.32 + turf * 0.61) * dry);
 	}
-	base = mix(base, stone * 1.21, washed * 0.50);
+	base = mix(base, stone * 1.08, washed * 0.34);
+	// A broad lichen value survives the loss of fine detail on distant backs.
+	base *= 1.0 - smoothstep(90.0, 340.0, length(VERTEX)) * (0.32 - 0.12 * broad);
 	base = mix(base, vec3(0.24, 0.26, 0.19), spots * 0.64);
 	base *= clamp(1.0 + crystals, 0.24, 2.1) * mix(0.64, 1.0, dry);
 	ALBEDO = mix(base, vec3(0.034, 0.039, 0.023), submerged);
