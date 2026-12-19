@@ -29215,6 +29215,15 @@ A future level can supply care with each site snapshot. A mower can write
 saved height and care per sample before patch publication and invalidate
 the touched vegetation patches, retaining the current renderer.
 
+Grass shape (`VEG-48`, 2026-12-20). Painted lawns exclude generated
+shrubs at candidate selection, leaving authored plantings intact. The
+existing two card layers bend and spread groups of tapered blades, with
+care controlling how tightly their heights cluster. The ground and cards
+sample the same world-space clumps, worn spots and irregular cut boundary.
+Only the care sample moves at edges. Paving, water and slab checks stay
+at the original root. Cost remains constant per candidate, vertex and
+fragment, with no additional geometry or draw pass.
+
 Pine mire leaves rock heath (`VEG-46`, 2026-12-15): räme is a wet pine bog of sphagnum and dwarf
 shrubs on peat, never lichen, so drawing it with the lichen heath said the wrong thing. It now
 draws the forest floor, as spruce mire does; rock heath is the dry pine ground only (dry heath,

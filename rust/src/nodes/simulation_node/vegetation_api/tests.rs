@@ -2480,7 +2480,8 @@ fn root_height_seats_rocks_on_the_footprint_and_plants_on_their_centre() {
 
 #[test]
 fn wild_bush_candidates_only_pin_juniper_and_spruce() {
-    let core = core();
+    let mut core = core();
+    let mut specimen = None;
     let layer = VegetationLayer::Understory;
     let (size, salt) = grid(&core, layer);
     let mut pins = HashSet::new();
@@ -2491,8 +2492,15 @@ fn wild_bush_candidates_only_pin_juniper_and_spruce() {
                 && plant.species == SPECIES_BUSH as u8
             {
                 pins.insert(plant.variant);
+                specimen = Some((cell, Vector2::new(plant.x, plant.z)));
             }
         }
     }
     assert_eq!(pins, HashSet::from([5, 6]));
+    let (cell, pos) = specimen.unwrap();
+    let lawn = crate::simulation::biome::Biome::Lawn;
+    core.paint_biome_internal(pos, 16.0, lawn as u8, 0).unwrap();
+    assert!(generated_candidate(&core, cell, size, salt).is_none());
+    assert!(core.undo_action_internal());
+    assert!(generated_candidate(&core, cell, size, salt).is_some());
 }

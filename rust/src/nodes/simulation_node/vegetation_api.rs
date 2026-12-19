@@ -1339,6 +1339,10 @@ fn generated_candidate(
     // Resolve only wild bushes here, before clearance, occupancy or
     // publication. Authored plants and yards keep their original choices.
     let variant = if species == SPECIES_BUSH {
+        // Painted lawns clear volunteer shrubs, leaving authored plantings intact.
+        if biome.grass_care()[0] != 0 {
+            return None;
+        }
         crate::nodes::sim::render::vegetation_product::scattered_bush_pin(x, z)?
     } else {
         variant

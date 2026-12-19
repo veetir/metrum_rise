@@ -100,7 +100,7 @@ varying float blade_near;
 // Tone and dryness of the blade in [0, 1], from the 38 m patch field (0.5 on grain).
 varying float blade_tone;
 varying flat float meadow;
-varying flat float care;
+varying flat vec4 growth;
 // Across the card in thin blades, and the card's seed.
 varying vec2 card_blade;
 
@@ -182,7 +182,8 @@ void vertex() {
 	blade_near = density;
 	blade_tone = 0.5;
 	meadow = 0.0;
-	care = 0.0;
+	growth = vec4(0.0);
+	float care = 0.0;
 	float maintained_height = 0.0;
 	forest_cover = 0.0;
 	grass_sheen = 1.0;
@@ -209,9 +210,11 @@ void vertex() {
 		vec2 land_uv = (xz - land_cover_world_bounds.xy) / max(land_cover_world_bounds.zw, vec2(0.001));
 		vec4 land = textureLod(land_cover_texture, land_uv, 0.0);
 		float cover = land.r;
-		vec2 upkeep = textureLod(grass_care, land_uv, 0.0).rg;
-		care = upkeep.r * (1.0 - field_cover);
-		maintained_height = upkeep.g * 2.55;
+		if (even) {
+			growth = grass_growth(xz, land_uv, land_cover_world_bounds.zw);
+			care = growth.r;
+			maintained_height = growth.g * 2.55;
+		}
 		// Keep the crushed shoulder clear only where there is exposed rock.
 		if (land.a > 0.16) {
 			vec2 reach = vec2(1.32) / mask_world_bounds.zw;
@@ -257,7 +260,8 @@ void vertex() {
 		float mown = smoothstep(0.0, 0.6, care);
 		meadow *= 1.0 - mown;
 		forest_cover *= 1.0 - mown;
-		root_share = mix(root_share, 0.60 + 0.40 * care, mown);
+		root_share *= mix(1.0, 0.43 + 0.57 * growth.b, meadow);
+		root_share = mix(root_share, 0.83 + 0.17 * care, mown) * (1.0 - growth.a * 0.92);
 		if (land.a < 0.10) floor_ground *= 1.0 - mown;
 		keep = cell_random(cell, 347u + part_salt) >= floor_ground && natural > 0.99
 			// Dry where the water as drawn does not reach: the bilinear depth is above zero over
@@ -274,10 +278,11 @@ void vertex() {
 		if (even) {
 			blade_tone = grass_patch(xz);
 			float stem = cell_random(cell, 229u + part_salt);
-			float tall = mix(0.38, 0.79, blade_tone) * mix(0.66, 1.24, stem);
+			float tall = mix(0.38, 0.79, blade_tone) * mix(0.64, 1.27, stem) * mix(0.66, 1.25, growth.b);
 			height = mix(mix(0.27, 0.48, blade_tone) * mix(0.9, 1.1, stem), tall, meadow)
 				* mix(1.0, 0.55, forest_cover) * smoothstep(0.0, 0.85, density);
-			float cut = maintained_height * (1.0 + (stem - 0.5) * (1.0 - care))
+			float cut = maintained_height * (1.0 - 0.66 * growth.a)
+				* (1.0 + (stem + growth.b - 1.0) * (1.0 - care))
 				* smoothstep(0.0, 0.85, density);
 			height = mix(height, cut, smoothstep(0.0, 0.60, care));
 		}
@@ -287,7 +292,8 @@ void vertex() {
 		// card stands alone about its own root, on its own angle; grain's three cross at their
 		// cell's root.
 		float card_width = cell_m * CARD_WIDTH_CELLS;
-		card_blade = vec2(UV2.y * card_width * CARD_BLADES_PER_M,
+		float blades = even ? mix(47.0, 76.0, care) : CARD_BLADES_PER_M;
+		card_blade = vec2(UV2.y * card_width * blades,
 			cell_random(cell, 331u + part * 7919u) * 64.0);
 		vec2 blade_xz = even ? turn[0] * (UV2.x * card_width) : turn * (VERTEX.xz * card_width);
 		float root_slope_y = dot(surface.yz, blade_xz);
@@ -299,6 +305,10 @@ void vertex() {
 		lean *= mix(1.0, 0.35, forest_cover) * mix(1.0, 1.2, field_cover);
 		lean = min(lean, 1.15);
 		float bend = lean * UV.y;
+		// Each clump arches in its own plane even in still air. The two halves
+		// splay apart towards the tip without moving the roots.
+		float arch = (jitter.x + UV2.x * 0.72) * (1.0 - field_cover);
+		blade_xz += turn[1] * arch * height * UV.y * UV.y * mix(0.54, 0.30, care);
 		blade_xz += downwind * sin(bend) * height * UV.y;
 		vec3 world = root_position + vec3(blade_xz.x, root_slope_y + cos(bend) * height * UV.y, blade_xz.y);
 		VERTEX = world - MODEL_MATRIX[3].xyz;
@@ -328,6 +338,7 @@ void fragment() {
 	// and width; a blade leans into its neighbours' slots, so the three nearest are tested. The
 	// slots double in width until one covers a pixel and a half, so far cards neither shimmer
 	// nor vanish. O(1): three hashes of card-local values (no world coordinate's precision).
+	float care = growth.r;
 	float blade_px = max(fwidth(card_blade.x), 1e-4);
 	float slot_w = exp2(ceil(log2(max(blade_px * 1.5, 1.0))));
 	float slot_x = card_blade.x / slot_w;
@@ -337,14 +348,26 @@ void fragment() {
 	for (float k = -1.0; k <= 1.0; k += 1.0) {
 		float slot = floor(slot_x) + k;
 		vec2 h = hash22(vec2(slot + card_blade.y * 17.0, slot_w * 3.0 + card_blade.y));
-		float top = mix(0.55, 1.0, h.x);
+		float top = mix(mix(0.36, 0.84, care), 1.0, h.x);
+		if (field_cover > 0.5) top = mix(0.55, 1.0, h.x);
 		float t = blade_height / top;
-		float centre = slot + 0.5 + (h.y - 0.5) * 0.5 + (h.y - 0.5) * 1.6 * t * t;
-		float half_width = mix(0.36, 0.05, t) * step(t, 1.0);
-		// Only the tallest stems carry a spindle or a rare round flower.
-		float spike = max(0.0, 1.0 - abs(t - 0.92) * 13.0) * step(0.93 - 0.075 * blade_tone, h.x);
-		float bloom = max(0.0, 1.0 - abs(t - 0.965) * 30.0) * step(0.997, h.x);
-		half_width += meadow * (0.11 * spike + 0.54 * bloom);
+		// Groups of four emerge from close roots and fan out. Keep the centre
+		// within the neighbouring slots so the three taps cover every blade.
+		float fan = fract((slot + 0.5) * 0.25 + card_blade.y) - 0.5;
+		float curve = (h.y - 0.5) * (0.32 + t * (0.64 + 0.94 * t));
+		float centre = slot + 0.5 + curve + fan * (1.28 * t - 0.84);
+		float width = mix(0.24, 0.39, h.y) * mix(1.0 - 0.31 * forest_cover, 1.13, care);
+		float half_width = width * max(0.0, 1.0 - t * t);
+		if (field_cover > 0.5) {
+			centre = slot + 0.5 + (h.y - 0.5) * (0.5 + 1.6 * t * t);
+			half_width = mix(0.36, 0.05, t) * step(t, 1.0);
+		}
+		// An irregular broken panicle, with a different length on each stem.
+		float tip = (1.0 - t) * mix(5.5, 10.0, h.y);
+		float branch = abs(fract(tip * 3.0 + h.y) - 0.5);
+		float spike = max(0.0, 1.0 - abs(tip - 0.5) * 2.0) * step(0.93 - 0.075 * blade_tone, h.x);
+		float bloom = max(0.0, 1.0 - abs(t - 0.965) * 30.0) * step(0.998, h.x);
+		half_width += meadow * ((0.09 + 0.33 * branch) * spike + 0.66 * bloom);
 		float c = half_width - abs(slot_x - centre);
 		if (c > cover) {
 			cover = c;
@@ -358,7 +381,7 @@ void fragment() {
 	float macro = macro_variation(root_position.xz);
 	vec3 color = terrain_surface_color(root_position.y, macro, 0.0);
 	color = apply_natural_land_variation(color, root_position.xz, 0.0, 0.0, 0.0, 0.0, 0.0);
-	color = cared_turf(grass_ground_mean(color, root_position, blade_tone), root_position.xz, care);
+	color = cared_turf(grass_ground_mean(color, root_position, blade_tone), growth);
 	vec3 floor_color = mix(vec3(0.26, 0.33, 0.20), vec3(0.25, 0.37, 0.24), macro);
 	floor_color *= dot(color, vec3(0.2126, 0.7152, 0.0722)) / dot(floor_color, vec3(0.2126, 0.7152, 0.0722));
 	color = mix(color, floor_color * 0.72, forest_cover);
@@ -369,6 +392,8 @@ void fragment() {
 	}
 	// A card's thin blades differ a little among themselves.
 	color *= mix(0.93, 1.07, blade_id);
+	float relative_tip = blade_height / mix(mix(0.36, 0.84, care), 1.0, blade_id);
+	color *= mix(1.0, mix(0.68, 1.08, sqrt(relative_tip)), blade_near * (1.0 - field_cover));
 	// Drier tips where the patch is tall; grain is its own colour.
 	vec3 dry = color * vec3(1.18, 1.10, 0.72);
 	color = mix(color, dry, (0.05 + 0.2 * blade_tone) * blade_height * (1.0 - field_cover) * blade_near);

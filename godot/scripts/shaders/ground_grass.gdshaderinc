@@ -231,14 +231,32 @@ float sample_grass_height_cross(vec2 world_xz, float scale) {
 // Shared by the ground and the standing blades. The patch worker omits wild fields.
 uniform sampler2D grass_care : hint_default_black, repeat_disable, filter_linear;
 
-vec3 cared_turf(vec3 color, vec2 xz, float care) {
-	if (care <= 0.0) return color;
-	float worn_patch = noise2d(xz * 0.39);
-	float wear = smoothstep(0.67, 0.96, worn_patch + 0.33 * (noise2d(xz * 1.15) - 0.5));
-	vec3 green = mix(color, vec3(0.180, 0.276, 0.136), 0.63 * care);
-	green *= mix(vec3(1.09, 1.03, 0.98), vec3(0.87, 1.08, 1.02), care);
-	vec3 worn = mix(green, vec3(0.34, 0.288, 0.19), wear * (1.0 - care));
-	return mix(color, worn, smoothstep(0.0, 0.62, care));
+// A shared world-space sample for blades and ground. RG are care and height,
+// B is local fullness, A is thinning where a narrow worn trail crosses a dry patch.
+vec4 grass_growth(vec2 xz, vec2 uv, vec2 span) {
+	float tuft = noise2d(xz * 1.73);
+	float bank = noise2d(xz * 0.43 + vec2(3.0, 7.0));
+	float fullness = smoothstep(0.18, 0.81, mix(tuft, bank, 0.56));
+	if (textureSize(grass_care, 0).x <= 1) return vec4(0.0, 0.0, fullness, 0.0);
+	// Offset the cut within the padded care field. Actual paving, slab and water
+	// tests always use the undisplaced position.
+	float drift = noise2d(xz * 0.19 + vec2(17.0, 9.0));
+	vec2 edge = (vec2(bank, drift) - 0.5) * 1.55 + (tuft - 0.5) * 0.48;
+	vec2 cut = textureLod(grass_care, uv + edge / max(span, vec2(1.0)), 0.0).rg;
+	float track = 1.0 - smoothstep(0.012, 0.075, abs(drift + 0.07 * (tuft - 0.5) - 0.51));
+	float wear = max(track * smoothstep(0.40, 0.78, bank), smoothstep(0.78, 0.98, bank - 0.18 * tuft));
+	wear *= smoothstep(0.28, 0.60, cut.r) * (1.0 - smoothstep(0.64, 1.0, cut.r));
+	return vec4(cut, fullness, wear);
+}
+
+vec3 cared_turf(vec3 color, vec4 growth) {
+	float care = growth.r;
+	// Keep the ground's relief and local light/dark variation through the cut.
+	float strength = smoothstep(0.0, 0.74, care);
+	vec3 green = mix(color, vec3(0.162, 0.241, 0.118), strength * 0.52);
+	green *= mix(vec3(1.0), vec3(0.90, 1.04, 1.0), care * care);
+	green *= 1.0 + (growth.b - 0.5) * mix(0.22, 0.09, care * care);
+	return mix(green, vec3(0.318, 0.268, 0.182), growth.a * 0.73);
 }
 
 // Warm stands of ripe seed seen collectively from above. Stem heights use this

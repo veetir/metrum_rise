@@ -1072,8 +1072,9 @@ void fragment() {
 			vec3 luminance_weights = vec3(0.2126, 0.7152, 0.0722);
 			forest_floor *= dot(color, luminance_weights) / dot(forest_floor, luminance_weights);
 			color = mix(color, forest_floor, floor_cover);
-			float care = texture(grass_care, cover_uv).r * grass_detail_mask;
-			color = cared_turf(color, var_world_pos.xz, care);
+			vec4 growth = grass_growth(var_world_pos.xz, cover_uv, land_cover_world_bounds.zw);
+			float care = growth.r * grass_detail_mask;
+			color = mix(color, cared_turf(color, growth), grass_detail_mask * (1.0 - floor_cover));
 			// The 3D forest floor (understory_floor.gd) grows where the biome map has forest floor
 			// and the stand, crown cover averaged over about 40 m, is closed enough. Past its rings
 			// the ground carries the floor's mean colour, so the floor ends in no edge.
