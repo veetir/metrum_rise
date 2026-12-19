@@ -233,6 +233,8 @@ var _sets := {}
 var _models: PackedStringArray = []
 # Per model index, 1 for a form that lies along the ground (LIES_FLAT) rather than stands up.
 var _lies_flat := PackedByteArray()
+# Loose stones share the tile's placement seed but can sit on exposed rock.
+var _loose_stone := PackedByteArray()
 # Per model index: 0 for a land form, 1 for a water form on the bed, 2 for one at the surface.
 var _water_form := PackedByteArray()
 # Per mesh name, its height when it sways (SWAY_FORMS), else 0 (_sway_height); per model index,
@@ -373,6 +375,7 @@ func _pack_tiles(data: Dictionary) -> Array:
 				_models.append(name)
 				_lies_flat.append(int(LIES_FLAT.has(name.get_slice("_", 0))))
 				_water_form.append(_water_kind(name))
+				_loose_stone.append(int(name.get_slice("_", 0) == "rock"))
 			if SHADOW_FORMS.has(name.get_slice("_", 0)) or _water_form[index] > 0:
 				kept.append(model.size())
 			model.append(index)
@@ -848,7 +851,8 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 	# A tile with no open ground holds no land plants: its land sets' walk is skipped, as the
 	# open lakes (water grows the shore set on its dry rim) would otherwise walk every shore
 	# placement only to reject it. O(tile lattice points).
-	if not present.is_empty() and not _tile_has_open(build, tile_lo, tile_m):
+	var ground_kind := _tile_ground(build, tile_lo, tile_m) if not present.is_empty() else 0
+	if ground_kind == 0:
 		present.clear()
 	if shore_water:
 		present[BIOME_SETS[LAKESHORE_BIOME]] = true
@@ -864,7 +868,8 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 	var s_ := sin(turn * PI / 2.0)
 	var band_keys := _band_keys(band)
 	# Past the patch switch only rocks, bedrock, logs and water forms draw: walk just those.
-	var only_kept: bool = band > 0 and BANDS_M[band - 1] >= PATCH_SWITCH_M and not _patch_sets.is_empty()
+	var only_kept: bool = ground_kind == 2 or (band > 0
+		and BANDS_M[band - 1] >= PATCH_SWITCH_M and not _patch_sets.is_empty())
 	for set_name: String in present:
 		var tiles: Array = _sets.get(set_name, [])
 		if tiles.is_empty():
@@ -901,10 +906,13 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 				if is_nan(y):
 					continue
 			else:
-				var cover := _cover_at(build, xz)
+				var stone := _loose_stone[model[i]] == 1
+				var cover := _cover_at(build, xz, stone)
 				if cover <= 0.0 or _random(xz) >= cover or _set_at(build, xz) != set_name:
 					continue
 				y = _height_at(build, xz)
+				if stone:
+					y = maxf(y, _sim.get_slab_height(xz) - 0.08)
 			var basis := Basis(Vector3.UP, yaw + turn * PI / 2.0).scaled(Vector3.ONE * sizes[i])
 			if _lies_flat[model[i]] == 1:
 				basis = _ground_tilt(build, xz) * basis
@@ -963,17 +971,20 @@ static func _lattice_point(point: Vector2i, step: float, jitter: float, h: int) 
 static func _unit(h: int) -> float:
 	return float(h % 10007) / 10007.0
 
-# Whether any lattice point of the tile at `lo`, `size` a side, is open ground.
-static func _tile_has_open(build: Dictionary, lo: Vector2, size: float) -> bool:
+# Any soil wins. A stone-only tile walks just the kept placements.
+static func _tile_ground(build: Dictionary, lo: Vector2, size: float) -> int:
+	var kind := 0
 	var n: int = build["n"]
 	var open: PackedByteArray = build["ground"]["open"]
 	var first := ((lo - (build["origin"] as Vector2)) / GROUND_STEP_M).round()
 	var span := int(size / GROUND_STEP_M)
 	for j in range(maxi(int(first.y), 0), mini(int(first.y) + span + 1, n)):
 		for i in range(maxi(int(first.x), 0), mini(int(first.x) + span + 1, n)):
-			if open[j * n + i] == 1:
-				return true
-	return false
+			var sample := open[j * n + i]
+			if sample == 1:
+				return 1
+			kind = maxi(kind, sample)
+	return kind
 
 # The camera distance past which a level keeps none of its plants (floor_fade.gdshaderinc): the
 # full model's switch, and a reduced model's impostor switch; 0 for the levels that last to the
@@ -1359,7 +1370,7 @@ static func _field_bilinear(bytes: PackedByteArray, w: int, i: int, j: int, i1: 
 	return lerpf(a, b, f.y)
 
 # The cover lattice, bilinear.
-func _cover_at(build: Dictionary, xz: Vector2) -> float:
+func _cover_at(build: Dictionary, xz: Vector2, stone: bool) -> float:
 	var n: int = build["n"]
 	var g: Vector2 = ((xz - (build["origin"] as Vector2)) / GROUND_STEP_M).clamp(Vector2.ZERO, Vector2.ONE * (n - 1.001))
 	var i := int(g.x)
@@ -1368,8 +1379,9 @@ func _cover_at(build: Dictionary, xz: Vector2) -> float:
 	var cover: PackedByteArray = build["cover"]
 	# The nearest lattice point must be open ground, so plants keep off a road's edge.
 	var open: PackedByteArray = build["ground"]["open"]
-	if open[int(round(g.y)) * n + int(round(g.x))] == 0:
-		return 0.0
+	var kind := open[int(round(g.y)) * n + int(round(g.x))]
+	if kind != 1:
+		return _floor_share(build, xz) if stone and kind == 2 else 0.0
 	return lerpf(lerpf(cover[j * n + i], cover[j * n + i + 1], f.x),
 		lerpf(cover[(j + 1) * n + i], cover[(j + 1) * n + i + 1], f.x), f.y) / 255.0
 

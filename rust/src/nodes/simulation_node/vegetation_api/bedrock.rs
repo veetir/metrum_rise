@@ -403,7 +403,8 @@ mod tests {
             assert!(reserved(core.biome_map(), p));
         }
         let floor = floor_lattice(&core, Vector2::ZERO, 16.0, 1.0);
-        assert!(floor.open.iter().all(|&v| v == 0));
+        assert!(!floor.open.contains(&1));
+        assert!(floor.open.contains(&2));
         let lot = [(Vector2::new(8.0, 8.0), Vector2::new(24.0, 24.0))];
         let vacant = Slabs::build(&core, Vector2::ZERO, 32.0, &lot);
         assert!(vacant.near.len() < exposed.near.len());

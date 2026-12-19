@@ -37,7 +37,7 @@ void fragment() {
 	NORMAL = normalize(mix(NORMAL, face, 0.26));
 	vec2 p = rock_world.xz;
 	vec2 g = vec2(dot(p, vec2(0.868, 0.497)), dot(p, vec2(-0.497, 0.868)));
-	float footprint = length(fwidth(p));
+	float footprint = max(length(dFdx(p)), length(dFdy(p)));
 	float weathering = grain(g * vec2(0.072, 0.19));
 	float broad = grain(g * vec2(0.21, 0.63));
 	float streak = mix(grain(g * vec2(0.42, 3.3) + 1.4 * broad), 0.5,
@@ -50,17 +50,17 @@ void fragment() {
 	float crystals = 0.0;
 	float spots = 0.0;
 	if (footprint < 0.04) {
-		float chips = grain(p * 47.0 + grit * 0.83);
-		float dust = grain(q * 127.0);
-		float fines = grain(p * 289.0);
+		float chips = grain(p * 47.0 + grit * 0.58);
+		float dust = grain(q * 127.0 + chips * 0.42);
+		float fines = grain(p * 289.0 + dust * 0.31);
 		float chip_weight = 1.0 - smoothstep(0.009, 0.04, footprint);
 		float dust_weight = 1.0 - smoothstep(0.003, 0.015, footprint);
 		float fine_weight = 1.0 - smoothstep(0.0015, 0.006, footprint);
-		crystals = (smoothstep(0.25, 0.75, chips) - 0.5) * chip_weight * 0.72
-			+ (dust - 0.5) * dust_weight * 1.33 + (fines - 0.5) * fine_weight * 1.25;
-		spots = smoothstep(0.65, 0.76, 0.52 * grit + 0.33 * chips + 0.15 * dust) * chip_weight;
+		crystals = (chips - 0.5) * chip_weight * 0.56
+			+ (dust - 0.5) * dust_weight * 1.40 + (fines - 0.5) * fine_weight * 1.45;
+		spots = smoothstep(0.65, 0.76, 0.52 * grit + 0.33 * chips + 0.15 * mix(0.5, dust, dust_weight)) * chip_weight;
 	}
-	float lichen = smoothstep(0.52, 0.74, 0.32 * broad + 0.36 * flakes + 0.32 * grit + 0.13 * crystals);
+	float lichen = smoothstep(0.52, 0.74, 0.32 * broad + 0.36 * flakes + 0.32 * grit + 0.06 * crystals);
 	float seams = 1.0 - smoothstep(0.07, 0.54, UV.x + (flakes - 0.5) * 0.46 + (weathering - 0.5) * 0.44);
 	float dry = smoothstep(0.27, 0.41, UV.y + 0.08 * (flakes - 0.5));
 	float washed = 1.0 - smoothstep(0.51, 0.81, UV.y + 0.17 * (broad - 0.5));

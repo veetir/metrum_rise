@@ -266,10 +266,16 @@ impl SimulationNode {
         )
     }
 
+    /// Height for a loose stone on a natural slab, using the camera's triangle query.
+    #[func]
+    pub fn get_slab_height(&self, pos: Vector2) -> f32 {
+        self.camera_ground(pos)
+    }
+
     /// The forest floor's ground over the `span` metre square at `origin`, on a lattice of
     /// `step` metres, `n = round(span / step) + 1` points a side, row-major from `origin`:
     /// `heights` (PackedFloat32Array, the graded ground) and `open` (PackedByteArray, 1 where
-    /// wild ground cover may grow: not a road deck, paving, a building pad, a field or water,
+    /// wild ground cover may grow, 2 for loose stones only. Both require natural ground: not a road deck, paving, a building pad, a field or water,
     /// the predicates `check_site` applies to wild plants, and not within a road's verge:
     /// Finnish roads run between cleared verges, so the floor keeps off them and the grass
     /// shows; a road's verge grows with its carriageway width, 1.5 to 6 m, else
@@ -1331,7 +1337,13 @@ fn generated_candidate(
         return None;
     }
 
-    if bedrock::reserved(biome_map, Vector2::new(x, z)) {
+    let pos = Vector2::new(x, z);
+    let excluded = if species == SPECIES_ROCK {
+        bedrock::rise(pos, biome_map.exposure_at(x, z)) > 0.02
+    } else {
+        bedrock::reserved(biome_map, pos)
+    };
+    if excluded {
         return None;
     }
 
@@ -1562,16 +1574,13 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
                 let on_road = matches!(class, GroundClass::Road) || piece.is_some();
                 let built = !matches!(class, GroundClass::Natural | GroundClass::Graded);
                 let inside = inside_world(world, p.x, p.y);
-                let rock = inside && bedrock::reserved(world.biome_map(), p);
                 // Read only where it decides, as before: off pads, roads and the map's edge.
-                let depth = if built || on_road || !inside || rock {
+                let depth = if built || on_road || !inside {
                     0.0
                 } else {
                     floor_water_depth(world, surface, scratch, p)
                 };
-                blocked.push(
-                    built || on_road || !inside || rock || depth > 0.001 || world.field_covers(p),
-                );
+                blocked.push(built || on_road || !inside || depth > 0.001 || world.field_covers(p));
                 road.push(if on_road {
                     road_verge_m(world, piece, &mut pieces)
                 } else {
@@ -1587,7 +1596,20 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
             }
         }
     });
-    let open = floor_open(&blocked, &road, n, k, step);
+    let mut open = floor_open(&blocked, &road, n, k, step);
+    // Keep the dry, verge-cleared locations for loose stones. No exposed
+    // sample supplies a plant root, a duff texel or a water impostor.
+    for (index, kind) in open.iter_mut().enumerate() {
+        if *kind == 0 && water_depth[index] == 0.0 {
+            continue;
+        }
+        let p = origin + Vector2::new((index % n) as f32, (index / n) as f32) * step;
+        if bedrock::reserved(world.biome_map(), p) {
+            *kind *= 2;
+            water_depth[index] = 0.0;
+            water_level[index] = 0.0;
+        }
+    }
     FloorLattice {
         n,
         heights,
