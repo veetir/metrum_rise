@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 shader_type spatial;
+#ifdef WATER_REFLECTION_PROXY
+render_mode cull_disabled;
+#include "res://scripts/shaders/water_reflection.gdshaderinc"
+#endif
 
 uniform float specular = 0.22;
 uniform vec3 stone = vec3(0.178, 0.186, 0.202);
@@ -32,6 +36,16 @@ float grain(vec2 p) {
 }
 
 void fragment() {
+#ifdef WATER_REFLECTION_PROXY
+	// Same signed coverage as the terrain at the active mirror plane.
+	float clip_distance = rock_world.y - water_reflection_mirror_plane(CAMERA_VISIBLE_LAYERS);
+	if (clip_distance <= -0.5 * max(fwidth(clip_distance), 0.0001)) {
+		discard;
+	}
+	ALPHA = 0.5 + clip_distance;
+	ALPHA_ANTIALIASING_EDGE = 0.5;
+	ALPHA_TEXTURE_COORDINATE = FRAGCOORD.xy;
+#endif
 	standard_light_cloud_sun = standard_light_cloud(VERTEX, INV_VIEW_MATRIX);
 	vec3 face = normalize(cross(dFdy(VERTEX), dFdx(VERTEX)));
 	NORMAL = normalize(mix(NORMAL, face, 0.26));

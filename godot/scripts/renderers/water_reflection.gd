@@ -119,6 +119,7 @@ var _ray_directions := PackedVector3Array()
 # base RID, transform, material, custom AABB, extra cull margin]. Meshes are shared; terrain uses a
 # cached clip-material variant.
 var _proxies := {}
+var _slab_proxies := {}
 # Patch keys the last sync looked at, for the perf channel (`RENDER-75`).
 var _proxy_visits := 0
 var _terrain: Node
@@ -225,9 +226,10 @@ func _exit_tree() -> void:
 	if is_instance_valid(_vegetation) and _vegetation.has_method("set_reflection_scenario"):
 		_vegetation.set_reflection_scenario(RID())
 	get_tree().call_group("building_lod_renderers", "set_reflection_scenario", RID())
-	for proxy in _proxies.values():
-		RenderingServer.free_rid(proxy[0])
-	_proxies.clear()
+	for book: Dictionary in [_proxies, _slab_proxies]:
+		for proxy in book.values():
+			RenderingServer.free_rid(proxy[0])
+		book.clear()
 	if RenderingServer.frame_pre_draw.is_connected(_update_before_draw):
 		RenderingServer.frame_pre_draw.disconnect(_update_before_draw)
 	RenderingServer.global_shader_parameter_set("water_reflection_map", null)
@@ -774,6 +776,8 @@ func _on_terrain_patch_parameters_changed(key: Vector2i, names: Array[StringName
 			if proxy[1] != base:
 				RenderingServer.instance_set_base(proxy[0], base)
 				proxy[1] = base
+			if names.has(&"land_cover_texture"):
+				_sync_slabs(key, node, _world.scenario)
 			_copy_parameters(proxy[3] as ShaderMaterial, source, names)
 			return
 	_dirty_terrain_patches[key] = true
@@ -785,9 +789,10 @@ func _on_terrain_visibility_changed() -> void:
 		_on_terrain_patch_visibility_changed(key)
 
 func _on_terrain_reset() -> void:
-	for proxy in _proxies.values():
-		RenderingServer.free_rid(proxy[0])
-	_proxies.clear()
+	for book: Dictionary in [_proxies, _slab_proxies]:
+		for proxy in book.values():
+			RenderingServer.free_rid(proxy[0])
+		book.clear()
 	_grid_materials.clear()
 	_dirty_terrain_patches.clear()
 	_voted_levels = PackedFloat32Array([NAN, NAN])
@@ -808,29 +813,42 @@ func _sync_proxies() -> void:
 		var patch: Dictionary = _terrain.patches.get(key, {}) if _terrain != null else {}
 		var node := patch.get("node") as MeshInstance3D
 		if node == null or not node.is_visible_in_tree() or node.mesh == null:
-			var proxy: Array = _proxies.get(key, [])
-			if not proxy.is_empty():
-				RenderingServer.free_rid(proxy[0])
-				_proxies.erase(key)
+			_drop_proxy(_proxies, key)
+			_drop_proxy(_slab_proxies, key)
 			continue
 		var material := node.material_override as ShaderMaterial
 		# Share the exact displayed mesh: a coarser grid (or a heightmap substitute for
 		# baked ground) crosses the lake plane at a different shore and masks its reflection.
 		if material != null:
 			material = _proxy_material(material, _dirty_terrain_patches[key])
-		_sync_proxy(key, node, node.mesh.get_rid(), material, scenario)
+		_sync_proxy(_proxies, key, node, node.mesh.get_rid(), material, scenario)
+		_sync_slabs(key, node, scenario)
 	_dirty_terrain_patches.clear()
 
+func _drop_proxy(book: Dictionary, key: Vector2i) -> void:
+	if book.has(key):
+		RenderingServer.free_rid(book[key][0])
+		book.erase(key)
+
+# Land-cover commits can replace just the child mesh on a pooled terrain patch.
+func _sync_slabs(key: Vector2i, node: MeshInstance3D, scenario: RID) -> void:
+	var slabs := node.get_node_or_null(^"Bedrock") as MeshInstance3D
+	if slabs == null or slabs.mesh == null:
+		_drop_proxy(_slab_proxies, key)
+		return
+	var material := _proxy_material(slabs.material_override as ShaderMaterial)
+	_sync_proxy(_slab_proxies, key, slabs, slabs.mesh.get_rid(), material, scenario)
+
 func _sync_proxy(
-	key: Vector2i, source: GeometryInstance3D, base: RID, material: Material, scenario: RID
+	book: Dictionary, key: Vector2i, source: GeometryInstance3D, base: RID, material: Material, scenario: RID
 ) -> void:
-	var proxy: Array = _proxies.get(key, [])
+	var proxy: Array = book.get(key, [])
 	if proxy.is_empty():
 		var instance := RenderingServer.instance_create2(base, scenario)
 		RenderingServer.instance_geometry_set_cast_shadows_setting(
 			instance, RenderingServer.SHADOW_CASTING_SETTING_OFF)
 		proxy = [instance, base]
-		_proxies[key] = proxy
+		book[key] = proxy
 	elif proxy[1] != base:
 		# A level change gives the patch a new mesh: the instance takes it as its base and keeps
 		# its scenario, transform, material and bounds, where a new instance (freed and created
