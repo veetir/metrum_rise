@@ -29182,7 +29182,10 @@ triangles with local clearance. Authored stones and their ghosts seat on the rel
 Earthworks still target the source grade.
 
 City cuts and painting (`VEG-48`, 2026-12-19). Mixed 8 m tiles clip metre triangles
-against road bands with a 0.96 m shoulder, pads, paving and oriented lots. The rim
+against road bands, pads, paving and oriented lots. Two stepped benches face the
+nearest exposed band, leaving roughly 1–1.5 m of crushed stone. A broken crest
+tapers over 8 m. Dry shelves carry two optional patch batches of heather and pine.
+The rim
 extends below grade. Both detail levels use the same cut. Fill buries rock and
 removal rebuilds the natural back. The terrain cursor reaches the forest floor.
 Bedrock uses the biome brush's local stamps and undo. The saved class byte keeps the

@@ -1925,6 +1925,24 @@ func _slab_mesh(data: Dictionary) -> ArrayMesh:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods)
 	return mesh
 
+# The reduced heath normally fades out at close range. Cut shelves keep
+# that model throughout, without changing the forest floor's materials.
+var _shelf_heather: ArrayMesh
+
+func _shelf_heather_mesh() -> ArrayMesh:
+	if _shelf_heather == null:
+		var source := TreeSpecies._authored_mesh(TreeSpecies.UNDERSTORY_MODEL_DIR,
+			"understory.json", "heather_0_lod1", TreeSpecies.SHRUB_SWAY_PER_M)
+		_shelf_heather = source.duplicate() as ArrayMesh
+		for surface in _shelf_heather.get_surface_count():
+			var material := source.surface_get_material(surface) as ShaderMaterial
+			if material != null:
+				var own := material.duplicate() as ShaderMaterial
+				own.set_shader_parameter("floor_fade_in_m", Vector2(-2, -1))
+				own.set_shader_parameter("floor_fade_m", Vector2(90, 150))
+				_shelf_heather.surface_set_material(surface, own)
+	return _shelf_heather
+
 # Two optional batches per cut patch. Rust seats the transforms on the
 # shelf triangles, so replacing the mesh also replaces every rooted plant.
 func _shelf_plants(data: Dictionary, kind: String) -> MultiMesh:
@@ -1934,10 +1952,9 @@ func _shelf_plants(data: Dictionary, kind: String) -> MultiMesh:
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
 	if kind == "pine":
-		batch.mesh = TreeSpecies._canopy_tree(TreeSpecies.CONIFER, 0, 0)
+		batch.mesh = TreeSpecies._canopy_tree(TreeSpecies.CONIFER, 0, 1)
 	else:
-		batch.mesh = TreeSpecies._authored_mesh(TreeSpecies.UNDERSTORY_MODEL_DIR,
-			"understory.json", "heather_0", TreeSpecies.SHRUB_SWAY_PER_M)
+		batch.mesh = _shelf_heather_mesh()
 	batch.instance_count = transforms.size() / 12
 	batch.buffer = transforms
 	return batch
