@@ -35,6 +35,25 @@ float grain(vec2 p) {
 		mix(grain_hash(i + vec2(0, 1)), grain_hash(i + 1.0), f.x), f.y);
 }
 
+// Compact radial kernels on a triangular lattice avoid square value-noise
+// plateaus in the stains. Hash to a unit gradient around a diamond.
+float stain_corner(vec2 cell, vec2 d) {
+	float x = grain_hash(cell) * 2.0 - 1.0;
+	vec2 slope = normalize(vec2(x - floor(x + 0.5), abs(x) - 0.5));
+	float w = max(0.5 - dot(d, d), 0.0);
+	w *= w;
+	return w * w * dot(d, slope);
+}
+
+float stain(vec2 p) {
+	vec2 cell = floor(p + (p.x + p.y) * 0.3660254);
+	vec2 d = p - cell + (cell.x + cell.y) * 0.21132487;
+	vec2 side = d.x > d.y ? vec2(1, 0) : vec2(0, 1);
+	return 0.5 + 44.0 * (stain_corner(cell, d)
+		+ stain_corner(cell + side, d - side + 0.21132487)
+		+ stain_corner(cell + 1.0, d - 0.57735027));
+}
+
 void fragment() {
 #ifdef WATER_REFLECTION_PROXY
 	// Same signed coverage as the terrain at the active mirror plane.
@@ -52,15 +71,15 @@ void fragment() {
 	vec2 p = rock_world.xz;
 	vec2 g = vec2(dot(p, vec2(0.868, 0.497)), dot(p, vec2(-0.497, 0.868)));
 	float footprint = max(length(dFdx(p)), length(dFdy(p)));
-	float weathering = grain(g * vec2(0.072, 0.19));
-	float broad = grain(g * vec2(0.21, 0.63));
-	float streak = mix(grain(g * vec2(0.42, 3.3) + 1.4 * broad), 0.5,
-		smoothstep(0.10, 0.39, footprint));
-	float flakes = mix(grain(p * 2.6), 0.5, smoothstep(0.15, 0.51, footprint));
-	// Rotated bands of feldspar and mica. Average each octave to neutral
-	// independently as the pixel comes to span a mineral cell.
 	vec2 q = vec2(dot(p, vec2(0.6, 0.8)), dot(p, vec2(-0.8, 0.6)));
-	float grit = mix(grain(q * 15.0), 0.5, smoothstep(0.03, 0.084, footprint));
+	float weathering = stain(g * vec2(0.052, 0.11));
+	float broad = stain(g * vec2(0.13, 0.29) + weathering * 0.57);
+	float streak = mix(stain(g * vec2(0.23, 1.32) + broad * 0.51), 0.5,
+		smoothstep(0.16, 0.49, footprint));
+	float flakes = mix(stain(p * 1.74 + streak * 0.34), 0.5, smoothstep(0.11, 0.38, footprint));
+	// Preserve progressively finer speckle between stains and individual crystals.
+	float fleck = mix(stain(q * 4.8 + flakes * 0.36), 0.5, smoothstep(0.05, 0.14, footprint));
+	float grit = mix(stain(g * 11.7 + fleck * 0.31), 0.5, smoothstep(0.018, 0.064, footprint));
 	float crystals = 0.0;
 	float spots = 0.0;
 	if (footprint < 0.04) {
@@ -74,11 +93,11 @@ void fragment() {
 			+ (dust - 0.5) * dust_weight * 1.40 + (fines - 0.5) * fine_weight * 1.45;
 		spots = smoothstep(0.65, 0.76, 0.52 * grit + 0.33 * chips + 0.15 * mix(0.5, dust, dust_weight)) * chip_weight;
 	}
-	float lichen = smoothstep(0.52, 0.74, 0.32 * broad + 0.36 * flakes + 0.32 * grit + 0.06 * crystals);
+	float lichen = smoothstep(0.52, 0.74, 0.28 * broad + 0.29 * flakes + 0.24 * fleck + 0.19 * grit + 0.06 * crystals);
 	float seams = 1.0 - smoothstep(0.07, 0.54, UV.x + (flakes - 0.5) * 0.46 + (weathering - 0.5) * 0.44);
 	float dry = smoothstep(0.27, 0.41, UV.y + 0.08 * (flakes - 0.5));
 	float washed = 1.0 - smoothstep(0.51, 0.81, UV.y + 0.17 * (broad - 0.5));
-	vec3 base = stone * (0.54 + 0.43 * broad + 0.29 * flakes + 0.21 * streak + 0.37 * (grit - 0.5));
+	vec3 base = stone * (0.54 + 0.43 * broad + 0.29 * flakes + 0.21 * streak + 0.31 * (grit - 0.5) + 0.33 * (fleck - 0.5));
 	base = mix(base, vec3(0.30, 0.32, 0.25), lichen * 0.76);
 	float dark = 1.0 - smoothstep(0.24, 0.49, weathering * 0.65 + 0.21 * flakes + 0.14 * broad);
 	base *= 1.0 - 0.44 * dark;
