@@ -4,6 +4,7 @@ render_mode world_vertex_coords, cull_disabled;
 #include "res://scripts/shaders/vegetation_wind.gdshaderinc"
 #include "res://scripts/shaders/terrain_stroke_change.gdshaderinc"
 #include "res://scripts/shaders/floor_fade.gdshaderinc"
+#include "res://scripts/shaders/terrain_brush.gdshaderinc"
 
 uniform sampler2D foliage_mask : source_color, filter_linear_mipmap, repeat_enable;
 // Mean linear shade the atlas bake scales each cell's opaque texels to; see
@@ -100,6 +101,9 @@ void fragment() {
 	float threshold = vegetation_dither_threshold(FRAGCOORD.xy);
 	ALPHA = threshold >= dither.x && threshold < dither.y ? leaf.a : 0.0;
 	ALPHA_SCISSOR_THRESHOLD = 0.4;
+	if (terrain_brush_enabled) {
+		apply_terrain_brush((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, ALBEDO, EMISSION);
+	}
 }
 
 void light() {

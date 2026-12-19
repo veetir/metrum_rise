@@ -10,7 +10,7 @@ global uniform sampler2D terrain_brush_protection : filter_nearest, repeat_disab
 // First sample XZ, sample spacing and square texture width.
 global uniform vec4 terrain_brush_protection_grid;
 
-void apply_terrain_brush(vec3 world, inout vec3 albedo, inout vec3 emission) {
+void apply_terrain_brush(vec3 world, inout vec3 brush_albedo, inout vec3 brush_emission) {
 	float radius = terrain_brush_cursor.z;
 	float distance_m = distance(world.xz, terrain_brush_cursor.xy);
 	float edge_distance = distance_m - radius;
@@ -54,8 +54,8 @@ void apply_terrain_brush(vec3 world, inout vec3 albedo, inout vec3 emission) {
 				opacity = disc * max(0.57, opacity);
 			}
 		}
-		albedo = mix(albedo, ink, opacity);
-		emission = mix(emission, ink * 0.54, opacity);
+		brush_albedo = mix(brush_albedo, ink, opacity);
+		brush_emission = mix(brush_emission, ink * 0.54, opacity);
 	}
 	if (terrain_brush_ramp_count > 0) {
 		vec2 a = terrain_brush_ramp.xy;
@@ -71,8 +71,8 @@ void apply_terrain_brush(vec3 world, inout vec3 albedo, inout vec3 emission) {
 			// The vegetation ring's 2.5 px stroke and the road line's one-pixel soft edge.
 			float coverage = clamp(1.75 - guide_m / pixel_m, 0.0, 1.0);
 			vec3 guide = vec3(0.55, 0.92, 1.0);
-			albedo = mix(albedo, guide, 0.95 * coverage);
-			emission = mix(emission, 0.6 * guide, 0.95 * coverage);
+			brush_albedo = mix(brush_albedo, guide, 0.95 * coverage);
+			brush_emission = mix(brush_emission, 0.6 * guide, 0.95 * coverage);
 		}
 	}
 }

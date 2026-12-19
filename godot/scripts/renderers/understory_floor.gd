@@ -1221,7 +1221,9 @@ func _duff_material() -> Material:
 	material.vertex_color_use_as_albedo = true
 	material.roughness = 1.0
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_HASH
-	var lit: ShaderMaterial = TreeSpecies.WindowMaterials.create(material)
+	# Use the floor shader variant so duff carries the same terrain cursor as plants.
+	var lit: ShaderMaterial = TreeSpecies.WindowMaterials.create(material, false,
+		TreeSpecies.WindowMaterials.DEFAULT_BRIGHTNESS, Vector2.ZERO, false, true)
 	var shader := Shader.new()
 	shader.code = lit.shader.code.replace("	base *= COLOR;",
 		"	vec2 duff_xz = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xz;\n"

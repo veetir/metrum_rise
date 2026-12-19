@@ -347,6 +347,13 @@ func _view_edits(view: Dictionary) -> void:
 		var at := Vector2(remove["at"][0], remove["at"][1])
 		var removed: int = _sim.remove_vegetation_at(at, float(remove["radius"]), 0)
 		print("STILLS remove %s r %s: %d plants" % [at, remove["radius"], removed])
+	if view.has("terrain_cursor"):
+		var cursor = view["terrain_cursor"]
+		if cursor is Dictionary:
+			RenderingServer.global_shader_parameter_set("terrain_brush_cursor",
+				Vector4(cursor["at"][0], cursor["at"][1], float(cursor["radius"]), 0.0))
+			RenderingServer.global_shader_parameter_set("terrain_brush_grade", Vector4.ZERO)
+		RenderingServer.global_shader_parameter_set("terrain_brush_enabled", cursor is Dictionary)
 	if view.has("brush"):
 		var brush = view["brush"]
 		if brush is Dictionary:

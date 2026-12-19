@@ -51,6 +51,7 @@ varying flat float draw_fade;
 // The forest floor's opaque plants (window_materials.gd `create`'s `floor_fade`), which also
 // carry the brush footprint the ground under them draws.
 #include "res://scripts/shaders/floor_fade.gdshaderinc"
+#include "res://scripts/shaders/terrain_brush.gdshaderinc"
 #include "res://scripts/shaders/vegetation_brush.gdshaderinc"
 #include "res://scripts/shaders/zoning_ground.gdshaderinc"
 // The plant's foot, where it reads the zoning overlay: one colour a plant, as grass takes its root's.
@@ -180,6 +181,9 @@ void fragment() {
 	}
 	if (vegetation_brush_enabled) {
 		apply_vegetation_brush((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xz, ALBEDO, EMISSION);
+	}
+	if (terrain_brush_enabled) {
+		apply_terrain_brush((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, ALBEDO, EMISSION);
 	}
 #endif
 }

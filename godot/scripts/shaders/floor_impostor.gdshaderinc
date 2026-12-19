@@ -9,6 +9,7 @@
 #include "res://scripts/shaders/vegetation_impostor.gdshaderinc"
 #include "res://scripts/shaders/terrain_stroke_change.gdshaderinc"
 #include "res://scripts/shaders/floor_fade.gdshaderinc"
+#include "res://scripts/shaders/terrain_brush.gdshaderinc"
 #include "res://scripts/shaders/vegetation_brush.gdshaderinc"
 #include "res://scripts/shaders/zoning_ground.gdshaderinc"
 
@@ -286,6 +287,9 @@ void fragment() {
 	}
 	if (vegetation_brush_enabled) {
 		apply_vegetation_brush(brush_xz, ALBEDO, EMISSION);
+	}
+	if (terrain_brush_enabled) {
+		apply_terrain_brush((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, ALBEDO, EMISSION);
 	}
 }
 
