@@ -911,10 +911,21 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 				if cover <= 0.0 or _random(xz) >= cover or _set_at(build, xz) != set_name:
 					continue
 				y = _height_at(build, xz)
-				if stone:
-					y = maxf(y, _sim.get_slab_height(xz) - 0.08)
 			var basis := Basis(Vector3.UP, yaw + turn * PI / 2.0).scaled(Vector3.ONE * sizes[i])
-			if _lies_flat[model[i]] == 1:
+			var on_slab := false
+			if _loose_stone[model[i]] == 1:
+				var top: float = _sim.get_slab_height(xz)
+				if top > y:
+					# Bed the same fraction of each stone in the slab and align
+					# its foot with the local relief, including on the reduced mesh.
+					var bounds := _mesh(_models[model[i]]).get_aabb()
+					var reach := maxf(0.1, bounds.size.x * sizes[i] * 0.5)
+					var dx: float = _sim.get_slab_height(xz + Vector2(reach, 0.0)) - _sim.get_slab_height(xz - Vector2(reach, 0.0))
+					var dz: float = _sim.get_slab_height(xz + Vector2(0.0, reach)) - _sim.get_slab_height(xz - Vector2(0.0, reach))
+					basis = Basis(Quaternion(Vector3.UP, Vector3(-dx, 2.0 * reach, -dz).normalized())) * basis
+					y = maxf(y, top - bounds.end.y * sizes[i] * 0.32)
+					on_slab = true
+			if not on_slab and _lies_flat[model[i]] == 1:
 				basis = _ground_tilt(build, xz) * basis
 			_place(build, cell, model[i], keys, Transform3D(basis, Vector3(xz.x, y, xz.y)))
 

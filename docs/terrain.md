@@ -29173,6 +29173,14 @@ exposure fringe from 0.10. Engineering picks retain the underlying grade. Reside
 keep the coarse slab over humus at distance. Filtered mineral grains and lichen replace
 the drawn fissures. The geometry supplies the joints.
 
+Kuopio pass 3 (`VEG-48`, 2026-12-19). The mirror world follows each resident slab and
+clips it to the active lake. Shallow tint uses the visible water column. Lower contrast
+stains and moss follow the relief. Triangle height replaces the 0.10 exclusion on loaded
+ground, with floor clumps and grass testing the corners of their metre cell. World hover
+and click rays walk crossed 8 m tiles to the nearest surface and test exposed near
+triangles with local clearance. Authored stones and their ghosts seat on the relief.
+Earthworks still target the source grade.
+
 Pine mire leaves rock heath (`VEG-46`, 2026-12-15): räme is a wet pine bog of sphagnum and dwarf
 shrubs on peat, never lichen, so drawing it with the lichen heath said the wrong thing. It now
 draws the forest floor, as spruce mire does; rock heath is the dry pine ground only (dry heath,

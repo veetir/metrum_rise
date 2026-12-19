@@ -3,7 +3,11 @@
 //! Exposed slabs in a patch's land-cover snapshot. Coordinates stay world locked.
 
 use super::*;
+
 use crate::simulation::vegetation::value_noise;
+pub(in crate::nodes::simulation_node) use picking::pick;
+
+mod picking;
 
 struct Profile {
     spacing: f32,
@@ -55,6 +59,14 @@ pub(super) fn rise(p: Vector2, exposure: f32) -> f32 {
         - 0.34
         + 0.14 * breakage)
         .max(-0.45)
+}
+
+fn faces<T: Copy>([a, b, c, d]: [T; 4], y: impl Fn(T) -> f32) -> [[T; 3]; 2] {
+    if (y(a) - y(d)).abs() < (y(b) - y(c)).abs() {
+        [[a, b, d], [a, d, c]]
+    } else {
+        [[a, b, c], [b, d, c]]
+    }
 }
 
 fn vertex_xz(q: Vector2) -> Vector2 {
@@ -114,12 +126,7 @@ fn top(
             continue;
         }
         let [a, b, c, d] = [k, k + 1, k + 4, k + 5].map(|i| points[i]);
-        let faces = if (a.y - d.y).abs() < (b.y - c.y).abs() {
-            [[a, b, d], [a, d, c]]
-        } else {
-            [[a, b, c], [b, d, c]]
-        };
-        for [a, b, c] in faces {
+        for [a, b, c] in faces([a, b, c, d], |v| v.y) {
             let xz = |v: Vector3| Vector2::new(v.x, v.z);
             let u = xz(b - a);
             let v = xz(c - a);
@@ -153,7 +160,7 @@ impl SimulationNode {
 pub(super) struct Slabs {
     positions: Vec<Vector3>,
     normals: Vec<Vector3>,
-    // Signed rise for distance retreat and height relative to the nearest wet sample.
+    // Signed rise for soil cover and height relative to the nearest wet sample.
     heights: Vec<Vector2>,
     near: Vec<i32>,
     far: Vec<i32>,
@@ -161,6 +168,33 @@ pub(super) struct Slabs {
 
 fn natural(class: GroundClass, road: bool, occupied: bool) -> bool {
     matches!(class, GroundClass::Natural) && !road && !occupied
+}
+
+fn available(
+    world: &impl VegetationWorld,
+    surface: &GradedSurface<'_>,
+    scratch: &mut QueryScratch,
+    p: Vector2,
+) -> bool {
+    natural(
+        surface.mask_near(p.x.into(), p.y.into(), scratch),
+        world.roadbed().exposed_piece_at(p.x, p.y).is_some(),
+        world.field_covers(p) || world.blocks_yard_plant(p) || world.in_yard_planting(p),
+    )
+}
+
+// Authored rocks and their ghosts take the same five footprint heights.
+pub(super) fn placement_height(world: &impl VegetationWorld, p: Vector2) -> f32 {
+    let base = world.surface_height(p);
+    let map = world.biome_map();
+    if map.exposure_at(p.x, p.y) == 0.0 || world.blocks_yard_plant(p) || world.in_yard_planting(p) {
+        return base;
+    }
+    let natural = world.terrain().sample_height_world(p.x, p.y);
+    if base != natural {
+        return base;
+    }
+    top(map, p, |q| world.terrain().sample_height_world(q.x, q.y))
 }
 
 // Conservative metre mask of local parcel bounds. Rasterise only on a patch bake,
@@ -265,14 +299,7 @@ impl Slabs {
                             let parcel = !mask.is_empty()
                                 && mask[(j * 8 + z) as usize * (span as usize + 1)
                                     + (i * 8 + x) as usize];
-                            let free = !parcel
-                                && natural(
-                                    surface.mask_near(px, pz, scratch),
-                                    world.roadbed().exposed_piece_at(p.x, p.y).is_some(),
-                                    world.field_covers(p)
-                                        || world.blocks_yard_plant(p)
-                                        || world.in_yard_planting(p),
-                                );
+                            let free = !parcel && available(world, surface, scratch, p);
                             open[(9 * z + x) as usize] = free;
                             mesh.positions.push(point);
                             mesh.heights
@@ -302,16 +329,9 @@ impl Slabs {
                                     .iter()
                                     .any(|&n| mesh.heights[n as usize].x > 0.0)
                                 {
-                                    let delta = |l: i32, r: i32| {
-                                        (mesh.positions[l as usize].y
-                                            - mesh.positions[r as usize].y)
-                                            .abs()
-                                    };
-                                    if delta(a, d) < delta(b, c) {
-                                        indices.extend([a, b, d, a, d, c]);
-                                    } else {
-                                        indices.extend([a, b, c, b, d, c]);
-                                    }
+                                    let tris =
+                                        faces([a, b, c, d], |i| mesh.positions[i as usize].y);
+                                    indices.extend_from_slice(tris.as_flattened());
                                 }
                             }
                         }
@@ -435,6 +455,18 @@ mod tests {
         let floor = floor_lattice(&core, Vector2::ZERO, 16.0, 1.0);
         assert!(!floor.open.contains(&1));
         assert!(floor.open.contains(&2));
+        let p = Vector2::new(4.5, 5.5);
+        let y = top(core.biome_map(), p, |q| {
+            core.heightmap.sample_height_world(q.x, q.y)
+        });
+        let target = Vector3::new(p.x, y, p.y);
+        for dir in [Vector3::DOWN, Vector3::new(0.2, -1.0, 0.1)] {
+            let eye = target - dir * 8.0;
+            let hit = pick(&core, eye, dir, None).unwrap();
+            assert!(hit.distance_to(target) < 0.001);
+            let nearer = eye + dir;
+            assert_eq!(pick(&core, eye, dir, Some(nearer)), Some(nearer));
+        }
         let lot = [(Vector2::new(8.0, 8.0), Vector2::new(24.0, 24.0))];
         let vacant = Slabs::build(&core, Vector2::ZERO, 32.0, &lot);
         assert!(vacant.near.len() < exposed.near.len());
@@ -450,6 +482,8 @@ mod tests {
             ],
         );
         let cut = build(&core);
+        let eye = Vector3::new(4.5, 500.0, 16.0);
+        assert!(pick(&core, eye, Vector3::DOWN, None).is_none());
         assert!(cut.near.len() < exposed.near.len());
         assert!(
             cut.near

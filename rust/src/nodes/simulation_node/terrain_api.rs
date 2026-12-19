@@ -973,8 +973,8 @@ impl SimulationNode {
         )
     }
 
-    /// Raycasts against the visible world surface: the nearer of the road's hit and the
-    /// graded ground's, never ground a road covers (`TERRAIN-07-D`). The hit, or `null` for
+    /// Raycasts against the visible world surface: the closest slab, road or
+    /// graded ground, never ground a road covers (`TERRAIN-07-D`). The hit, or `null` for
     /// none; `wait` as for [`Self::intersect_terrain`].
     #[func]
     pub fn intersect_world_surface(
@@ -1048,7 +1048,8 @@ impl SimulationNode {
     // The visible world surface's hit as a `Vector3`, or `null` for none.
     fn world_surface_hit(core: &mut SimCore, ray_origin: Vector3, ray_dir: Vector3) -> Variant {
         core.prepare_site_queries();
-        core.intersect_world_surface_internal(ray_origin, ray_dir)
+        let ground = core.intersect_world_surface_internal(ray_origin, ray_dir);
+        super::vegetation_api::bedrock::pick(core, ray_origin, ray_dir, ground)
             .map_or_else(Variant::nil, |p| p.to_variant())
     }
 }

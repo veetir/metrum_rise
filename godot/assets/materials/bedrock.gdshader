@@ -4,6 +4,9 @@ shader_type spatial;
 #ifdef WATER_REFLECTION_PROXY
 render_mode cull_disabled;
 #include "res://scripts/shaders/water_reflection.gdshaderinc"
+#else
+#include "res://scripts/shaders/vegetation_brush.gdshaderinc"
+#include "res://scripts/shaders/terrain_brush.gdshaderinc"
 #endif
 
 uniform float specular = 0.22;
@@ -120,4 +123,12 @@ void fragment() {
 	ALBEDO = mix(base, vec3(0.034, 0.039, 0.023), submerged);
 	ROUGHNESS = mix(0.56, 0.91, dry);
 	SPECULAR = specular;
+#ifndef WATER_REFLECTION_PROXY
+	if (vegetation_brush_enabled) {
+		apply_vegetation_brush(rock_world.xz, ALBEDO, EMISSION);
+	}
+	if (terrain_brush_enabled) {
+		apply_terrain_brush(rock_world, ALBEDO, EMISSION);
+	}
+#endif
 }

@@ -18,7 +18,7 @@ pub(crate) use land_cover::PatchLandCover;
 pub(crate) use land_cover_jobs::LandCoverJobs;
 use world::VegetationWorld;
 
-mod bedrock;
+pub(super) mod bedrock;
 mod brush;
 mod hedge_runs;
 pub(crate) mod jobs;
@@ -441,7 +441,7 @@ impl SimulationNode {
         };
         // The ghost stands where the placed plant will: an authored plant on the visible
         // surface, seated as the render product seats it.
-        let surface = |x: f32, z: f32| core.surface_height(Vector2::new(x, z));
+        let surface = |x: f32, z: f32| bedrock::placement_height(&*core, Vector2::new(x, z));
         let mut record = [
             plant.x,
             root_height(&surface, &plant),
@@ -1192,7 +1192,7 @@ pub(crate) fn scatter_layer(
             // stands on the graded ground (`TERRAIN-07-F`).
             let height = |x: f32, z: f32| {
                 if authored {
-                    core.surface_height(Vector2::new(x, z))
+                    bedrock::placement_height(core, Vector2::new(x, z))
                 } else {
                     ground_height(core, x, z)
                 }
