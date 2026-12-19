@@ -434,6 +434,15 @@ fn place(inputs: &ProductInputs, placed: &mut Vec<Placed>) {
     }
 }
 
+/// Keep the original position-seeded juniper and spruce sapling slots, as
+/// one-based pins. The modelled floor owns the other four slots. Rerolling
+/// them would triple the density of the remaining middle layer.
+pub(crate) fn scattered_bush_pin(x: f32, z: f32) -> Option<u8> {
+    let seed = i64::from(hash_vector2(x, z));
+    let variant = appearance_variant(BUSH, usize::MAX, seed);
+    matches!(variant, 4 | 5).then_some(variant as u8 + 1)
+}
+
 fn appearance_variant(species: usize, pinned_variant: usize, seed: i64) -> usize {
     if pinned_variant == usize::MAX {
         (((seed >> 11) & 0xFFFF) % SEED_VARIANT_COUNTS[species]) as usize

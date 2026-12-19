@@ -1329,14 +1329,19 @@ fn generated_candidate(
             (profile.rock * area).min(1.0),
         )
     } else {
-        // Undergrowth fills the forest floor, which is where the sparse canopy
-        // currently reads as isolated trees standing on lawn.
         (SPECIES_BUSH, VARIANT_FROM_SEED, profile.understory)
     };
     if unit(cx, cz, salt.wrapping_add(6)) > density {
         return None;
     }
 
+    // Resolve only wild bushes here, before clearance, occupancy or
+    // publication. Authored plants and yards keep their original choices.
+    let variant = if species == SPECIES_BUSH {
+        crate::nodes::sim::render::vegetation_product::scattered_bush_pin(x, z)?
+    } else {
+        variant
+    };
     let pos = Vector2::new(x, z);
     if bedrock::reserved(core, pos) {
         return None;

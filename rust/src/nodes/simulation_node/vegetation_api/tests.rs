@@ -2476,3 +2476,22 @@ fn root_height_seats_rocks_on_the_footprint_and_plants_on_their_centre() {
         -super::plant_sink(bush.species, 1)
     );
 }
+
+#[test]
+fn wild_bush_candidates_only_pin_juniper_and_spruce() {
+    let core = core();
+    let layer = VegetationLayer::Understory;
+    let (size, salt) = grid(&core, layer);
+    let mut pins = HashSet::new();
+    for x in -64..64 {
+        for z in -64..64 {
+            let cell = VegetationCell { layer, x, z };
+            if let Some(plant) = generated_candidate(&core, cell, size, salt)
+                && plant.species == SPECIES_BUSH as u8
+            {
+                pins.insert(plant.variant);
+            }
+        }
+    }
+    assert_eq!(pins, HashSet::from([5, 6]));
+}

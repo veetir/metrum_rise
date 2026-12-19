@@ -446,3 +446,19 @@ fn hedge_modules_pick_their_kind_models_by_position() {
         assert_eq!(p.variant, q.variant);
     }
 }
+
+#[test]
+fn scattered_bush_preserves_every_original_middle_layer_pick() {
+    let mut seen = [false; 6];
+    for i in -512..512 {
+        let (x, z) = (i as f32 * 0.75, i as f32 * -1.25);
+        let seed = hash_vector2(x, z);
+        let old = ((seed >> 11) & 0xffff) % 6;
+        seen[old as usize] = true;
+        assert_eq!(scattered_bush_pin(x, z), (old >= 4).then_some(old as u8 + 1));
+        for pinned in 0..6 {
+            assert_eq!(appearance_variant(BUSH, pinned, seed.into()), pinned);
+        }
+    }
+    assert!(seen.into_iter().all(|v| v));
+}
