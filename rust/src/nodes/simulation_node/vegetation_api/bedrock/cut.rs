@@ -4,14 +4,14 @@
 
 use super::*;
 
-pub(super) fn contains([a, b, _, d]: [Vector2; 4], p: Vector2) -> bool {
+pub(in crate::nodes::simulation_node::vegetation_api) fn contains([a, b, _, d]: [Vector2; 4], p: Vector2) -> bool {
     [b - a, d - a]
         .into_iter()
         .all(|axis| (0.0..=axis.length_squared()).contains(&(p - a).dot(axis)))
 }
 
 // Bucket the oriented lot rectangles once, outside the simulation lock.
-pub(super) fn buckets(
+pub(in crate::nodes::simulation_node::vegetation_api) fn buckets(
     origin: Vector2,
     width: usize,
     lots: &[[Vector2; 4]],

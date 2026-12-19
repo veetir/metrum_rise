@@ -368,6 +368,7 @@ pub(crate) struct PatchLandCover {
     coverage: Option<Coverage>,
     // The floor channels, four bytes a published texel ([`Coverage::floor_bytes`]).
     floor: Vec<u8>,
+    grass: Vec<u8>,
     slabs: bedrock::Slabs,
     parcels: Vec<[Vector2; 4]>,
 }
@@ -394,6 +395,7 @@ impl PatchLandCover {
             generations: generations(core, key),
             coverage: None,
             floor: Vec::new(),
+            grass: Vec::new(),
             slabs: bedrock::Slabs::default(),
         })
     }
@@ -415,6 +417,7 @@ impl PatchLandCover {
             let coverage =
                 Coverage::build_bordered(&inputs, self.origin, self.span, FLOOR_BORDER_TEXELS);
             self.floor = coverage.floor_bytes(inputs.biome_map());
+            self.grass = grass::bake(&inputs, self.origin, self.span);
             self.slabs = crate::thread_pools::install(|| {
                 bedrock::Slabs::build(&inputs, self.origin, self.span, &self.parcels)
             });
@@ -448,6 +451,9 @@ impl PatchLandCover {
             .coverage
             .as_ref()?
             .floor_payload(&self.floor, self.generations);
+        if !self.grass.is_empty() {
+            data.set("grass", PackedByteArray::from(self.grass.as_slice()));
+        }
         self.slabs.publish(&mut data);
         Some(data)
     }

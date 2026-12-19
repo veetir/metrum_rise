@@ -216,7 +216,7 @@ fn the_brush_leaves_water_alone_and_says_why_it_painted_nothing() {
         BiomePaintRefusal::Class
     );
     assert_eq!(
-        refuse(&mut core, Vector2::ZERO, 20.0, 12),
+        refuse(&mut core, Vector2::ZERO, 20.0, 14),
         BiomePaintRefusal::Class
     );
 }
@@ -228,6 +228,8 @@ fn the_save_and_the_world_definition_keep_the_painting() {
     core.paint_biome_internal(Vector2::new(-60.0, 40.0), 50.0, Biome::RockyForest as u8, 4)
         .unwrap();
     core.paint_biome_internal(Vector2::new(80.0, -20.0), 50.0, Biome::SpruceMire as u8, 4)
+        .unwrap();
+    core.paint_biome_internal(Vector2::ZERO, 16.0, Biome::Lawn as u8, 4)
         .unwrap();
     core.end_biome_stroke_internal();
     let painted = core.biome_map.clone_dense();

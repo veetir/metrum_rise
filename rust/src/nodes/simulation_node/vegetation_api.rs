@@ -22,6 +22,7 @@ pub(super) mod bedrock;
 mod brush;
 mod hedge_runs;
 pub(crate) mod jobs;
+mod grass;
 mod land_cover;
 mod land_cover_jobs;
 

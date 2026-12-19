@@ -88,7 +88,7 @@ pub(crate) fn decode_authored(byte: u8) -> Option<(Biome, bool)> {
 const GENERATION_BLOCK: usize = 16;
 
 /// Number of biome classes; class ids are `0..BIOME_COUNT`.
-pub(crate) const BIOME_COUNT: usize = 12;
+pub(crate) const BIOME_COUNT: usize = 14;
 
 /// The debug view's colour of each class, in id order: the terrain shader's
 /// `BIOME_DEBUG_COLORS` (`terrain_surface.gdshaderinc`) and `metrum-game biomes` draw these.
@@ -105,6 +105,8 @@ pub(crate) const BIOME_DEBUG_RGB: [[u8; 3]; BIOME_COUNT] = [
     [250, 117, 31],
     [224, 41, 41],
     [20, 56, 178],
+    [95, 188, 118],
+    [25, 160, 115],
 ];
 
 /// The natural site type of one terrain sample. Ids are save data: append, never renumber.
@@ -136,6 +138,10 @@ pub(crate) enum Biome {
     Clearcut = 10,
     /// Under a lake or river surface when the world was created.
     Water = 11,
+    /// Painted grass at ordinary yard care.
+    Lawn = 12,
+    /// Upper endpoint of the saved grass care scale.
+    KeptLawn = 13,
 }
 
 impl Biome {
@@ -153,6 +159,8 @@ impl Biome {
         Biome::Esker,
         Biome::Clearcut,
         Biome::Water,
+        Biome::Lawn,
+        Biome::KeptLawn,
     ];
 
     /// The class with this id, or `None` for an id no class has.
@@ -175,6 +183,17 @@ impl Biome {
             Biome::Esker => "esker",
             Biome::Clearcut => "clearcut",
             Biome::Water => "water",
+            Biome::Lawn => "lawn",
+            Biome::KeptLawn => "kept_lawn",
+        }
+    }
+
+    /// Maintenance and standing height (centimetres) at the saved care anchors.
+    pub(crate) fn grass_care(self) -> [u8; 2] {
+        match self {
+            Self::Lawn => [165, 12],
+            Self::KeptLawn => [255, 7],
+            _ => [0, 60],
         }
     }
 

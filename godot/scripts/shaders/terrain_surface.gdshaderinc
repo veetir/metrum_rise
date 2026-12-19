@@ -437,7 +437,7 @@ const float GRANITE_DRY_ROUGHNESS = 0.69;
 const float LAKE_BED_DEPTH_M = 0.25;
 
 // One colour per biome class id, in id order (rust/src/simulation/biome.rs).
-const vec3 BIOME_DEBUG_COLORS[12] = vec3[12](
+const vec3 BIOME_DEBUG_COLORS[14] = vec3[14](
 	vec3(0.18, 0.48, 0.18), // mesic forest
 	vec3(0.48, 0.80, 0.22), // herb-rich forest
 	vec3(0.66, 0.46, 0.22), // dry heath forest
@@ -449,7 +449,9 @@ const vec3 BIOME_DEBUG_COLORS[12] = vec3[12](
 	vec3(1.00, 0.86, 0.25), // meadow
 	vec3(0.98, 0.46, 0.12), // esker
 	vec3(0.88, 0.16, 0.16), // clearcut
-	vec3(0.08, 0.22, 0.70)  // water
+	vec3(0.08, 0.22, 0.70), // water
+	vec3(0.37, 0.74, 0.46), // lawn
+	vec3(0.10, 0.63, 0.45)  // kept lawn
 );
 
 // The biome class colour of the sample nearest a world point, shaded by the surface normal so
@@ -462,7 +464,7 @@ vec3 terrain_biome_debug_color(vec2 world_xz, vec3 normal) {
 	vec2 uv = (world_xz - terrain_biome_debug_bounds.xy) / terrain_biome_debug_bounds.zw;
 	ivec2 texel = clamp(ivec2(floor(uv * vec2(size))), ivec2(0), size - 1);
 	int id = int(round(texelFetch(terrain_biome_debug_map, texel, 0).r * 255.0));
-	vec3 color = id >= 0 && id < 12 ? BIOME_DEBUG_COLORS[id] : vec3(1.0, 0.0, 1.0);
+	vec3 color = id >= 0 && id < 14 ? BIOME_DEBUG_COLORS[id] : vec3(1.0, 0.0, 1.0);
 	float shade = clamp(dot(normalize(normal), normalize(vec3(-0.5, 0.8, -0.3))), 0.0, 1.0);
 	return color * mix(0.55, 1.05, shade);
 }
@@ -1070,6 +1072,8 @@ void fragment() {
 			vec3 luminance_weights = vec3(0.2126, 0.7152, 0.0722);
 			forest_floor *= dot(color, luminance_weights) / dot(forest_floor, luminance_weights);
 			color = mix(color, forest_floor, floor_cover);
+			float care = texture(grass_care, cover_uv).r * grass_detail_mask;
+			color = cared_turf(color, var_world_pos.xz, care);
 			// The 3D forest floor (understory_floor.gd) grows where the biome map has forest floor
 			// and the stand, crown cover averaged over about 40 m, is closed enough. Past its rings
 			// the ground carries the floor's mean colour, so the floor ends in no edge.
@@ -1101,6 +1105,7 @@ void fragment() {
 				// Match the floor lattice on soil between exposed backs.
 				understory_share = max(understory_share, 0.88 * smoothstep(0.035, 0.23, land_cover_texel.a));
 #endif
+				understory_share *= 1.0 - smoothstep(0.0, 0.62, care);
 				color = mix(color, understory_far * lift, understory_share);
 			}
 			// The patch's coarse slab still owns the distant backs. Only

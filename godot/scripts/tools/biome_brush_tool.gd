@@ -24,6 +24,8 @@ const OPTIONS := [
 	{"class": 6, "label": "Open mire", "detail": "Sedge and sphagnum, no trees"},
 	{"class": 7, "label": "Lakeshore", "detail": "Sedge, reeds and stones by the water"},
 	{"class": 8, "label": "Meadow", "detail": "Grass and herbs, no forest"},
+	{"class": 12, "label": "Lawn", "detail": "Short grass with worn patches"},
+	{"class": 13, "label": "Kept lawn", "detail": "Even, closely cut grass"},
 	{"class": 9, "label": "Esker", "detail": "Pine on a dry gravel ridge"},
 	{"class": 10, "label": "Clearcut", "detail": "Felled ground and young regrowth"},
 ]

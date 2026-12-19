@@ -100,6 +100,7 @@ varying float blade_near;
 // Tone and dryness of the blade in [0, 1], from the 38 m patch field (0.5 on grain).
 varying float blade_tone;
 varying flat float meadow;
+varying flat float care;
 // Across the card in thin blades, and the card's seed.
 varying vec2 card_blade;
 
@@ -181,6 +182,8 @@ void vertex() {
 	blade_near = density;
 	blade_tone = 0.5;
 	meadow = 0.0;
+	care = 0.0;
+	float maintained_height = 0.0;
 	forest_cover = 0.0;
 	grass_sheen = 1.0;
 	blade_height = UV.y;
@@ -206,6 +209,9 @@ void vertex() {
 		vec2 land_uv = (xz - land_cover_world_bounds.xy) / max(land_cover_world_bounds.zw, vec2(0.001));
 		vec4 land = textureLod(land_cover_texture, land_uv, 0.0);
 		float cover = land.r;
+		vec2 upkeep = textureLod(grass_care, land_uv, 0.0).rg;
+		care = upkeep.r * (1.0 - field_cover);
+		maintained_height = upkeep.g * 2.55;
 		// Keep the crushed shoulder clear only where there is exposed rock.
 		if (land.a > 0.16) {
 			vec2 reach = vec2(1.32) / mask_world_bounds.zw;
@@ -247,6 +253,12 @@ void vertex() {
 				}
 			}
 		}
+		// Cutting the grass never opens a hole in the rock, water or paving masks.
+		float mown = smoothstep(0.0, 0.6, care);
+		meadow *= 1.0 - mown;
+		forest_cover *= 1.0 - mown;
+		root_share = mix(root_share, 0.60 + 0.40 * care, mown);
+		if (land.a < 0.10) floor_ground *= 1.0 - mown;
 		keep = cell_random(cell, 347u + part_salt) >= floor_ground && natural > 0.99
 			// Dry where the water as drawn does not reach: the bilinear depth is above zero over
 			// the whole cell beside a wet sample, which left a bare band up to 8 m wide inland.
@@ -265,6 +277,9 @@ void vertex() {
 			float tall = mix(0.38, 0.79, blade_tone) * mix(0.66, 1.24, stem);
 			height = mix(mix(0.27, 0.48, blade_tone) * mix(0.9, 1.1, stem), tall, meadow)
 				* mix(1.0, 0.55, forest_cover) * smoothstep(0.0, 0.85, density);
+			float cut = maintained_height * (1.0 + (stem - 0.5) * (1.0 - care))
+				* smoothstep(0.0, 0.85, density);
+			height = mix(height, cut, smoothstep(0.0, 0.60, care));
 		}
 		float angle = cell_random(cell, 293u + part_salt) * TAU;
 		mat2 turn = mat2(vec2(cos(angle), sin(angle)), vec2(-sin(angle), cos(angle)));
@@ -343,7 +358,7 @@ void fragment() {
 	float macro = macro_variation(root_position.xz);
 	vec3 color = terrain_surface_color(root_position.y, macro, 0.0);
 	color = apply_natural_land_variation(color, root_position.xz, 0.0, 0.0, 0.0, 0.0, 0.0);
-	color = grass_ground_mean(color, root_position);
+	color = cared_turf(grass_ground_mean(color, root_position), root_position.xz, care);
 	vec3 floor_color = mix(vec3(0.26, 0.33, 0.20), vec3(0.25, 0.37, 0.24), macro);
 	floor_color *= dot(color, vec3(0.2126, 0.7152, 0.0722)) / dot(floor_color, vec3(0.2126, 0.7152, 0.0722));
 	color = mix(color, floor_color * 0.72, forest_cover);

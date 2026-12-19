@@ -79,13 +79,19 @@ impl Biome {
     /// Whether the class is forest on a world whose land cover is [`LandCover::Surveyed`]:
     /// everything but fields and meadows, open mire and water. A clearcut is young forest.
     pub(crate) fn surveyed_forest(self) -> bool {
-        !matches!(self, Biome::Meadow | Biome::OpenMire | Biome::Water)
+        !matches!(
+            self,
+            Biome::Meadow | Biome::Lawn | Biome::KeptLawn | Biome::OpenMire | Biome::Water
+        )
     }
 }
 
 /// Whether a candidate at `biome` stands in a forest: the stand field's verdict `in_stand` or
 /// the map's, by the world's land cover.
 pub(crate) fn forested(land_cover: LandCover, biome: Biome, in_stand: bool) -> bool {
+    if matches!(biome, Biome::Lawn | Biome::KeptLawn) {
+        return false;
+    }
     match land_cover {
         LandCover::StandField => in_stand,
         LandCover::Surveyed => biome.surveyed_forest(),
@@ -131,6 +137,7 @@ impl VegetationGenerator {
                 },
                 ..generic(true)
             },
+            Biome::Lawn | Biome::KeptLawn => generic(false),
             Biome::MesicForest | Biome::Meadow | Biome::Water | Biome::OpenMire => generic(true),
             // Lehto: birch, spruce and aspen (40 / 40 / 20), no pine; a dense shrub layer.
             Biome::HerbRichForest => named(

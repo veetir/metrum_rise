@@ -202,6 +202,10 @@ impl VegetationPatchInputs {
         })
     }
 
+    pub(super) fn grass_lots(&self) -> impl Iterator<Item = [Vector2; 4]> + '_ {
+        self.sites.grass_lots()
+    }
+
     // Whether a point is inside the window the snapshot answers for.
     fn holds(&self, pos: Vector2) -> bool {
         let low = self.origin - Vector2::splat(QUERY_PAD_M);

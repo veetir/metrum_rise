@@ -41,7 +41,7 @@ const WATERMAP_PARAMETERS: Array[StringName] = [
 	&"watermap_inner_sample_offset_texels",
 	&"watermap_inner_sample_size_texels",
 ]
-const LAND_COVER_PARAMETERS: Array[StringName] = [&"land_cover_texture", &"land_cover_world_bounds"]
+const LAND_COVER_PARAMETERS: Array[StringName] = [&"land_cover_texture", &"land_cover_world_bounds", &"grass_care"]
 # The patch's biome classes (`VEG-41`, `biome_class.gdshaderinc`) on its land cover's texels.
 const BIOME_PARAMETERS: Array[StringName] = [&"biome_texture", &"biome_world_bounds"]
 const SceneLightingConfig := preload("res://scripts/core/scene_lighting.gd")
@@ -1865,7 +1865,17 @@ func _stage_patch_land_cover(
 		texture.update(image)
 	else:
 		texture = ImageTexture.create_from_image(image)
-	spare = {"image": image, "texture": texture, "slabs": _slab_mesh(data),
+	# RG8 maintenance and height (cm), four samples per land-cover axis.
+	var care: ImageTexture
+	if data.has("grass"):
+		var field := Image.create_from_data(image.get_width() * 4, image.get_height() * 4,
+			false, Image.FORMAT_RG8, data["grass"])
+		care = spare.get("grass")
+		if care != null and care.get_width() == field.get_width() and care.get_height() == field.get_height():
+			care.update(field)
+		else:
+			care = ImageTexture.create_from_image(field)
+	spare = {"image": image, "texture": texture, "grass": care, "slabs": _slab_mesh(data),
 		"heath": _shelf_plants(data),
 		"world_bounds": data["world_bounds"], "generations": data["generations"]}
 	patch["spare_land_cover"] = spare
@@ -1992,6 +2002,7 @@ func _commit_patch_land_cover(patch: Dictionary, stage: Dictionary) -> void:
 	_note_spares(patch)
 	var material: ShaderMaterial = patch["material"] as ShaderMaterial
 	material.set_shader_parameter("land_cover_texture", stage["texture"])
+	material.set_shader_parameter("grass_care", stage.get("grass"))
 	material.set_shader_parameter("land_cover_world_bounds", stage["world_bounds"])
 	_patch_parameters_changed(patch, LAND_COVER_PARAMETERS)
 

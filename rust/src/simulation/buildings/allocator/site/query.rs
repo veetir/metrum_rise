@@ -699,6 +699,11 @@ fn snapshot_bucket(pos: Vector2) -> (i32, i32) {
 }
 
 impl SiteSnapshot {
+    /// Built lots in this local snapshot, including the yard outside each pad.
+    pub(crate) fn grass_lots(&self) -> impl Iterator<Item = [Vector2; 4]> + '_ {
+        self.sites.iter().map(|site| site.lot_footprint_world)
+    }
+
     /// Resolves again the ramps of the copied sites whose bounds lie within
     /// [`super::ramp::RAMP_SEARCH_REACH_M`] of one of `pieces` against `roadbed` (`TERRAIN-78`
     /// round R2): a road commit's undo record bakes the tiles it replaced from the pre-commit

@@ -234,7 +234,7 @@ impl ExposureInputs<'_> {
 
         match class {
             // Open grassland shows rock only where a bank or a point carries it to the water.
-            Biome::Meadow => shore.max(islet),
+            Biome::Meadow | Biome::Lawn | Biome::KeptLawn => shore.max(islet),
             // Sorted gravel: half the shore, and real faces.
             Biome::Esker => (0.5 * shore).max(face),
             _ => inland.max(face).max(shore).max(islet),

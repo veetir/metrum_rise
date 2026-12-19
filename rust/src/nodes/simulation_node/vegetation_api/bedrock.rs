@@ -9,7 +9,7 @@ use crate::simulation::network::roadbed::{RoadVec2, RoadbedSystem};
 use crate::simulation::vegetation::value_noise;
 pub(in crate::nodes::simulation_node) use picking::pick;
 
-mod cut;
+pub(super) mod cut;
 mod picking;
 
 struct Profile {

@@ -29201,6 +29201,20 @@ natural), and the authored paint bit at 6. An override without an authored class
 uses low nibble 15. Unedited unknown stays 255. Flat rocky forest exposes the
 strongest ridges even without a hill.
 
+Summer grass (`VEG-48`, 2026-12-20). Saved meadow, lawn and kept lawn
+(ids 8, 12 and 13) anchor one scale of care and standing height. The biome
+brush keeps rock overrides and uses its normal local undo. Rust resolves
+unmaintained grass (0, nominal 60 cm), built lots and a 2 m exposed road
+margin (165/255, 12 cm), and full care (1, 7 cm). Painted lawn takes priority.
+Vacant land has no automatic lot care. The patch worker samples at 2 m with
+the crown border, using local site rectangles and indexed road bands. Wild
+patches omit the RG8 field. Cost follows patch samples and local candidates.
+The same field drives ground wear, height variation and seed heads. Forest
+cards require a crown gap. Paving, water and slab clearance still apply.
+A future level can supply care with each site snapshot. A mower can write
+saved height and care per sample before patch publication and invalidate
+the touched vegetation patches, retaining the current renderer.
+
 Pine mire leaves rock heath (`VEG-46`, 2026-12-15): räme is a wet pine bog of sphagnum and dwarf
 shrubs on peat, never lichen, so drawing it with the lichen heath said the wrong thing. It now
 draws the forest floor, as spruce mire does; rock heath is the dry pine ground only (dry heath,

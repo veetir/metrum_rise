@@ -228,11 +228,31 @@ float sample_grass_height_cross(vec2 world_xz, float scale) {
 	return mix(detail, cross, 0.35);
 }
 
+// Shared by the ground and the standing blades. The patch worker omits wild fields.
+uniform sampler2D grass_care : hint_default_black, repeat_disable, filter_linear;
+
+vec3 cared_turf(vec3 color, vec2 xz, float care) {
+	if (care <= 0.0) return color;
+	float worn_patch = noise2d(xz * 0.39);
+	float wear = smoothstep(0.55, 0.84, worn_patch + 0.22 * (noise2d(xz * 1.15) - 0.5));
+	vec3 green = mix(color, vec3(0.215, 0.321, 0.138), 0.63 * care);
+	green *= mix(vec3(1.09, 1.03, 0.98), vec3(0.87, 1.08, 1.02), care);
+	vec3 worn = mix(green, vec3(0.34, 0.288, 0.19), wear * (1.0 - care * care));
+	return mix(color, worn, smoothstep(0.0, 0.62, care));
+}
+
+// Warm stands of ripe seed seen collectively from above. Stem heights use this
+// same field on the cards, including the small groups within each broad stand.
+float summer_stand(vec2 xz) {
+	return 0.63 * warped_noise(xz, 0.026, vec2(11.0, 131.0))
+		+ 0.37 * noise2d(xz * 0.23 + vec2(47.0, 5.0));
+}
+
 // The albedo detail is strongly yellow. Cool both its ground and the blade roots
 // after luminance matching, leaving the dry end of the patch field warmer.
 vec3 summer_grass(vec3 color, vec2 xz) {
-	float dry = smoothstep(0.32, 0.80, warped_noise(xz, 0.026, vec2(11.0, 131.0)));
-	return color * mix(vec3(0.66, 0.80, 1.04), vec3(0.91, 0.89, 1.03), dry);
+	float dry = smoothstep(0.37, 0.71, summer_stand(xz));
+	return color * mix(vec3(0.66, 0.80, 1.04), vec3(1.05, 0.96, 1.10), dry);
 }
 
 vec3 grass_meadow_variation(vec2 world_xz) {
@@ -377,7 +397,7 @@ const float GRASS_MEAN_SPAN_M = 1.6;
 // Patches of taller, drier grass and shorter, greener grass tens of metres across, in [0, 1]:
 // the meadow variation's own mid field, so the tall patches are the ones it already draws drier.
 float grass_patch(vec2 world_xz) {
-	return warped_noise(world_xz, 0.026, vec2(11.0, 131.0));
+	return summer_stand(world_xz);
 }
 
 vec3 sample_grass_albedo_stochastic_lod(vec2 uv, float salt, float lod) {
