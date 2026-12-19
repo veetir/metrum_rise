@@ -369,7 +369,7 @@ pub(crate) struct PatchLandCover {
     // The floor channels, four bytes a published texel ([`Coverage::floor_bytes`]).
     floor: Vec<u8>,
     slabs: bedrock::Slabs,
-    parcels: Vec<(Vector2, Vector2)>,
+    parcels: Vec<[Vector2; 4]>,
 }
 
 impl PatchLandCover {
@@ -384,7 +384,7 @@ impl PatchLandCover {
         core.zoning
             .parcels
             .visit_in_bounds(origin, origin + Vector2::splat(layout.span), |lot| {
-                parcels.push((lot.aabb_min(), lot.aabb_max()))
+                parcels.push(lot.corners())
             });
         Some(Self {
             parcels,

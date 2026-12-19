@@ -121,29 +121,17 @@ impl Ray {
                     if t < 0.0 || t >= self.limit {
                         continue;
                     }
-                    if !parcel_covers(core, at(x, z))
-                        && quad.iter().all(|&k| {
-                            let v = points[k];
-                            available(core, surface, scratch, Vector2::new(v.x, v.z))
-                        })
-                    {
+                    let hit = self.eye + self.dir * t as f32;
+                    let p = Vector2::new(hit.x, hit.z);
+                    let mut parcel = false;
+                    core.zoning.parcels.visit_in_bounds(p, p, |lot| {
+                        parcel |= cut::contains(lot.corners(), p);
+                    });
+                    if !parcel && available(core, surface, scratch, p) {
                         self.limit = t;
                     }
                 }
             }
         }
     }
-}
-
-// Same one-metre expansion and outward rounding as parcel_mask.
-fn parcel_covers(core: &SimCore, q: Vector2) -> bool {
-    let mut parcel = false;
-    core.zoning
-        .parcels
-        .visit_in_bounds(q - Vector2::splat(2.0), q + Vector2::splat(3.0), |lot| {
-            let min = (lot.aabb_min() - Vector2::ONE).floor();
-            let max = (lot.aabb_max() + Vector2::ONE).ceil();
-            parcel |= min.x <= q.x + 1.0 && min.y <= q.y + 1.0 && max.x >= q.x && max.y >= q.y;
-        });
-    parcel
 }

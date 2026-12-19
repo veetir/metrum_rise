@@ -7,6 +7,7 @@ use super::*;
 use crate::simulation::vegetation::value_noise;
 pub(in crate::nodes::simulation_node) use picking::pick;
 
+mod cut;
 mod picking;
 
 struct Profile {
@@ -167,7 +168,7 @@ pub(super) struct Slabs {
 }
 
 fn natural(class: GroundClass, road: bool, occupied: bool) -> bool {
-    matches!(class, GroundClass::Natural) && !road && !occupied
+    matches!(class, GroundClass::Natural | GroundClass::Graded) && !road && !occupied
 }
 
 fn available(
@@ -197,25 +198,6 @@ pub(super) fn placement_height(world: &impl VegetationWorld, p: Vector2) -> f32 
     top(map, p, |q| world.terrain().sample_height_world(q.x, q.y))
 }
 
-// Conservative metre mask of local parcel bounds. Rasterise only on a patch bake,
-// outside the simulation lock. Leave an extra metre for triangles crossing the edge.
-fn parcel_mask(origin: Vector2, span: usize, parcels: &[(Vector2, Vector2)]) -> Vec<bool> {
-    if parcels.is_empty() {
-        return Vec::new();
-    }
-    let stride = span + 1;
-    let mut mask = vec![false; stride * stride];
-    for &(min, max) in parcels {
-        let start = (min - origin - Vector2::ONE).floor();
-        let end = (max - origin + Vector2::ONE).ceil();
-        for row in start.y as usize..=(end.y as usize).min(span) {
-            let base = row * stride;
-            mask[base + start.x as usize..=base + (end.x as usize).min(span)].fill(true);
-        }
-    }
-    mask
-}
-
 impl Slabs {
     pub(super) fn publish(&self, data: &mut VarDictionary) {
         if !self.near.is_empty() {
@@ -239,9 +221,10 @@ impl Slabs {
         world: &impl VegetationWorld,
         origin: Vector2,
         span: f32,
-        parcels: &[(Vector2, Vector2)],
+        parcels: &[[Vector2; 4]],
     ) -> Self {
-        let mask = parcel_mask(origin, span as usize, parcels);
+        let width = span as usize / 8;
+        let lots = cut::buckets(origin, width, parcels);
         let map = world.biome_map();
         let mut mesh = Self::default();
         let exposure = |p: Vector2| map.exposure_at(p.x, p.y);
@@ -281,6 +264,11 @@ impl Slabs {
                     }
                     let base = mesh.positions.len() as i32;
                     let mut open = [true; 81];
+                    let local = lots.get(j as usize * width + i as usize);
+                    let free = |p: Vector2, scratch: &mut QueryScratch| {
+                        !local.is_some_and(|lots| lots.iter().any(|&lot| cut::contains(lot, p)))
+                            && available(world, surface, scratch, p)
+                    };
                     // A one-sample halo gives identical normals on both sides of every tile.
                     let mut samples = [Vector3::ZERO; 121];
                     for z in -1..=9 {
@@ -296,11 +284,7 @@ impl Slabs {
                             if !(0..=8).contains(&x) || !(0..=8).contains(&z) {
                                 continue;
                             }
-                            let parcel = !mask.is_empty()
-                                && mask[(j * 8 + z) as usize * (span as usize + 1)
-                                    + (i * 8 + x) as usize];
-                            let free = !parcel && available(world, surface, scratch, p);
-                            open[(9 * z + x) as usize] = free;
+                            open[(9 * z + x) as usize] = free(p, scratch);
                             mesh.positions.push(point);
                             mesh.heights
                                 .push(Vector2::new(h, (ground + h - lake).clamp(-10.0, 10.0)));
@@ -314,24 +298,25 @@ impl Slabs {
                             mesh.normals.push(dz.cross(dx).normalized());
                         }
                     }
-                    for (step, indices) in [(1, &mut mesh.near), (2, &mut mesh.far)] {
-                        for z in (0..8).step_by(step) {
-                            for x in (0..8).step_by(step) {
-                                let k = 9 * z + x;
-                                if !(0..=step)
-                                    .all(|r| open[k + 9 * r..=k + 9 * r + step].iter().all(|&b| b))
-                                {
-                                    continue;
-                                }
-                                let [a, b, c, d] = [k, k + step, k + 9 * step, k + 10 * step]
-                                    .map(|n| base + n as i32);
-                                if [a, b, c, d]
-                                    .iter()
-                                    .any(|&n| mesh.heights[n as usize].x > 0.0)
-                                {
-                                    let tris =
-                                        faces([a, b, c, d], |i| mesh.positions[i as usize].y);
-                                    indices.extend_from_slice(tris.as_flattened());
+                    if open.contains(&false) {
+                        if open.contains(&true) {
+                            mesh.clip(base, &open, |p| free(p, scratch));
+                        }
+                    } else {
+                        for (step, indices) in [(1, &mut mesh.near), (2, &mut mesh.far)] {
+                            for z in (0..8).step_by(step) {
+                                for x in (0..8).step_by(step) {
+                                    let k = 9 * z + x;
+                                    let [a, b, c, d] = [k, k + step, k + 9 * step, k + 10 * step]
+                                        .map(|n| base + n as i32);
+                                    if [a, b, c, d]
+                                        .iter()
+                                        .any(|&n| mesh.heights[n as usize].x > 0.0)
+                                    {
+                                        let tris =
+                                            faces([a, b, c, d], |i| mesh.positions[i as usize].y);
+                                        indices.extend_from_slice(tris.as_flattened());
+                                    }
                                 }
                             }
                         }
@@ -355,7 +340,7 @@ mod tests {
     #[test]
     fn bedrock_yields_to_engineered_ground() {
         assert!(natural(GroundClass::Natural, false, false));
-        for class in [GroundClass::Road, GroundClass::Pad, GroundClass::Graded] {
+        for class in [GroundClass::Road, GroundClass::Pad] {
             assert!(!natural(class, false, false));
         }
         assert!(!natural(GroundClass::Natural, true, false));
@@ -416,6 +401,55 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "writes the three road-cut stills worlds into METRUM_CUT_DIR"]
+    fn bedrock_cut_stills() {
+        use crate::nodes::sim::editing::TerrainBrushMode;
+        use crate::simulation::biome::Biome;
+
+        let dir = std::path::PathBuf::from(std::env::var_os("METRUM_CUT_DIR").unwrap());
+        let save = |core: &mut SimCore, name: &str| {
+            let path = dir.join(format!("{name}.sqlite"));
+            core.save_game_settled(path.to_str().unwrap(), None)
+                .unwrap();
+        };
+        let mut core = super::super::tests::core();
+        core.create_blank_world_internal(2560.0, 2560.0, 8.0, 400.0)
+            .unwrap();
+        core.begin_game_terrain_stroke(
+            TerrainBrushMode::Raise,
+            Vector2::ZERO,
+            48.0,
+            2.0,
+            Vector3::ZERO,
+            Vector3::ZERO,
+        );
+        for _ in 0..3 {
+            core.game_terrain_stroke_step(Vector2::ZERO, 1.0 / 30.0);
+        }
+        assert!(core.finish_game_terrain_stroke());
+        core.paint_biome_internal(Vector2::ZERO, 70.0, Biome::RockyForest as u8, 9)
+            .unwrap();
+        assert!(core.end_biome_stroke_internal());
+        let build = |core: &SimCore| Slabs::build(core, Vector2::splat(-32.0), 64.0, &[]);
+        let before = build(&core);
+        assert!(!before.near.is_empty());
+        save(&mut core, "before");
+        super::super::tests::commit_vegetation_test_road(
+            &mut core,
+            [
+                Vector3::new(-90.0, 400.0, -18.0),
+                Vector3::new(90.0, 400.0, 18.0),
+            ],
+        );
+        assert_ne!(build(&core), before);
+        save(&mut core, "built");
+        assert!(core.undo_action_internal());
+        core.precompute_road_mesh_data();
+        assert_eq!(build(&core), before);
+        save(&mut core, "removed");
+    }
+
+    #[test]
     fn bedrock_rebuild_is_repeatable() {
         let mut core = super::super::tests::core();
         core.biome_map = std::sync::Arc::new(
@@ -467,7 +501,12 @@ mod tests {
             let nearer = eye + dir;
             assert_eq!(pick(&core, eye, dir, Some(nearer)), Some(nearer));
         }
-        let lot = [(Vector2::new(8.0, 8.0), Vector2::new(24.0, 24.0))];
+        let lot = [[
+            Vector2::new(8.0, 8.0),
+            Vector2::new(24.0, 8.0),
+            Vector2::new(24.0, 24.0),
+            Vector2::new(8.0, 24.0),
+        ]];
         let vacant = Slabs::build(&core, Vector2::ZERO, 32.0, &lot);
         assert!(vacant.near.len() < exposed.near.len());
         assert!(vacant.near.iter().chain(&vacant.far).all(|&i| {
@@ -485,6 +524,13 @@ mod tests {
         let eye = Vector3::new(4.5, 500.0, 16.0);
         assert!(pick(&core, eye, Vector3::DOWN, None).is_none());
         assert!(cut.near.len() < exposed.near.len());
+        for indices in [&cut.near, &cut.far] {
+            assert!(indices.as_chunks::<3>().0.iter().any(|tri| {
+                let a = cut.positions[tri[0] as usize];
+                let b = cut.positions[tri[2] as usize];
+                a.x == b.x && a.z == b.z && a.y > b.y + 0.55
+            }));
+        }
         assert!(
             cut.near
                 .iter()
