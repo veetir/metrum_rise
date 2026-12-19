@@ -94,7 +94,11 @@ void fragment() {
 		spots = smoothstep(0.65, 0.76, 0.52 * grit + 0.33 * chips + 0.15 * mix(0.5, dust, dust_weight)) * chip_weight;
 	}
 	float lichen = smoothstep(0.52, 0.74, 0.28 * broad + 0.29 * flakes + 0.24 * fleck + 0.19 * grit + 0.06 * crystals);
-	float seams = 1.0 - smoothstep(0.07, 0.54, UV.x + (flakes - 0.5) * 0.46 + (weathering - 0.5) * 0.44);
+	// UV.x is actual relief above soil. Break the margin into tongues
+	// at several scales and leave the submerged toe free of litter.
+	float margin = UV.x + (weathering - 0.5) * 0.47 + (broad - 0.5) * 0.28
+		+ (flakes - 0.5) * 0.24 + (fleck - 0.5) * 0.16 + (grit - 0.5) * 0.08;
+	float seams = 1.0 - smoothstep(0.04, 0.53, margin);
 	// UV.y is signed elevation relative to the local lake. Darken the
 	// damp rock gradually, then let the water pass absorb the view ray.
 	float dry = smoothstep(-0.15, 0.66, UV.y + 0.12 * (flakes - 0.5));
@@ -105,7 +109,11 @@ void fragment() {
 	base = mix(base, vec3(0.057, 0.062, 0.051), lichen * 0.72);
 	float dark = 1.0 - smoothstep(0.24, 0.49, weathering * 0.65 + 0.21 * flakes + 0.14 * broad);
 	base *= 1.0 - 0.36 * dark;
-	base = mix(base, vec3(0.054, 0.061, 0.032), seams * 0.88);
+	vec3 litter = mix(vec3(0.048, 0.038, 0.021), vec3(0.109, 0.086, 0.046), grit);
+	vec3 moss = mix(vec3(0.039, 0.049, 0.021), vec3(0.100, 0.111, 0.043), fleck);
+	vec3 soil = mix(litter, moss, smoothstep(0.23, 0.62, 0.65 * flakes + 0.35 * streak));
+	float creep = 1.0 - smoothstep(0.08, 0.28, margin - 0.09 * lichen);
+	base = mix(base, soil, max(creep, seams * 0.78) * dry);
 	base = mix(base, stone * 1.21, washed * 0.50);
 	base = mix(base, vec3(0.24, 0.26, 0.19), spots * 0.64);
 	base *= clamp(1.0 + crystals, 0.24, 2.1) * mix(0.64, 1.0, dry);
