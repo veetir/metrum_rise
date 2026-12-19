@@ -169,8 +169,8 @@ pub(super) struct Slabs {
     normals: Vec<Vector3>,
     // Signed rise for soil cover and height relative to the nearest wet sample.
     heights: Vec<Vector2>,
-    // MultiMesh transforms on dry benches, heather then young pines.
-    ledges: [Vec<f32>; 2],
+    // MultiMesh transforms on dry benches with soil pockets.
+    ledges: Vec<f32>,
     near: Vec<i32>,
     far: Vec<i32>,
 }
@@ -249,10 +249,8 @@ impl Slabs {
                 "slab_heights",
                 PackedVector2Array::from(self.heights.as_slice()),
             );
-            for (name, transforms) in ["heather", "pine"].into_iter().zip(&self.ledges) {
-                if !transforms.is_empty() {
-                    data.set(name, PackedFloat32Array::from(transforms.as_slice()));
-                }
+            if !self.ledges.is_empty() {
+                data.set("heath", PackedFloat32Array::from(self.ledges.as_slice()));
             }
             data.set("slab_near", PackedInt32Array::from(self.near.as_slice()));
             data.set("slab_far", PackedInt32Array::from(self.far.as_slice()));
@@ -567,7 +565,7 @@ mod tests {
         let cut = build(&core);
         let eye = Vector3::new(4.5, 500.0, 16.0);
         assert!(pick(&core, eye, Vector3::DOWN, None).is_none());
-        assert!(cut.heights.iter().any(|uv| uv.x == -11.0));
+        assert!(cut.heights.iter().any(|uv| (-11.0..-10.0).contains(&uv.x)));
         for indices in [&cut.near, &cut.far] {
             assert!(indices.as_chunks::<3>().0.iter().any(|tri| {
                 let a = cut.positions[tri[0] as usize];

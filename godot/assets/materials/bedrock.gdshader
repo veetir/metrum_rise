@@ -141,11 +141,12 @@ void fragment() {
 		float runoff = stain(p * vec2(1.7, 0.28) + flakes * 0.27);
 		base *= mix(0.75, 1.86, smoothstep(0.15, 0.69, runoff));
 	} else {
-		float turf = smoothstep(0.35, 0.64, broad * 0.60 + flakes * 0.40);
-		float shelf = UV.x < -10.0 ? 1.0 : crown;
-		vec3 heath = mix(litter, moss * vec3(1.21, 1.29, 0.97), turf);
-		base = mix(base, soil, max(creep, seams * 0.78) * dry);
-		base = mix(base, heath, shelf * (0.32 + turf * 0.61) * dry);
+		// A bench inherits only a fraction of the uncut margin's cover.
+		// Rust packs the dry pocket strength into the shelf tag.
+		float pocket = clamp((UV.x + 11.0) * 1.25, 0.0, 1.0);
+		float turf = smoothstep(0.45, 0.68, broad * 0.60 + flakes * 0.40);
+		float cover = UV.x < -10.0 ? 0.48 * pocket * turf : 1.0;
+		base = mix(base, soil, max(creep, seams * 0.78) * dry * cover);
 	}
 	base = mix(base, stone * 1.08, washed * 0.34);
 	// A broad lichen value survives the loss of fine detail on distant backs.

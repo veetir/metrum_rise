@@ -1866,7 +1866,7 @@ func _stage_patch_land_cover(
 	else:
 		texture = ImageTexture.create_from_image(image)
 	spare = {"image": image, "texture": texture, "slabs": _slab_mesh(data),
-		"heather": _shelf_plants(data, "heather"), "pine": _shelf_plants(data, "pine"),
+		"heath": _shelf_plants(data),
 		"world_bounds": data["world_bounds"], "generations": data["generations"]}
 	patch["spare_land_cover"] = spare
 	_note_spares(patch)
@@ -1927,34 +1927,31 @@ func _slab_mesh(data: Dictionary) -> ArrayMesh:
 
 # The reduced heath normally fades out at close range. Cut shelves keep
 # that model throughout, without changing the forest floor's materials.
-var _shelf_heather: ArrayMesh
+var _shelf_heath: ArrayMesh
 
-func _shelf_heather_mesh() -> ArrayMesh:
-	if _shelf_heather == null:
+func _shelf_heath_mesh() -> ArrayMesh:
+	if _shelf_heath == null:
 		var source := TreeSpecies._authored_mesh(TreeSpecies.UNDERSTORY_MODEL_DIR,
-			"understory.json", "heather_0_lod1", TreeSpecies.SHRUB_SWAY_PER_M)
-		_shelf_heather = source.duplicate() as ArrayMesh
-		for surface in _shelf_heather.get_surface_count():
+			"understory.json", "crowberry_0_lod1", TreeSpecies.SHRUB_SWAY_PER_M)
+		_shelf_heath = source.duplicate() as ArrayMesh
+		for surface in _shelf_heath.get_surface_count():
 			var material := source.surface_get_material(surface) as ShaderMaterial
 			if material != null:
 				var own := material.duplicate() as ShaderMaterial
 				own.set_shader_parameter("floor_fade_in_m", Vector2(-2, -1))
 				own.set_shader_parameter("floor_fade_m", Vector2(90, 150))
-				_shelf_heather.surface_set_material(surface, own)
-	return _shelf_heather
+				_shelf_heath.surface_set_material(surface, own)
+	return _shelf_heath
 
-# Two optional batches per cut patch. Rust seats the transforms on the
+# One optional batch per cut patch. Rust seats the transforms on the
 # shelf triangles, so replacing the mesh also replaces every rooted plant.
-func _shelf_plants(data: Dictionary, kind: String) -> MultiMesh:
-	if not data.has(kind):
+func _shelf_plants(data: Dictionary) -> MultiMesh:
+	if not data.has("heath"):
 		return null
-	var transforms: PackedFloat32Array = data[kind]
+	var transforms: PackedFloat32Array = data["heath"]
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
-	if kind == "pine":
-		batch.mesh = TreeSpecies._canopy_tree(TreeSpecies.CONIFER, 0, 1)
-	else:
-		batch.mesh = _shelf_heather_mesh()
+	batch.mesh = _shelf_heath_mesh()
 	batch.instance_count = transforms.size() / 12
 	batch.buffer = transforms
 	return batch
@@ -1975,16 +1972,15 @@ func _commit_slabs(parent: MeshInstance3D, stage: Dictionary) -> void:
 	if slabs.mesh == mesh:
 		return
 	slabs.mesh = mesh
-	for kind in ["heather", "pine"]:
-		var plants := slabs.get_node_or_null(NodePath(kind)) as MultiMeshInstance3D
-		var batch: MultiMesh = stage.get(kind)
-		if plants == null:
-			if batch == null:
-				continue
-			plants = MultiMeshInstance3D.new()
-			plants.name = kind
-			slabs.add_child(plants)
-		plants.multimesh = batch
+	var plants := slabs.get_node_or_null(^"Heath") as MultiMeshInstance3D
+	var batch: MultiMesh = stage.get("heath")
+	if plants == null:
+		if batch == null:
+			return
+		plants = MultiMeshInstance3D.new()
+		plants.name = "Heath"
+		slabs.add_child(plants)
+	plants.multimesh = batch
 
 func _commit_patch_land_cover(patch: Dictionary, stage: Dictionary) -> void:
 	_graded_material_changed(patch.get("key"))
