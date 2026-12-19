@@ -106,14 +106,13 @@ float understory_rock_share(vec2 world_xz, vec4 land_cover) {
 // The share of the ground at a point where no grass grows: granite, and the forest floor on the
 // rest where the class there has one. Granite counts on ground of any class, so a meadow's rock
 // shore grows no blade. uv is the land cover texture's coordinate of the point.
-float understory_share_at(vec2 world_xz, vec2 uv) {
-	vec4 land_cover = texture(land_cover_texture, uv);
+float understory_share_at(vec2 world_xz, vec4 land_cover, int floor_set) {
 	// Conservative fallback until the local triangle mask is ready.
 	if (land_cover.a >= 0.10) {
 		return 1.0;
 	}
 	float granite = understory_rock_share(world_xz, land_cover);
-	float floor_share = understory_set(understory_class_at(world_xz)) < 0 ? 0.0
+	float floor_share = floor_set < 0 ? 0.0
 		: understory_ground_share(world_xz, understory_stand(land_cover),
 			understory_open_share(land_cover));
 	return granite + (1.0 - granite) * floor_share;

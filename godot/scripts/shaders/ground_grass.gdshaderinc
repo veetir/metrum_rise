@@ -228,6 +228,13 @@ float sample_grass_height_cross(vec2 world_xz, float scale) {
 	return mix(detail, cross, 0.35);
 }
 
+// The albedo detail is strongly yellow. Cool both its ground and the blade roots
+// after luminance matching, leaving the dry end of the patch field warmer.
+vec3 summer_grass(vec3 color, vec2 xz) {
+	float dry = smoothstep(0.32, 0.80, warped_noise(xz, 0.026, vec2(11.0, 131.0)));
+	return color * mix(vec3(0.66, 0.80, 1.04), vec3(0.91, 0.89, 1.03), dry);
+}
+
 vec3 grass_meadow_variation(vec2 world_xz) {
 	float broad = meadow_broad(world_xz);
 	float mid = warped_noise(world_xz, 0.026, vec2(11.0, 131.0));
@@ -331,7 +338,7 @@ vec3 apply_grass_detail(vec3 color, vec3 grass_position, float grass_mask) {
 			* micro_visibility
 	);
 	float detail_mask = grass_mask * micro_visibility;
-	return color * mix(
+	return mix(color, summer_grass(color, grass_position.xz), grass_mask) * mix(
 		1.0,
 		grass_detail_brightness(micro_grass, mid_grass, height_detail, grass_position.xz),
 		detail_mask
@@ -403,7 +410,7 @@ vec3 grass_ground_mean(vec3 color, vec3 grass_position) {
 		master_strength * clamp(terrain_grass_mid_strength, 0.0, 1.0));
 	color = mix(color, grass_material_layer(color, micro_grass, grass_position.xz, 1.35, 0.42),
 		master_strength * clamp(terrain_grass_micro_strength, 0.0, 1.0));
-	return color;
+	return summer_grass(color, grass_position.xz);
 }
 
 // Share of the turf layer at a distance from the camera.

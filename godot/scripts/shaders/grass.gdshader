@@ -216,8 +216,16 @@ void vertex() {
 		// Where the terrain draws forest floor, no blade grows, whether or not the 3D floor has
 		// loaded there yet: the floor's cover mask alone let a fast zoom into a forest show a sward
 		// first. The share is the terrain's own (understory_share.gdshaderinc).
-		float floor_ground = biome_world_bounds.z > 0.0 ? understory_share_at(xz,
-			(xz - land_cover_world_bounds.xy) / max(land_cover_world_bounds.zw, vec2(0.001))) : 0.0;
+		int floor_set = biome_world_bounds.z > 0.0 ? understory_set(understory_class_at(xz)) : -1;
+		float floor_ground = biome_world_bounds.z > 0.0 ? understory_share_at(xz, land, floor_set) : 0.0;
+		// The resident mask can uncover a gap between shrubs even under a closed crown.
+		// Keep only scattered, low blades in actual skylights, independent of floor streaming.
+		float skylight = 1.0 - smoothstep(0.025, 0.18, cover);
+		float root_share = mix(1.0, 0.24, forest_cover);
+		if (even && floor_set >= 0) {
+			root_share = 0.14 * skylight;
+			forest_cover = 0.72 + 0.28 * (1.0 - skylight);
+		}
 		// The 3D floor's cover mask, where one is set, near the camera: in the game the floor's
 		// share of the same field, never above floor_ground; a look-dev scene without the biome
 		// field thins by it alone. One draw against the larger, so a blade is not rejected twice.
@@ -242,7 +250,7 @@ void vertex() {
 			&& terrain_bed_depth(water_uv, surface.x) < 0.0
 			&& dot(surface.yz, surface.yz) < 0.36
 			&& overlay_at(coal_pit_texture, coal_pit_overlay_world_bounds, xz) < 0.01
-			&& cell_random(cell, 197u + part_salt) < mix(1.0, 0.24, forest_cover);
+			&& cell_random(cell, 197u + part_salt) < root_share;
 	}
 	if (keep) {
 		// Grain stands 0.8 to 1 m. Meadow height follows its patch (tall where the meadow is
@@ -325,9 +333,9 @@ void fragment() {
 	vec3 color = terrain_surface_color(root_position.y, macro, 0.0);
 	color = apply_natural_land_variation(color, root_position.xz, 0.0, 0.0, 0.0, 0.0, 0.0);
 	color = grass_ground_mean(color, root_position);
-	vec3 floor_color = mix(vec3(0.46, 0.40, 0.28), vec3(0.38, 0.45, 0.30), macro);
+	vec3 floor_color = mix(vec3(0.26, 0.33, 0.20), vec3(0.25, 0.37, 0.24), macro);
 	floor_color *= dot(color, vec3(0.2126, 0.7152, 0.0722)) / dot(floor_color, vec3(0.2126, 0.7152, 0.0722));
-	color = mix(color, floor_color, forest_cover);
+	color = mix(color, floor_color * 0.72, forest_cover);
 	if (field_cover > 0.5) {
 		color = terrain_grain_field_color(root_position.xz);
 		color *= mix(GRAIN_BASE_TINT, GRAIN_TIP_TINT, blade_height);
