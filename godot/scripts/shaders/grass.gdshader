@@ -103,7 +103,7 @@ varying flat float meadow;
 varying flat float care;
 varying flat vec3 root_color;
 // Across the card in thin blades, and the card's seed.
-varying vec2 card_blade;
+varying vec3 card_blade;
 
 // Integer avalanche: world cells, including negative coordinates, have stable identities.
 float cell_random(ivec2 cell, uint salt) {
@@ -308,11 +308,12 @@ void vertex() {
 			card_width *= near_fade_m.y > 0.0 ? 0.54 : mix(1.0, 0.57, close);
 		}
 		float blades = even ? mix(58.0, 98.0, care) : CARD_BLADES_PER_M;
-		card_blade = vec2(UV2.y * card_width * blades,
-			cell_random(cell, 331u + part * 7919u) * 64.0);
-		vec2 blade_xz = even ? turn[0] * (UV2.x * card_width) : turn * (VERTEX.xz * card_width);
-		// Tuck the bases together and let leaves cross into adjacent tufts.
-		blade_xz *= mix(1.0, 0.60 + 0.68 * UV.y, (1.0 - field_cover) * blade_near);
+		// Interpolate physical distance across the fan, then divide by its width
+		// in fragment(). Linear UVs alone kink blades on the quad diagonal.
+		float spread = mix(1.0, 0.34 + 0.89 * UV.y, (1.0 - field_cover) * blade_near);
+		card_blade = vec3(UV2.y * card_width * blades * spread,
+			cell_random(cell, 331u + part * 7919u) * 64.0, spread);
+		vec2 blade_xz = even ? turn[0] * (UV2.x * card_width * spread) : turn * (VERTEX.xz * card_width);
 		float root_slope_y = dot(surface.yz, blade_xz);
 		// The blades bend downwind on the wind's travelling wave (grass_wind_lean).
 		vec2 downwind = weather_wind_direction / max(length(weather_wind_direction), 0.0001);
@@ -324,7 +325,7 @@ void vertex() {
 		float bend = lean * UV.y;
 		// Each clump arches in its own plane even in still air. The two halves
 		// splay apart towards the tip without moving the roots.
-		float arch = (jitter.x + UV2.x * 0.72) * (1.0 - field_cover);
+		float arch = (cell_random(cell, 503u + part_salt) - 0.5) * (1.0 - field_cover);
 		blade_xz += turn[1] * arch * height * UV.y * UV.y * mix(0.65, 0.52, care);
 		blade_xz += downwind * sin(bend) * height * UV.y;
 		vec3 world = root_position + vec3(blade_xz.x, root_slope_y + cos(bend) * height * UV.y, blade_xz.y);
@@ -337,7 +338,7 @@ void vertex() {
 	} else {
 		// Degenerate triangles: nothing to rasterize, test or discard.
 		VERTEX = root_position - MODEL_MATRIX[3].xyz;
-		card_blade = vec2(0.0);
+		card_blade = vec3(0.0, 0.0, 1.0);
 	}
 }
 
@@ -355,16 +356,18 @@ void fragment() {
 	// and width; a blade leans into its neighbours' slots, so the three nearest are tested. The
 	// slots double in width until one covers a pixel and a half, so far cards neither shimmer
 	// nor vanish. O(1): three hashes of card-local values (no world coordinate's precision).
-	float blade_px = max(fwidth(card_blade.x), 1e-4);
+	float across = card_blade.x / card_blade.z;
+	float blade_px = max(fwidth(across), 1e-4);
 	float slot_w = exp2(ceil(log2(max(blade_px * 1.5, 1.0))));
-	float slot_x = card_blade.x / slot_w;
+	float slot_x = across / slot_w;
 	float cover = 0.0;
 	float blade_id = 0.0;
+	float relative_tip = 0.0;
 	vec2 head = vec2(0.0);
 	for (float k = -1.0; k <= 1.0; k += 1.0) {
 		float slot = floor(slot_x) + k;
 		vec2 h = hash22(vec2(slot + card_blade.y * 17.0, slot_w * 3.0 + card_blade.y));
-		float top = mix(mix(0.36, 0.84, care), 1.0, h.x);
+		float top = mix(mix(0.38, 0.75, care), 1.0, h.x);
 		if (field_cover > 0.5) top = mix(0.55, 1.0, h.x);
 		float t = blade_height / top;
 		// Groups of four emerge from close roots and fan out. Keep the centre
@@ -372,7 +375,7 @@ void fragment() {
 		float fan = fract((slot + 0.5) * 0.25 + card_blade.y) - 0.5;
 		float curve = (h.y - 0.5) * (0.32 + t * (0.64 + 0.94 * t));
 		float centre = slot + 0.5 + curve + fan * (1.28 * t - 0.84);
-		float width = mix(0.24, 0.39, h.y) * mix(1.0 - 0.31 * forest_cover, 1.13, care);
+		float width = mix(0.21, 0.35, h.y) * mix(1.0 - 0.31 * forest_cover, 1.13, care);
 		float half_width = width * max(0.0, 1.0 - t * t);
 		if (field_cover > 0.5) {
 			centre = slot + 0.5 + (h.y - 0.5) * (0.5 + 1.6 * t * t);
@@ -388,6 +391,7 @@ void fragment() {
 		if (c > cover) {
 			cover = c;
 			blade_id = h.x;
+			relative_tip = t;
 			head = vec2(spike, bloom);
 		}
 	}
@@ -402,8 +406,7 @@ void fragment() {
 	}
 	// A card's thin blades differ a little among themselves.
 	color *= mix(0.93, 1.07, blade_id);
-	float relative_tip = blade_height / mix(mix(0.36, 0.84, care), 1.0, blade_id);
-	color *= mix(1.0, mix(0.63, 1.09, sqrt(relative_tip)), blade_near * (1.0 - field_cover));
+	color *= mix(1.0, mix(0.57, 1.12, sqrt(relative_tip)), blade_near * (1.0 - field_cover));
 	// Drier tips where the patch is tall; grain is its own colour.
 	vec3 dry = color * vec3(1.18, 1.10, 0.72);
 	color = mix(color, dry, (0.05 + 0.2 * blade_tone) * blade_height * (1.0 - field_cover) * blade_near);
