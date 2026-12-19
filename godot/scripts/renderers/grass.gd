@@ -2,7 +2,7 @@
 
 ## Cosmetic GPU grass window. Reuses resident terrain textures and mesh coverage; never places
 ## simulation vegetation. CPU work is bounded by the four patches touching the 140 m window, each
-## drawn by a far layer and a denser near layer. Each cell draws three alpha-tested cards of thin
+## drawn by a far layer and a denser near layer. Each cell draws three or six cards of thin
 ## blades (`VEG-38`, grass.gdshader), over the turf the terrain draws (ground_grass.gdshaderinc).
 extends Node3D
 
@@ -69,11 +69,12 @@ func _ready() -> void:
 		set_process(false)
 		return
 	var mesh := _card_mesh()
+	var tufts := _card_mesh(1)
 	for slot in PATCH_SLOTS:
 		_create_mask()
 		var draw := _create_draw(mesh, RADIUS_M, WINDOW_CELLS, slot)
 		_draws.append(draw)
-		var near := _create_draw(mesh, NEAR_RADIUS_M, NEAR_WINDOW_CELLS, slot)
+		var near := _create_draw(tufts, NEAR_RADIUS_M, NEAR_WINDOW_CELLS, slot)
 		var near_material := near.material_override as ShaderMaterial
 		near_material.set_shader_parameter("cell_m", NEAR_CELL_M)
 		near_material.set_shader_parameter("layer_salt", NEAR_LAYER_SALT)
@@ -343,25 +344,28 @@ func _render_mask_once(slot: int) -> void:
 # Three cards a cell crossing at 60 degrees, each a quad of unit width in two segments (so it bends
 # with the wind): 18 vertices / 12 triangles. The shader sizes a card to its layer's cell, stands
 # a meadow card on its own root and draws its row of thin blades (grass.gdshader's mesh contract).
-static func _card_mesh() -> ArrayMesh:
+# Twelve triangles either way. Up close, spend the second segment on another
+# independent root. Each near quad still fans out towards the tips.
+static func _card_mesh(segments: int = 2) -> ArrayMesh:
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var uv2s := PackedVector2Array()
 	var indices := PackedInt32Array()
-	for card in 3:
+	for card in range(6 if segments == 1 else 3):
 		var angle := float(card) * PI / 3.0 + 0.2
 		var across := Vector3(cos(angle), 0.0, sin(angle))
 		var base := vertices.size()
-		for row in 3:
+		for row in range(segments + 1):
 			for side in 2:
 				var offset := float(side) - 0.5
-				vertices.append(across * offset + Vector3.UP * (float(row) * 0.5))
+				vertices.append(across * offset + Vector3.UP * (float(row) / segments))
 				normals.append(Vector3.UP)
-				uvs.append(Vector2(float(card), float(row) * 0.5))
+				uvs.append(Vector2(float(card), float(row) / segments))
 				uv2s.append(Vector2(offset, float(side)))
-		for index in [0, 2, 1, 1, 2, 3, 2, 4, 3, 3, 4, 5]:
-			indices.append(base + index)
+		for row in segments:
+			for index in [0, 2, 1, 1, 2, 3]:
+				indices.append(base + row * 2 + index)
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = vertices

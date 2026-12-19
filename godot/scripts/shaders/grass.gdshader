@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The cosmetic grass (`VEG-23`, `VEG-38`): three crossed, alpha-tested cards a cell, each drawing
+// The cosmetic grass (`VEG-23`, `VEG-38`): three bent cards or six near tufts, each drawing
 // a row of thin procedural blades. Meadow cards stand evenly, each on its own root; grain cards
 // keep their cell's root on the field's rows. The blades take the ground's mean colour at their
 // root and the ground's light, so they grow out of the turf the terrain draws under them
@@ -100,7 +100,8 @@ varying float blade_near;
 // Tone and dryness of the blade in [0, 1], from the 38 m patch field (0.5 on grain).
 varying float blade_tone;
 varying flat float meadow;
-varying flat vec4 growth;
+varying flat float care;
+varying flat vec3 root_color;
 // Across the card in thin blades, and the card's seed.
 varying vec2 card_blade;
 
@@ -182,8 +183,9 @@ void vertex() {
 	blade_near = density;
 	blade_tone = 0.5;
 	meadow = 0.0;
-	growth = vec4(0.0);
-	float care = 0.0;
+	vec4 growth = vec4(0.0);
+	care = 0.0;
+	root_color = vec3(0.0);
 	float maintained_height = 0.0;
 	forest_cover = 0.0;
 	grass_sheen = 1.0;
@@ -277,6 +279,15 @@ void vertex() {
 		float height = mix(0.8, 1.0, cell_random(cell, 257u));
 		if (even) {
 			blade_tone = grass_patch(xz);
+			// Colour is constant over a tuft. Evaluate it at the vertices instead
+			// of repeating the terrain material for every surviving blade pixel.
+			float macro = macro_variation(root_position.xz);
+			vec3 color = terrain_surface_color(root_position.y, macro, 0.0);
+			color = apply_natural_land_variation(color, root_position.xz, 0.0, 0.0, 0.0, 0.0, 0.0);
+			color = cared_turf(grass_ground_mean(color, root_position, blade_tone), growth);
+			vec3 floor_color = mix(vec3(0.26, 0.33, 0.20), vec3(0.25, 0.37, 0.24), macro);
+			floor_color *= dot(color, vec3(0.2126, 0.7152, 0.0722)) / dot(floor_color, vec3(0.2126, 0.7152, 0.0722));
+			root_color = mix(color, floor_color * 0.72, forest_cover);
 			float stem = cell_random(cell, 229u + part_salt);
 			float tall = mix(0.38, 0.79, blade_tone) * mix(0.64, 1.27, stem) * mix(0.66, 1.25, growth.b);
 			height = mix(mix(0.27, 0.48, blade_tone) * mix(0.9, 1.1, stem), tall, meadow)
@@ -292,10 +303,16 @@ void vertex() {
 		// card stands alone about its own root, on its own angle; grain's three cross at their
 		// cell's root.
 		float card_width = cell_m * CARD_WIDTH_CELLS;
-		float blades = even ? mix(47.0, 76.0, care) : CARD_BLADES_PER_M;
+		if (even) {
+			float close = 1.0 - smoothstep(5.0, 19.0, distance_m);
+			card_width *= near_fade_m.y > 0.0 ? 0.54 : mix(1.0, 0.57, close);
+		}
+		float blades = even ? mix(58.0, 98.0, care) : CARD_BLADES_PER_M;
 		card_blade = vec2(UV2.y * card_width * blades,
 			cell_random(cell, 331u + part * 7919u) * 64.0);
 		vec2 blade_xz = even ? turn[0] * (UV2.x * card_width) : turn * (VERTEX.xz * card_width);
+		// Tuck the bases together and let leaves cross into adjacent tufts.
+		blade_xz *= mix(1.0, 0.60 + 0.68 * UV.y, (1.0 - field_cover) * blade_near);
 		float root_slope_y = dot(surface.yz, blade_xz);
 		// The blades bend downwind on the wind's travelling wave (grass_wind_lean).
 		vec2 downwind = weather_wind_direction / max(length(weather_wind_direction), 0.0001);
@@ -308,7 +325,7 @@ void vertex() {
 		// Each clump arches in its own plane even in still air. The two halves
 		// splay apart towards the tip without moving the roots.
 		float arch = (jitter.x + UV2.x * 0.72) * (1.0 - field_cover);
-		blade_xz += turn[1] * arch * height * UV.y * UV.y * mix(0.54, 0.30, care);
+		blade_xz += turn[1] * arch * height * UV.y * UV.y * mix(0.65, 0.52, care);
 		blade_xz += downwind * sin(bend) * height * UV.y;
 		vec3 world = root_position + vec3(blade_xz.x, root_slope_y + cos(bend) * height * UV.y, blade_xz.y);
 		VERTEX = world - MODEL_MATRIX[3].xyz;
@@ -338,7 +355,6 @@ void fragment() {
 	// and width; a blade leans into its neighbours' slots, so the three nearest are tested. The
 	// slots double in width until one covers a pixel and a half, so far cards neither shimmer
 	// nor vanish. O(1): three hashes of card-local values (no world coordinate's precision).
-	float care = growth.r;
 	float blade_px = max(fwidth(card_blade.x), 1e-4);
 	float slot_w = exp2(ceil(log2(max(blade_px * 1.5, 1.0))));
 	float slot_x = card_blade.x / slot_w;
@@ -378,13 +394,7 @@ void fragment() {
 	if (cover <= 0.0) {
 		discard;
 	}
-	float macro = macro_variation(root_position.xz);
-	vec3 color = terrain_surface_color(root_position.y, macro, 0.0);
-	color = apply_natural_land_variation(color, root_position.xz, 0.0, 0.0, 0.0, 0.0, 0.0);
-	color = cared_turf(grass_ground_mean(color, root_position, blade_tone), growth);
-	vec3 floor_color = mix(vec3(0.26, 0.33, 0.20), vec3(0.25, 0.37, 0.24), macro);
-	floor_color *= dot(color, vec3(0.2126, 0.7152, 0.0722)) / dot(floor_color, vec3(0.2126, 0.7152, 0.0722));
-	color = mix(color, floor_color * 0.72, forest_cover);
+	vec3 color = root_color;
 	if (field_cover > 0.5) {
 		color = terrain_grain_field_color(root_position.xz);
 		color *= mix(GRAIN_BASE_TINT, GRAIN_TIP_TINT, blade_height);
@@ -393,7 +403,7 @@ void fragment() {
 	// A card's thin blades differ a little among themselves.
 	color *= mix(0.93, 1.07, blade_id);
 	float relative_tip = blade_height / mix(mix(0.36, 0.84, care), 1.0, blade_id);
-	color *= mix(1.0, mix(0.68, 1.08, sqrt(relative_tip)), blade_near * (1.0 - field_cover));
+	color *= mix(1.0, mix(0.63, 1.09, sqrt(relative_tip)), blade_near * (1.0 - field_cover));
 	// Drier tips where the patch is tall; grain is its own colour.
 	vec3 dry = color * vec3(1.18, 1.10, 0.72);
 	color = mix(color, dry, (0.05 + 0.2 * blade_tone) * blade_height * (1.0 - field_cover) * blade_near);

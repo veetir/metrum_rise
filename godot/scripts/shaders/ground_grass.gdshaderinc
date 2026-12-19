@@ -418,36 +418,15 @@ float grass_patch(vec2 world_xz) {
 	return summer_stand(world_xz);
 }
 
-vec3 sample_grass_albedo_stochastic_lod(vec2 uv, float salt, float lod) {
-	vec2 cell = floor(uv);
-	vec2 local = fract(uv);
-	vec2 blend = local * local * (3.0 - 2.0 * local);
-	vec3 sample_00 = textureLod(terrain_grass_albedo, uv + stochastic_grass_offset(cell, salt), lod).rgb;
-	vec3 sample_10 = textureLod(terrain_grass_albedo, uv + stochastic_grass_offset(cell + vec2(1.0, 0.0), salt), lod).rgb;
-	vec3 sample_01 = textureLod(terrain_grass_albedo, uv + stochastic_grass_offset(cell + vec2(0.0, 1.0), salt), lod).rgb;
-	vec3 sample_11 = textureLod(terrain_grass_albedo, uv + stochastic_grass_offset(cell + vec2(1.0, 1.0), salt), lod).rgb;
-	return mix(mix(sample_00, sample_10, blend.x), mix(sample_01, sample_11, blend.x), blend.y);
-}
-
-// The ground's grass colour at a point without its blade-scale detail: apply_grass_detail's
-// three photo layers, each read at the mip whose texel spans GRASS_MEAN_SPAN_M of ground. A blade
-// takes this at its root: apply_grass_detail there would read mip 0 (a root has no screen
-// derivative), one random texel of the photo a blade, a different value and hue each.
+// Average the same fine grass layer as the ground over a clump at its root.
+// Broad colour comes from the shared terrain and summer fields.
 vec3 grass_ground_mean(vec3 color, vec3 grass_position, float tone) {
 	float texels = float(textureSize(terrain_grass_albedo, 0).x) * GRASS_MEAN_SPAN_M;
-	vec3 macro_grass = sample_grass_albedo_stochastic_lod(grass_position.xz * terrain_grass_macro_scale, 11.0,
-		max(log2(texels * terrain_grass_macro_scale), 0.0));
-	vec3 mid_grass = sample_grass_albedo_stochastic_lod(grass_position.xz * terrain_grass_mid_scale, 29.0,
-		max(log2(texels * terrain_grass_mid_scale), 0.0));
 	vec3 micro_grass = textureLod(terrain_grass_albedo, grass_position.xz * terrain_grass_detail_scale,
 		max(log2(texels * terrain_grass_detail_scale), 0.0)).rgb;
 	float master_strength = clamp(terrain_grass_albedo_strength, 0.0, 1.0);
-	color = mix(color, grass_material_layer(color, macro_grass, grass_position.xz, 0.90, 0.50),
-		master_strength * clamp(terrain_grass_macro_strength, 0.0, 1.0));
-	color = mix(color, grass_material_layer(color, mid_grass, grass_position.xz, 1.10, 0.58),
-		master_strength * clamp(terrain_grass_mid_strength, 0.0, 1.0));
 	color = mix(color, grass_material_layer(color, micro_grass, grass_position.xz, 1.35, 0.42),
-		master_strength * clamp(terrain_grass_micro_strength, 0.0, 1.0));
+		master_strength * clamp(terrain_grass_micro_strength + terrain_grass_mid_strength, 0.0, 1.0));
 	return summer_grass(color, tone);
 }
 
