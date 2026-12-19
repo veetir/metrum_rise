@@ -28,7 +28,8 @@ const WeatherCloudShape := preload("res://scripts/renderers/weather_cloud_shape.
 const NOISE_TEXELS := 128
 # The cloud buffer is this fraction of the render size on each axis.
 const VIEW_DIVISOR := 4
-const PANORAMA_TEXELS := 256
+# The reflection panorama's side. Each frame marches a quarter of it (weather_cloud_march.glsl).
+const PANORAMA_TEXELS := 512
 const SHADOW_TEXELS := 1024
 const GROUP := 8
 
@@ -268,7 +269,8 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 	var list := _rd.compute_list_begin()
 	_rd.compute_list_bind_compute_pipeline(list, _march_pipeline)
 	_dispatch_march(list, _view_uniforms[write], view_size)
-	_dispatch_march(list, _panorama_uniforms[write], Vector2i(PANORAMA_TEXELS, PANORAMA_TEXELS))
+	# One invocation per 2x2 block of the panorama.
+	_dispatch_march(list, _panorama_uniforms[write], Vector2i(PANORAMA_TEXELS, PANORAMA_TEXELS) / 2)
 	_rd.compute_list_add_barrier(list)
 	_rd.compute_list_bind_compute_pipeline(list, _composite_pipeline)
 	_pack_vec4(_composite_push, 0, size.x, size.y, 0.0, 0.0)
