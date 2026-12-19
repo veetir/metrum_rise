@@ -190,7 +190,7 @@ fn available(
         surface.mask_near(p.x.into(), p.y.into(), scratch),
         world.roadbed().any_exposed_band_near_disc(
             RoadVec2::new(p.x.into(), p.y.into()),
-            0.96,
+            cut::setback(p),
             |_| true,
         ),
         world.field_covers(p) || world.blocks_yard_plant(p) || world.in_yard_planting(p),
@@ -313,7 +313,7 @@ impl Slabs {
                     }
                     if open.contains(&false) {
                         if open.contains(&true) {
-                            mesh.clip(base, &open, |p| free(p, scratch));
+                            mesh.clip(world, base, &open, |p| free(p, scratch));
                         }
                     } else {
                         for (step, indices) in [(1, &mut mesh.near), (2, &mut mesh.far)] {
@@ -536,12 +536,13 @@ mod tests {
         let cut = build(&core);
         let eye = Vector3::new(4.5, 500.0, 16.0);
         assert!(pick(&core, eye, Vector3::DOWN, None).is_none());
-        assert!(cut.near.len() < exposed.near.len());
+        assert!(cut.heights.iter().any(|uv| uv.x == -11.0));
         for indices in [&cut.near, &cut.far] {
             assert!(indices.as_chunks::<3>().0.iter().any(|tri| {
                 let a = cut.positions[tri[0] as usize];
                 let b = cut.positions[tri[2] as usize];
-                a.x == b.x && a.z == b.z && a.y > b.y + 0.55
+                let normal = cut.normals[tri[0] as usize];
+                normal.y.abs() < 0.55 && a.distance_to(b) > 0.1
             }));
         }
         assert!(

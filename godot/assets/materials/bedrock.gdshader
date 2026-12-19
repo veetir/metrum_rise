@@ -18,9 +18,9 @@ varying flat float cut_axis;
 
 void vertex() {
 	rock_world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	// Cut walls own separate vertices with horizontal normals. Project
+	// Cut risers carry a separate UV tag from their shelves. Project
 	// along the dominant axis so a vertical face gets real mineral grain.
-	cut_axis = NORMAL.y == 0.0 ? (abs(NORMAL.x) > abs(NORMAL.z) ? 1.0 : -1.0) : 0.0;
+	cut_axis = UV.x < -11.5 ? (abs(NORMAL.x) > abs(NORMAL.z) ? 1.0 : -1.0) : 0.0;
 }
 
 // Hash integer cells before conversion to float. At map scale small mineral
@@ -104,7 +104,7 @@ void fragment() {
 	float lichen = smoothstep(0.52, 0.74, 0.28 * broad + 0.29 * flakes + 0.24 * fleck + 0.19 * grit + 0.06 * crystals);
 	// UV.x is actual relief above soil. Break the margin into tongues
 	// at several scales and leave the submerged toe free of litter.
-	float margin = UV.x + (weathering - 0.5) * 0.47 + (broad - 0.5) * 0.28
+	float margin = (UV.x < -10.0 ? 0.07 : UV.x) + (weathering - 0.5) * 0.47 + (broad - 0.5) * 0.28
 		+ (flakes - 0.5) * 0.24 + (fleck - 0.5) * 0.16 + (grit - 0.5) * 0.08;
 	float seams = 1.0 - smoothstep(0.04, 0.53, margin);
 	// UV.y is signed elevation relative to the local lake. Darken the
@@ -121,7 +121,14 @@ void fragment() {
 	vec3 moss = mix(vec3(0.039, 0.049, 0.021), vec3(0.100, 0.111, 0.043), fleck);
 	vec3 soil = mix(litter, moss, smoothstep(0.23, 0.62, 0.65 * flakes + 0.35 * streak));
 	float creep = 1.0 - smoothstep(0.08, 0.28, margin - 0.09 * lichen);
-	base = mix(base, soil, max(creep, seams * 0.78) * dry);
+	if (cut_axis != 0.0) {
+		// The cleaved plane is brighter than the weathered back. Vertical
+		// drainage stains break at the benches, which collect soil instead.
+		float runoff = stain(p * vec2(1.7, 0.28) + flakes * 0.27);
+		base *= mix(0.75, 1.86, smoothstep(0.15, 0.69, runoff));
+	} else {
+		base = mix(base, soil, max(creep, seams * 0.78) * dry);
+	}
 	base = mix(base, stone * 1.21, washed * 0.50);
 	base = mix(base, vec3(0.24, 0.26, 0.19), spots * 0.64);
 	base *= clamp(1.0 + crystals, 0.24, 2.1) * mix(0.64, 1.0, dry);

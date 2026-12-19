@@ -201,7 +201,17 @@ void vertex() {
 		surface.yz += vec2(delta.x + delta.z - delta.y - delta.w,
 			delta.x + delta.w - delta.y - delta.z) / 1.6;
 		root_position.y = surface.x - 0.025;
-		float cover = overlay_at(land_cover_texture, land_cover_world_bounds, xz);
+		vec2 land_uv = (xz - land_cover_world_bounds.xy) / max(land_cover_world_bounds.zw, vec2(0.001));
+		vec4 land = textureLod(land_cover_texture, land_uv, 0.0);
+		float cover = land.r;
+		// Keep the crushed shoulder clear only where there is exposed rock.
+		if (land.a > 0.16) {
+			vec2 reach = vec2(1.32) / mask_world_bounds.zw;
+			natural = min(natural, min(
+				min(textureLod(surface_mask, mask_uv + reach, 0.0).r, textureLod(surface_mask, mask_uv - reach, 0.0).r),
+				min(textureLod(surface_mask, mask_uv + vec2(reach.x, -reach.y), 0.0).r,
+					textureLod(surface_mask, mask_uv + vec2(-reach.x, reach.y), 0.0).r)));
+		}
 		forest_cover = cover * smoothstep(0.35, 0.7, cover) * (1.0 - field_cover);
 		// Where the terrain draws forest floor, no blade grows, whether or not the 3D floor has
 		// loaded there yet: the floor's cover mask alone let a fast zoom into a forest show a sward

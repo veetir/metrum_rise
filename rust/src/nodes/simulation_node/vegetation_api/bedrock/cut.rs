@@ -40,6 +40,7 @@ impl Slabs {
     // Keep an unbroken rim at both LODs. A mixed tile reuses its clipped indices.
     pub(super) fn clip(
         &mut self,
+        world: &impl VegetationWorld,
         base: i32,
         open: &[bool; 81],
         mut free: impl FnMut(Vector2) -> bool,
@@ -82,7 +83,7 @@ impl Slabs {
                         self.near.extend([poly[0], poly[2], poly[3]]);
                     }
                     if rim[0] != rim[1] {
-                        self.wall(rim);
+                        self.wall(world, rim);
                     }
                 }
             }
@@ -93,7 +94,7 @@ impl Slabs {
     fn intersect(&mut self, a: usize, b: usize, free: &mut impl FnMut(Vector2) -> bool) -> i32 {
         let at = |t| self.positions[a].lerp(self.positions[b], t);
         let (mut lo, mut hi) = (0.0, 1.0);
-        for _ in 0..8 {
+        for _ in 0..12 {
             let mid = (lo + hi) * 0.5;
             let p = at(mid);
             if free(Vector2::new(p.x, p.z)) {
@@ -110,23 +111,88 @@ impl Slabs {
         i
     }
 
-    fn wall(&mut self, [a, b]: [i32; 2]) {
-        let edge = self.positions[b as usize] - self.positions[a as usize];
-        let normal = Vector3::DOWN.cross(-edge);
-        if normal.length_squared() < 1e-10 {
-            return;
-        }
-        let k = self.positions.len() as i32;
-        for i in [b, a] {
+    fn wall(&mut self, world: &impl VegetationWorld, rim: [i32; 2]) {
+        let [left, right] = rim.map(|i| {
             let p = self.positions[i as usize];
             let h = self.heights[i as usize];
-            // Bury the toe past the terrain tessellation. Keep granite on the
-            // fresh face and let the existing soil gradient gather at its foot.
-            let drop = h.x.max(0.0) + 0.55;
-            self.positions.extend([p, p + Vector3::DOWN * drop]);
-            self.heights.extend([h, h - Vector2::splat(drop)]);
+            column(world, p, h)
+        });
+        let last = left.len() - 1;
+        let planar = [left, right]
+            .iter()
+            .all(|c| c[0].0.x == c[last].0.x && c[0].0.z == c[last].0.z);
+        for row in 0..if planar { 1 } else { last } {
+            let next = if planar { last } else { row + 1 };
+            let [a, b, c, d] = [right[row], left[row], right[next], left[next]];
+            // Split normals at each break in slope. The two triangles follow
+            // the same winding as the clipped top, even on a sloping verge.
+            let normal = (c.0 - a.0).cross(b.0 - a.0) + (c.0 - b.0).cross(d.0 - b.0);
+            if normal.length_squared() < 1e-12 {
+                continue;
+            }
+            let k = self.positions.len() as i32;
+            for (p, uv) in [a, b, c, d] {
+                self.positions.push(p);
+                // Negative tag separates split wall normals from smooth backs.
+                let ledge = !planar && matches!(row, 1 | 3);
+                self.heights
+                    .push(Vector2::new(if ledge { -11.0 } else { -12.0 }, uv.y));
+            }
+            self.normals.extend([normal.normalized(); 4]);
+            self.near.extend([k, k + 1, k + 2, k + 2, k + 1, k + 3]);
         }
-        self.normals.extend([normal.normalized(); 4]);
-        self.near.extend([k, k + 2, k + 1, k + 1, k + 2, k + 3]);
     }
+}
+
+// Stagger the skyline independently from the toe. Even the widest
+// footing leaves a metre between the stone and the road band.
+pub(super) fn setback(p: Vector2) -> f64 {
+    2.25 + 0.55 * f64::from(value_noise(p.x * 0.68, p.y * 0.68, 1842))
+}
+
+// A column belongs to its world point, never to the triangle that emitted
+// it. Both neighbouring segments (and adjacent patches) share every ledge.
+fn column(world: &impl VegetationWorld, p: Vector3, h: Vector2) -> [(Vector3, Vector2); 7] {
+    let q = Vector2::new(p.x, p.z);
+    let mut toward = Vector3::ZERO;
+    // Probe the same indexed band as the clip. At a parcel or pad alone
+    // there is no space to step out, so the closure stays vertical.
+    let radius = setback(q);
+    let near = |v: Vector2, r| {
+        world
+            .roadbed()
+            .any_exposed_band_near_disc(RoadVec2::new(v.x.into(), v.y.into()), r, |_| true)
+    };
+    if near(q, radius + 0.01) && !near(q, radius - 0.01) {
+        for i in 0..16 {
+            let v = Vector2::from_angle(i as f32 * std::f32::consts::TAU / 16.0);
+            if near(q + v * 0.28, radius) {
+                toward += Vector3::new(v.x, 0.0, v.y);
+            }
+        }
+        if toward.length_squared() > 0.01 {
+            toward = toward.normalized();
+        } else {
+            toward = Vector3::ZERO;
+        }
+    }
+    let block = value_noise(p.x * 0.46, p.z * 0.46, 842);
+    let joint = value_noise(p.x * 1.35, p.z * 1.35, 299);
+    let rise = h.x.max(0.0);
+    let width = (radius as f32 - 1.10) * (0.78 + 0.22 * joint);
+    let upper = rise * (0.17 + 0.32 * block);
+    let lower = rise * (0.55 + 0.32 * joint);
+    let at = |drop: f32, out: f32| {
+        let pos = p + toward * (width * out) + Vector3::DOWN * drop;
+        (pos, h - Vector2::splat(drop))
+    };
+    [
+        at(0.0, 0.0),
+        at(upper, 0.12 * joint),
+        at(upper + 0.035 * rise, 0.19 + 0.24 * block),
+        at(lower, 0.34 + 0.16 * joint),
+        at(lower + 0.04 * rise, 0.60 + 0.23 * block),
+        at(rise, 0.77 + 0.18 * joint),
+        at(rise + 0.55, 1.0),
+    ]
 }
