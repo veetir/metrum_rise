@@ -49,6 +49,11 @@ pub(crate) struct SurfaceView {
 }
 
 impl SurfaceView {
+    /// The published road bands used to reconstruct local rock cuts for camera clearance.
+    pub(crate) fn roadbed(&self) -> &RoadbedSystem {
+        &self.roadbed
+    }
+
     /// The heightmap elevation at a world X/Z position, as `SimCore::get_height_at_internal`.
     /// O(1).
     pub(crate) fn height_at(&self, pos: Vector2) -> f32 {

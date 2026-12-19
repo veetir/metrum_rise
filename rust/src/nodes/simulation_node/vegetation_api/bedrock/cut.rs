@@ -158,29 +158,18 @@ fn column(world: &impl VegetationWorld, p: Vector3, h: Vector2) -> [(Vector3, Ve
     // Probe the same indexed band as the clip. At a parcel or pad alone
     // there is no space to step out, so the closure stays vertical.
     let radius = setback(q);
-    let near = |v: Vector2, r| {
-        world
-            .roadbed()
-            .any_exposed_band_near_disc(RoadVec2::new(v.x.into(), v.y.into()), r, |_| true)
-    };
-    if near(q, radius + 0.01) && !near(q, radius - 0.01) {
-        for i in 0..16 {
-            let v = Vector2::from_angle(i as f32 * std::f32::consts::TAU / 16.0);
-            if near(q + v * 0.28, radius) {
-                toward += Vector3::new(v.x, 0.0, v.y);
-            }
-        }
-        if toward.length_squared() > 0.01 {
-            toward = toward.normalized();
-        } else {
-            toward = Vector3::ZERO;
-        }
+    if let Some(offset) = world
+        .roadbed()
+        .cut_offset(RoadVec2::new(q.x.into(), q.y.into()), radius + 0.01)
+        && offset.length() >= radius - 0.01
+    {
+        toward = Vector3::new(offset.x as f32, 0.0, offset.y as f32).normalized();
     }
     let block = value_noise(p.x * 0.46, p.z * 0.46, 842);
     let joint = value_noise(p.x * 1.35, p.z * 1.35, 299);
     let rise = h.x.max(0.0);
     let width = (radius as f32 - 1.10) * (0.78 + 0.22 * joint);
-    let upper = rise * (0.17 + 0.32 * block);
+    let upper = rise * (0.09 + 0.42 * block);
     let lower = rise * (0.55 + 0.32 * joint);
     let at = |drop: f32, out: f32| {
         let pos = p + toward * (width * out) + Vector3::DOWN * drop;
@@ -189,9 +178,9 @@ fn column(world: &impl VegetationWorld, p: Vector3, h: Vector2) -> [(Vector3, Ve
     [
         at(0.0, 0.0),
         at(upper, 0.12 * joint),
-        at(upper + 0.035 * rise, 0.19 + 0.24 * block),
+        at(upper + 0.035 * rise, 0.06 + 0.42 * block),
         at(lower, 0.34 + 0.16 * joint),
-        at(lower + 0.04 * rise, 0.60 + 0.23 * block),
+        at(lower + 0.04 * rise, 0.44 + 0.43 * joint),
         at(rise, 0.77 + 0.18 * joint),
         at(rise + 0.55, 1.0),
     ]

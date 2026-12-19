@@ -452,6 +452,37 @@ impl RoadbedSystem {
         best
     }
 
+    /// Offset to the nearest exposed road band within reach, for bedrock cut profiles.
+    /// Visits only the road index cells and triangles in the local window.
+    pub(crate) fn cut_offset(&self, p: RoadVec2, reach: f64) -> Option<RoadVec2> {
+        let bounds = [p.x - reach, p.y - reach, p.x + reach, p.y + reach];
+        let mut best = reach * reach;
+        let mut offset = None;
+        self.any_top_triangle_of_pieces_in_bounds(bounds, true, |mesh, index| {
+            if mesh.triangle_band(index).is_none() {
+                return false;
+            }
+            let triangle = mesh.triangle_points(index);
+            if triangle_height_at_xz(&triangle, p).is_some() {
+                offset = Some(RoadVec2::ZERO);
+                return true;
+            }
+            let v = triangle.map(|q| RoadVec2::new(q.x, q.z));
+            for i in 0..3 {
+                let a = v[i] - p;
+                let edge = v[(i + 1) % 3] - v[i];
+                let t = -a.dot(edge) / edge.length_squared().max(f64::EPSILON);
+                let delta = a + edge * t.clamp(0.0, 1.0);
+                if delta.length_squared() < best {
+                    best = delta.length_squared();
+                    offset = Some(delta);
+                }
+            }
+            false
+        });
+        offset
+    }
+
     /// True when a visible triangle of an accepted band kind lies within `radius_m` of `center`.
     pub fn any_band_near_disc(
         &self,

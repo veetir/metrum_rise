@@ -4,7 +4,7 @@
 
 use super::*;
 
-use crate::simulation::network::roadbed::RoadVec2;
+use crate::simulation::network::roadbed::{RoadVec2, RoadbedSystem};
 use crate::simulation::vegetation::value_noise;
 pub(in crate::nodes::simulation_node) use picking::pick;
 
@@ -95,12 +95,13 @@ pub(super) fn reserved(world: &impl VegetationWorld, p: Vector2) -> bool {
         return false;
     }
     let height = |q: Vector2| world.terrain().sample_height_world(q.x, q.y);
-    top(map, p, height) > height(p)
+    top(world.roadbed(), map, p, height) > height(p)
 }
 
 // Reproduce the near mesh's diagonal and barycentric height. Jitter is under
 // a quarter metre so only cells touching this 3 x 3 neighbourhood can contain p.
 fn top(
+    roads: &RoadbedSystem,
     map: &crate::simulation::biome::BiomeMap,
     p: Vector2,
     height: impl Fn(Vector2) -> f32,
@@ -119,7 +120,11 @@ fn top(
             continue;
         }
         let q = vertex_xz(anchor + Vector2::new(x - 1.0, z - 1.0));
-        *point = Vector3::new(q.x, height(q) + rise(q, map.exposure_at(q.x, q.y)), q.y);
+        *point = Vector3::new(
+            q.x,
+            height(q) + back_height(roads, q, map.exposure_at(q.x, q.y)),
+            q.y,
+        );
     }
     for k in [0, 1, 2, 4, 5, 6, 8, 9, 10] {
         let x = (k % 4) as f32;
@@ -152,7 +157,7 @@ impl SimulationNode {
         };
         let height = |q| surface.height_at(q);
         match &snapshot.biome_map {
-            Some(map) if map.exposure_at(p.x, p.y) > 0.0 => top(map, p, height),
+            Some(map) if map.exposure_at(p.x, p.y) > 0.0 => top(surface.roadbed(), map, p, height),
             _ => height(p),
         }
     }
@@ -172,10 +177,27 @@ fn natural(class: GroundClass, road: bool, occupied: bool) -> bool {
     matches!(class, GroundClass::Natural | GroundClass::Graded) && !road && !occupied
 }
 
+// A blasted lip leaves a broken course of blocks on existing exposed
+// backs. Fade it into the natural relief within one biome texel.
+fn back_height(roads: &RoadbedSystem, p: Vector2, exposure: f32) -> f32 {
+    let h = rise(p, exposure);
+    if h <= 0.0 {
+        return h;
+    }
+    let Some(offset) = roads.cut_offset(RoadVec2::new(p.x.into(), p.y.into()), 8.0) else {
+        return h;
+    };
+    let distance = offset.length() as f32;
+    let rim = ((8.0 - distance) / 4.0).min(1.0) * (distance - 0.5).clamp(0.0, 1.0);
+    let joint = value_noise(p.x * 0.48, p.y * 0.48, 641);
+    let blocks = (joint * 4.0).floor() * 0.46;
+    h + rim * (h * 4.0).min(1.0) * (1.42 + blocks)
+}
+
 // Keep the crest of exposed granite when the grader cuts below it. Fill
 // buries the slab. Do not turn buried hollows into rock on an excavated bank.
 fn relief(world: &impl VegetationWorld, p: Vector2, ground: f32, exposure: f32) -> f32 {
-    let h = rise(p, exposure);
+    let h = back_height(world.roadbed(), p, exposure);
     let delta = world.terrain().sample_height_world(p.x, p.y) - ground;
     h + delta.min(0.0) + delta.max(0.0) * (h * 5.0).clamp(0.0, 1.0)
 }
@@ -208,7 +230,9 @@ pub(super) fn placement_height(world: &impl VegetationWorld, p: Vector2) -> f32 
     if base != natural {
         return base;
     }
-    top(map, p, |q| world.terrain().sample_height_world(q.x, q.y))
+    top(world.roadbed(), map, p, |q| {
+        world.terrain().sample_height_world(q.x, q.y)
+    })
 }
 
 impl Slabs {
@@ -490,7 +514,7 @@ mod tests {
             let [a, b, c] = face.map(|i| exposed.positions[i as usize]);
             let centre = (a + b + c) / 3.0;
             let p = Vector2::new(centre.x, centre.z);
-            let floor = top(core.biome_map(), p, |q| {
+            let floor = top(core.roadbed(), core.biome_map(), p, |q| {
                 core.heightmap.sample_height_world(q.x, q.y)
             });
             assert!(floor >= centre.y - 0.001);
@@ -503,7 +527,7 @@ mod tests {
         assert!(!floor.open.contains(&1));
         assert!(floor.open.contains(&2));
         let p = Vector2::new(4.5, 5.5);
-        let y = top(core.biome_map(), p, |q| {
+        let y = top(core.roadbed(), core.biome_map(), p, |q| {
             core.heightmap.sample_height_world(q.x, q.y)
         });
         let target = Vector3::new(p.x, y, p.y);

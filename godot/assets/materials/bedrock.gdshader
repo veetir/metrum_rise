@@ -74,7 +74,8 @@ void fragment() {
 #endif
 	standard_light_cloud_sun = standard_light_cloud(VERTEX, INV_VIEW_MATRIX);
 	vec3 face = normalize(cross(dFdy(VERTEX), dFdx(VERTEX)));
-	NORMAL = normalize(mix(NORMAL, face, 0.26));
+	float crown = smoothstep(1.48, 2.60, UV.x);
+	NORMAL = normalize(mix(NORMAL, face, 0.26 + 0.58 * crown));
 	vec2 p = cut_axis == 0.0 ? rock_world.xz
 		: vec2(cut_axis > 0.0 ? rock_world.z : rock_world.x, rock_world.y);
 	vec2 g = vec2(dot(p, vec2(0.868, 0.497)), dot(p, vec2(-0.497, 0.868)));
@@ -127,7 +128,11 @@ void fragment() {
 		float runoff = stain(p * vec2(1.7, 0.28) + flakes * 0.27);
 		base *= mix(0.75, 1.86, smoothstep(0.15, 0.69, runoff));
 	} else {
+		float turf = smoothstep(0.35, 0.64, broad * 0.60 + flakes * 0.40);
+		float shelf = UV.x < -10.0 ? 1.0 : crown;
+		vec3 heath = mix(litter, moss * vec3(1.21, 1.29, 0.97), turf);
 		base = mix(base, soil, max(creep, seams * 0.78) * dry);
+		base = mix(base, heath, shelf * (0.32 + turf * 0.61) * dry);
 	}
 	base = mix(base, stone * 1.21, washed * 0.50);
 	base = mix(base, vec3(0.24, 0.26, 0.19), spots * 0.64);

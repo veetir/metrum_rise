@@ -1107,8 +1107,15 @@ void fragment() {
 			// Crushed granite along the road cut, measured from the baked
 			// road footprint. Site paving still takes precedence below.
 			if (granite > 0.0 && cell_mask_here.sdf < 2.25) {
-				float chips = noise2d(var_world_pos.xz * 9.0);
-				vec3 gravel = vec3(0.135, 0.131, 0.121) * (0.32 + 1.36 * chips);
+				vec2 stones = var_world_pos.xz * 15.0;
+				float chips = noise2d(stones * 0.26);
+				float grit = hash12(floor(stones * 3.7));
+				float flake = hash12(floor(stones + grit * 0.28));
+				float span = max(length(dFdx(stones)), length(dFdy(stones)));
+				chips = 0.38 + 0.24 * chips
+					+ (flake - 0.5) * (1.0 - smoothstep(0.35, 1.15, span))
+					+ (grit - 0.5) * (1.0 - smoothstep(0.10, 0.34, span));
+				vec3 gravel = vec3(0.135, 0.131, 0.121) * (max(0.22, 0.32 + 1.36 * chips));
 				color = mix(color, gravel, smoothstep(0.08, 0.44, granite) * (1.0 - smoothstep(1.55, 2.25, cell_mask_here.sdf)));
 			}
 #endif
