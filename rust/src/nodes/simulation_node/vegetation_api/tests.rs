@@ -1455,10 +1455,11 @@ fn undo_restores_the_scatter_a_brush_stroke_replaced() {
 #[test]
 fn a_dragged_stroke_costs_one_undo_entry() {
     let mut core = core();
-    let before = scatter(&core, true);
+    let before = [true, false].map(|canopy| scatter(&core, canopy));
     let depth = core.undo_stack.len();
+    // Cover enough of the sparse middle layer for every stamp to remove plants.
     for offset in [-32.0, -16.0, 0.0, 16.0, 32.0] {
-        assert!(remove_at(&mut core, Vector2::new(offset, 0.0), 24.0, 7) > 0);
+        assert!(remove_at(&mut core, Vector2::new(offset, 0.0), 48.0, 7) > 0);
     }
     assert_eq!(
         core.undo_stack.len(),
@@ -1467,7 +1468,7 @@ fn a_dragged_stroke_costs_one_undo_entry() {
     );
     assert!(core.undo_action_internal());
     assert_eq!(
-        scatter(&core, true),
+        [true, false].map(|canopy| scatter(&core, canopy)),
         before,
         "one undo must reverse the whole drag"
     );

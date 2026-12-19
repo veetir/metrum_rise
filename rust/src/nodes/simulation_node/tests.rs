@@ -200,15 +200,15 @@ fn vegetation_legacy_output_fingerprint() {
             fingerprints.push((records.len(), fingerprint));
         }
     }
-    // Captured from the pre-refactor scatter at b6bf1c40: both layers and two world seeds. The
-    // ground layer's two values moved when its dwarf shrubs stopped sinking 0.25 m (now 0.03 m).
+    // Canopy retains the b6bf1c40 fingerprints. Understory now retains only the original
+    // juniper and spruce slots, with the selected form pinned in each record.
     assert_eq!(
         fingerprints,
         vec![
             (1746, 11351230337380857993),
-            (19218, 4616634501928830658),
+            (6390, 9013047058638740167),
             (4620, 3667363800515279275),
-            (52008, 12527001001566391757)
+            (17406, 2098484143471382265)
         ]
     );
 }
