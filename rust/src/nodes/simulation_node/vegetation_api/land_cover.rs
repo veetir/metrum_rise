@@ -368,6 +368,7 @@ pub(crate) struct PatchLandCover {
     coverage: Option<Coverage>,
     // The floor channels, four bytes a published texel ([`Coverage::floor_bytes`]).
     floor: Vec<u8>,
+    slabs: bedrock::Slabs,
 }
 
 impl PatchLandCover {
@@ -385,6 +386,7 @@ impl PatchLandCover {
             generations: generations(core, key),
             coverage: None,
             floor: Vec::new(),
+            slabs: bedrock::Slabs::default(),
         })
     }
 
@@ -405,6 +407,9 @@ impl PatchLandCover {
             let coverage =
                 Coverage::build_bordered(&inputs, self.origin, self.span, FLOOR_BORDER_TEXELS);
             self.floor = coverage.floor_bytes(inputs.biome_map());
+            self.slabs = crate::thread_pools::install(|| {
+                bedrock::Slabs::build(&inputs, self.origin, self.span)
+            });
             self.coverage = Some(coverage);
         }
     }
@@ -430,9 +435,9 @@ impl PatchLandCover {
     /// The bridge dictionary (dimensions, the floor channels' `bytes`, four a texel, world
     /// bounds, revisions), once baked.
     pub(crate) fn payload(&self) -> Option<VarDictionary> {
-        self.coverage
-            .as_ref()
-            .map(|coverage| coverage.floor_payload(&self.floor, self.generations))
+        let mut data = self.coverage.as_ref()?.floor_payload(&self.floor, self.generations);
+        self.slabs.publish(&mut data);
+        Some(data)
     }
 }
 

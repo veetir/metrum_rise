@@ -18,6 +18,7 @@ pub(crate) use land_cover::PatchLandCover;
 pub(crate) use land_cover_jobs::LandCoverJobs;
 use world::VegetationWorld;
 
+mod bedrock;
 mod brush;
 mod hedge_runs;
 pub(crate) mod jobs;
@@ -1327,6 +1328,10 @@ fn generated_candidate(
         (SPECIES_BUSH, VARIANT_FROM_SEED, profile.understory)
     };
     if unit(cx, cz, salt.wrapping_add(6)) > density {
+        return None;
+    }
+
+    if bedrock::rise(Vector2::new(x, z), biome_map.exposure_at(x, z)) > 0.02 {
         return None;
     }
 

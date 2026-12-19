@@ -29,6 +29,7 @@ signal patch_parameters_changed(key: Vector2i, names: Array[StringName])
 signal patch_visibility_changed(key: Vector2i)
 signal patches_will_reset
 
+const BEDROCK_SHADER := preload("res://assets/materials/bedrock.gdshader")
 const TERRAIN_SHADER := preload("res://assets/materials/terrain.gdshader")
 # What patch_parameters_changed names for a level of detail step, a water map and a land cover.
 const LOD_STEP_PARAMETERS: Array[StringName] = [&"terrain_debug_lod_step"]
@@ -1864,7 +1865,7 @@ func _stage_patch_land_cover(
 		texture.update(image)
 	else:
 		texture = ImageTexture.create_from_image(image)
-	spare = {"image": image, "texture": texture,
+	spare = {"image": image, "texture": texture, "slabs": _slab_mesh(data),
 		"world_bounds": data["world_bounds"], "generations": data["generations"]}
 	patch["spare_land_cover"] = spare
 	_note_spares(patch)
@@ -1905,8 +1906,41 @@ func _empty_land_cover_stage() -> Dictionary:
 			"world_bounds": Vector4.ZERO, "generations": PackedInt64Array()}
 	return _empty_land_cover
 
+# Mesh data arrives with the same revision as the floor. Keep the node with its pooled patch.
+func _slab_mesh(data: Dictionary) -> ArrayMesh:
+	if not data.has("slabs"):
+		return null
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = data["slabs"]
+	arrays[Mesh.ARRAY_TEX_UV] = data["slab_heights"]
+	arrays[Mesh.ARRAY_INDEX] = data["slab_near"]
+	var mesh := ArrayMesh.new()
+	var far: PackedInt32Array = data["slab_far"]
+	var lods := {}
+	if not far.is_empty() and far.size() < (data["slab_near"] as PackedInt32Array).size():
+		lods[0.24] = far
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods)
+	return mesh
+
+func _commit_slabs(parent: MeshInstance3D, mesh: ArrayMesh) -> void:
+	var slabs := parent.get_node_or_null(^"Bedrock") as MeshInstance3D
+	if slabs == null:
+		if mesh == null:
+			return
+		slabs = MeshInstance3D.new()
+		slabs.name = "Bedrock"
+		var material := ShaderMaterial.new()
+		material.shader = BEDROCK_SHADER
+		slabs.material_override = material
+		slabs.visibility_range_end = 450.0
+		parent.add_child(slabs)
+	slabs.position = -parent.position
+	slabs.mesh = mesh
+
 func _commit_patch_land_cover(patch: Dictionary, stage: Dictionary) -> void:
 	_graded_material_changed(patch.get("key"))
+	_commit_slabs(patch["node"], stage.get("slabs"))
 	if stage == patch.get("land_cover", {}):
 		return
 	patch["spare_land_cover"] = patch.get("land_cover", {})
