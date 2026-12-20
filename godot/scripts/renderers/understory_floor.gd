@@ -776,6 +776,7 @@ func _begin(key: Vector2i, level: int) -> Dictionary:
 		return build
 	# The cover lattice first: open ground and the floor's share, for the grass mask and the duff.
 	var open: PackedByteArray = ground["open"]
+	var margin: PackedByteArray = ground["margin"]
 	if wet:
 		build["plants"] = _plant_grid(origin, CHUNK_M)
 	for j in n:
@@ -786,7 +787,7 @@ func _begin(key: Vector2i, level: int) -> Dictionary:
 				var share := _floor_weights(build, xz).x
 				if share > 0.0:
 					c = share * _floor_share(build, xz)
-			cover[j * n + i] = int(c * 255.0)
+			cover[j * n + i] = int(c * margin[j * n + i])
 	return build
 
 # Puts the ground lattice on the ground as the terrain draws it. On ungraded ground the graded
@@ -1229,6 +1230,7 @@ func _add_duff(build: Dictionary, node: Node3D) -> void:
 		return
 	var cover: PackedByteArray = build["cover"]
 	var heights: PackedFloat32Array = build["ground"]["heights"]
+	var margin: PackedByteArray = build["ground"]["margin"]
 	var origin: Vector2 = build["origin"]
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -1237,6 +1239,10 @@ func _add_duff(build: Dictionary, node: Node3D) -> void:
 		for i in n - 1:
 			var k := [j * n + i, (j + 1) * n + i, j * n + i + 1, (j + 1) * n + i + 1]
 			if cover[k[0]] == 0 and cover[k[1]] == 0 and cover[k[2]] == 0 and cover[k[3]] == 0:
+				continue
+			# Let the continuous terrain blend carry the margin. Alpha-hashed
+			# litter on the same ramp would trace a second, stippled edge.
+			if mini(mini(margin[k[0]], margin[k[1]]), mini(margin[k[2]], margin[k[3]])) < 255:
 				continue
 			any = true
 			for corner in [0, 1, 2, 2, 1, 3]:
@@ -1568,7 +1574,7 @@ func _begin_far(key: Vector2i) -> Dictionary:
 		build["plants"] = _plant_grid(origin, FAR_CHUNK_M)
 	var n: int = build["n"]
 	var cover := PackedByteArray()
-	cover.resize(n * n)
+	cover.resize(2 * n * n)
 	build["cover"] = cover
 	if n == 0 or biome.is_empty():
 		build["row"] = 1 << 20
@@ -1640,12 +1646,15 @@ func _far_cover_row(build: Dictionary, j: int) -> void:
 	var origin: Vector2 = build["origin"]
 	var open: PackedByteArray = build["ground"]["open"]
 	var cover: PackedByteArray = build["cover"]
+	var margin: PackedByteArray = build["ground"]["margin"]
 	for i in n:
+		var k := j * n + i
+		cover[2 * k + 1] = margin[k]
 		var xz := origin + Vector2(i, j) * FAR_STEP_M
 		if open[j * n + i] == 1:
 			var share := _floor_weights(build, xz).x
 			if share > 0.0:
-				cover[j * n + i] = int(share * _floor_share(build, xz) * 255.0)
+				cover[2 * k] = int(share * _floor_share(build, xz) * 255.0)
 
 # One PATCH_STEP_M cell: a patch of the set at a point moved from the cell's centre, wherever the
 # cover lattice within its reach has any; its variant, offset, turn and edge seed from the
@@ -1668,7 +1677,7 @@ func _place_patch(build: Dictionary, cell: Vector2i) -> void:
 	var any := false
 	for j in range(clampi(int(lo.y), 0, n - 1), clampi(int(hi.y), 0, n - 1) + 1):
 		for i in range(clampi(int(lo.x), 0, n - 1), clampi(int(hi.x), 0, n - 1) + 1):
-			any = any or cover[j * n + i] > 0
+			any = any or cover[2 * (j * n + i)] > 0
 	if not any:
 		return
 	# The ground's slope across the patch (height per metre along world x and z).
@@ -1706,7 +1715,7 @@ func _finish_far(build: Dictionary) -> void:
 		var material := _patch_material.duplicate() as ShaderMaterial
 		var n: int = build["n"]
 		material.set_shader_parameter("patch_cover", ImageTexture.create_from_image(
-			Image.create_from_data(n, n, false, Image.FORMAT_R8, build["cover"])))
+			Image.create_from_data(n, n, false, Image.FORMAT_RG8, build["cover"])))
 		var origin: Vector2 = build["origin"]
 		material.set_shader_parameter("patch_cover_bounds", Vector4(origin.x - 0.5 * FAR_STEP_M,
 			origin.y - 0.5 * FAR_STEP_M, n * FAR_STEP_M, n * FAR_STEP_M))

@@ -258,9 +258,11 @@ vec4 atlas_sample(sampler2DArray atlas, vec2 uv, vec2 cell, float lod) {
 
 void fragment() {
 #ifdef FLOOR_IMPOSTOR_FLAT
-	float cover = texture(patch_cover, (patch_ground.xz - patch_cover_bounds.xy) / patch_cover_bounds.zw).r;
+	// R frays natural gaps. G thins by the stable seed of a whole plant
+	// cluster, so the built edge never acquires the fine stipple pattern.
+	vec2 cover = texture(patch_cover, (patch_ground.xz - patch_cover_bounds.xy) / patch_cover_bounds.zw).rg;
 	vec2 cell = floor(patch_ground.xz / PATCH_FRAY_M);
-	if (patch_fray_hash(cell, 0u) >= cover) {
+	if (patch_frame.z >= cover.g || patch_fray_hash(cell, 0u) >= cover.r) {
 		discard;
 	}
 	vec2 rim = abs(patch_frame.xy) / PATCH_EDGE_M;

@@ -29251,6 +29251,14 @@ the return view. Readback affects elapsed time. Edited floor draws keep their
 predecessors and use the zoom catch-up allowance. Loads discard resident floor
 draws and grass mask bindings because patch generations can repeat.
 
+Built edges (`VEG-48`, 2026-12-20). Wild plants and their stand field read
+the occupied lot rectangles used by grass care. The floor keeps 1.5 m clear
+outside a lot and ramps to full strength by 5 m. Roads retain their width-based
+clearance plus a 3.5 m ramp. At built edges the terrain blends the ground and
+the distant cards thin by patch seed. The care texture’s third channel carries
+forest exclusion independently of the turf jitter. Authored yard plants and
+the two grass care channels retain their rules.
+
 Zoom capture (`VEG-48`, 2026-12-20). A stills view or job with positive
 `zoom_steps` times that many steps to 8 m and back before a PNG replay.
 Run `tools/game.py stills zoom DIR` with Pillow for scores and sheets. Add

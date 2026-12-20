@@ -1865,11 +1865,11 @@ func _stage_patch_land_cover(
 		texture.update(image)
 	else:
 		texture = ImageTexture.create_from_image(image)
-	# RG8 maintenance and height (cm), four samples per land-cover axis.
+	# RGB8 maintenance, height (cm) and forest exclusion, four samples per land-cover axis.
 	var care: ImageTexture
 	if data.has("grass"):
 		var field := Image.create_from_data(image.get_width() * 4, image.get_height() * 4,
-			false, Image.FORMAT_RG8, data["grass"])
+			false, Image.FORMAT_RGB8, data["grass"])
 		care = spare.get("grass")
 		if care != null and care.get_width() == field.get_width() and care.get_height() == field.get_height():
 			care.update(field)

@@ -2279,7 +2279,9 @@ fn the_floor_keeps_a_verge_off_roads() {
     verge[2 * side..3 * side].fill(super::FLOOR_VERGE_M);
     let mut blocked: Vec<bool> = verge.iter().map(|&v| v > 0.0).collect();
     blocked[(k + 6) * side + k + 6] = true;
-    let open = super::floor_open(&blocked, &verge, n, k, step);
+    let (open, margin) = super::floor_open(&blocked, &verge, n, k, step);
+    assert_eq!(margin[0], 0);
+    assert!(margin[n] > 0 && margin[n] < margin[2 * n]);
     // The road lies 4 m off the square's first row: within the verge.
     assert!(open[..n].iter().all(|&o| o == 0));
     assert!(
@@ -2290,7 +2292,7 @@ fn the_floor_keeps_a_verge_off_roads() {
     );
     // Without the road only the pond is closed.
     blocked[2 * side..3 * side].fill(false);
-    let open = super::floor_open(&blocked, &vec![0.0; side * side], n, k, step);
+    let (open, _) = super::floor_open(&blocked, &vec![0.0; side * side], n, k, step);
     assert_eq!(open.iter().filter(|&&o| o == 0).count(), 1);
 }
 
@@ -2316,7 +2318,7 @@ fn the_floor_verge_grows_with_the_road() {
     let closed_rows = |metres: f32| {
         let mut verge = vec![0.0; side * side];
         verge[(k - 1) * side..k * side].fill(metres);
-        let open = super::floor_open(&vec![false; side * side], &verge, n, k, step);
+        let (open, _) = super::floor_open(&vec![false; side * side], &verge, n, k, step);
         (0..n)
             .filter(|row| open[row * n..(row + 1) * n].iter().all(|&o| o == 0))
             .count()

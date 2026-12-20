@@ -16,6 +16,16 @@ pub(in crate::nodes::simulation_node::vegetation_api) fn buckets(
     width: usize,
     lots: &[[Vector2; 4]],
 ) -> Vec<Vec<[Vector2; 4]>> {
+    padded_buckets(origin, width, lots, 0.0)
+}
+
+// Include the outside forest margin without changing the polygon used for care.
+pub(in crate::nodes::simulation_node::vegetation_api) fn padded_buckets(
+    origin: Vector2,
+    width: usize,
+    lots: &[[Vector2; 4]],
+    pad: f32,
+) -> Vec<Vec<[Vector2; 4]>> {
     if lots.is_empty() {
         return Vec::new();
     }
@@ -23,8 +33,8 @@ pub(in crate::nodes::simulation_node::vegetation_api) fn buckets(
     for &lot in lots {
         let local = lot.map(|p| (p - origin) / 8.0);
         let range = |v: [f32; 4]| {
-            let lo = v.into_iter().fold(f32::INFINITY, f32::min);
-            let hi = v.into_iter().fold(f32::NEG_INFINITY, f32::max);
+            let lo = v.into_iter().fold(f32::INFINITY, f32::min) - pad / 8.0;
+            let hi = v.into_iter().fold(f32::NEG_INFINITY, f32::max) + pad / 8.0;
             (lo.ceil() as usize).saturating_sub(1)..(hi as usize + 1).min(width)
         };
         for z in range(local.map(|p| p.y)) {

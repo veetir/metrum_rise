@@ -20,6 +20,7 @@ use world::VegetationWorld;
 
 pub(super) mod bedrock;
 mod brush;
+mod built;
 mod hedge_runs;
 pub(crate) mod jobs;
 mod grass;
@@ -313,6 +314,7 @@ impl SimulationNode {
         out.set("n", lattice.n as i64);
         out.set("heights", PackedFloat32Array::from(lattice.heights.as_slice()));
         out.set("open", PackedByteArray::from(lattice.open.as_slice()));
+        out.set("margin", PackedByteArray::from(lattice.margin.as_slice()));
         out.set(
             "water_depth",
             PackedFloat32Array::from(lattice.water_depth.as_slice()),
@@ -1289,6 +1291,7 @@ fn evaluate_cell(
 ) -> Option<Plant> {
     generated_candidate(core, cell, cell_m, salt)
         .filter(|plant| placement_clear(core, plant.x, plant.z, cell.layer))
+        .filter(|plant| !core.on_lot(Vector2::new(plant.x, plant.z)))
 }
 
 // Keep intrinsic generation separate so occupancy rejects distant stems before querying
@@ -1556,6 +1559,7 @@ struct FloorLattice {
     n: usize,
     heights: Vec<f32>,
     open: Vec<u8>,
+    margin: Vec<u8>,
     water_depth: Vec<f32>,
     water_level: Vec<f32>,
 }
@@ -1564,7 +1568,7 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
     let n = (span / step).round() as usize + 1;
     // The lattice widened by the widest verge's reach, so a road just outside the square still
     // clears its verge inside.
-    let k = (FLOOR_VERGE_MAX_M / step).ceil() as usize;
+    let k = ((FLOOR_VERGE_MAX_M + built::RAMP_M) / step).ceil() as usize;
     let side = n + 2 * k;
     let corner = origin - Vector2::splat(k as f32 * step);
     let mut heights = Vec::with_capacity(n * n);
@@ -1613,7 +1617,8 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
             }
         }
     });
-    let mut open = floor_open(&blocked, &road, n, k, step);
+    let (mut open, mut margin) = floor_open(&blocked, &road, n, k, step);
+    built::apply_lots(world, origin, n, step, &mut open, &mut margin);
     // Keep the dry, verge-cleared locations for loose stones. No exposed
     // sample supplies a plant root, a duff texel or a water impostor.
     for (index, kind) in open.iter_mut().enumerate() {
@@ -1631,6 +1636,7 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
         n,
         heights,
         open,
+        margin,
         water_depth,
         water_level,
     }
@@ -1665,7 +1671,14 @@ fn floor_water_depth(
 // over `n + 2k` a side, `verge` the metres a road point clears, 0 off roads, at most `k` steps):
 // 1 where the point is not blocked and no road point's verge reaches it. Each road point closes
 // its own disc, so the cost is O(n^2 + r k^2) for `r` road points.
-fn floor_open(blocked: &[bool], verge: &[f32], n: usize, k: usize, step: f32) -> Vec<u8> {
+fn floor_open(
+    blocked: &[bool],
+    verge: &[f32],
+    n: usize,
+    k: usize,
+    step: f32,
+) -> (Vec<u8>, Vec<u8>) {
+    let mut margin = vec![255; n * n];
     let side = n + 2 * k;
     let mut open: Vec<u8> = (k..k + n)
         .flat_map(|j| (k..k + n).map(move |i| (j, i)))
@@ -1678,19 +1691,25 @@ fn floor_open(blocked: &[bool], verge: &[f32], n: usize, k: usize, step: f32) ->
                 continue;
             }
             let reach = (metres / step).powi(2);
-            let r = ((metres / step).ceil() as usize).min(k);
+            let r = (((metres + built::RAMP_M) / step).ceil() as usize).min(k);
             // The inner points within `r` steps of the road point, clamped to the square.
             for j in y.saturating_sub(r).max(k)..=(y + r).min(k + n - 1) {
                 for i in x.saturating_sub(r).max(k)..=(x + r).min(k + n - 1) {
                     let (dx, dy) = (x.abs_diff(i) as f32, y.abs_diff(j) as f32);
-                    if dx * dx + dy * dy <= reach {
-                        open[(j - k) * n + (i - k)] = 0;
+                    let index = (j - k) * n + (i - k);
+                    let d2 = dx * dx + dy * dy;
+                    if d2 <= reach {
+                        open[index] = 0;
+                        margin[index] = 0;
+                    } else if margin[index] > 0 {
+                        let outside = d2.sqrt() * step - metres;
+                        margin[index] = margin[index].min(built::ramp(outside));
                     }
                 }
             }
         }
     }
-    open
+    (open, margin)
 }
 
 // The first and last grid samples, inclusive, of one axis of [`floor_base_samples`]: the grid

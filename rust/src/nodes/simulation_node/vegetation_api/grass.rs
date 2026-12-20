@@ -2,7 +2,7 @@
 
 //! Grass maintenance from saved paint, occupied lots and exposed road bands.
 
-use super::{VegetationWorld, bedrock::cut, land_cover, world::VegetationPatchInputs};
+use super::{VegetationWorld, land_cover, world::VegetationPatchInputs};
 use crate::simulation::biome::Biome;
 use crate::simulation::network::roadbed::RoadVec2;
 use godot::prelude::Vector2;
@@ -30,7 +30,7 @@ pub(super) fn bake(world: &VegetationPatchInputs, origin: Vector2, span: f32) ->
                     .any(|x| map.class_at_sample(x, z).grass_care()[0] > 0)
             })
         });
-    let lots: Vec<_> = world.grass_lots().collect();
+    let lots = world.lots();
     let roads = world.roadbed();
     let paved = roads.any_exposed_top_triangle_points_in_bounds(
         [
@@ -44,8 +44,8 @@ pub(super) fn bake(world: &VegetationPatchInputs, origin: Vector2, span: f32) ->
     if !painted && lots.is_empty() && !paved {
         return Vec::new();
     }
-    let buckets = cut::buckets(low, width.max(height), &lots);
-    let stride = width * N * 2;
+    // The third channel excludes forest only. Keep both grass channels unchanged.
+    let stride = width * N * 3;
     let mut field = vec![0; stride * height * N];
     crate::thread_pools::install(|| {
         field
@@ -54,7 +54,6 @@ pub(super) fn bake(world: &VegetationPatchInputs, origin: Vector2, span: f32) ->
             .for_each(|(z, rows)| {
                 for x in 0..width {
                     let corner = low + Vector2::new(x as f32, z as f32) * land_cover::TEXEL_M;
-                    let nearby = buckets.get(z * width.max(height) + x);
                     let road = paved
                         && roads.any_exposed_band_near_disc(
                             RoadVec2::new(corner.x as f64 + 4.0, corner.y as f64 + 4.0),
@@ -78,20 +77,18 @@ pub(super) fn bake(world: &VegetationPatchInputs, origin: Vector2, span: f32) ->
                             } else {
                                 Biome::Meadow.grass_care()
                             };
-                            if care[0] == 0
-                                && (nearby.is_some_and(|lots| {
-                                    lots.iter().any(|&lot| cut::contains(lot, p))
-                                }) || (road
-                                    && roads.any_exposed_band_near_disc(
-                                        RoadVec2::new(p.x.into(), p.y.into()),
-                                        STRIP,
-                                        |_| true,
-                                    )))
-                            {
+                            let verge = road
+                                && roads.any_exposed_band_near_disc(
+                                    RoadVec2::new(p.x.into(), p.y.into()),
+                                    STRIP,
+                                    |_| true,
+                                );
+                            if care[0] == 0 && (verge || world.on_lot(p)) {
                                 care = Biome::Lawn.grass_care();
                             }
-                            let k = j * stride + 2 * (x * N + i);
+                            let k = j * stride + 3 * (x * N + i);
                             rows[k..k + 2].copy_from_slice(&care);
+                            rows[k + 2] = if verge { 255 } else { 255 - lots.share(p) };
                         }
                     }
                 }
@@ -119,7 +116,9 @@ mod tests {
         core.paint_biome_internal(Vector2::ZERO, 16.0, Biome::Lawn as u8, 0)
             .unwrap();
         let lawn = build(&mut core);
-        assert!(lawn.as_chunks::<2>().0.contains(&Biome::Lawn.grass_care()));
+        let lawn_texels = lawn.as_chunks::<3>().0;
+        assert!(lawn_texels.iter().any(|t| t[..2] == Biome::Lawn.grass_care()));
+        assert!(lawn_texels.iter().all(|t| t[2] == 0));
         assert_eq!(lawn, build(&mut core));
         assert!(core.undo_action_internal());
         assert_eq!(before, build(&mut core));
@@ -132,13 +131,9 @@ mod tests {
         );
         core.precompute_road_mesh_data();
         let verge = build(&mut core);
-        assert!(verge.as_chunks::<2>().0.contains(&Biome::Lawn.grass_care()));
-        assert!(
-            verge
-                .as_chunks::<2>()
-                .0
-                .contains(&Biome::Meadow.grass_care())
-        );
+        let texels = verge.as_chunks::<3>().0;
+        assert!(texels.iter().any(|t| t[..2] == Biome::Lawn.grass_care() && t[2] == 255));
+        assert!(texels.iter().any(|t| t[..2] == Biome::Meadow.grass_care() && t[2] == 0));
         assert!(core.undo_action_internal());
         core.precompute_road_mesh_data();
         assert_eq!(before, build(&mut core));

@@ -54,6 +54,8 @@ pub(crate) trait VegetationWorld: Sync {
     fn water_depth(&self, pos: Vector2) -> f32;
     /// Whether a committed field covers the point.
     fn field_covers(&self, pos: Vector2) -> bool;
+    /// Occupied lot including ground outside the support pad.
+    fn on_lot(&self, pos: Vector2) -> bool;
     /// Whether a building site stops an authored plant at the point.
     fn blocks_yard_plant(&self, pos: Vector2) -> bool;
     /// Whether the point lies in a building's yard planting area.
@@ -112,6 +114,21 @@ impl VegetationWorld for SimCore {
         self.allocator.field_clearance.covers_point(pos)
     }
 
+    fn on_lot(&self, pos: Vector2) -> bool {
+        // The pad can be inset from the lot. Its indexed bounds are at most
+        // one site diameter from a point inside that lot.
+        let a = &self.allocator;
+        if a.building_sites.is_empty() {
+            return false;
+        }
+        let r = 2.0 * a.max_site_radius_m;
+        let mut hit = false;
+        a.site_cells.visit([pos.x - r, pos.y - r, pos.x + r, pos.y + r], |i| {
+            hit |= bedrock::cut::contains(a.building_sites[i].lot_footprint_world, pos);
+        });
+        hit
+    }
+
     fn blocks_yard_plant(&self, pos: Vector2) -> bool {
         self.allocator.building_site_blocks_yard_plant(pos)
     }
@@ -145,6 +162,7 @@ pub(crate) struct VegetationPatchInputs {
     roadbed: RoadbedSystem,
     road_chunks: RoadChunkMap,
     sites: SiteSnapshot,
+    lots: std::sync::OnceLock<built::Lots>,
     index: TerrainQueryIndex,
     fields: FieldClearanceIndex,
     water: VisibleDepth,
@@ -194,6 +212,7 @@ impl VegetationPatchInputs {
             roadbed: core.transit_network.roadbed.clone(),
             road_chunks: core.cached_road_mesh_chunks.clone(),
             sites,
+            lots: Default::default(),
             index: core.terrain_query_index.window(tiles),
             fields: core.allocator.field_clearance.window(low, high),
             water: core.watermap.visible_depth(),
@@ -202,8 +221,15 @@ impl VegetationPatchInputs {
         })
     }
 
-    pub(super) fn grass_lots(&self) -> impl Iterator<Item = [Vector2; 4]> + '_ {
-        self.sites.grass_lots()
+    pub(super) fn lots(&self) -> &built::Lots {
+        self.lots.get_or_init(|| {
+            built::Lots::new(
+                self.origin - Vector2::splat(QUERY_PAD_M),
+                self.span + 2.0 * QUERY_PAD_M,
+                &self.sites.grass_lots().collect::<Vec<_>>(),
+                built::EDGE_M,
+            )
+        })
     }
 
     // Whether a point is inside the window the snapshot answers for.
@@ -263,6 +289,13 @@ impl VegetationWorld for VegetationPatchInputs {
             "vegetation snapshot read outside its window"
         );
         self.fields.covers_point(pos)
+    }
+
+    fn on_lot(&self, pos: Vector2) -> bool {
+        self.lots()
+            .at(pos)
+            .iter()
+            .any(|&lot| bedrock::cut::contains(lot, pos))
     }
 
     fn blocks_yard_plant(&self, pos: Vector2) -> bool {

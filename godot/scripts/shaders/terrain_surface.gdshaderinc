@@ -963,7 +963,10 @@ void fragment() {
 		// over 16 m. Its own shadow is smaller than that and lies off to one side, so as floor it
 		// drew a blurred brown disc larger than the tree. Litter and shade therefore follow only
 		// ground where crowns close up; a closed stand saturates near 1 and keeps its full floor.
-		float floor_cover = land_cover * smoothstep(CANOPY_FLOOR_OPEN_COVER, CANOPY_FLOOR_CLOSED_COVER, land_cover);
+		// The occupied footprint is sampled without the cosmetic turf jitter.
+		// Keep crown lighting independent from the litter and duff layers.
+		float wild_ground = 1.0 - textureLod(grass_care, cover_uv, 0.0).b;
+		float floor_cover = wild_ground * land_cover * smoothstep(CANOPY_FLOOR_OPEN_COVER, CANOPY_FLOOR_CLOSED_COVER, land_cover);
 		// Sky light that reaches the ground under the published crown coverage. A crown blocks a
 		// sight line to the sky as it blocks one from a far camera (see the far canopy term below),
 		// and averaging that gap over the cosine-weighted sky gives (1 - cover) squared to within
@@ -1079,7 +1082,7 @@ void fragment() {
 				// Match the floor lattice on soil between exposed backs.
 				understory_share = max(understory_share, 0.88 * smoothstep(0.035, 0.23, land_cover_texel.a));
 #endif
-				understory_share *= weights.r * (1.0 - smoothstep(0.0, 0.62, care));
+				understory_share *= wild_ground * weights.r * (1.0 - smoothstep(0.0, 0.62, care));
 			}
 			// A fully opaque floor replaces the turf colour. Keep its normal tilt
 			// and all partial blends, including the last tufts at the forest edge.
