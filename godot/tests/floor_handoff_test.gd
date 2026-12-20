@@ -70,6 +70,19 @@ func _initialize() -> void:
 	floor_node._stamp = 2
 	floor_node._far[edited] = {"revision": 1, "node": null, "land": null, "water": null}
 	assert(floor_node._next_far({missing: 0.0, edited: 50.0}) == edited)
+	var staged := {"revision": 2, "progress": 0, "node": null, "outgoing": null, "land": null, "water": null}
+	floor_node._far[edited] = staged
+	floor_node._paint_pending = true
+	floor_node._advance_fades()
+	assert(staged.progress == 0)
+	floor_node._paint_pending = false
+	floor_node._advance_fades()
+	assert(staged.progress == 1)
+	staged.progress = 0
+	floor_node._paint_pending = true
+	floor_node._stamp = 3
+	floor_node._advance_fades()
+	assert(staged.progress == 1)
 	floor_node.rebuild_from_simulation_state()
 	assert(floor_node._far.is_empty() and floor_node._stamp == -1)
 	assert(floor_node._child_progress(parent, true) == Vector4.ZERO)

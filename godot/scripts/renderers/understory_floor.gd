@@ -319,6 +319,7 @@ var _ground: Texture2DArray
 ## Far chunks by key: {"node": MultiMeshInstance3D or null, "revision": biome revision built at}.
 var _far := {}
 var _far_building: Dictionary = {}
+var _paint_pending := false
 var _mask_origin := Vector2(INF, INF)
 var _mask_texture: ImageTexture
 var _mask_image: Image
@@ -557,7 +558,11 @@ func _process(_delta: float) -> void:
 			var far_d: float = far_wanted.get(far_next, INF)
 			if near_d == INF and far_d == INF:
 				break
-			if (near_edit and not far_edit) or (near_edit == far_edit and near_d <= far_d):
+			# Beyond the individual ring, renew the painted patches before
+			# rebuilding the 24 m exclusion lattice under them.
+			var painted: bool = far_edit and far_d < REDUCED_M and _far[far_next].get("paint") == _stamp
+			if (near_edit and not far_edit) or (near_edit == far_edit and near_d <= far_d \
+					and not (painted and near_d >= PATCH_SWITCH_M)):
 				_building = _begin(next, wanted[next])
 			else:
 				_far_building = _begin_far(far_next)
@@ -566,7 +571,7 @@ func _process(_delta: float) -> void:
 				_finish(_building)
 				_building = {}
 		elif _step_far(_far_building, started):
-			_finish_far(_far_building)
+			_finish_far(_far_building, far_wanted.get(_far_building.key, INF))
 			_far_building = {}
 		if _building.is_empty() and _far_building.is_empty():
 			next = _next_chunk(wanted, eye, height)
@@ -809,6 +814,8 @@ func _check_biome(was: int) -> void:
 		if int(entry["revision"]) == was and int(entry.get("biome", -1)) \
 				== _biome_generation(Vector2(key) * FAR_CHUNK_M, FAR_CHUNK_M):
 			entry["revision"] = _stamp
+		elif _sim.get_biome_generation(Vector2(key) * FAR_CHUNK_M, FAR_CHUNK_M) > was:
+			entry["paint"] = _stamp
 	if not _far_building.is_empty():
 		if int(_far_building["revision"]) == was and int(_far_building["biome_generation"]) \
 				== _biome_generation(_far_building["origin"], FAR_CHUNK_M):
@@ -1675,6 +1682,7 @@ func _height_at(build: Dictionary, xz: Vector2) -> float:
 # is left of the frame's budget.
 # The far chunks the camera wants, each with its nearest distance; drops the others.
 func _far_wanted(eye: Vector2, height: float) -> Dictionary:
+	_paint_pending = false
 	var wanted := {}
 	if height - _ceiling < PATCH_END_M.y and not _patch_sets.is_empty():
 		var reach := ceili(PATCH_END_M.y / FAR_CHUNK_M)
@@ -1685,13 +1693,15 @@ func _far_wanted(eye: Vector2, height: float) -> Dictionary:
 				var d := _chunk_distance(key, eye, height, FAR_CHUNK_M)
 				if d < PATCH_END_M.y:
 					wanted[key] = d
+					if d < REDUCED_M and _far.has(key) and _far[key].get("paint") == _stamp:
+						_paint_pending = true
 	var shown := not wanted.is_empty()
 	if shown != _far_shown:
 		_far_shown = shown
 		for entry: Dictionary in _far.values():
 			var far_node: Node3D = entry["node"]
 			if far_node != null:
-				far_node.visible = shown
+				far_node.visible = shown and entry.progress > 0
 			if entry.outgoing != null:
 				entry.outgoing.visible = shown
 	if not shown:
@@ -1715,7 +1725,11 @@ func _next_far(wanted: Dictionary) -> Vector2i:
 	for key: Vector2i in wanted:
 		if _far.has(key) and (_far[key].revision == _stamp or _far[key].get("progress", FADE_STEPS) < FADE_STEPS):
 			continue
-		var d := float(wanted[key]) - (PATCH_END_M.y if _far.has(key) else 0.0)
+		var d := float(wanted[key])
+		if _far.has(key):
+			if d < REDUCED_M and _far[key].get("paint") == _stamp:
+				d -= REDUCED_M
+			d -= PATCH_END_M.y
 		if d < best_d:
 			best_d = d
 			best = key
@@ -1869,7 +1883,7 @@ func _place_patch(build: Dictionary, cell: Vector2i) -> void:
 			cos(turn) * slope.x - sin(turn) * slope.y, sin(turn) * slope.x + cos(turn) * slope.y,
 			float(((h2 >> 20) + 337 * k) % 1000) / 1000.0))
 
-func _finish_far(build: Dictionary) -> void:
+func _finish_far(build: Dictionary, distance_m: float) -> void:
 	var key: Vector2i = build["key"]
 	var old: Node3D = _far[key].node if _far.has(key) else null
 	var node: MultiMeshInstance3D = null
@@ -1894,12 +1908,16 @@ func _finish_far(build: Dictionary) -> void:
 			node = water
 		else:
 			node.add_child(water)
+	# At most 3 x 3 parent squares intersect the close ring. Keep their
+	# previous cards visible until the last painted one has a replacement.
+	var stage: bool = distance_m < REDUCED_M and _far.has(key) and _far[key].get("paint") == _stamp
 	if node != null:
-		node.visible = _far_shown
+		node.visible = _far_shown and not stage
 		node.name = "Far_%d_%d" % [key.x, key.y]
 		add_child(node)
-	_fade_pair(node, old, 1)
-	_far[key] = {"progress": 1, "outgoing": old, "land": land, "water": water_draw, "node": node, "revision": build["revision"], "ground": build["ground_revision"],
+	if not stage:
+		_fade_pair(node, old, 1)
+	_far[key] = {"progress": 0 if stage else 1, "outgoing": old, "land": land, "water": water_draw, "node": node, "revision": build["revision"], "ground": build["ground_revision"],
 		"wet": build["wet"], "biome": build["biome_generation"]}
 	_publish_children(key)
 	if _debug:
@@ -2026,6 +2044,12 @@ func _advance_fades() -> void:
 				_set_soil_cut(chunk)
 	for key: Vector2i in _far:
 		var entry: Dictionary = _far[key]
+		if entry.progress == 0:
+			# A newer edit must never wait for its own superseded draw.
+			if _paint_pending and entry.revision == _stamp:
+				continue
+			if entry.node != null:
+				entry.node.visible = _far_shown
 		if entry.progress < FADE_STEPS:
 			entry.progress += 1
 			_fade_pair(entry.node, entry.outgoing, entry.progress)
