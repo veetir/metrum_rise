@@ -46,6 +46,14 @@ func _initialize() -> void:
 	assert(floor_node._child_progress(parent, false).w == 10 << 12)
 	chunk.progress = Floor.FADE_STEPS
 	assert(floor_node._child_progress(parent, false) == Vector4.ZERO)
+	var soil := MeshInstance3D.new()
+	chunk.retiring_duff = soil
+	chunk.soil_step = 0
+	for frame in Floor.FADE_STEPS:
+		assert(soil.visible)
+		floor_node._advance_fades()
+	assert(not soil.visible and chunk.retiring_duff == null)
+	soil.free()
 	# A stale draw stays live and precedes a closer missing chunk on both grids.
 	var missing := Vector2i.ZERO
 	var edited := Vector2i(-1, -1)

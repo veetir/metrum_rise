@@ -29615,6 +29615,13 @@ clearings. The floor imports both mesh levels on scene load. The first M2 Pro
 1600 × 1000 noon lakeshore approach peaked at 38.5 ms (204.3 before) with
 1.76 s of cold mesh preparation. The stills runner bypasses the main menu.
 
+Zoom transitions (`VEG-48`, 2026-12-20). A view’s normalized `cursor` pair
+selects the flight ray and scoring crop. The floor uses published terrain
+maxima for each square, refining the 12 m ring in 6 m cells. Four frames of
+child progress transfer coverage to ready draws. Both sides hash the same
+land or water lattice over 24–40 m or 74–88 m. Distinct placements and root
+heights can still change silhouettes. The 12/24/36 m mesh ranges stay fixed.
+
 Pine mire leaves rock heath (`VEG-46`, 2026-12-15): räme is a wet pine bog of sphagnum and dwarf
 shrubs on peat, never lichen, so drawing it with the lichen heath said the wrong thing. It now
 draws the forest floor, as spruce mire does; rock heath is the dry pine ground only (dry heath,

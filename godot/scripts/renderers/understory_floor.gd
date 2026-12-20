@@ -222,6 +222,9 @@ class RangedDraw:
 class Chunk:
 	var ranged: Array[RangedDraw] = []
 	var stale_cover := false
+	var duff: MeshInstance3D
+	var retiring_duff: MeshInstance3D
+	var soil_step := FADE_STEPS
 	var progress := FADE_STEPS
 	var detail_from := 0.0
 	var outgoing: Node3D
@@ -792,8 +795,12 @@ func _check_biome(was: int) -> void:
 			chunk.level = -1
 			# The new biome is already on the terrain. Retaining its old
 			# exclusion overrides the shared cover one square at a time.
-			chunk.stale_cover = true
-			_mask_dirty = true
+			var origin := Vector2(chunk.key) * CHUNK_M
+			if not chunk.stale_cover and _sim.get_biome_generation(origin, CHUNK_M) > was:
+				chunk.stale_cover = true
+				chunk.retiring_duff = chunk.duff
+				chunk.soil_step = 0
+				_mask_dirty = true
 	if not _building.is_empty() and int(_building["biome_generation"]) \
 			!= _biome_generation(_building["origin"], CHUNK_M):
 		_building = {}
@@ -1254,7 +1261,7 @@ func _finish(build: Dictionary) -> void:
 			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(draw)
 		count += list.size()
-	_add_duff(build, node)
+	var duff := _add_duff(build, node)
 	var chunk: Chunk = _chunks.get(key)
 	if chunk == null:
 		chunk = Chunk.new()
@@ -1273,6 +1280,8 @@ func _finish(build: Dictionary) -> void:
 			draw.visible = true
 		chunk.progress = 1
 		_fade_pair(node, chunk.outgoing, 1)
+		if chunk.retiring_duff != null:
+			_set_soil_cut(chunk)
 	elif chunk.node != null:
 		if level < chunk.level:
 			chunk.detail_from = BANDS_M[chunk.level - 1]
@@ -1281,6 +1290,7 @@ func _finish(build: Dictionary) -> void:
 		chunk.node.queue_free()
 	_range_eye = Vector3.INF
 	chunk.ranged = ranged
+	chunk.duff = duff
 	chunk.node = node
 	chunk.level = level
 	chunk.individuals = nearest < PATCH_SWITCH_M
@@ -1373,10 +1383,10 @@ func _impostor_sway(model_index: int) -> float:
 
 # The duff under the floor: GROUND_STEP_M cells over the cover lattice, the colour of the set at
 # each vertex, dithered out with the cover so its edge frays like the plants'.
-func _add_duff(build: Dictionary, node: Node3D) -> void:
+func _add_duff(build: Dictionary, node: Node3D) -> MeshInstance3D:
 	var n: int = build["n"]
 	if n < 2:
-		return
+		return null
 	var cover: PackedByteArray = build["cover"]
 	var heights: PackedFloat32Array = build["ground"]["heights"]
 	var margin: PackedByteArray = build["ground"]["margin"]
@@ -1407,12 +1417,13 @@ func _add_duff(build: Dictionary, node: Node3D) -> void:
 				surface.set_uv2(Vector2(colours[2].b, maxf(SET_NAMES.find(set_name), 0.0)))
 				surface.add_vertex(Vector3(xz.x, heights[idx] + 0.01, xz.y))
 	if not any:
-		return
+		return null
 	var draw := MeshInstance3D.new()
 	draw.mesh = surface.commit()
 	draw.material_override = _duff_material()
 	draw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.add_child(draw)
+	return draw
 
 func _duff(xz: Vector2, colours: Array) -> Color:
 	var noise := 0.5 + 0.5 * sin(xz.x * 7.1 + sin(xz.y * 5.3) * 2.0) * cos(xz.y * 6.7 + sin(xz.x * 4.1) * 2.0)
@@ -1945,8 +1956,11 @@ func _update_mask(eye: Vector2) -> void:
 	var grass: Node = get_parent().get_node_or_null("Grass")
 	if grass == null:
 		return
-	for draw in grass.find_children("*", "MultiMeshInstance3D", true, false):
-		var material := (draw as MultiMeshInstance3D).material_override as ShaderMaterial
+	for i in grass.get_child_count():
+		var draw := grass.get_child(i) as MultiMeshInstance3D
+		if draw == null:
+			continue
+		var material := draw.material_override as ShaderMaterial
 		if material != null:
 			material.set_shader_parameter("understory_mask", _mask_texture)
 			material.set_shader_parameter("understory_world_bounds", bounds)
@@ -1984,6 +1998,9 @@ func _fade_detail(node: Node3D, chunk: Chunk) -> void:
 		if draw != null:
 			draw.set_instance_shader_parameter(&"floor_detail", limit)
 
+func _set_soil_cut(chunk: Chunk) -> void:
+	chunk.retiring_duff.set_instance_shader_parameter(&"floor_cut", -float(chunk.soil_step) / FADE_STEPS)
+
 func _advance_fades() -> void:
 	for key: Vector2i in _chunks:
 		var chunk: Chunk = _chunks[key]
@@ -1991,13 +2008,22 @@ func _advance_fades() -> void:
 			chunk.progress += 1
 			if chunk.detail_from > 0.0:
 				_fade_detail(chunk.node, chunk)
-				continue
-			_fade_pair(chunk.node, chunk.outgoing, chunk.progress)
-			if chunk.progress == FADE_STEPS:
-				chunk.outgoing = null
-				chunk.previous_cover = null
-			_mask_dirty = true
-			_refresh_parent(key)
+			else:
+				_fade_pair(chunk.node, chunk.outgoing, chunk.progress)
+				if chunk.progress == FADE_STEPS:
+					chunk.outgoing = null
+					chunk.previous_cover = null
+				_mask_dirty = true
+				_refresh_parent(key)
+		# Terrain already has the painted soil. Uncover it on one clock
+		# across the stroke while the old plants wait for replacements.
+		if chunk.retiring_duff != null:
+			chunk.soil_step += 1
+			if chunk.soil_step >= FADE_STEPS:
+				chunk.retiring_duff.visible = false
+				chunk.retiring_duff = null
+			else:
+				_set_soil_cut(chunk)
 	for key: Vector2i in _far:
 		var entry: Dictionary = _far[key]
 		if entry.progress < FADE_STEPS:
