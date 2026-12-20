@@ -357,6 +357,9 @@ vec3 apply_grass_detail(vec3 color, vec3 grass_position, float grass_mask) {
 	vec3 micro_grass = sample_grass_albedo_cross(grass_position.xz, terrain_grass_detail_scale);
 	float height_detail = sample_grass_height_cross(grass_position.xz, terrain_grass_detail_scale);
 	float footprint = grass_texture_footprint(micro_uv, micro_cross_uv);
+	// Keep the implicit gradients above in uniform flow across a biome edge.
+	// Skip colour and noise work hidden under solid duff.
+	if (grass_mask <= 0.0) return color;
 	float micro_visibility = grass_micro_visibility_from_footprint(footprint);
 	float master_strength = grass_mask * clamp(terrain_grass_albedo_strength, 0.0, 1.0);
 	color = mix(
@@ -369,6 +372,9 @@ vec3 apply_grass_detail(vec3 color, vec3 grass_position, float grass_mask) {
 		grass_material_layer(color, mid_grass, grass_position.xz, 1.10, 0.58),
 		master_strength * clamp(terrain_grass_mid_strength, 0.0, 1.0)
 	);
+	if (micro_visibility <= 0.0) {
+		return mix(color, summer_grass(color, summer_stand(grass_position.xz)), grass_mask);
+	}
 	color = mix(
 		color,
 		grass_material_layer(color, micro_grass, grass_position.xz, 1.35, 0.42),

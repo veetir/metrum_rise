@@ -1053,7 +1053,38 @@ void fragment() {
 			ROUGHNESS = 1.0;
 			SPECULAR = PAVING_SPECULAR;
 		} else {
-			color = apply_grass_detail(color, var_world_pos, clamp(grass_detail_mask, 0.0, 1.0));
+			vec4 growth = grass_growth(var_world_pos.xz, cover_uv, land_cover_world_bounds.zw);
+			float care = growth.r * grass_detail_mask;
+			// The 3D forest floor (understory_floor.gd) grows where the biome map has forest floor
+			// and the stand, crown cover averaged over about 40 m, is closed enough. Past its rings
+			// the ground carries the floor's mean colour, so the floor ends in no edge.
+			// The share of the colour that is that floor: it takes the floor plants' ambient and
+			// sun facing below and in light() (RENDER-88).
+			float understory_share = 0.0;
+			vec2 understory_uv = var_world_pos.xz / UNDERSTORY_TILE_M;
+			vec2 understory_dx = dFdx(understory_uv);
+			vec2 understory_dy = dFdy(understory_uv);
+			vec3 weights = floor_weights(var_world_pos.xz);
+#ifdef TERRAIN_BACKDROP
+			// Backdrop cover has only the crown channel.
+			float crowns = land_cover;
+			float open_share = max(weights.g, weights.b);
+#else
+			float crowns = understory_stand(land_cover_texel);
+			float open_share = understory_open_share(land_cover_texel);
+#endif
+			if (weights.r > 0.0) {
+				understory_share = understory_ground_share(var_world_pos.xz, crowns, open_share);
+#ifndef TERRAIN_BACKDROP
+				// Match the floor lattice on soil between exposed backs.
+				understory_share = max(understory_share, 0.88 * smoothstep(0.035, 0.23, land_cover_texel.a));
+#endif
+				understory_share *= weights.r * (1.0 - smoothstep(0.0, 0.62, care));
+			}
+			// A fully opaque floor replaces the turf colour. Keep its normal tilt
+			// and all partial blends, including the last tufts at the forest edge.
+			float turf_mask = understory_share < 1.0 ? clamp(grass_detail_mask, 0.0, 1.0) : 0.0;
+			color = apply_grass_detail(color, var_world_pos, turf_mask);
 			// The turf under and between the blades (`VEG-38`). The forest floor keeps a quarter of
 			// the meadow's blades (grass.gdshader), so a quarter of their shade.
 			vec2 turf_tilt;
@@ -1066,34 +1097,14 @@ void fragment() {
 			vec3 luminance_weights = vec3(0.2126, 0.7152, 0.0722);
 			forest_floor *= dot(color, luminance_weights) / dot(forest_floor, luminance_weights);
 			color = mix(color, forest_floor, floor_cover);
-			vec4 growth = grass_growth(var_world_pos.xz, cover_uv, land_cover_world_bounds.zw);
-			float care = growth.r * grass_detail_mask;
 			color = mix(color, cared_turf(color, growth), grass_detail_mask * (1.0 - floor_cover));
-			// The 3D forest floor (understory_floor.gd) grows where the biome map has forest floor
-			// and the stand, crown cover averaged over about 40 m, is closed enough. Past its rings
-			// the ground carries the floor's mean colour, so the floor ends in no edge.
-			// The share of the colour that is that floor: it takes the floor plants' ambient and
-			// sun facing below and in light() (RENDER-88).
-			float understory_share = 0.0;
-			vec2 understory_uv = var_world_pos.xz / UNDERSTORY_TILE_M;
-			vec2 understory_dx = dFdx(understory_uv);
-			vec2 understory_dy = dFdy(understory_uv);
-			vec3 weights = floor_weights(var_world_pos.xz);
-			if (weights.r > 0.0) {
+			if (understory_share > 0.0) {
 				int layer = weights.b > 0.0 ? UNDERSTORY_LAKESHORE_SET : (weights.g >= 1.0 ? 1 : 0);
 				vec3 understory_far = floor_material(layer, var_world_pos.xz, understory_dx, understory_dy);
 				if (weights.g > 0.0 && weights.g < 1.0) {
 					understory_far = mix(understory_far,
 						floor_material(1, var_world_pos.xz, understory_dx, understory_dy), weights.g);
 				}
-				#ifdef TERRAIN_BACKDROP
-				// Backdrop cover has only the crown channel.
-				float crowns = land_cover;
-				float open_share = max(weights.g, weights.b);
-#else
-				float crowns = understory_stand(land_cover_texel);
-				float open_share = understory_open_share(land_cover_texel);
-#endif
 				float closed = smoothstep(UNDERSTORY_STAND_RAMP.x, UNDERSTORY_STAND_RAMP.y, crowns);
 				// The terrain's own canopy shade darkens it further than the floor's duff, which
 				// the plants' light reaches; UNDERSTORY_FAR_LIFT matches the two at the ring edge.
@@ -1104,12 +1115,6 @@ void fragment() {
 				// a pale band along every lake.
 				float lift = layer == UNDERSTORY_LAKESHORE_SET ? 1.0
 					: mix(UNDERSTORY_FAR_LIFT, 1.0, open_share * (1.0 - closed));
-				understory_share = understory_ground_share(var_world_pos.xz, crowns, open_share);
-#ifndef TERRAIN_BACKDROP
-				// Match the floor lattice on soil between exposed backs.
-				understory_share = max(understory_share, 0.88 * smoothstep(0.035, 0.23, land_cover_texel.a));
-#endif
-				understory_share *= weights.r * (1.0 - smoothstep(0.0, 0.62, care));
 				color = mix(color, understory_far * lift, understory_share);
 			}
 			// The patch's coarse slab still owns the distant backs. Only
