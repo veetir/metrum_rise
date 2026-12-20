@@ -42,7 +42,7 @@ const MOON_DISK_DAY_SCALE := 0.35
 # one's light (really nearer a tenth), a thin crescent next to nothing.
 const MOON_PHASE_EXPONENT := 2.0
 
-const SUN_ENERGY_PEAK := 1.65
+const SUN_ENERGY_PEAK := 1.56
 const SUN_INDIRECT_ENERGY_PEAK := 0.35
 
 # Shadow fill (`RENDER-86`): a share of the sun moved into the sky fill while the sun keys the
@@ -74,7 +74,7 @@ const STOP_ELEVATION_DEG := [-16.0, -8.0, -4.0, -1.2, 0.0, 2.5, 6.0, 14.0, 26.0,
 # Sky display grade, in linear light before AgX.
 const EXPOSURE := 18.0
 const SATURATION := 1.25
-const WARMTH := 0.035
+const WARMTH := 0.055
 static var air := SkyAtmosphere.new()
 
 # How far the ground albedo is pulled toward its own luminance. Night is desaturated, not just
@@ -310,10 +310,13 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0, day_of_y
 
 	# Exposure rises as the solar path through dense air lengthens. A blue
 	# diffuse floor carries civil twilight when direct scattering dies out.
-	var civil := smoothstep(-13.0, -5.0, elevation) * (1.0 - smoothstep(-4.0, 5.0, elevation))
+	var civil := smoothstep(-13.0, -5.0, elevation) * (1.0 - smoothstep(-4.0, 4.0, elevation))
 	var exposure := EXPOSURE * (1.0 + 0.7 * (1.0 - smoothstep(-5.0, 16.0, elevation)))
-	out.sky_gain = Vector3(0.79, 1.05, 2.15) * exposure
-	out.twilight = Vector3(0.002, 0.004, 0.010) + Vector3(0.19, 0.33, 0.64) * civil
+	# Ease off the AgX blue compensation at grazing angles. The solar
+	# meridian stays warm without tinting the opposite sky orange.
+	var golden := smoothstep(0.0, 9.0, elevation) * (1.0 - smoothstep(12.0, 26.0, elevation))
+	out.sky_gain = Vector3(0.74 + 0.26 * civil, 1.02 + 0.18 * civil, 2.15).lerp(Vector3(0.39, 0.39, 0.48), golden) * exposure
+	out.twilight = Vector3(0.002, 0.004, 0.010) + Vector3(0.21, 0.38, 0.77) * civil
 	var fill_color := Color(out.twilight.x, out.twilight.y, out.twilight.z)
 	var horizon := air.horizon(elevation)
 	var gain := Color(out.sky_gain.x, out.sky_gain.y, out.sky_gain.z)
@@ -325,14 +328,17 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0, day_of_y
 	out.sky_radiance_scale = 0.34
 	out.fog_color = (horizon_light * 0.52).linear_to_srgb()
 	var diffuse := air.ambient(elevation)
-	var bounce := Color(0.009, 0.013, 0.023) + fill_color * 0.09
+	var bounce := Color(0.009, 0.013, 0.023) + fill_color * 0.165
 	var ambient := diffuse * Color(10.5, 7.1, 3.1) + bounce
 	out.ambient_color = (ambient / 0.44).linear_to_srgb()
 	out.ambient_energy = 0.44
 	out.ambient_light_scale = Color(ambient.r / 0.112, ambient.g / 0.151, ambient.b / 0.151)
 	out.ambient_desaturation = _float_at(AMBIENT_DESATURATION, at)
-	out.cloud_shadow = _color_at(CLOUD_SHADOW, at).lerp(out.ambient_color * 1.5, 0.28 + 0.5 * civil)
-	out.cloud_light = _color_at(CLOUD_LIGHT, at).lerp(out.ambient_color * 1.8, civil)
+	out.cloud_shadow = _color_at(CLOUD_SHADOW, at).lerp(out.ambient_color * 1.25, 0.28 + 0.5 * civil)
+	out.cloud_light = _color_at(CLOUD_LIGHT, at).lerp(out.ambient_color * 1.45, civil)
+	var cloud_exposure := 1.0 - 0.27 * golden
+	out.cloud_shadow *= cloud_exposure
+	out.cloud_light *= cloud_exposure
 	var direct := air.direct(elevation) * Color(1.0, 1.0 - WARMTH, 1.0 - 2.0 * WARMTH)
 	var tint := (direct / maxf(direct.r, 0.001)).linear_to_srgb()
 

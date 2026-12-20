@@ -403,6 +403,12 @@ func _apply_weather_globals(sample: DayCycleConfig.Sample) -> void:
 	var simulated := _simulation != null and _simulation.has_method("get_weather_clouds")
 	if simulated:
 		clouds = _simulation.get_weather_clouds()
+	# The march and the cubemap take the same attenuated sky fill under a
+	# closed deck. Preserve the authored contrast between lit and shaded cloud.
+	var deck := smoothstep(0.8, 1.0, clouds.z)
+	var fill := 1.0 - 0.18 * deck * smoothstep(0.0, 14.0, sample.sun_elevation_deg)
+	sample.cloud_shadow *= fill
+	sample.cloud_light *= fill
 	RenderingServer.global_shader_parameter_set("weather_clouds", clouds)
 	var wind := Vector4(_local_wind_clock_s, 1.0, 0.0, 0.0)
 	if simulated:
