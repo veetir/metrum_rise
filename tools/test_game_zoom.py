@@ -12,6 +12,8 @@ class ZoomTest(unittest.TestCase):
         image.paste('red', (85, 85, 115, 115))
         self.assertEqual(patch_rgb(image, 16), [255, 0, 0])
         self.assertEqual(patch_rgb(image, 8), [63.75, 0, 0])
+        image.paste('blue', (0, 0, 30, 30))
+        self.assertEqual(patch_rgb(image, 16, (.05, .05)), [0, 0, 255])
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)
             rows = [dict(ms=t, tri=42, range=16) for t in (1, 10, 11)]

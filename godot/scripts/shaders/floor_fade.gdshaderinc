@@ -7,6 +7,7 @@
 
 // Materials outside the floor keep the default band, which drops nothing.
 // A resident reduced draw without its full counterpart keeps its inner edge.
+instance uniform float floor_cut = 1.0;
 instance uniform bool floor_hold = false;
 uniform vec2 floor_fade_m = vec2(1.0e9, 2.0e9);
 // The band over which a reduced model takes over from its full one (understory_floor.gd
@@ -27,10 +28,29 @@ float floor_fade_hash(vec2 xz) {
 	return float(h & 0xffffu) / 65536.0;
 }
 
+// Separate publication from distance thinning so partially visible bands
+// do not wait until the last frame to start appearing.
+float floor_rank(vec2 xz) {
+	return floor_fade_hash(xz.yx + vec2(17.0, 31.0));
+}
+
+bool floor_published(vec2 xz) {
+	if (floor_cut >= 1.0) {
+		return true;
+	}
+	float rank = floor_rank(xz);
+	return floor_cut < 0.0 ? rank >= -floor_cut : rank < floor_cut;
+}
+
 // Whether the floor plant at `origin` is drawn from `main_camera`. Call from vertex(), where
 // MODEL_MATRIX includes the MultiMesh instance's transform.
 bool floor_fade_keeps(vec3 origin, vec3 main_camera) {
 	float share = 1.0 - smoothstep(floor_fade_m.x, floor_fade_m.y, distance(origin, main_camera));
 	float taken = 1.0 - smoothstep(floor_fade_in_m.x, floor_fade_in_m.y, distance(origin, main_camera));
+#ifndef FLOOR_DUFF
+	if (!floor_published(origin.xz)) {
+		return false;
+	}
+#endif
 	return floor_fade_hash(origin.xz) < share && (floor_hold || floor_fade_hash(origin.xz) >= taken);
 }

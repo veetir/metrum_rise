@@ -12,8 +12,9 @@
 #include "res://scripts/shaders/terrain_brush.gdshaderinc"
 #include "res://scripts/shaders/vegetation_brush.gdshaderinc"
 
-// Far draw origin, child width and 16 resident bits (zero width on individual cards).
-instance uniform vec4 floor_children = vec4(0.0);
+// Far draw origin, child width and four packed progress rows (zero width on individual cards).
+instance uniform vec3 floor_children = vec3(0.0);
+instance uniform vec4 floor_rows = vec4(0.0);
 uniform sampler2DArray albedo_atlas : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2DArray normal_atlas : filter_linear_mipmap, repeat_disable;
 // One row per layer: texels 0-63 each baked view's coverage rectangle (frame UV), texel 64 the
@@ -223,16 +224,16 @@ void vertex() {
 	if (stroke_lift != 0.0) {
 		VERTEX += inverse(mat3(MODEL_MATRIX)) * vec3(0.0, stroke_lift, 0.0);
 	}
-	// The plant's reduced model still draws it, or the ring has dropped it.
-	if (!floor_fade_keeps(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz)) {
-		bool hide = true;
-		if (floor_children.z > 0.0 && view_distance_m < floor_fade_in_m.y) {
-			ivec2 cell = ivec2(clamp((MODEL_MATRIX[3].xz - floor_children.xy) / floor_children.z, vec2(0.0), vec2(3.0)));
-			hide = (int(floor_children.w) & (1 << (cell.y * 4 + cell.x))) != 0;
-		}
-		if (hide) {
-			VERTEX = vec3(0.0);
-		}
+	vec3 root = MODEL_MATRIX[3].xyz;
+	bool keep = floor_fade_keeps(root, MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
+	if (!keep && floor_children.z > 0.0 && view_distance_m < floor_fade_in_m.y && floor_published(root.xz)) {
+		ivec2 cell = ivec2(clamp((root.xz - floor_children.xy) / floor_children.z, vec2(0.0), vec2(3.0)));
+		int code = (int(floor_rows[cell.y]) >> (4 * cell.x)) & 15;
+		float ready = float(code & 7) * 0.25;
+		keep = (floor_rank(root.xz) >= ready) != (code >= 8);
+	}
+	if (!keep) {
+		VERTEX = vec3(0.0);
 	}
 }
 

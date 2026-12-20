@@ -6,11 +6,11 @@ from statistics import median
 from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 
-def patch_rgb(image, distance):
-    # Central square spanning 0.3 projected frame heights at the 8 m stop.
-    x, y = image.width // 2, image.height // 2
+def patch_rgb(image, distance, cursor=(.5, .5)):
+    # Cursor square spanning 0.3 projected frame heights at the 8 m stop.
+    x, y = round(image.width * cursor[0]), round(image.height * cursor[1])
     r = max(1, round(1.2 * image.height / distance))
-    return ImageStat.Stat(image.crop((x-r, y-r, x+r, y+r))).mean
+    return ImageStat.Stat(image.crop((max(0, x-r), max(0, y-r), min(image.width, x+r), min(image.height, y+r)))).mean
 
 
 def score(folder):
@@ -21,7 +21,7 @@ def score(folder):
     for i, row in enumerate(rows):
         with Image.open(folder / f'{i:04}.png') as source:
             image = source.convert('RGB')
-        rgb = patch_rgb(image, row['range'])
+        rgb = patch_rgb(image, row['range'], row.get('cursor', (.5, .5)))
         row['rgb'] = rgb
         row['Y'] = sum(a*b for a, b in zip(rgb, (.2126, .7152, .0722)))
         # Maximum mean absolute channel change in a screen tile, including motion.

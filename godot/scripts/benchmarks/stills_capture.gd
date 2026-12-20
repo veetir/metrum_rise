@@ -154,7 +154,7 @@ func _shoot(shot: Dictionary) -> void:
 					cost["floor_mesh_warm_ms"] = floor_node.mesh_warm_us / 1000.0
 				var steps := int(view.get("zoom_steps", _job.get("zoom_steps", 0)))
 				if steps != 0:
-					await _zoom(out.path_join(label + "_zoom"), steps)
+					await _zoom(out.path_join(label + "_zoom"), steps, view.get("cursor", [0.5, 0.5]))
 				records.append({"image": label + ".png", "view": view["name"], "hour": float(hour),
 					"textured": textured, "settled": settled, "saved": saved,
 					"camera": _vector(get_root().get_camera_3d().global_position), "cost": cost,
@@ -434,11 +434,12 @@ func _vector(v: Vector3) -> Array:
 	return [v.x, v.y, v.z]
 
 # Time a cold traverse before replaying it with synchronous readbacks. Keep the
-# centre ray fixed so a crop proportional to inverse range tracks one patch.
-func _zoom(folder: String, steps: int) -> void:
+# cursor ray fixed so a crop proportional to inverse range tracks one patch.
+func _zoom(folder: String, steps: int, cursor: Array) -> void:
 	var cam := root.get_camera_3d()
 	var start := cam.global_position
-	var ray := -cam.global_basis.z
+	var uv := Vector2(cursor[0], cursor[1])
+	var ray := cam.project_ray_normal(root.get_visible_rect().size * uv)
 	var distance := 0.0
 	for metre in 3000:
 		var point := start + ray * metre
@@ -472,8 +473,9 @@ func _zoom(folder: String, steps: int) -> void:
 				rows[i]["replay_ms"] = (now - last) / 1000.0
 				last = Time.get_ticks_usec()
 			else:
-				rows.append({"range": metres, "ms": (now - last) / 1000.0,
+				rows.append({"cursor": cursor, "range": metres, "ms": (now - last) / 1000.0,
 					"tri": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME),
+					"draws": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME),
 					"pipelines": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW)})
 				last = now
 	DisplayServer.window_set_vsync_mode(vsync)

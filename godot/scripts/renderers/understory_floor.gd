@@ -201,13 +201,21 @@ const DUFF := {
 }
 const FAR_BAND_M := Vector2(15.0, 45.0)
 
+# Four bits per child, four children per float. Bit 3 marks an outgoing child.
+const FADE_STEPS := 4
+
 class Chunk:
+	var progress := FADE_STEPS
+	var outgoing: Node3D
+	var previous_land := false
+	var previous_water := false
 	var key: Vector2i
 	var level := -1
 	var individuals := false
 	var node: Node3D
 	## Grass exclusion per metre. Zero means missing, 1..254 soil, 255 slab.
-	var cover: PackedByteArray
+	var cover: Image
+	var previous_cover: Image
 	## get_floor_revision over the chunk when its build began.
 	var ground_revision := 0
 	## Whether its biome grid holds water, so its revision reaches FIELD_REACH_M around it.
@@ -262,6 +270,8 @@ var _far := {}
 var _far_building: Dictionary = {}
 var _mask_origin := Vector2(INF, INF)
 var _mask_texture: ImageTexture
+var _mask_image: Image
+var _mask_steps: Array[Image] = []
 var _mask_dirty := false
 ## Per-frame build time; METRUM_UNDERSTORY_BUDGET_US raises it for stills.
 var _budget_us := BUILD_BUDGET_US
@@ -280,6 +290,16 @@ var mesh_warm_us := 0
 var instances_drawn := 0
 
 func _ready() -> void:
+	# The exclusion follows the floor draw. Reuse these metre-cell cuts for
+	# all edits so publication needs only blits, with no change to blade rules.
+	var side := int(CHUNK_M / MASK_TEXEL_M)
+	for step in range(1, FADE_STEPS):
+		var cut := Image.create(side + 1, side + 1, false, Image.FORMAT_LA8)
+		for y in side:
+			for x in side:
+				if _hash(x, y) % FADE_STEPS < step:
+					cut.set_pixel(x, y, Color.WHITE)
+		_mask_steps.append(cut)
 	_sim = get_parent().get_node_or_null("SimulationNode")
 	_terrain = get_parent().get_node_or_null("Terrain")
 	if _debug:
@@ -393,6 +413,8 @@ func rebuild_from_simulation_state() -> void:
 	for key: Vector2i in _chunks.keys():
 		_drop(key)
 	for entry: Dictionary in _far.values():
+		if entry.get("outgoing") != null:
+			entry.outgoing.queue_free()
 		if entry.node != null:
 			entry.node.queue_free()
 	_far.clear()
@@ -449,6 +471,9 @@ func _process(_delta: float) -> void:
 	# past the plants for seconds after a zoom in.
 	# A stale draw uses the existing zoom catch-up allowance. Select once
 	# on idle frames, and keep the outgoing draw until _finish publishes.
+	var fade_start := Time.get_ticks_usec()
+	_advance_fades()
+	var fade_us := Time.get_ticks_usec() - fade_start
 	var next := _next_chunk(wanted, eye, height)
 	var far_next := _next_far(far_wanted)
 	var near_edit: bool = _chunks.has(next) and _chunks[next].level < 0
@@ -462,7 +487,7 @@ func _process(_delta: float) -> void:
 			_far_building = {}
 	var urgent := near_edit or far_edit or (wanted.has(next) and _chunk_distance(next, eye, height) < PATCH_SWITCH_M)
 	_frame_budget_us = maxi(_budget_us, CATCH_UP_BUDGET_US) if urgent else _budget_us
-	var started := Time.get_ticks_usec()
+	var started := Time.get_ticks_usec() - fade_us
 	while Time.get_ticks_usec() - started < _frame_budget_us:
 		if _building.is_empty() and _far_building.is_empty():
 			var near_d := _chunk_distance(next, eye, height) if wanted.has(next) else INF
@@ -654,7 +679,7 @@ func _next_chunk(wanted: Dictionary, eye: Vector2, height: float) -> Vector2i:
 	var best_d := INF
 	for key: Vector2i in wanted:
 		var chunk: Chunk = _chunks.get(key)
-		if chunk != null and chunk.level == wanted[key]:
+		if chunk != null and (chunk.level == wanted[key] or chunk.progress < FADE_STEPS):
 			continue
 		var d := _chunk_distance(key, eye, height)
 		if chunk != null and chunk.level < 0:
@@ -744,12 +769,16 @@ func _show_near(shown: bool) -> void:
 	for chunk: Chunk in _chunks.values():
 		if chunk.node != null:
 			chunk.node.visible = shown
+		if chunk.outgoing != null:
+			chunk.outgoing.visible = shown
 	_mask_dirty = true
 
 func _drop(key: Vector2i) -> void:
 	var chunk: Chunk = _chunks[key]
 	if chunk.node != null:
 		chunk.node.queue_free()
+	if chunk.outgoing != null:
+		chunk.outgoing.queue_free()
 	_chunks.erase(key)
 	_refresh_parent(key)
 	_mask_dirty = true
@@ -1132,7 +1161,14 @@ func _finish(build: Dictionary) -> void:
 		chunk = Chunk.new()
 		chunk.key = key
 		_chunks[key] = chunk
-	if chunk.node != null:
+	chunk.previous_land = chunk.individuals
+	chunk.previous_water = chunk.node != null
+	# Within a ready tier the distance shader already pairs matching plants.
+	if chunk.level < 0 or chunk.individuals != (nearest < PATCH_SWITCH_M):
+		chunk.outgoing = chunk.node
+		chunk.progress = 1
+		_fade_pair(node, chunk.outgoing, 1)
+	elif chunk.node != null:
 		chunk.node.queue_free()
 	chunk.node = node
 	chunk.level = level
@@ -1147,7 +1183,8 @@ func _finish(build: Dictionary) -> void:
 		for i in side - 1:
 			var k := j * side + i
 			mask[k] = 255 if _touches_slab(open, k, side) else clampi(mask[k], 1, 254)
-	chunk.cover = mask
+	chunk.previous_cover = chunk.cover if chunk.progress < FADE_STEPS else null
+	chunk.cover = Image.create_from_data(side, side, false, Image.FORMAT_R8, mask)
 	chunk.ground_revision = build["ground_revision"]
 	chunk.wet = build["wet"]
 	chunk.biome_generation = build["biome_generation"]
@@ -1288,8 +1325,10 @@ func _duff_material() -> Material:
 	var lit: ShaderMaterial = TreeSpecies.WindowMaterials.create(material, false,
 		TreeSpecies.WindowMaterials.DEFAULT_BRIGHTNESS, Vector2.ZERO, false, true)
 	var shader := Shader.new()
-	shader.code = lit.shader.code.replace("	base *= COLOR;",
+	shader.code = lit.shader.code.replace("#define WINDOW_FLOOR_FADE",
+		"#define WINDOW_FLOOR_FADE\n#define FLOOR_DUFF").replace("	base *= COLOR;",
 		"	vec2 duff_xz = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xz;\n"
+		+ "	if (!floor_published(duff_xz)) { discard; }\n"
 		+ "	vec2 duff_uv = duff_xz / UNDERSTORY_TILE_M;\n"
 		+ "	vec3 duff_far = vec3(UV, UV2.x) * understory_ground_layer_detail(int(UV2.y + 0.5), duff_xz,"
 		+ " dFdx(duff_uv), dFdy(duff_uv));\n"
@@ -1521,6 +1560,8 @@ func _far_wanted(eye: Vector2, height: float) -> Dictionary:
 			var far_node: Node3D = entry["node"]
 			if far_node != null:
 				far_node.visible = shown
+			if entry.outgoing != null:
+				entry.outgoing.visible = shown
 	if not shown:
 		return wanted
 	if not _patch_sets.is_empty():
@@ -1537,6 +1578,8 @@ func _far_wanted(eye: Vector2, height: float) -> Dictionary:
 			var node: Node = _far[key]["node"]
 			if node != null:
 				node.queue_free()
+			if _far[key].outgoing != null:
+				_far[key].outgoing.queue_free()
 			_far.erase(key)
 	if not _far_building.is_empty() and not wanted.has(_far_building["key"]):
 		_far_building = {}
@@ -1547,7 +1590,7 @@ func _next_far(wanted: Dictionary) -> Vector2i:
 	var best := Vector2i(1 << 30, 0)
 	var best_d := INF
 	for key: Vector2i in wanted:
-		if int(_far.get(key, {}).get("revision", -1)) == _stamp:
+		if _far.has(key) and (_far[key].revision == _stamp or _far[key].get("progress", FADE_STEPS) < FADE_STEPS):
 			continue
 		var d := float(wanted[key]) - (PATCH_END_M.y if _far.has(key) else 0.0)
 		if d < best_d:
@@ -1705,9 +1748,7 @@ func _place_patch(build: Dictionary, cell: Vector2i) -> void:
 
 func _finish_far(build: Dictionary) -> void:
 	var key: Vector2i = build["key"]
-	var old: Node = _far.get(key, {}).get("node")
-	if old != null:
-		old.queue_free()
+	var old: Node3D = _far[key].node if _far.has(key) else null
 	var node: MultiMeshInstance3D = null
 	var list: Array = build["transforms"]
 	if not list.is_empty():
@@ -1734,7 +1775,8 @@ func _finish_far(build: Dictionary) -> void:
 		node.visible = _far_shown
 		node.name = "Far_%d_%d" % [key.x, key.y]
 		add_child(node)
-	_far[key] = {"land": land, "water": water_draw, "node": node, "revision": build["revision"], "ground": build["ground_revision"],
+	_fade_pair(node, old, 1)
+	_far[key] = {"progress": 1, "outgoing": old, "land": land, "water": water_draw, "node": node, "revision": build["revision"], "ground": build["ground_revision"],
 		"wet": build["wet"], "biome": build["biome_generation"]}
 	_publish_children(key)
 	if _debug:
@@ -1760,17 +1802,26 @@ func _update_mask(eye: Vector2) -> void:
 		return
 	_mask_dirty = false
 	var size := int((2 * reach + 1) * CHUNK_M / MASK_TEXEL_M)
-	var image := Image.create(size, size, false, Image.FORMAT_R8)
+	if _mask_image == null:
+		_mask_image = Image.create(size, size, false, Image.FORMAT_R8)
+	var image := _mask_image
+	image.fill(Color.BLACK)
 	var per := int(CHUNK_M / MASK_TEXEL_M)
 	# Hidden chunks thin no grass.
-	for key: Vector2i in (_chunks if _near_shown else {}):
+	for key: Vector2i in _chunks:
+		if not _near_shown:
+			break
 		var chunk: Chunk = _chunks[key]
-		var n := int(sqrt(chunk.cover.size()))
-		if n < per:
+		if chunk.cover.get_width() < per:
 			continue
 		var base := Vector2i(((Vector2(key) * CHUNK_M - origin) / MASK_TEXEL_M).round())
-		var piece := Image.create_from_data(n, n, false, Image.FORMAT_R8, chunk.cover)
-		image.blit_rect(piece, Rect2i(0, 0, per, per), base)
+		var rect := Rect2i(0, 0, per, per)
+		if chunk.progress < FADE_STEPS:
+			if chunk.previous_cover != null:
+				image.blit_rect(chunk.previous_cover, rect, base)
+			image.blit_rect_mask(chunk.cover, _mask_steps[chunk.progress - 1], rect, base)
+		else:
+			image.blit_rect(chunk.cover, rect, base)
 	if _mask_texture == null or _mask_texture.get_size() != Vector2(size, size):
 		_mask_texture = ImageTexture.create_from_image(image)
 	else:
@@ -1789,29 +1840,71 @@ func _update_mask(eye: Vector2) -> void:
 			material.set_shader_parameter("understory_world_bounds", bounds)
 			material.set_shader_parameter("understory_fade_m", FLOOR_FADE_M)
 
-# Each 96 m draw covers 4 x 4 near chunks. Publish only on install/drop.
+# Each 96 m draw covers 4 x 4 near chunks. Refresh as a child fades.
 # Water individuals survive even in a chunk built without land individuals.
 func _refresh_parent(key: Vector2i) -> void:
 	var parent := Vector2i((Vector2(key) * (CHUNK_M / FAR_CHUNK_M)).floor())
 	if _far.has(parent):
 		_publish_children(parent)
 
-func _child_masks(parent: Vector2i) -> Vector2i:
-	var masks := Vector2i.ZERO
+# A signed cut selects complementary subsets of the old and new draws.
+func _fade_draws(node: Node3D, cut: float) -> void:
+	if node == null:
+		return
+	if node is GeometryInstance3D:
+		node.set_instance_shader_parameter(&"floor_cut", cut)
+	for i in node.get_child_count():
+		node.get_child(i).set_instance_shader_parameter(&"floor_cut", cut)
+
+func _fade_pair(node: Node3D, old: Node3D, step: int) -> void:
+	var cut := float(step) / FADE_STEPS
+	_fade_draws(node, cut)
+	if old != null:
+		if step == FADE_STEPS:
+			old.queue_free()
+		else:
+			_fade_draws(old, -cut)
+
+func _advance_fades() -> void:
+	for key: Vector2i in _chunks:
+		var chunk: Chunk = _chunks[key]
+		if chunk.progress < FADE_STEPS:
+			chunk.progress += 1
+			_fade_pair(chunk.node, chunk.outgoing, chunk.progress)
+			if chunk.progress == FADE_STEPS:
+				chunk.outgoing = null
+				chunk.previous_cover = null
+			_mask_dirty = true
+			_refresh_parent(key)
+	for key: Vector2i in _far:
+		var entry: Dictionary = _far[key]
+		if entry.progress < FADE_STEPS:
+			entry.progress += 1
+			_fade_pair(entry.node, entry.outgoing, entry.progress)
+			if entry.progress == FADE_STEPS:
+				entry.outgoing = null
+
+func _child_progress(parent: Vector2i, water: bool) -> Vector4:
+	var rows := Vector4.ZERO
 	for i in 16:
 		var chunk: Chunk = _chunks.get(parent * 4 + Vector2i(i % 4, i / 4))
-		if chunk != null:
-			masks.y |= 1 << i
-			if chunk.individuals:
-				masks.x |= 1 << i
-	return masks
+		if chunk == null:
+			continue
+		var before := chunk.previous_water if water else chunk.previous_land
+		var after := water or chunk.individuals
+		var value := 0
+		if after:
+			value = FADE_STEPS if before else chunk.progress
+		elif before and chunk.progress < FADE_STEPS:
+			value = 8 | chunk.progress
+		rows[i / 4] += value << (4 * (i % 4))
+	return rows
 
 func _publish_children(parent: Vector2i) -> void:
 	var entry: Dictionary = _far[parent]
-	var masks := _child_masks(parent)
 	var origin := Vector2(parent) * FAR_CHUNK_M
 	for channel in 2:
 		var draw: MultiMeshInstance3D = entry["land" if channel == 0 else "water"]
 		if draw != null:
-			draw.set_instance_shader_parameter(&"floor_children",
-				Vector4(origin.x, origin.y, CHUNK_M, masks[channel]))
+			draw.set_instance_shader_parameter(&"floor_children", Vector3(origin.x, origin.y, CHUNK_M))
+			draw.set_instance_shader_parameter(&"floor_rows", _child_progress(parent, channel == 1))
