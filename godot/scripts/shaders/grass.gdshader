@@ -229,7 +229,8 @@ void vertex() {
 		// Where the terrain draws forest floor, no blade grows, whether or not the 3D floor has
 		// loaded there yet: the floor's cover mask alone let a fast zoom into a forest show a sward
 		// first. The share is the terrain's own (understory_share.gdshaderinc).
-		int floor_set = biome_world_bounds.z > 0.0 ? understory_set(understory_class_at(xz)) : -1;
+		// Draw one floor/open choice per clump, independent of blade rejection.
+		int floor_set = cell_random(cell, 443u + part_salt) < floor_weights(xz).r ? 0 : -1;
 		meadow = float(even && floor_set < 0 && cover < 0.35);
 		float floor_ground = biome_world_bounds.z > 0.0 ? understory_share_at(xz, land, floor_set) : 0.0;
 		// The resident mask can uncover a gap between shrubs even under a closed crown.

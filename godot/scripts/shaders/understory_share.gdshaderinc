@@ -5,30 +5,6 @@
 // which grows no blade there; and where bedrock shows through both (VEG-48). Needs biome_class.gdshaderinc and the land_cover_texture and
 // land_cover_world_bounds uniforms.
 
-// The floor set a biome class grows, as an index into understory_floor.gd SET_NAMES, or -1 where
-// the class is grass and grows no floor: the ground looks (VEG-45), matching BIOME_SETS there.
-int understory_set(int id) {
-	if (id == 0 || id == 1 || id == 4 || id == 5 || id == 10) return 0; // forest floor: mesic
-	// Rocky forest grows the mesic floor on its soil: its rock is the exposed bedrock share
-	// (understory_rock_share), not a lichen carpet over the whole class, which drew every mapped
-	// rocky polygon as one hard-edged pale blob from the air (VEG-48).
-	if (id == 3) return 0;
-	if (id == 2 || id == 9) return 1; // rock heath: dry_heath
-	// Shore: lakeshore, and the dry rim of a water texel (an 8 m texel is water where its sample
-	// is, so the bank above the drawn waterline inside it is land; the bed colour covers the rest).
-	if (id == 7 || id == 11) return 6;
-	return -1;
-}
-// The rock heath and shore sets grow their floor without the stand ramp: the open-canopy share
-// that says where is built in Rust with the land cover (OPEN_CANOPY_CLASSES in land_cover.rs).
-// The class at a point with the floor's border jitter (understory_floor.gd _set_at,
-// BORDER_JITTER_M), so the terrain's class edges wander with the floor's instead of following
-// the 8 m texels in straight steps.
-int understory_class_at(vec2 world_xz) {
-	vec2 jitter = vec2(sin(world_xz.x * 0.31 + sin(world_xz.y * 0.23) * 2.0),
-		cos(world_xz.y * 0.29 + sin(world_xz.x * 0.19) * 2.0));
-	return biome_class_at(world_xz + jitter * 3.5);
-}
 // The floor's stand and open-ground inputs come with the crown cover in the patch's land cover
 // texture (Rust `Coverage::floor_bytes`, VEG-52): G the crown cover averaged over the 5 x 5 texels
 // (40 m) around each 8 m texel, stored as its square root; B the share of open-canopy classes
@@ -75,6 +51,19 @@ float understory_wander(vec2 world_xz) {
 		mix(understory_wander_hash(c + ivec2(0, 1)), understory_wander_hash(c + ivec2(1, 1)), u.x),
 		u.y) * 2.0 - 1.0;
 }
+// Forest coverage, dry share and lakeshore. Match the CPU placement grid's
+// warp. Keep the bank categorical so the waterline never gains forest duff.
+vec3 floor_weights(vec2 xz) {
+	if (biome_world_bounds.z <= 0.0) return vec3(0.0);
+	vec2 jitter = vec2(sin(xz.x * 0.31 + sin(xz.y * 0.23) * 2.0),
+		cos(xz.y * 0.29 + sin(xz.x * 0.19) * 2.0));
+	vec2 uv = (xz + jitter * 3.5 - biome_world_bounds.xy) / biome_world_bounds.zw;
+	vec3 weights = textureLod(biome_texture, uv, 0.0).rgb;
+	if (weights.b >= 0.5) return vec3(1.0, 0.0, 1.0);
+	float dry = weights.g / max(weights.r, 0.0001);
+	return vec3(smoothstep(0.12, 0.88, weights.r), dry, 0.0);
+}
+
 // The forest floor's share of the ground from the stand's crowns and the open-canopy share: the
 // stand ramp over the crowns (wandering by up to UNDERSTORY_WANDER so the edge is no contour of
 // the 8 m field), then mixed toward 1 by the open share, so an open-canopy class edge blends over the

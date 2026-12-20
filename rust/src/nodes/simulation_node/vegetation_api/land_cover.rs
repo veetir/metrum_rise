@@ -341,17 +341,14 @@ impl Coverage {
     }
 }
 
-// The class the terrain reads for the floor at `at` (`understory_class_at`): the point moved by
-// the floor's border jitter, the class of the 8 m texel it lands in, as the patch's biome
-// texture holds it (`biome_texels`, the primary at the texel centre).
+// Open-canopy taps follow the native samples through the floor's warp.
 fn floor_class(biomes: &BiomeMap, at: Vector2) -> Biome {
     let jitter = Vector2::new(
         (at.x * 0.31 + (at.y * 0.23).sin() * 2.0).sin(),
         (at.y * 0.29 + (at.x * 0.19).sin() * 2.0).cos(),
     );
     let p = at + jitter * 3.5;
-    let texel = (p / TEXEL_M).floor() * TEXEL_M + Vector2::splat(TEXEL_M * 0.5);
-    biomes.biome_at(texel.x, texel.y).primary
+    biomes.class_at(p.x, p.y)
 }
 
 /// A terrain patch's land cover prepared off the main thread (`RENDER-32-M`): the inputs and the

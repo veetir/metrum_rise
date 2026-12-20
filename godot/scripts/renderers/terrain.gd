@@ -2006,11 +2006,11 @@ func _commit_patch_land_cover(patch: Dictionary, stage: Dictionary) -> void:
 	material.set_shader_parameter("land_cover_world_bounds", stage["world_bounds"])
 	_patch_parameters_changed(patch, LAND_COVER_PARAMETERS)
 
-# The patch's biome texture (`VEG-41`): 66 x 66 class ids from the render snapshot, rebuilt at a
+# The patch's biome texture (`VEG-41`): native floor weights from the render snapshot, rebuilt at a
 # build only when the map's revision moved since the patch took it (a world was replaced or a
 # brush stroke ended), so a payload that only changed the ground costs one revision read; the
 # brush's own stamps reach built patches through `_sync_biome_edits`. A patch without one reads
-# class -1. `force` rebuilds it whatever the revision.
+# zero cover. `force` rebuilds it whatever the revision.
 func _commit_patch_biome(key: Vector2i, patch: Dictionary, force := false) -> void:
 	var revision: int = simulation_node.get_biome_map_revision()
 	if not force and int(patch.get("biome_revision", -1)) == revision:
@@ -2019,7 +2019,7 @@ func _commit_patch_biome(key: Vector2i, patch: Dictionary, force := false) -> vo
 	if data.is_empty():
 		return
 	var image := Image.create_from_data(int(data["width"]), int(data["height"]), false,
-		Image.FORMAT_R8, data["bytes"])
+		Image.FORMAT_RGBA8, data["bytes"])
 	var material: ShaderMaterial = patch["material"] as ShaderMaterial
 	material.set_shader_parameter("biome_texture", ImageTexture.create_from_image(image))
 	material.set_shader_parameter("biome_world_bounds", data["world_bounds"])
@@ -2041,6 +2041,7 @@ func _sync_biome_edits() -> void:
 				continue
 			if simulation_node.get_biome_patch_generation(key) != int(patch["biome_generation"]):
 				_commit_patch_biome(key, patch, true)
+	_backdrop.sync_floor(simulation_node)
 	_biome_debug.follow(simulation_node)
 
 func _sync_land_cover() -> void:

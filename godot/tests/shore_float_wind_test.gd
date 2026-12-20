@@ -65,8 +65,8 @@ func _levels() -> void:
 	var bytes := PackedByteArray()
 	for j in 6:
 		for i in 6:
-			bytes.append(Floor.LAKESHORE_BIOME if i == 0 else Floor.WATER_BIOME)
-	var biome := {"origin": Vector2(-8, -8), "texel_m": 8.0, "width": 6, "height": 6, "bytes": bytes}
+			bytes.append_array(PackedByteArray([0, 0, 255, 7 if i == 0 else 11]))
+	var biome := {"world_bounds": Vector4(-8, -8, 48, 48), "width": 6, "height": 6, "bytes": bytes}
 	var build := {"origin": Vector2.ZERO, "n": n, "level": 0, "ground": _water_ground(n, 5.0, 0.5),
 		"biome": biome, "transforms": {}, Floor.IMPOSTOR_KEY: [], Floor.WATER_IMPOSTOR_KEY: []}
 	# A full reed bed and lily cover (get_water_plant_grid), so every water placement stands.

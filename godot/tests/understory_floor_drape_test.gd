@@ -138,8 +138,8 @@ func _steep_patches() -> void:
 		cover.fill(255)
 		var build := {"origin": Vector2.ZERO, "n": n, "step": Floor.FAR_STEP_M,
 			"ground": {"heights": heights}, "cover": cover, "transforms": [], "layers": [],
-			"biome": {"origin": Vector2(-50, -50), "texel_m": 200.0, "width": 1, "height": 1,
-				"bytes": PackedByteArray([2])}}
+			"biome": {"world_bounds": Vector4(-100, -100, 200, 200), "width": 2, "height": 2,
+				"bytes": PackedByteArray([255,255,0,2, 255,255,0,2, 255,255,0,2, 255,255,0,2])}}
 		for cell in [Vector2i(1, 1), Vector2i(2, 1), Vector2i(1, 2), Vector2i(2, 2)]:
 			floor_node._place_patch(build, cell)
 		var placed: Array = build["transforms"]
@@ -183,10 +183,10 @@ func _water_kept() -> void:
 # A water texel's dry rim takes the shore set; a tile only grows land plants with open ground.
 func _water_rim() -> void:
 	var floor_node: Node3D = Floor.new()
-	_expect(Floor.BIOME_SETS.get(Floor.WATER_BIOME) == "lakeshore", "a water texel's rim is shore")
-	# 8 m texels from (0, 0): water then mesic; the jitter moves the point at most 3.5 m.
-	var build := {"biome": {"origin": Vector2.ZERO, "texel_m": 8.0, "width": 3, "height": 1,
-		"bytes": PackedByteArray([11, 11, 0])}}
+	# Two water samples and a mesic sample on each row.
+	var row := PackedByteArray([0, 0, 255, 11, 0, 0, 255, 11, 255, 0, 0, 0])
+	var build := {"biome": {"world_bounds": Vector4(0, -4, 24, 16), "width": 3, "height": 2,
+		"bytes": row + row}}
 	_expect(floor_node._set_at(build, Vector2(8.0, 4.0)) == "lakeshore", "the rim grows the shore")
 	# A 13 x 13 lattice at 1 m: one open point at (12, 12) is the tile's far corner.
 	var open := PackedByteArray()

@@ -2,8 +2,8 @@
 
 ## The biome map's bridge (`VEG-41`): a created world has a resolved map at a fresh revision,
 ## `get_biome_at` names its classes, `get_biome_debug_map` carries one class byte per terrain
-## sample with texel-centred bounds, `get_biome_patch` gives a patch's 8 m texture on its land
-## cover texels, `get_biome_grid` gives the same classes on the CPU, and the terrain debug view `biome` (15) uploads it and turning the view off
+## sample with texel-centred bounds, `get_biome_patch` gives native floor weights,
+## `get_biome_grid` probes land cover texels, and the terrain debug view `biome` (15) uploads it and turning the view off
 ## releases it. The biome brush (`paint_biome`) changes the texels inside its disc and none outside,
 ## moves the edit and patch generations at once and the revision when the stroke ends, refuses
 ## with its reason, and the debug view follows a stamp.
@@ -54,25 +54,22 @@ func _run() -> void:
 	_expect(in_range, "every byte must be a class id")
 	_expect(int(map.get("revision", -1)) == simulation.get_biome_map_revision(), "the map carries its revision")
 
-	# A patch's biome texture: 8 m texels one past the patch on every side, from the snapshot.
+	# A patch's biome texture: native samples with a padded border, from the snapshot.
 	var patch: Dictionary = simulation.get_biome_patch(Vector2i(0, 0))
 	var texels := int(patch.get("width", 0))
 	var patch_bytes: PackedByteArray = patch.get("bytes", PackedByteArray())
 	var patch_bounds: Vector4 = patch.get("world_bounds", Vector4.ZERO)
 	_expect(texels > 2 and int(patch.get("height", 0)) == texels, "a patch texture must be square, got %s" % texels)
-	_expect(patch_bytes.size() == texels * texels, "a patch texture must hold a byte per texel")
-	_expect(is_equal_approx(patch_bounds.z, texels * 8.0) and is_equal_approx(patch_bounds.x, -WORLD_M * 0.5 - 8.0),
-		"patch texels are 8 m from one texel before the patch, got %s" % patch_bounds)
+	_expect(patch_bytes.size() == texels * texels * 4, "a patch texture must hold four channels")
+	_expect(is_equal_approx(patch_bounds.z, texels * 8.0) and is_equal_approx(patch_bounds.x, -WORLD_M * 0.5 - 12.0),
+		"patch texels must centre on native samples, got %s" % patch_bounds)
 	_expect(int(patch.get("revision", -1)) == simulation.get_biome_map_revision(), "the patch carries the map's revision")
 	_expect(simulation.get_biome_patch(Vector2i(-1, 0)).is_empty(), "a patch outside the world has no texture")
 
-	# The CPU grid over the same texels is the patch texture, byte for byte, and each texel is
-	# the point query's primary class at its centre.
-	var inside := Rect2(patch_bounds.x + 0.5, patch_bounds.y + 0.5, patch_bounds.z - 1.0, patch_bounds.w - 1.0)
+	var inside := Rect2(patch_bounds.x + 4.0, patch_bounds.y + 4.0, patch_bounds.z - 8.0, patch_bounds.w - 8.0)
+	var floor_grid: Dictionary = simulation.get_floor_blend(inside)
+	_expect(floor_grid["bytes"] == patch_bytes, "placement and shader must share the same floor weights")
 	var grid: Dictionary = simulation.get_biome_grid(inside)
-	_expect(grid.get("origin", Vector2.INF) == Vector2(patch_bounds.x, patch_bounds.y) and float(grid.get("texel_m", 0.0)) == 8.0,
-		"the grid lies on the texture's texels, got %s" % grid.get("origin"))
-	_expect(grid.get("bytes", PackedByteArray()) == patch_bytes, "the grid over a patch is its texture")
 	var grid_bytes: PackedByteArray = grid.get("bytes", PackedByteArray())
 	var grid_width := int(grid.get("width", 0))
 	for iz in range(0, int(grid.get("height", 0)), 7):

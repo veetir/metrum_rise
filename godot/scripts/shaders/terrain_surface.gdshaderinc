@@ -410,16 +410,10 @@ vec3 terrain_debug_lod_color(float lod_step) {
 const vec3 UNDERSTORY_FAR_COLORS[7] = vec3[7](vec3(0.05, 0.07, 0.025), vec3(0.165, 0.165, 0.122),
 	vec3(0.125, 0.134, 0.122), vec3(0.10, 0.15, 0.028), vec3(0.122, 0.168, 0.044),
 	vec3(0.044, 0.073, 0.016), vec3(0.108, 0.147, 0.074));
-// The far colour of a biome class's floor, or r < 0 where the class grows no floor.
-vec3 understory_far_color(int id) {
-	int floor_set = understory_set(id);
-	// The floor's plants take the leaf chroma (foliage_colour.gdshaderinc); their far colour too.
-	return floor_set < 0 ? vec3(-1.0) : foliage_colour(UNDERSTORY_FAR_COLORS[floor_set]);
-}
 #include "res://scripts/shaders/understory_ground.gdshaderinc"
-// The floor's structure at a point for a biome class (understory_ground_layer_detail).
-vec3 understory_ground_detail(int id, vec2 xz, vec2 uv_dx, vec2 uv_dy) {
-	return understory_ground_layer_detail(understory_set(id), xz, uv_dx, uv_dy);
+vec3 floor_material(int layer, vec2 xz, vec2 dx, vec2 dy) {
+	return foliage_colour(UNDERSTORY_FAR_COLORS[layer])
+		* understory_ground_layer_detail(layer, xz, dx, dy);
 }
 // The far floor's light against the near floor's plants, per term (RENDER-88). Its colour is lifted
 // so the sun and moon it takes match theirs; its ambient is scaled back by the share the plants
@@ -1084,14 +1078,23 @@ void fragment() {
 			vec2 understory_uv = var_world_pos.xz / UNDERSTORY_TILE_M;
 			vec2 understory_dx = dFdx(understory_uv);
 			vec2 understory_dy = dFdy(understory_uv);
-			int understory_class = understory_class_at(var_world_pos.xz);
-			vec3 understory_far = understory_far_color(understory_class);
-			if (understory_far.r >= 0.0) {
-				understory_far *= understory_ground_detail(understory_class, var_world_pos.xz,
-					understory_dx, understory_dy);
+			vec3 weights = floor_weights(var_world_pos.xz);
+			if (weights.r > 0.0) {
+				int layer = weights.b > 0.0 ? UNDERSTORY_LAKESHORE_SET : (weights.g >= 1.0 ? 1 : 0);
+				vec3 understory_far = floor_material(layer, var_world_pos.xz, understory_dx, understory_dy);
+				if (weights.g > 0.0 && weights.g < 1.0) {
+					understory_far = mix(understory_far,
+						floor_material(1, var_world_pos.xz, understory_dx, understory_dy), weights.g);
+				}
+				#ifdef TERRAIN_BACKDROP
+				// Backdrop cover has only the crown channel.
+				float crowns = land_cover;
+				float open_share = max(weights.g, weights.b);
+#else
 				float crowns = understory_stand(land_cover_texel);
-				float closed = smoothstep(UNDERSTORY_STAND_RAMP.x, UNDERSTORY_STAND_RAMP.y, crowns);
 				float open_share = understory_open_share(land_cover_texel);
+#endif
+				float closed = smoothstep(UNDERSTORY_STAND_RAMP.x, UNDERSTORY_STAND_RAMP.y, crowns);
 				// The terrain's own canopy shade darkens it further than the floor's duff, which
 				// the plants' light reaches; UNDERSTORY_FAR_LIFT matches the two at the ring edge.
 				// Open-canopy ground with no crowns over it has no such shade, and lifted it drew
@@ -1099,14 +1102,14 @@ void fragment() {
 				// The lakeshore floor's far colour is its sedge and willow on open ground (VEG-51),
 				// which no stand shades: lifted under the shore's crowns it drew the forest's rim as
 				// a pale band along every lake.
-				float lift = understory_set(understory_class) == UNDERSTORY_LAKESHORE_SET ? 1.0
+				float lift = layer == UNDERSTORY_LAKESHORE_SET ? 1.0
 					: mix(UNDERSTORY_FAR_LIFT, 1.0, open_share * (1.0 - closed));
 				understory_share = understory_ground_share(var_world_pos.xz, crowns, open_share);
 #ifndef TERRAIN_BACKDROP
 				// Match the floor lattice on soil between exposed backs.
 				understory_share = max(understory_share, 0.88 * smoothstep(0.035, 0.23, land_cover_texel.a));
 #endif
-				understory_share *= 1.0 - smoothstep(0.0, 0.62, care);
+				understory_share *= weights.r * (1.0 - smoothstep(0.0, 0.62, care));
 				color = mix(color, understory_far * lift, understory_share);
 			}
 			// The patch's coarse slab still owns the distant backs. Only

@@ -5,7 +5,7 @@
 ## stamped over CHUNK_M chunks wherever the biome map has forest floor and trees stand.
 ##
 ## Each chunk reads its ground once (get_floor_ground: heights and where wild cover may grow, off
-## roads, paving, pads, fields and water), the biome grid (get_biome_grid, 8 m texels) and the
+## roads, paving, pads, fields and water), the biome grid (get_floor_blend, native samples) and the
 ## forest floor field (get_vegetation_floor_field: the stand's crowns and the open-canopy share,
 ## the terrain's own). A plant stands where its own set is the biome's
 ## (sampled with a jitter of a few metres, so set borders interleave instead of following the
@@ -103,25 +103,9 @@ const SUNK_M := 0.04
 # (TreeSpecies.SHRUB_SWAY_PER_M). Lilies float and keep still.
 const SWAY_FORMS := ["shore_reed", "shore_sedge", "shore_meadowsweet", "shore_gale",
 	"shore_willow", "shore_green", "reed"]
-# Biome ids (biome.rs) of water and the lakeshore, whose set's tiles carry the water forms.
-const WATER_BIOME := 11
-const LAKESHORE_BIOME := 7
 # The span, either side, over which a lying form reads the ground's slope.
 const TILT_REACH_M := 1.5
-# Biome id (biome.rs) to floor set: the ground looks (VEG-45, terrain.md "Ground looks"). Forest
-# floor: mesic, herb-rich, spruce mire, pine mire (a wet bog of sphagnum and dwarf shrubs, never
-# lichen), clearcut and rocky forest, whose rock is the exposed bedrock share (_floor_share), not
-# a lichen carpet over the whole class (VEG-48). Rock heath: dry heath and esker. Shore: lakeshore, and water: a water texel is water where its 8 m sample is,
-# so the bank above the drawn waterline inside it is dry land, which grew nothing and showed the
-# terrain's bare grass as stepped squares beside the water. Land forms keep to open (dry) points,
-# so only that rim grows the shore. Every other class (open mire, meadow) is grass and grows no
-# floor. The sets no look uses (rocky, herb_rich, spruce_mire, pine_mire) stay loaded from the
-# pack until one does.
-# terrain_surface.gdshaderinc understory_set matches.
-const BIOME_SETS := {
-	0: "mesic", 1: "mesic", 2: "dry_heath", 3: "mesic", 4: "mesic", 5: "mesic",
-	7: "lakeshore", 9: "dry_heath", 10: "mesic", 11: "lakeshore",
-}
+# Floor weights and the class-to-set mapping live in biome_api/floor.rs.
 const SET_NAMES := ["mesic", "dry_heath", "rocky", "spruce_mire", "pine_mire", "herb_rich", "lakeshore"]
 # A whole number of the 12 m tiles. Small, so the full models' share of a chunk that straddles
 # the small switch stays small.
@@ -727,13 +711,13 @@ func _begin(key: Vector2i, level: int) -> Dictionary:
 	var ground: Dictionary = _sim.get_floor_ground(origin, CHUNK_M, GROUND_STEP_M)
 	_drape(ground, origin)
 	var pad := BORDER_JITTER_M + 8.0
-	var biome: Dictionary = _sim.get_biome_grid(Rect2(origin - Vector2.ONE * pad,
+	var biome: Dictionary = _sim.get_floor_blend(Rect2(origin - Vector2.ONE * pad,
 		Vector2.ONE * (CHUNK_M + 2.0 * pad)))
 	var field: Dictionary = _sim.get_vegetation_floor_field(origin, CHUNK_M)
 	var n := int(ground.get("n", 0))
 	var cover := PackedByteArray()
 	cover.resize(n * n)
-	var wet: bool = (biome.get("bytes", PackedByteArray()) as PackedByteArray).has(WATER_BIOME)
+	var wet: bool = biome.get("wet", false)
 	var build := {"key": key, "level": level, "origin": origin, "ground": ground, "biome": biome,
 		"field": field, "n": n, "cover": cover, "tile": 0, "transforms": {}, IMPOSTOR_KEY: [], WATER_IMPOSTOR_KEY: [],
 		"wet": wet, "ground_revision": _ground_revision(origin, CHUNK_M, wet),
@@ -749,9 +733,10 @@ func _begin(key: Vector2i, level: int) -> Dictionary:
 		for i in n:
 			var xz := origin + Vector2(i, j) * GROUND_STEP_M
 			var c := 0.0
-			var set_name := _set_at(build, xz) if open[j * n + i] == 1 else ""
-			if set_name != "":
-				c = _floor_share(build, xz)
+			if open[j * n + i] == 1:
+				var share := _floor_weights(build, xz).x
+				if share > 0.0:
+					c = share * _floor_share(build, xz)
 			cover[j * n + i] = int(c * 255.0)
 	return build
 
@@ -850,9 +835,14 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 	var present := {}
 	var shore_water := _bed_in(build, tile_lo, tile_m)
 	for corner in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1), Vector2(0.5, 0.5)]:
-		var s := _set_at(build, tile_lo + corner * tile_m)
-		if s != "":
-			present[s] = true
+		var weights := _floor_weights(build, tile_lo + corner * tile_m)
+		if weights.z > 0.0:
+			present["lakeshore"] = true
+		elif weights.x > 0.0:
+			if weights.y < 1.0:
+				present["mesic"] = true
+			if weights.y > 0.0:
+				present["dry_heath"] = true
 	# A tile with no open ground holds no land plants: its land sets' walk is skipped, as the
 	# open lakes (water grows the shore set on its dry rim) would otherwise walk every shore
 	# placement only to reject it. O(tile lattice points).
@@ -860,7 +850,7 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 	if ground_kind == 0:
 		present.clear()
 	if shore_water:
-		present[BIOME_SETS[LAKESHORE_BIOME]] = true
+		present["lakeshore"] = true
 	if shore_water:
 		_stamp_reeds(build, cell, tile_lo, tile_m)
 	if present.is_empty():
@@ -905,7 +895,7 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 			if water > 0:
 				# A water form takes its tile's placements as they are, where its bed's density
 				# passes the placement's hash.
-				if set_name != BIOME_SETS[LAKESHORE_BIOME] or _random(xz) >= _bed_at(build, xz, water):
+				if set_name != "lakeshore" or _random(xz) >= _bed_at(build, xz, water):
 					continue
 				y = _water_height(build["ground"], build["origin"], GROUND_STEP_M, xz, water == 2)
 				if is_nan(y):
@@ -1251,20 +1241,36 @@ func _duff_material() -> Material:
 	_materials["duff"] = lit
 	return lit
 
-# The floor set at a point: the biome texel under it, sampled through a jitter so borders
-# interleave. "" where the biome has no floor.
-func _set_at(build: Dictionary, xz: Vector2) -> String:
+# Same sample centres and warp as floor_weights. Choose the set independently
+# of the density test so scattered plants survive on both sides of a boundary.
+func _floor_weights(build: Dictionary, xz: Vector2) -> Vector3:
 	var biome: Dictionary = build["biome"]
 	var jitter := Vector2(sin(xz.x * 0.31 + sin(xz.y * 0.23) * 2.0), cos(xz.y * 0.29 + sin(xz.x * 0.19) * 2.0))
-	var p := xz + jitter * BORDER_JITTER_M
-	var o: Vector2 = biome["origin"]
-	var t: float = biome["texel_m"]
+	var bounds: Vector4 = biome["world_bounds"]
 	var w: int = biome["width"]
-	var hh: int = biome["height"]
-	var i := clampi(floori((p.x - o.x) / t), 0, w - 1)
-	var j := clampi(floori((p.y - o.y) / t), 0, hh - 1)
-	var id: int = (biome["bytes"] as PackedByteArray)[j * w + i]
-	return BIOME_SETS.get(id, "")
+	var p := (xz + jitter * BORDER_JITTER_M - Vector2(bounds.x, bounds.y)) * (w / bounds.z) - Vector2.ONE * 0.5
+	var i := floori(p.x)
+	var j := floori(p.y)
+	var f := p - Vector2(i, j)
+	var bytes: PackedByteArray = biome["bytes"]
+	var shore := _field_bilinear(bytes, w, i, j, i + 1, j + 1, f, 2)
+	if shore >= 127.5:
+		return Vector3(1, 0, 1)
+	var forest := _field_bilinear(bytes, w, i, j, i + 1, j + 1, f, 0)
+	if forest <= 30.6:
+		return Vector3.ZERO
+	var dry := _field_bilinear(bytes, w, i, j, i + 1, j + 1, f, 1)
+	return Vector3(smoothstep(0.12, 0.88, forest / 255.0), dry / forest, 0)
+
+func _set_at(build: Dictionary, xz: Vector2) -> String:
+	var weights := _floor_weights(build, xz)
+	if weights.z > 0.0:
+		return "lakeshore"
+	if weights.x == 0.0:
+		return ""
+	if weights.y > 0.0 and (weights.y >= 1.0 or _random(xz + Vector2(7919, 17)) < weights.y):
+		return "dry_heath"
+	return "mesic"
 
 # The water plant field over a square of `size` from `origin`, padded by a texel
 # (get_water_plant_grid: reed and lily densities, 0 to 255, on the biome map's 8 m texels).
@@ -1490,9 +1496,9 @@ func _begin_far(key: Vector2i) -> Dictionary:
 	var origin := Vector2(key) * FAR_CHUNK_M
 	var ground: Dictionary = _sim.get_floor_ground(origin, FAR_CHUNK_M, FAR_STEP_M)
 	var pad := BORDER_JITTER_M + 8.0
-	var biome: Dictionary = _sim.get_biome_grid(Rect2(origin - Vector2.ONE * pad,
+	var biome: Dictionary = _sim.get_floor_blend(Rect2(origin - Vector2.ONE * pad,
 		Vector2.ONE * (FAR_CHUNK_M + 2.0 * pad)))
-	var wet: bool = (biome.get("bytes", PackedByteArray()) as PackedByteArray).has(WATER_BIOME)
+	var wet: bool = biome.get("wet", false)
 	var build := {"key": key, "origin": origin, "ground": ground, "biome": biome,
 		"field": _sim.get_vegetation_floor_field(origin, FAR_CHUNK_M), "n": int(ground.get("n", 0)),
 		"step": FAR_STEP_M, "row": 0, "transforms": [], "layers": [], "revision": _biome_revision,
@@ -1577,8 +1583,10 @@ func _far_cover_row(build: Dictionary, j: int) -> void:
 	var cover: PackedByteArray = build["cover"]
 	for i in n:
 		var xz := origin + Vector2(i, j) * FAR_STEP_M
-		if open[j * n + i] == 1 and _set_at(build, xz) != "":
-			cover[j * n + i] = int(_floor_share(build, xz) * 255.0)
+		if open[j * n + i] == 1:
+			var share := _floor_weights(build, xz).x
+			if share > 0.0:
+				cover[j * n + i] = int(share * _floor_share(build, xz) * 255.0)
 
 # One PATCH_STEP_M cell: a patch of the set at a point moved from the cell's centre, wherever the
 # cover lattice within its reach has any; its variant, offset, turn and edge seed from the

@@ -66,7 +66,15 @@ pub(super) fn bake(world: &VegetationPatchInputs, origin: Vector2, span: f32) ->
                             let p = corner
                                 + (Vector2::new(i as f32, j as f32) + Vector2::splat(0.5)) * STEP;
                             let mut care = if painted {
-                                map.class_at(p.x, p.y).grass_care()
+                                let site = map.biome_at(p.x, p.y);
+                                let a = site.primary.grass_care();
+                                let b = site.secondary.grass_care();
+                                // Compress the native ramp for a short mown edge.
+                                let t = ((site.blend - 0.25) * 2.0).max(0.0);
+                                std::array::from_fn(|k| {
+                                    let start = f32::from(a[k]);
+                                    (start + (f32::from(b[k]) - start) * t).round() as u8
+                                })
                             } else {
                                 Biome::Meadow.grass_care()
                             };

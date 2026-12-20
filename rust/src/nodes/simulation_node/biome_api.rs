@@ -2,6 +2,8 @@
 
 //! Biome map queries for the renderer, debug views and probes, and the biome brush (`VEG-41`).
 
+mod floor;
+
 use super::*;
 use crate::nodes::sim::editing::MAX_BIOME_BRUSH_RADIUS_M;
 use crate::simulation::biome::BiomeMap;
@@ -51,24 +53,14 @@ impl SimulationNode {
         out
     }
 
-    /// Returns terrain patch `key`'s biome texture for the patch materials and the grass
-    /// (`biome_texture`, `biome_world_bounds`): `bytes`, one class id per 8 m texel, row-major
-    /// (an R8 image of `width` x `height`, drawn with nearest filtering); `world_bounds`, the
-    /// texels' world rectangle `(min_x, min_z, size_x, size_z)`, the patch's land cover's; and
-    /// `revision`, the map's; and `generation`, [`Self::get_biome_patch_generation`]'s. Empty
-    /// outside the world or before the first snapshot. O(texels), read from the render snapshot
-    /// without the core lock.
+    /// Native sample-centred RGBA8 floor grid for a terrain patch, padded for border warp.
+    /// R forest, G dry share within forest, B shore, A class id. O(samples) off the core lock.
     #[func]
     pub fn get_biome_patch(&self, key: Vector2i) -> VarDictionary {
-        let mut out = VarDictionary::new();
-        let Some((map, (bounds, width, height))) = self.biome_patch_grid(key) else {
-            return out;
+        let Some((map, (bounds, ..))) = self.biome_patch_grid(key) else {
+            return VarDictionary::new();
         };
-        let bytes = vegetation_api::biome_texels(&map, bounds, width, height);
-        out.set("bytes", PackedByteArray::from(bytes));
-        out.set("width", width as i64);
-        out.set("height", height as i64);
-        out.set("world_bounds", bounds);
+        let mut out = floor::grid(&map, bounds);
         out.set("revision", map.revision() as i64);
         out.set("generation", patch_generation(&map, bounds) as i64);
         out
@@ -166,13 +158,17 @@ impl SimulationNode {
         MAX_BIOME_BRUSH_RADIUS_M
     }
 
-    /// Returns the biome classes over `rect` (x world x, y world z) for stamping on the CPU, on
-    /// the patch textures' 8 m texels (`VEG-41`): `bytes`, one class id per texel, row-major
-    /// (`width` x `height`); `origin`, the first texel's minimum corner, a multiple of `texel_m`
-    /// (8 m), so texel `(ix, iz)` holds `floor((p - origin) / texel_m)`; and `revision`, the
-    /// map's. Each byte is what `biome_class_at` gives the shader on that texel. Empty for a
-    /// rect without area or over 4,096 texels a side. O(texels), read from the render
-    /// snapshot without the core lock.
+    /// The same floor weights as a terrain patch for a padded plant placement rectangle.
+    /// Empty for invalid rectangles or more than 4096 samples on either axis.
+    #[func]
+    pub fn get_floor_blend(&self, rect: Rect2) -> VarDictionary {
+        let Some((bounds, ..)) = vegetation_api::rect_texel_grid(rect) else {
+            return VarDictionary::new();
+        };
+        floor::grid(&self.biome_map(), bounds)
+    }
+
+    /// Primary class probes on the land cover grid, one byte per 8 m texel centre.
     #[func]
     pub fn get_biome_grid(&self, rect: Rect2) -> VarDictionary {
         let mut out = VarDictionary::new();
@@ -219,10 +215,9 @@ impl SimulationNode {
     }
 }
 
-// The sum of the edit generations under a patch's texels and the one sample past them that
-// `biome_at` blends in.
+// Include the bracketing samples and the forest kernel on their far side.
 fn patch_generation(map: &BiomeMap, bounds: Vector4) -> u64 {
-    let pad = map.cell_m();
+    let pad = map.cell_m() + 8.0;
     map.generation_over(
         (bounds.x - pad, bounds.y - pad),
         (bounds.x + bounds.z + pad, bounds.y + bounds.w + pad),
