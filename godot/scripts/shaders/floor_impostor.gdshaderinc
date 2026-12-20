@@ -15,6 +15,13 @@
 // Far draw origin, child width and four packed progress rows (zero width on individual cards).
 instance uniform vec3 floor_children = vec3(0.0);
 instance uniform vec4 floor_rows = vec4(0.0);
+uniform float handoff_cell_m = 0.0;
+// Water points jitter around lattice vertices, land around cell centres.
+vec2 handoff_cell(vec2 xz) {
+	float step_m = abs(handoff_cell_m);
+	vec2 grid = xz / step_m;
+	return (handoff_cell_m < 0.0 ? floor(grid + 0.5) : floor(grid) + 0.5) * step_m;
+}
 uniform sampler2DArray albedo_atlas : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2DArray normal_atlas : filter_linear_mipmap, repeat_disable;
 // One row per layer: texels 0-63 each baked view's coverage rectangle (frame UV), texel 64 the
@@ -225,12 +232,27 @@ void vertex() {
 		VERTEX += inverse(mat3(MODEL_MATRIX)) * vec3(0.0, stroke_lift, 0.0);
 	}
 	vec3 root = MODEL_MATRIX[3].xyz;
-	bool keep = floor_fade_keeps(root, MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
-	if (!keep && floor_children.z > 0.0 && view_distance_m < floor_fade_in_m.y && floor_published(root.xz)) {
-		ivec2 cell = ivec2(clamp((root.xz - floor_children.xy) / floor_children.z, vec2(0.0), vec2(3.0)));
-		int code = (int(floor_rows[cell.y]) >> (4 * cell.x)) & 15;
-		float ready = float(code & 7) * 0.25;
-		keep = (floor_rank(root.xz) >= ready) != (code >= 8);
+	bool keep;
+	if (handoff_cell_m == 0.0) {
+		keep = floor_fade_keeps(root, MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
+	} else {
+		bool parent = floor_children.z > 0.0;
+		vec2 band = parent ? floor_fade_in_m : floor_fade_m;
+		vec2 anchor = handoff_cell(root.xz);
+		float d = distance(vec3(anchor.x, root.y, anchor.y), MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
+		bool near_side = d < band.x || (d < band.y && floor_fade_hash(anchor) < 1.0 - smoothstep(band.x, band.y, d));
+		if (parent && near_side) {
+			ivec2 cell = ivec2(clamp((anchor - floor_children.xy) / floor_children.z, vec2(0.0), vec2(3.0)));
+			int code = (int(floor_rows[cell.y]) >> (4 * cell.x)) & 15;
+			float ready = float(code & 7) * 0.25;
+			keep = (floor_rank(anchor) >= ready) != (code >= 8);
+		} else if (parent) {
+			keep = floor_fade_hash(root.xz) < 1.0 - smoothstep(floor_fade_m.x, floor_fade_m.y, view_distance_m);
+		} else {
+			keep = near_side && (floor_hold || floor_fade_hash(root.xz) >=
+				1.0 - smoothstep(floor_fade_in_m.x, floor_fade_in_m.y, view_distance_m));
+		}
+		keep = keep && floor_published(parent ? root.xz : anchor);
 	}
 	if (!keep) {
 		VERTEX = vec3(0.0);

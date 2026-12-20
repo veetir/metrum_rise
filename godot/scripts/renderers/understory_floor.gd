@@ -636,10 +636,10 @@ func _load_patches() -> void:
 		data.set_pixel(65, row, Color(0.5, 0.92, 0.0).lerp(Color(0.0, 1.0, 1.0), share))
 		(_patch_sets.get_or_add(layout.get("set", ""), []) as Array).append(row)
 	material.set_shader_parameter("layer_data", ImageTexture.create_from_image(data))
-	# The patches are all in before the plants' impostors start to go, so every plant fades out
-	# over its own patch and the hand-over frays plant by plant with no bare ground.
-	material.set_shader_parameter("floor_fade_in_m", Vector2(PATCH_SWITCH_M - 2.0 * PATCH_BAND_M,
-		PATCH_SWITCH_M - PATCH_BAND_M))
+	# Both sides choose the same lattice cell despite jittered roots.
+	var patch_band := Vector2(PATCH_SWITCH_M - 2.0 * PATCH_BAND_M, PATCH_SWITCH_M)
+	material.set_shader_parameter("floor_fade_in_m", patch_band)
+	material.set_shader_parameter("handoff_cell_m", PATCH_STEP_M)
 	material.set_shader_parameter("floor_fade_m", PATCH_END_M)
 	# Patches reach past the near shadow cascades: they take the trees' shadows and, past them,
 	# the canopy shade the trees' impostors take (tree_species.gd _apply_canopy_shading).
@@ -656,8 +656,10 @@ func _load_patches() -> void:
 	_far_water_material = _impostor_material.duplicate()
 	_far_water_material.set_shader_parameter("floor_fade_in_m", FLOOR_FADE_M)
 	_far_water_material.set_shader_parameter("floor_fade_m", PATCH_END_M)
-	_impostor_material.set_shader_parameter("floor_fade_m", Vector2(PATCH_SWITCH_M - PATCH_BAND_M,
-		PATCH_SWITCH_M))
+	_impostor_material.set_shader_parameter("floor_fade_m", patch_band)
+	_impostor_material.set_shader_parameter("handoff_cell_m", PATCH_STEP_M)
+	_water_impostor_material.set_shader_parameter("handoff_cell_m", -FAR_WATER_STEP_M)
+	_far_water_material.set_shader_parameter("handoff_cell_m", -FAR_WATER_STEP_M)
 	# The ground under the floor, one layer per set (terrain_surface.gdshaderinc
 	# understory_ground_detail).
 	var grounds: Array[Image] = []
