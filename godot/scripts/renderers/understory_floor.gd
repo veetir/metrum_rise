@@ -238,6 +238,33 @@ var _sway_heights := {}
 var _impostor_sways := PackedFloat32Array()
 # Whether the near chunks show (the camera is under REDUCED_M) and the far ones (under
 # PATCH_END_M); hidden, they are kept for the camera's return.
+# Direct-mapped slots cover one complete camera window. Panning one cell
+# replaces just the exposed strip. A terrain edit invalidates both windows.
+class HeightWindow:
+	var side: int
+	var samples := PackedVector3Array()
+
+	func _init(radius: float, size: float) -> void:
+		side = 2 * ceili(radius / size) + 1
+		samples.resize(side * side)
+		clear()
+
+	func clear() -> void:
+		samples.fill(Vector3.INF)
+
+	func top(key: Vector2i, size: float, sim: Node) -> float:
+		var index := posmod(key.y, side) * side + posmod(key.x, side)
+		var sample := samples[index]
+		if sample.x != key.x or sample.z != key.y:
+			var y: float = sim.get_floor_ceiling(Vector2(key) * size, size)
+			sample = Vector3(key.x, y, key.y)
+			samples[index] = sample
+		return sample.y
+
+var _near_heights := HeightWindow.new(REDUCED_M, CHUNK_M)
+var _far_heights := HeightWindow.new(PATCH_END_M.y, FAR_CHUNK_M)
+var _height_revision := -1
+var _ceiling := INF
 var _near_shown := true
 var _far_shown := true
 # Per band, per model index, its level keys (_band_keys).
@@ -424,6 +451,9 @@ func rebuild_from_simulation_state() -> void:
 	_biome_revision = -1
 	_biome_installed = -1
 	_land_cover_epoch = -1
+	_height_revision = -1
+	_near_heights.clear()
+	_far_heights.clear()
 	_mask_dirty = true
 
 func _process(_delta: float) -> void:
@@ -444,13 +474,17 @@ func _process(_delta: float) -> void:
 		_check_biome(was)
 	_check_ground()
 	var eye := Vector2(camera.global_position.x, camera.global_position.z)
-	# The rings follow the ground under the camera; a camera high above sees no floor detail.
-	var height := camera.global_position.y - float(_sim.get_world_surface_height(eye))
+	var source := int(_sim.get_floor_height_revision())
+	if source != _height_revision:
+		_height_revision = source
+		_near_heights.clear()
+		_far_heights.clear()
+		_ceiling = _sim.get_floor_ceiling(Vector2.ZERO, 0.0)
+	var height := camera.global_position.y
 	var wanted := {}
 	# Above the rings the chunks hide rather than go: a zoom back in over the same ground then
 	# shows them at once and rebuilds only those whose band changed, each in place.
-	_show_near(height < REDUCED_M)
-	if height < REDUCED_M:
+	if height - _ceiling < REDUCED_M:
 		var reach := ceili(REDUCED_M / CHUNK_M)
 		var at := Vector2i(floori(eye.x / CHUNK_M), floori(eye.y / CHUNK_M))
 		for dz in range(-reach, reach + 1):
@@ -459,6 +493,7 @@ func _process(_delta: float) -> void:
 				var d := _chunk_distance(key, eye, height)
 				if d < REDUCED_M:
 					wanted[key] = _band(d)
+	_show_near(not wanted.is_empty())
 	for key: Vector2i in _chunks.keys():
 		if not wanted.has(key) and _near_shown:
 			_drop(key)
@@ -674,7 +709,9 @@ func _load_patches() -> void:
 func _chunk_distance(key: Vector2i, eye: Vector2, height: float, size := CHUNK_M) -> float:
 	var lo := Vector2(key) * size
 	var nearest := eye.clamp(lo, lo + Vector2.ONE * size)
-	return Vector2(nearest.distance_to(eye), maxf(height, 0.0)).length()
+	var window := _near_heights if size == CHUNK_M else _far_heights
+	var above := maxf(height - window.top(key, size, _sim), 0.0)
+	return sqrt(nearest.distance_squared_to(eye) + above * above)
 
 func _next_chunk(wanted: Dictionary, eye: Vector2, height: float) -> Vector2i:
 	var best := Vector2i(1 << 30, 0)
@@ -1555,7 +1592,16 @@ func _height_at(build: Dictionary, xz: Vector2) -> float:
 # The far chunks the camera wants, each with its nearest distance; drops the others.
 func _far_wanted(eye: Vector2, height: float) -> Dictionary:
 	var wanted := {}
-	var shown := height < PATCH_END_M.y
+	if height - _ceiling < PATCH_END_M.y and not _patch_sets.is_empty():
+		var reach := ceili(PATCH_END_M.y / FAR_CHUNK_M)
+		var at := Vector2i(floori(eye.x / FAR_CHUNK_M), floori(eye.y / FAR_CHUNK_M))
+		for dz in range(-reach, reach + 1):
+			for dx in range(-reach, reach + 1):
+				var key := at + Vector2i(dx, dz)
+				var d := _chunk_distance(key, eye, height, FAR_CHUNK_M)
+				if d < PATCH_END_M.y:
+					wanted[key] = d
+	var shown := not wanted.is_empty()
 	if shown != _far_shown:
 		_far_shown = shown
 		for entry: Dictionary in _far.values():
@@ -1566,15 +1612,6 @@ func _far_wanted(eye: Vector2, height: float) -> Dictionary:
 				entry.outgoing.visible = shown
 	if not shown:
 		return wanted
-	if not _patch_sets.is_empty():
-		var reach := ceili(PATCH_END_M.y / FAR_CHUNK_M)
-		var at := Vector2i(floori(eye.x / FAR_CHUNK_M), floori(eye.y / FAR_CHUNK_M))
-		for dz in range(-reach, reach + 1):
-			for dx in range(-reach, reach + 1):
-				var key := at + Vector2i(dx, dz)
-				var d := _chunk_distance(key, eye, height, FAR_CHUNK_M)
-				if d < PATCH_END_M.y:
-					wanted[key] = d
 	for key: Vector2i in _far.keys():
 		if not wanted.has(key):
 			var node: Node = _far[key]["node"]

@@ -246,6 +246,28 @@ impl SimulationNode {
         generations.as_slice() == self.frame_queries().land_cover_generations(key)
     }
 
+    /// Revision of the published source samples used by the floor visibility windows.
+    #[func]
+    pub fn get_floor_height_revision(&self) -> i64 {
+        self.frame_queries()
+            .surface
+            .map_or(-1, |view| view.terrain().source_generation() as i64)
+    }
+
+    /// Maximum source elevation supporting the floor square, or the map ceiling
+    /// for a zero span. Reads the published terrain without taking the core lock.
+    #[func]
+    pub fn get_floor_ceiling(&self, origin: Vector2, span: f32) -> f32 {
+        let Some(view) = self.frame_queries().surface else {
+            return 0.0;
+        };
+        let terrain = view.terrain();
+        if !origin.is_finite() || !(0.0..=96.0).contains(&span) || span == 0.0 {
+            return terrain.source_ceiling();
+        }
+        floor_ceiling(terrain, origin, span)
+    }
+
     /// The forest floor's revision over the `span` metre square at `origin`, from the per-frame
     /// publication (never the core lock): it moves when a road, pad, field, grading or
     /// vegetation edit lands in a terrain render patch the square touches, the revisions the
@@ -1754,6 +1776,30 @@ fn floor_open(
         }
     }
     (open, margin)
+}
+
+// A triangle or bilinear cell never rises above its highest corner. Include
+// the enclosing samples even when the square cuts through the cell.
+fn floor_ceiling(
+    terrain: &crate::simulation::terrain::TerrainSystem,
+    origin: Vector2,
+    span: f32,
+) -> f32 {
+    let Some((x0, x1, z0, z1)) = terrain.grid_rect_for_world_bounds(
+        origin.x,
+        origin.y,
+        origin.x + span,
+        origin.y + span,
+    ) else {
+        return terrain.source_ceiling();
+    };
+    let mut top = f32::NEG_INFINITY;
+    for z in z0..=z1 {
+        for x in x0..=x1 {
+            top = top.max(terrain.get_height(x, z));
+        }
+    }
+    top
 }
 
 // The first and last grid samples, inclusive, of one axis of [`floor_base_samples`]: the grid

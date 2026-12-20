@@ -5,8 +5,18 @@ extends SceneTree
 
 const Floor := preload("res://scripts/renderers/understory_floor.gd")
 
+class Heights:
+	extends Node
+	var reads := 0
+
+	func get_floor_ceiling(origin: Vector2, _span: float) -> float:
+		reads += 1
+		return 95.0 if origin.x < 0 else 0.0
+
 func _initialize() -> void:
 	var floor_node := Floor.new()
+	var heights := Heights.new()
+	floor_node._sim = heights
 	var parent := Vector2i(-1, -1)
 	assert(Floor.FAR_CHUNK_M == 4 * Floor.CHUNK_M)
 	assert(floor_node._child_progress(parent, true) == Vector4.ZERO)
@@ -32,12 +42,16 @@ func _initialize() -> void:
 	var missing := Vector2i.ZERO
 	var edited := Vector2i(-1, -1)
 	var eye := Vector2(8, 8)
+	assert(floor_node._chunk_distance(edited, eye, 101) < Floor.SMALL_SWITCH_M + 1.0)
+	assert(floor_node._chunk_distance(missing, eye, 101) > Floor.REDUCED_M)
 	assert(floor_node._next_chunk({missing: 0, edited: 1}, eye, 0) == edited)
+	assert(heights.reads == 2)
 	floor_node._stamp = 2
 	floor_node._far[edited] = {"revision": 1, "node": null, "land": null, "water": null}
 	assert(floor_node._next_far({missing: 0.0, edited: 50.0}) == edited)
 	floor_node.rebuild_from_simulation_state()
 	assert(floor_node._far.is_empty() and floor_node._stamp == -1)
 	assert(floor_node._child_progress(parent, true) == Vector4.ZERO)
+	heights.free()
 	floor_node.free()
 	quit()

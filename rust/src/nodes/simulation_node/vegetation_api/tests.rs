@@ -2400,6 +2400,17 @@ fn the_floor_lattice_opens_the_bank_above_the_drawn_waterline() {
 }
 
 #[test]
+fn floor_ceiling_includes_an_interior_ridge_but_excludes_distant_peaks() {
+    let mut terrain = crate::simulation::terrain::TerrainSystem::new(129, 129);
+    terrain.set_height(72, 75, 35.0);
+    terrain.set_height(110, 110, 99.0);
+    assert_eq!(floor_ceiling(&terrain, Vector2::ZERO, 24.0), 35.0);
+    assert_eq!(floor_ceiling(&terrain, Vector2::ZERO, 96.0), 99.0);
+    terrain.set_height(72, 75, 1.0);
+    assert_eq!(floor_ceiling(&terrain, Vector2::ZERO, 24.0), 1.0);
+}
+
+#[test]
 fn floor_base_range_stays_on_the_map() {
     // 16 samples a tile, a 101-sample axis: inside, straddling the edge, wholly past it, before it.
     assert_eq!(super::floor_base_range(20.0, 40.0, 16, 101), (16, 48));
