@@ -13,6 +13,8 @@
 ## run of views shoots what streams in after a camera move (a view a few frames after a far one).
 ## A nested edit runs after settling, recording frames before a close visit and return.
 ## A view's `road`, `remove`, `brush` and `vegetation_near_m` edit the world before it is shot (`_view_edits`). A view's
+## `weather` (a scenario index: 0 clear, 1 fair cumulus, 2 overcast, 3 storm, 4 rain) replaces the
+## job's from that view on. A view's
 ## `measure` ([{name, rect: [x0, y0, x1, y1]}], fractions of the image) records each region's mean
 ## colour (linear and sRGB) in capture.json and the log (`_measure`). Each image is <out>/<view>[_h<hour>][_plain].png: the hour suffix
 ## when the job has several hours, `_plain` for the walls' flat colour when `walls` is "both".
@@ -345,6 +347,9 @@ func _view_edits(view: Dictionary) -> void:
 		if not root.get_node("DebugConsole").set_visual_mode(str(mode), str(view["visual"][mode])):
 			_failed = true
 			push_error("STILLS: refused visual mode %s" % mode)
+	if view.has("weather"):
+		# Instant, so a view shoots the scenario settled; held until a later view changes it.
+		_sim.set_weather_scenario(int(view["weather"]), 0.0)
 	_paint_samples(view)
 	if view.has("demolish_house"):
 		var at: Array = view.demolish_house
