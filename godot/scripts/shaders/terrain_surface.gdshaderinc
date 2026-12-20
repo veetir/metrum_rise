@@ -1108,13 +1108,12 @@ void fragment() {
 				float closed = smoothstep(UNDERSTORY_STAND_RAMP.x, UNDERSTORY_STAND_RAMP.y, crowns);
 				// The terrain's own canopy shade darkens it further than the floor's duff, which
 				// the plants' light reaches; UNDERSTORY_FAR_LIFT matches the two at the ring edge.
-				// Open-canopy ground with no crowns over it has no such shade, and lifted it drew
-				// an open shore as a glowing lime band brighter than the plants on it.
-				// The lakeshore floor's far colour is its sedge and willow on open ground (VEG-51),
-				// which no stand shades: lifted under the shore's crowns it drew the forest's rim as
-				// a pale band along every lake.
+				// The heath bake keeps its brightness in clearings. Use the same
+				// lift as under trees for its share, including mixed stand edges.
+				// The open lakeshore bake already includes its own illumination.
+				float unshaded = open_share * (1.0 - closed) * (1.0 - weights.g);
 				float lift = layer == UNDERSTORY_LAKESHORE_SET ? 1.0
-					: mix(UNDERSTORY_FAR_LIFT, 1.0, open_share * (1.0 - closed));
+					: mix(UNDERSTORY_FAR_LIFT, 1.0, unshaded);
 				color = mix(color, understory_far * lift, understory_share);
 			}
 			// The patch's coarse slab still owns the distant backs. Only
