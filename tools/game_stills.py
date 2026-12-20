@@ -805,6 +805,11 @@ def command_diff(args, machine):
 
 
 def command_stills(args, machine):
+    if args.action == "zoom" and len(args.inputs) == 1:
+        import game_zoom
+        for result in game_zoom.report(Path(args.inputs[0])):
+            print(result)
+        return 0
     action = args.action
     if action == "shoot":
         if not args.inputs:

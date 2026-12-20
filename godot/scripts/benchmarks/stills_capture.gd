@@ -141,6 +141,9 @@ func _shoot(shot: Dictionary) -> void:
 				_failed = _failed or not saved
 				var measured := _measure(image, view.get("measure", []))
 				var cost := await _view_cost()
+				var steps := int(view.get("zoom_steps", _job.get("zoom_steps", 0)))
+				if steps != 0:
+					await _zoom(out.path_join(label + "_zoom"), steps)
 				records.append({"image": label + ".png", "view": view["name"], "hour": float(hour),
 					"textured": textured, "settled": settled, "saved": saved,
 					"camera": _vector(get_root().get_camera_3d().global_position), "cost": cost,
@@ -398,3 +401,50 @@ func _wall_material() -> ShaderMaterial:
 
 func _vector(v: Vector3) -> Array:
 	return [v.x, v.y, v.z]
+
+# Time a cold traverse before replaying it with synchronous readbacks. Keep the
+# centre ray fixed so a crop proportional to inverse range tracks one patch.
+func _zoom(folder: String, steps: int) -> void:
+	var cam := root.get_camera_3d()
+	var start := cam.global_position
+	var ray := -cam.global_basis.z
+	var distance := 0.0
+	for metre in 3000:
+		var point := start + ray * metre
+		if point.y <= _sim.get_world_surface_height(Vector2(point.x, point.z)):
+			distance = metre
+			break
+	if distance <= 8.0 or steps < 1:
+		push_error("Zoom needs a ground target beyond 8 m and positive steps")
+		_failed = true
+		return
+	DirAccess.make_dir_recursive_absolute(folder)
+	var rows := []
+	var vsync := DisplayServer.window_get_vsync_mode()
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	for capture in [false, true]:
+		for warm in 30:
+			await process_frame
+		await RenderingServer.frame_post_draw
+		var last := Time.get_ticks_usec()
+		for i in range(2 * steps + 1):
+			var t := 1.0 - absf(float(i - steps) / steps)
+			var metres := distance * pow(8.0 / distance, t)
+			cam.global_position = start + ray * (distance - metres)
+			await process_frame
+			await RenderingServer.frame_post_draw
+			var now := Time.get_ticks_usec()
+			if capture:
+				var image := root.get_texture().get_image()
+				if image.save_png(folder.path_join("%04d.png" % i)) != OK:
+					_failed = true
+				rows[i]["replay_ms"] = (now - last) / 1000.0
+				last = Time.get_ticks_usec()
+			else:
+				rows.append({"range": metres, "ms": (now - last) / 1000.0,
+					"tri": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME),
+					"pipelines": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW)})
+				last = now
+	DisplayServer.window_set_vsync_mode(vsync)
+	var file := FileAccess.open(folder.path_join("frames.json"), FileAccess.WRITE)
+	file.store_string(JSON.stringify(rows, " "))
