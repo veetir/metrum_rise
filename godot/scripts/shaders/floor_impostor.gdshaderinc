@@ -233,7 +233,8 @@ void vertex() {
 	}
 	vec3 root = MODEL_MATRIX[3].xyz;
 	bool keep;
-	if (handoff_cell_m == 0.0) {
+	if (handoff_cell_m == 0.0 || (floor_children.z > 0.0 && view_distance_m >= floor_fade_in_m.y + abs(handoff_cell_m))) {
+		// Beyond one cell of the band the snapped root cannot cross back.
 		keep = floor_fade_keeps(root, MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
 	} else {
 		bool parent = floor_children.z > 0.0;
@@ -250,7 +251,7 @@ void vertex() {
 			keep = floor_fade_hash(root.xz) < 1.0 - smoothstep(floor_fade_m.x, floor_fade_m.y, view_distance_m);
 		} else {
 			keep = near_side && (floor_hold || floor_fade_hash(root.xz) >=
-				1.0 - smoothstep(floor_fade_in_m.x, floor_fade_in_m.y, view_distance_m));
+				floor_share(floor_fade_in_m, view_distance_m));
 		}
 		keep = keep && floor_published(parent ? root.xz : anchor);
 	}

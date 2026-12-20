@@ -125,9 +125,9 @@ const IMPOSTOR_KEY := "@impostor"
 const WATER_IMPOSTOR_KEY := "@water_impostor"
 const IMPOSTOR_FILE := "impostors/floor_impostors.json"
 # Past this a plant gives way to its patch (rocks and logs excepted), handing over by distance
-# over the PATCH_BAND_M before it.
+# over the last PATCH_BAND_M before it.
 const PATCH_SWITCH_M := 40.0
-const PATCH_BAND_M := 8.0
+const PATCH_BAND_M := 16.0
 # A patch: a PATCH_M square of a tile's plants. PATCHES_PER_SET squares of each set, at
 # PATCH_SQUARES of the tile's 4 x 4 (row-major from the tile's -x, -z corner), from its tiles in
 # turn: spread over the tiles so the patches differ.
@@ -206,6 +206,7 @@ const FADE_STEPS := 4
 
 class Chunk:
 	var progress := FADE_STEPS
+	var detail_from := 0.0
 	var outgoing: Node3D
 	var previous_land := false
 	var previous_water := false
@@ -236,8 +237,6 @@ var _water_form := PackedByteArray()
 # its reduced model's, which its impostor bends by, or -1 until asked (_impostor_sway).
 var _sway_heights := {}
 var _impostor_sways := PackedFloat32Array()
-# Whether the near chunks show (the camera is under REDUCED_M) and the far ones (under
-# PATCH_END_M); hidden, they are kept for the camera's return.
 # Direct-mapped slots cover one complete camera window. Panning one cell
 # replaces just the exposed strip. A terrain edit invalidates both windows.
 class HeightWindow:
@@ -261,6 +260,10 @@ class HeightWindow:
 			samples[index] = sample
 		return sample.y
 
+# Refine only a potential 12 m full-model promotion. A high opposite
+# corner of the 24 m square cannot by itself justify all four mesh tiles.
+const DETAIL_CELL_M := CHUNK_M / 4.0
+var _detail_heights := HeightWindow.new(SMALL_SWITCH_M + CHUNK_M, DETAIL_CELL_M)
 var _near_heights := HeightWindow.new(REDUCED_M, CHUNK_M)
 var _far_heights := HeightWindow.new(PATCH_END_M.y, FAR_CHUNK_M)
 var _height_revision := -1
@@ -452,6 +455,7 @@ func rebuild_from_simulation_state() -> void:
 	_biome_installed = -1
 	_land_cover_epoch = -1
 	_height_revision = -1
+	_detail_heights.clear()
 	_near_heights.clear()
 	_far_heights.clear()
 	_mask_dirty = true
@@ -477,6 +481,7 @@ func _process(_delta: float) -> void:
 	var source := int(_sim.get_floor_height_revision())
 	if source != _height_revision:
 		_height_revision = source
+		_detail_heights.clear()
 		_near_heights.clear()
 		_far_heights.clear()
 		_ceiling = _sim.get_floor_ceiling(Vector2.ZERO, 0.0)
@@ -492,6 +497,8 @@ func _process(_delta: float) -> void:
 				var key := at + Vector2i(dx, dz)
 				var d := _chunk_distance(key, eye, height)
 				if d < REDUCED_M:
+					if d < SMALL_SWITCH_M and not _needs_full(key, eye, height):
+						d = SMALL_SWITCH_M
 					wanted[key] = _band(d)
 	_show_near(not wanted.is_empty())
 	for key: Vector2i in _chunks.keys():
@@ -672,7 +679,7 @@ func _load_patches() -> void:
 		(_patch_sets.get_or_add(layout.get("set", ""), []) as Array).append(row)
 	material.set_shader_parameter("layer_data", ImageTexture.create_from_image(data))
 	# Both sides choose the same lattice cell despite jittered roots.
-	var patch_band := Vector2(PATCH_SWITCH_M - 2.0 * PATCH_BAND_M, PATCH_SWITCH_M)
+	var patch_band := Vector2(PATCH_SWITCH_M - PATCH_BAND_M, PATCH_SWITCH_M)
 	material.set_shader_parameter("floor_fade_in_m", patch_band)
 	material.set_shader_parameter("handoff_cell_m", PATCH_STEP_M)
 	material.set_shader_parameter("floor_fade_m", PATCH_END_M)
@@ -712,6 +719,18 @@ func _chunk_distance(key: Vector2i, eye: Vector2, height: float, size := CHUNK_M
 	var window := _near_heights if size == CHUNK_M else _far_heights
 	var above := maxf(height - window.top(key, size, _sim), 0.0)
 	return sqrt(nearest.distance_squared_to(eye) + above * above)
+
+func _needs_full(key: Vector2i, eye: Vector2, height: float) -> bool:
+	for i in 16:
+		var cell := key * 4 + Vector2i(i % 4, i / 4)
+		var lo := Vector2(cell) * DETAIL_CELL_M
+		var nearest := eye.clamp(lo, lo + Vector2.ONE * DETAIL_CELL_M)
+		var planar := nearest.distance_squared_to(eye)
+		if planar < SMALL_SWITCH_M * SMALL_SWITCH_M:
+			var above := maxf(height - _detail_heights.top(cell, DETAIL_CELL_M, _sim), 0.0)
+			if planar + above * above < SMALL_SWITCH_M * SMALL_SWITCH_M:
+				return true
+	return false
 
 func _next_chunk(wanted: Dictionary, eye: Vector2, height: float) -> Vector2i:
 	var best := Vector2i(1 << 30, 0)
@@ -1202,12 +1221,18 @@ func _finish(build: Dictionary) -> void:
 		_chunks[key] = chunk
 	chunk.previous_land = chunk.individuals
 	chunk.previous_water = chunk.node != null
-	# Within a ready tier the distance shader already pairs matching plants.
+	# A closer band already includes both representations. Limit how
+	# much of the new one can take over, without submitting the old mesh too.
+	chunk.detail_from = 0.0
 	if chunk.level < 0 or chunk.individuals != (nearest < PATCH_SWITCH_M):
 		chunk.outgoing = chunk.node
 		chunk.progress = 1
 		_fade_pair(node, chunk.outgoing, 1)
 	elif chunk.node != null:
+		if level < chunk.level:
+			chunk.detail_from = BANDS_M[chunk.level - 1]
+			chunk.progress = 1
+			_fade_detail(node, chunk)
 		chunk.node.queue_free()
 	chunk.node = node
 	chunk.level = level
@@ -1222,7 +1247,7 @@ func _finish(build: Dictionary) -> void:
 		for i in side - 1:
 			var k := j * side + i
 			mask[k] = 255 if _touches_slab(open, k, side) else clampi(mask[k], 1, 254)
-	chunk.previous_cover = chunk.cover if chunk.progress < FADE_STEPS else null
+	chunk.previous_cover = chunk.cover if chunk.outgoing != null else null
 	chunk.cover = Image.create_from_data(side, side, false, Image.FORMAT_R8, mask)
 	chunk.ground_revision = build["ground_revision"]
 	chunk.wet = build["wet"]
@@ -1855,7 +1880,7 @@ func _update_mask(eye: Vector2) -> void:
 			continue
 		var base := Vector2i(((Vector2(key) * CHUNK_M - origin) / MASK_TEXEL_M).round())
 		var rect := Rect2i(0, 0, per, per)
-		if chunk.progress < FADE_STEPS:
+		if chunk.progress < FADE_STEPS and chunk.detail_from == 0.0:
 			if chunk.previous_cover != null:
 				image.blit_rect(chunk.previous_cover, rect, base)
 			image.blit_rect_mask(chunk.cover, _mask_steps[chunk.progress - 1], rect, base)
@@ -1904,11 +1929,21 @@ func _fade_pair(node: Node3D, old: Node3D, step: int) -> void:
 		else:
 			_fade_draws(old, -cut)
 
+func _fade_detail(node: Node3D, chunk: Chunk) -> void:
+	var limit := Vector2(chunk.detail_from, float(chunk.progress) / FADE_STEPS)
+	for i in node.get_child_count():
+		var draw := node.get_child(i) as MultiMeshInstance3D
+		if draw != null:
+			draw.set_instance_shader_parameter(&"floor_detail", limit)
+
 func _advance_fades() -> void:
 	for key: Vector2i in _chunks:
 		var chunk: Chunk = _chunks[key]
 		if chunk.progress < FADE_STEPS:
 			chunk.progress += 1
+			if chunk.detail_from > 0.0:
+				_fade_detail(chunk.node, chunk)
+				continue
 			_fade_pair(chunk.node, chunk.outgoing, chunk.progress)
 			if chunk.progress == FADE_STEPS:
 				chunk.outgoing = null

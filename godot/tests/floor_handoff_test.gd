@@ -46,6 +46,11 @@ func _initialize() -> void:
 	assert(floor_node._chunk_distance(missing, eye, 101) > Floor.REDUCED_M)
 	assert(floor_node._next_chunk({missing: 0, edited: 1}, eye, 0) == edited)
 	assert(heights.reads == 2)
+	assert(not floor_node._needs_full(edited, eye, 101))
+	assert(floor_node._needs_full(edited, Vector2.ZERO, 101))
+	var reads := heights.reads
+	assert(floor_node._needs_full(edited, Vector2.ZERO, 101))
+	assert(heights.reads == reads)
 	floor_node._stamp = 2
 	floor_node._far[edited] = {"revision": 1, "node": null, "land": null, "water": null}
 	assert(floor_node._next_far({missing: 0.0, edited: 50.0}) == edited)
