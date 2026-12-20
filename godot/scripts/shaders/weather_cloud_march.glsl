@@ -7,8 +7,9 @@
 //   View (mode 0): one texel per low-resolution screen pixel. Each frame marches with a fresh
 //     jitter and blends into the reprojected history, so a few dozen steps converge to a smooth
 //     cloud over a handful of frames.
-//   Panorama (mode 1): the upper hemisphere around the camera in a Lambert equal-area disk,
-//     which the water samples for its cloud reflections.
+//   Panorama (mode 1): the upper hemisphere around the camera in a disk that spends its texels
+//     near the horizon (panorama_direction()), which the water samples for its cloud
+//     reflections. Each invocation owns a 2x2 block and marches one texel of it a frame.
 // Each texel stores the scattered light (rgb) and the transmittance (a).
 //
 // Where clouds stand comes from the same 2D weather map as their ground shadows
@@ -60,6 +61,8 @@ const float MAX_PATH_M = 14000.0;
 const float MAX_BASE_DISTANCE_M = 45000.0;
 const float HAZE_DISTANCE_M = 26000.0;
 const float HISTORY_WEIGHT = 0.88;
+// Must match WEATHER_CLOUD_PANORAMA_BIAS in weather_clouds.gdshaderinc.
+const float PANORAMA_HORIZON_BIAS = 0.35;
 // Mip of the weather map the march reads at least: 2^3.5 texels of 8 m, about 90 m.
 const float PRESENCE_MIN_LOD = 3.5;
 
@@ -277,8 +280,6 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 	return mix(vec4(band, 1.0 - deck * 0.85), vec4(scattered, transmittance), fade);
 }
 
-// Lambert equal-area disk of the upper hemisphere; the water inverts this in
-// weather_cloud_reflected().
 // Cirrus: a thin sheet of ice cloud far above the main layer, drawn as one translucent surface
 // rather than marched. Its streaks are the weather map read stretched along the world diagonal
 // (x + z), near the prevailing high wind; a diagonal keeps every lookup period a divisor of the
@@ -302,9 +303,9 @@ vec4 high_clouds(vec3 origin, vec3 eye, bool panorama) {
 	vec2 p = origin.xz + eye.xz * t + params.high.xy;
 	// Along and across the diagonal, unnormalized so both stay whole multiples of the wrap.
 	vec2 q = vec2(p.x + p.y, p.y - p.x);
-	// A quarter-resolution texel spans about 0.2 degrees, a panorama texel about 0.7; both widen
-	// along a grazing ray.
-	float footprint_m = t * (panorama ? 0.012 : 0.0035) / max(eye.y, 0.05);
+	// A quarter-resolution texel spans about 0.2 degrees, a panorama texel 0.26 at the horizon to
+	// 0.55 overhead; both widen along a grazing ray.
+	float footprint_m = t * (panorama ? 0.007 : 0.0035) / max(eye.y, 0.05);
 	float patch_lod = log2(max(footprint_m / (HIGH_PATCH_PERIOD_M.y / 1024.0), 1.0));
 	float fibre_lod = log2(max(footprint_m / (HIGH_FIBRE_PERIOD_M.y / 1024.0), 1.0));
 	vec2 patches = textureLod(shape_texture, q / HIGH_PATCH_PERIOD_M + vec2(0.17, 0.43), patch_lod).rg;
@@ -329,36 +330,32 @@ vec4 high_clouds(vec3 origin, vec3 eye, bool panorama) {
 	return vec4(colour, opacity);
 }
 
+// The panorama disk: azimuth around the centre, and radius r = (1 - t)(1 - b t) for the elevation
+// t in quarter turns (1 at the zenith) and b = PANORAMA_HORIZON_BIAS. Water seen from a city
+// camera mirrors low skies, where clouds stand far off and squashed, so the radius changes
+// 1 + b times as fast per degree at the horizon as a linear disk and 1 - b times overhead. At
+// 512 texels that is about 3.8 texels per degree of elevation at the horizon and 1.9 overhead.
+// The water inverts this in weather_cloud_reflected(). Texels beyond the rim take the horizon,
+// so filtering across the rim blends into it rather than into empty sky.
 vec3 panorama_direction(vec2 uv) {
 	vec2 d = uv * 2.0 - 1.0;
-	float r2 = dot(d, d);
-	if (r2 > 1.0) {
-		return vec3(0.0, -1.0, 0.0);
-	}
-	vec2 xz = d * sqrt(2.0 - r2);
-	return normalize(vec3(xz.x, 1.0 - r2, xz.y));
+	float len = length(d);
+	float r = min(len, 1.0);
+	float b = PANORAMA_HORIZON_BIAS;
+	float t = ((1.0 + b) - sqrt((1.0 + b) * (1.0 + b) - 4.0 * b * (1.0 - r))) / (2.0 * b);
+	float elevation = t * 1.5707963;
+	vec2 azimuth = len > 1e-6 ? d / len : vec2(1.0, 0.0);
+	return vec3(azimuth * cos(elevation), sin(elevation)).xzy;
 }
 
-void main() {
-	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-	ivec2 size = ivec2(params.target.xy);
-	if (any(greaterThanEqual(pixel, size))) {
-		return;
-	}
+// The cloud light and transmittance of one texel, blended into its history.
+vec4 cloud_texel(ivec2 pixel, ivec2 size, bool panorama) {
 	vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
-	float jitter = interleaved_gradient_noise(vec2(pixel), params.camera_position.w);
-	bool panorama = params.target.w > 0.5;
-	// The reflected clouds change slowly and the water's ripples hide fine detail, so the panorama
-	// marches one workgroup of each 2x2 a frame and carries the other three from its history.
-	// Whole workgroups, not texels: a group with one marching texel costs as much as a full one.
-	if (panorama && params.target.z > 0.5) {
-		int phase = int(mod(params.camera_position.w, 4.0));
-		ivec2 group = ivec2(gl_WorkGroupID.xy);
-		if ((group.x & 1) + 2 * (group.y & 1) != phase) {
-			imageStore(output_image, pixel, textureLod(history_texture, uv, 0.0));
-			return;
-		}
+	// The water's filter reads at most two texels past the rim; further corners are never seen.
+	if (panorama && length(uv * 2.0 - 1.0) > 1.0 + 6.0 / float(size.x)) {
+		return vec4(0.0, 0.0, 0.0, 1.0);
 	}
+	float jitter = interleaved_gradient_noise(vec2(pixel), params.camera_position.w);
 	vec3 eye;
 	vec3 origin = params.camera_position.xyz;
 	// An orthographic projection is affine: its inverse leaves w alone.
@@ -401,5 +398,40 @@ void main() {
 		vec4 history = textureLod(history_texture, history_uv, 0.0);
 		current = mix(current, history, HISTORY_WEIGHT);
 	}
-	imageStore(output_image, pixel, current);
+	return current;
+}
+
+void main() {
+	ivec2 size = ivec2(params.target.xy);
+	if (params.target.w < 0.5) {
+		ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+		if (all(lessThan(pixel, size))) {
+			imageStore(output_image, pixel, cloud_texel(pixel, size, false));
+		}
+		return;
+	}
+	// The reflected clouds change slowly and the water's ripples hide fine detail, so each
+	// invocation owns a 2x2 block, marches one texel of it a frame in a four-frame cycle and
+	// carries the other three from its history. Every block marches the same corner, so the
+	// marched texels interleave evenly and no block edge shows when the clouds drift.
+	ivec2 base = ivec2(gl_GlobalInvocationID.xy) * 2;
+	if (any(greaterThanEqual(base, size))) {
+		return;
+	}
+	if (params.target.z < 0.5) {
+		for (int i = 0; i < 4; i++) {
+			ivec2 pixel = base + ivec2(i & 1, i >> 1);
+			imageStore(output_image, pixel, cloud_texel(pixel, size, true));
+		}
+		return;
+	}
+	int phase = int(mod(params.camera_position.w, 4.0));
+	for (int i = 0; i < 4; i++) {
+		ivec2 pixel = base + ivec2(i & 1, i >> 1);
+		if (i != phase) {
+			imageStore(output_image, pixel, texelFetch(history_texture, pixel, 0));
+		}
+	}
+	ivec2 marched = base + ivec2(phase & 1, phase >> 1);
+	imageStore(output_image, marched, cloud_texel(marched, size, true));
 }

@@ -25368,11 +25368,21 @@ Weather, clouds and the night sky (`RENDER-16`, `RENDER-17`, `RENDER-20`, `RENDE
   (overcast view `9.79` to `9.78 ms`). Each frame uses a
   fresh jitter and blends 0.88 of the reprojected history, so a few dozen steps converge to a
   smooth cloud. The result is laid only over pixels where no geometry was drawn (reversed-Z depth
-  `0`), before the transparent pass, so the water's screen reads see it. A second 256² march
+  `0`), before the transparent pass, so the water's screen reads see it. A second, 512² march
   fills a hemisphere panorama around the camera, published as `weather_cloud_reflection`, for the
-  water's cloud reflections; it marches one workgroup of each 2x2 a frame and carries the rest
-  from its history, which took about `0.1 ms` off every view with no visible change (skipping
-  single texels saved nothing, since a workgroup costs as much as its slowest texel).
+  water's cloud reflections (`RENDER-90`). Its disk maps elevation t (in quarter turns) to radius
+  `(1 - t)(1 - 0.35 t)`, which spends texels near the horizon, where water seen from a city camera
+  mirrors far, squashed clouds: about 3.8 texels per degree of elevation there and 1.9 overhead,
+  against 1.1 and 1.6 for the earlier 256² equal-area disk, whose texels showed on calm water as
+  stepped bands along every cloud. Each invocation owns a 2x2 block of texels, marches one of
+  them a frame in a four-frame cycle and copies the other three from its history; every block
+  marches the same corner, so the marched texels interleave evenly and no block edge shows as
+  the clouds drift, while each workgroup still marches all of its threads (a workgroup costs as
+  much as its slowest texel, so skipping single texels inside one saved nothing). The water reads
+  it through a cubic B-spline over four bilinear reads. Texels past the rim hold the horizon, and
+  corners beyond the filter's reach are not marched. Matched release stills of five water views
+  (`island-1`, `shore-floating`, `rock-reflection-1`, `rock-reflection-2`, `rocks-distance-1`,
+  one load each, same session) moved by `-0.47` to `+0.05 ms`, within noise.
   The march reaches deck bases up to 45 km away. Nearer the horizon the layer is a band of the
   sky's own horizon haze, as dense as the deck. The march fades into it over its last 9 km. The
   band once mixed in the deck's shade with a fixed lift, which drew a grey stripe at night and a
