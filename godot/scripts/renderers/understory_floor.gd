@@ -243,6 +243,9 @@ class Chunk:
 	var wet := false
 	## get_biome_generation over the biome grid it read, when its build began.
 	var biome_generation := 0
+	# Unpadded block sum. It advances per written run, independently of
+	# the map's stroke counter and the wider rebuild footprint above.
+	var soil_generation := 0
 
 ## Per set: Array of tiles, each a Dictionary of PackedArrays (model, x, z, yaw, size).
 var _sets := {}
@@ -801,7 +804,7 @@ func _check_biome(was: int) -> void:
 			# The new biome is already on the terrain. Retaining its old
 			# exclusion overrides the shared cover one square at a time.
 			var origin := Vector2(chunk.key) * CHUNK_M
-			if not chunk.stale_cover and _sim.get_biome_generation(origin, CHUNK_M) > was:
+			if not chunk.stale_cover and _sim.get_biome_generation(origin, CHUNK_M) != chunk.soil_generation:
 				chunk.stale_cover = true
 				chunk.retiring_duff = chunk.duff
 				chunk.soil_step = 0
@@ -814,7 +817,7 @@ func _check_biome(was: int) -> void:
 		if int(entry["revision"]) == was and int(entry.get("biome", -1)) \
 				== _biome_generation(Vector2(key) * FAR_CHUNK_M, FAR_CHUNK_M):
 			entry["revision"] = _stamp
-		elif _sim.get_biome_generation(Vector2(key) * FAR_CHUNK_M, FAR_CHUNK_M) > was:
+		elif _sim.get_biome_generation(Vector2(key) * FAR_CHUNK_M, FAR_CHUNK_M) != entry.soil_generation:
 			entry["paint"] = _stamp
 	if not _far_building.is_empty():
 		if int(_far_building["revision"]) == was and int(_far_building["biome_generation"]) \
@@ -1317,6 +1320,7 @@ func _finish(build: Dictionary) -> void:
 	chunk.ground_revision = build["ground_revision"]
 	chunk.wet = build["wet"]
 	chunk.biome_generation = build["biome_generation"]
+	chunk.soil_generation = _sim.get_biome_generation(build.origin, CHUNK_M)
 	node.visible = _near_shown
 	add_child(node)
 	if _debug:
@@ -1918,6 +1922,7 @@ func _finish_far(build: Dictionary, distance_m: float) -> void:
 	if not stage:
 		_fade_pair(node, old, 1)
 	_far[key] = {"progress": 0 if stage else 1, "outgoing": old, "land": land, "water": water_draw, "node": node, "revision": build["revision"], "ground": build["ground_revision"],
+		"soil_generation": _sim.get_biome_generation(build.origin, FAR_CHUNK_M),
 		"wet": build["wet"], "biome": build["biome_generation"]}
 	_publish_children(key)
 	if _debug:

@@ -9,6 +9,12 @@ class Heights:
 	extends Node
 	var reads := 0
 
+	func get_biome_map_installed_revision() -> int:
+		return 1
+
+	func get_biome_generation(_origin: Vector2, span: float) -> int:
+		return 3 if span <= Floor.FAR_CHUNK_M else 8
+
 	func get_floor_ceiling(origin: Vector2, _span: float) -> float:
 		reads += 1
 		return 95.0 if origin.x < 0 else 0.0
@@ -67,6 +73,13 @@ func _initialize() -> void:
 	var reads := heights.reads
 	assert(floor_node._needs_full(edited, Vector2.ZERO, 101))
 	assert(heights.reads == reads)
+	# A local block may still be on its third write after 100 edits elsewhere.
+	floor_node._biome_installed = 1
+	floor_node._stamp = 101
+	floor_node._far[edited] = {"revision": 100, "soil_generation": 2, "biome": 7}
+	chunk.soil_generation = 2
+	floor_node._check_biome(100)
+	assert(chunk.stale_cover and floor_node._far[edited].paint == 101)
 	floor_node._stamp = 2
 	floor_node._far[edited] = {"revision": 1, "node": null, "land": null, "water": null}
 	assert(floor_node._next_far({missing: 0.0, edited: 50.0}) == edited)
