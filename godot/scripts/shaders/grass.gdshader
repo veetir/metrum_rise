@@ -224,7 +224,7 @@ void vertex() {
 		if (even) {
 			growth = grass_growth(xz, land_uv, land_cover_world_bounds.zw);
 			care = growth.r;
-			maintained_height = growth.g * 2.55 + 0.05 * smoothstep(0.45, 0.95, care);
+			maintained_height = mix(growth.g * 2.55, mix(0.115, 0.085, care), smoothstep(0.32, 0.62, care));
 		}
 		// Keep the crushed shoulder clear only where there is exposed rock.
 		if (land.a > 0.16) {
@@ -271,12 +271,16 @@ void vertex() {
 			}
 		}
 		// Cutting the grass never opens a hole in the rock, water or paving masks.
-		float mown = smoothstep(0.0, 0.6, care);
+		// Sparse low tufts in the feathered margin under roadside crowns.
+		float mown = smoothstep(0.0, 0.53, care);
+		float margin = smoothstep(0.02, 0.20, care) * (1.0 - mown) * forest_cover;
+		root_share = mix(root_share, 0.72, margin);
+		maintained_height = mix(maintained_height, 0.18, margin);
 		meadow *= 1.0 - mown;
 		forest_cover *= 1.0 - mown;
 		root_share *= mix(1.0, 0.43 + 0.57 * growth.b, meadow);
-		root_share = mix(root_share, 0.83 + 0.17 * care, mown) * (1.0 - growth.a * 0.92);
-		if (land.a < 0.10) floor_ground *= 1.0 - mown;
+		root_share = mix(root_share, 0.83 + 0.17 * care, mown) * (1.0 - growth.a * 0.67);
+		if (land.a < 0.10) floor_ground *= 1.0 - max(mown, margin);
 		keep = cell_random(cell, 347u + part_salt) >= floor_ground && natural > 0.99
 			// Dry where the water as drawn does not reach: the bilinear depth is above zero over
 			// the whole cell beside a wet sample, which left a bare band up to 8 m wide inland.
@@ -306,8 +310,8 @@ void vertex() {
 			tall *= 1.0 + 0.42 * edge_growth;
 			height = mix(mix(0.27, 0.48, blade_tone) * mix(0.9, 1.1, stem), tall, meadow)
 				* mix(1.0, 0.55, forest_cover) * smoothstep(0.0, 0.85, density);
-			float cut = maintained_height * (1.0 - 0.66 * growth.a)
-				* (1.0 + (stem + growth.b - 1.0) * (1.0 - care))
+			float cut = maintained_height * (1.0 - 0.38 * growth.a)
+				* (1.0 + (stem + growth.b - 1.0) * (1.0 - smoothstep(0.3, 0.75, care)))
 				* smoothstep(0.0, 0.85, density);
 			height = mix(height, cut, smoothstep(0.0, 0.60, care));
 		}
@@ -319,7 +323,7 @@ void vertex() {
 		float card_width = sparse ? 0.80 : cell_m * CARD_WIDTH_CELLS;
 		if (even) {
 			float close = 1.0 - smoothstep(5.0, 19.0, distance_m);
-			card_width *= near_fade_m.y > 0.0 ? 0.54 + 0.29 * care : mix(1.0, 0.57 + 0.27 * care, close);
+			card_width *= near_fade_m.y > 0.0 ? 0.54 : mix(1.0, 0.57, close);
 		}
 		float blades = even ? mix(58.0, 98.0, care) : CARD_BLADES_PER_M;
 		// Interpolate physical distance across the fan, then divide by its width
@@ -340,7 +344,7 @@ void vertex() {
 		// Each clump arches in its own plane even in still air. The two halves
 		// splay apart towards the tip without moving the roots.
 		float arch = (cell_random(cell, 503u + part_salt) - 0.5) * (1.0 - field_cover);
-		blade_xz += turn[1] * arch * height * UV.y * UV.y * mix(0.65, 2.5, care);
+		blade_xz += turn[1] * arch * height * UV.y * UV.y * mix(0.65, 1.40, care);
 		blade_xz += downwind * sin(bend) * height * UV.y;
 		vec3 world = root_position + vec3(blade_xz.x, root_slope_y + cos(bend) * height * UV.y, blade_xz.y);
 		VERTEX = world - MODEL_MATRIX[3].xyz;
@@ -381,7 +385,7 @@ void fragment() {
 	for (float k = -1.0; k <= 1.0; k += 1.0) {
 		float slot = floor(slot_x) + k;
 		vec2 h = hash22(vec2(slot + card_blade.y * 17.0, slot_w * 3.0 + card_blade.y));
-		float top = mix(mix(0.38, 0.75, care), 1.0, h.x);
+		float top = mix(mix(0.38, 0.91, smoothstep(0.0, 0.70, care)), 1.0, h.x);
 		if (field_cover > 0.5) top = mix(0.55, 1.0, h.x);
 		float t = blade_height / top;
 		// Groups of four emerge from close roots and fan out. Keep the centre
@@ -419,8 +423,8 @@ void fragment() {
 		color = mix(vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), color, GRAIN_BLADE_SATURATION);
 	}
 	// A card's thin blades differ a little among themselves.
-	color *= mix(0.93 - 0.18 * care, 1.07 + 0.24 * care, blade_id);
-	color *= mix(1.0, mix(0.57, 1.12 + 0.20 * care, sqrt(relative_tip)), blade_near * (1.0 - field_cover));
+	color *= mix(0.93 - 0.08 * care, 1.07 + 0.04 * care, blade_id);
+	color *= mix(1.0, mix(0.57, 1.12 - 0.20 * care, sqrt(relative_tip)), blade_near * (1.0 - field_cover));
 	// Drier tips where the patch is tall; grain is its own colour.
 	vec3 dry = color * vec3(1.18, 1.10, 0.72);
 	color = mix(color, dry, (0.05 + 0.2 * blade_tone) * blade_height * (1.0 - field_cover) * blade_near);

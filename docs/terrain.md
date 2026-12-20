@@ -29241,7 +29241,10 @@ Grass pass 3 (`VEG-48`, 2026-12-20). Main cards retire unevenly by 70 m.
 One quad per 2 m cell fades in at 25–46 m and out from 68 m to 150 m
 (capped at half the patch span minus 2 m for four mask slots). Longer meadow
 stems contrast with leaning lawn tips and mowing stripes. Paint keeps the
-native blend. The road strip now uses care 106/255 and a 22 cm cut.
+native blend. The road strip uses care 106/255 and a nominal 22 cm cut.
+Round 2 feathers the cut across the forest margin, narrows near fans and
+uses the turf height map for mown detail. Wear thins grass and tints the
+remaining turf while retaining its texture.
 
 Biome edges (`VEG-48`, 2026-12-20). Native floor weights blend material and
 plant density across the same borders. Meadow candidates beside forest can grow

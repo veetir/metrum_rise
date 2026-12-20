@@ -1058,6 +1058,9 @@ void fragment() {
 		} else {
 			vec4 growth = grass_growth(var_world_pos.xz, cover_uv, land_cover_world_bounds.zw);
 			float care = growth.r * grass_detail_mask;
+			// Follow the feathered cut where the hard forest exclusion ends.
+			float clearing = smoothstep(0.02, 0.32, care);
+			floor_cover *= 1.0 - clearing;
 			// The 3D forest floor (understory_floor.gd) grows where the biome map has forest floor
 			// and the stand, crown cover averaged over about 40 m, is closed enough. Past its rings
 			// the ground carries the floor's mean colour, so the floor ends in no edge.
@@ -1082,7 +1085,7 @@ void fragment() {
 				// Match the floor lattice on soil between exposed backs.
 				understory_share = max(understory_share, 0.88 * smoothstep(0.035, 0.23, land_cover_texel.a));
 #endif
-				understory_share *= wild_ground * weights.r * (1.0 - smoothstep(0.0, 0.62, care));
+				understory_share *= wild_ground * weights.r * (1.0 - clearing);
 			}
 			// A fully opaque floor replaces the turf colour. Keep its normal tilt
 			// and all partial blends, including the last tufts at the forest edge.
@@ -1101,6 +1104,14 @@ void fragment() {
 			forest_floor *= dot(color, luminance_weights) / dot(forest_floor, luminance_weights);
 			color = mix(color, forest_floor, floor_cover);
 			color = mix(color, cared_turf(color, growth), grass_detail_mask * (1.0 - floor_cover));
+			// At city zoom, groups of cut tips and alternating mowing direction
+			// survive where life-size blades average into a single pixel.
+			vec2 rows = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8)) * var_world_pos.xz;
+			float tips = texture(terrain_grass_height, rows * vec2(0.12, 0.065)).r;
+			float nap = clamp((tips - GRASS_HEIGHT_MEAN) * 3.2, -0.36, 0.42);
+			float stripe = sin(rows.x * 2.15 + 0.34 * growth.b);
+			float lawn = smoothstep(0.34, 0.62, care) * (1.0 - smoothstep(150.0, 240.0, var_view_distance_m));
+			color *= 1.0 + lawn * (nap + 0.11 * stripe);
 			if (understory_share > 0.0) {
 				int layer = weights.b > 0.0 ? UNDERSTORY_LAKESHORE_SET : (weights.g >= 1.0 ? 1 : 0);
 				vec3 understory_far = floor_material(layer, var_world_pos.xz, understory_dx, understory_dy);
