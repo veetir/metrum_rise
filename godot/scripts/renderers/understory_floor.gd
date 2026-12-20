@@ -204,6 +204,7 @@ const FAR_BAND_M := Vector2(15.0, 45.0)
 class Chunk:
 	var key: Vector2i
 	var level := -1
+	var individuals := false
 	var node: Node3D
 	## Grass exclusion per metre. Zero means missing, 1..254 soil, 255 slab.
 	var cover: PackedByteArray
@@ -703,6 +704,7 @@ func _drop(key: Vector2i) -> void:
 	if chunk.node != null:
 		chunk.node.queue_free()
 	_chunks.erase(key)
+	_refresh_parent(key)
 	_mask_dirty = true
 
 # Reads the chunk's ground, biome and stand; the stamping then runs over its tiles in steps.
@@ -1032,12 +1034,17 @@ func _finish(build: Dictionary) -> void:
 	node.name = "Chunk_%d_%d" % [key.x, key.y]
 	var count := 0
 	var transforms: Dictionary = build["transforms"]
+	var level: int = build["level"]
+	var nearest: float = 0.0 if level == 0 else BANDS_M[level - 1]
 	for group: String in transforms:
 		var list: Array = transforms[group]
 		var name := group.get_slice("#", 0)
 		if name == IMPOSTOR_KEY or name == WATER_IMPOSTOR_KEY:
-			node.add_child(_impostor_draw(list, build[name],
-				_water_impostor_material if name == WATER_IMPOSTOR_KEY else null))
+			var cards := _impostor_draw(list, build[name],
+				_water_impostor_material if name == WATER_IMPOSTOR_KEY else null)
+			if nearest >= IMPOSTOR_SWITCH_M:
+				cards.set_instance_shader_parameter(&"floor_hold", true)
+			node.add_child(cards)
 			count += list.size()
 			continue
 		var mm := MultiMesh.new()
@@ -1053,6 +1060,8 @@ func _finish(build: Dictionary) -> void:
 		# A tile's draw of a level that ends hides once every plant in it lies past the end. The
 		# visibility range measures to the draw's bounds centre, so the end reaches out by the
 		# plant farthest from it: the cut then removes only plants the fade has already taken.
+		if name.ends_with("_lod1") and nearest >= _switch_m(name):
+			draw.set_instance_shader_parameter(&"floor_hold", true)
 		var end_m := _level_end_m(name)
 		if end_m > 0.0:
 			var centre := mm.get_aabb().get_center()
@@ -1078,7 +1087,9 @@ func _finish(build: Dictionary) -> void:
 	if chunk.node != null:
 		chunk.node.queue_free()
 	chunk.node = node
-	chunk.level = build["level"]
+	chunk.level = level
+	chunk.individuals = nearest < PATCH_SWITCH_M
+	_refresh_parent(key)
 	# After duff and placement consume the cover, reuse the lattice for grass.
 	# Reserve zero for chunks which have not streamed in yet.
 	var mask: PackedByteArray = build["cover"]
@@ -1652,9 +1663,12 @@ func _finish_far(build: Dictionary) -> void:
 		material.set_shader_parameter("patch_cover_bounds", Vector4(origin.x - 0.5 * FAR_STEP_M,
 			origin.y - 0.5 * FAR_STEP_M, n * FAR_STEP_M, n * FAR_STEP_M))
 		node = _impostor_draw(list, build["layers"], material, _patch_quad)
+	var land := node
+	var water_draw: MultiMeshInstance3D
 	var water_list: Array = build["water_transforms"]
 	if not water_list.is_empty():
 		var water := _impostor_draw(water_list, build["water_layers"], _far_water_material)
+		water_draw = water
 		if node == null:
 			node = water
 		else:
@@ -1663,8 +1677,9 @@ func _finish_far(build: Dictionary) -> void:
 		node.visible = _far_shown
 		node.name = "Far_%d_%d" % [key.x, key.y]
 		add_child(node)
-	_far[key] = {"node": node, "revision": build["revision"], "ground": build["ground_revision"],
+	_far[key] = {"land": land, "water": water_draw, "node": node, "revision": build["revision"], "ground": build["ground_revision"],
 		"wet": build["wet"], "biome": build["biome_generation"]}
+	_publish_children(key)
 	if _debug:
 		print("UNDERSTORY frame %d far %s water %d" % [Engine.get_process_frames(), key,
 			water_list.size()])
@@ -1716,3 +1731,30 @@ func _update_mask(eye: Vector2) -> void:
 			material.set_shader_parameter("understory_mask", _mask_texture)
 			material.set_shader_parameter("understory_world_bounds", bounds)
 			material.set_shader_parameter("understory_fade_m", FLOOR_FADE_M)
+
+# Each 96 m draw covers 4 x 4 near chunks. Publish only on install/drop.
+# Water individuals survive even in a chunk built without land individuals.
+func _refresh_parent(key: Vector2i) -> void:
+	var parent := Vector2i((Vector2(key) * (CHUNK_M / FAR_CHUNK_M)).floor())
+	if _far.has(parent):
+		_publish_children(parent)
+
+func _child_masks(parent: Vector2i) -> Vector2i:
+	var masks := Vector2i.ZERO
+	for i in 16:
+		var chunk: Chunk = _chunks.get(parent * 4 + Vector2i(i % 4, i / 4))
+		if chunk != null:
+			masks.y |= 1 << i
+			if chunk.individuals:
+				masks.x |= 1 << i
+	return masks
+
+func _publish_children(parent: Vector2i) -> void:
+	var entry: Dictionary = _far[parent]
+	var masks := _child_masks(parent)
+	var origin := Vector2(parent) * FAR_CHUNK_M
+	for channel in 2:
+		var draw: MultiMeshInstance3D = entry["land" if channel == 0 else "water"]
+		if draw != null:
+			draw.set_instance_shader_parameter(&"floor_children",
+				Vector4(origin.x, origin.y, CHUNK_M, masks[channel]))

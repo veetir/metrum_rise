@@ -6,6 +6,8 @@
 // it costs no fragment discard. The shadow passes keep the main camera's distance.
 
 // Materials outside the floor keep the default band, which drops nothing.
+// A resident reduced draw without its full counterpart keeps its inner edge.
+instance uniform bool floor_hold = false;
 uniform vec2 floor_fade_m = vec2(1.0e9, 2.0e9);
 // The band over which a reduced model takes over from its full one (understory_floor.gd
 // _switch_m): the full model's floor_fade_m is this band, and its reduced model's floor_fade_in_m.
@@ -30,5 +32,5 @@ float floor_fade_hash(vec2 xz) {
 bool floor_fade_keeps(vec3 origin, vec3 main_camera) {
 	float share = 1.0 - smoothstep(floor_fade_m.x, floor_fade_m.y, distance(origin, main_camera));
 	float taken = 1.0 - smoothstep(floor_fade_in_m.x, floor_fade_in_m.y, distance(origin, main_camera));
-	return floor_fade_hash(origin.xz) < share && floor_fade_hash(origin.xz) >= taken;
+	return floor_fade_hash(origin.xz) < share && (floor_hold || floor_fade_hash(origin.xz) >= taken);
 }
