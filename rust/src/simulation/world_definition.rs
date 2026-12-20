@@ -20,7 +20,7 @@ use std::path::Path;
 
 // Format 6 stores terrain heights and the base elevation in metres; formats 1-5 stored them in
 // units of 20 m (`LEGACY_HEIGHT_UNIT_M`) and load converted. Format 7 adds the authored biome
-// layer (`VEG-41`); an older world loads with none.
+// layer (`VEG-53`); an older world loads with none.
 const WORLD_DEFINITION_FORMAT_VERSION: i64 = 7;
 
 const WORLD_DEFINITION_SCHEMA: &str = r#"
@@ -108,7 +108,7 @@ pub(crate) struct WorldDefinitionView<'a> {
     pub open_water_fills: &'a [AuthoredOpenWaterFill],
     /// Authored natural-resource deposit layers for the world.
     pub resource_deposits: &'a ResourceDepositSystem,
-    /// Authored biome classes (`VEG-41`), unknown where no source classified a sample.
+    /// Authored biome classes (`VEG-53`), unknown where no source classified a sample.
     pub authored_biomes: &'a AuthoredBiomes,
 }
 

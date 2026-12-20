@@ -147,7 +147,7 @@ pub(crate) fn inventory(root: &Path) -> Result<Inventory, String> {
         referenced.insert(path.clone(), directory.join("asset.toml"));
         assets += 1;
     }
-    // A vegetation pack (`VEG-42`) carries its art in vegetation/, which the renderers read by
+    // A vegetation pack (`VEG-54`) carries its art in vegetation/, which the renderers read by
     // the layout rather than through manifests: all of it travels, once the pack reads.
     if root.join("vegetation.toml").is_file() {
         super::vegetation_pack::read_vegetation_pack(root)?;
@@ -270,7 +270,7 @@ fn write(contents: &Inventory, destination: &Path) -> Result<Exported, String> {
     let mut zip = ZipWriter::new(file);
     // checksums.sha256 sorts between assets/ and pack.toml, so the files after it are read
     // into memory first; their listed hashes are then of exactly the bytes written. A vegetation
-    // pack's vegetation/ sorts after it too: its export holds the art in memory (144 MB, VEG-42).
+    // pack's vegetation/ sorts after it too: its export holds the art in memory (144 MB, VEG-54).
     let (before, after): (Vec<_>, Vec<_>) = contents
         .files
         .iter()

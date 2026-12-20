@@ -197,7 +197,7 @@ func _add_pack_row(list: VBoxContainer, pack_id: String, meta: Dictionary, enabl
 	chk.toggled.connect(func(_pressed: bool): _emit_dirty_state())
 	hbox.add_child(chk)
 	_checks[pack_id] = chk
-	# A vegetation pack is chosen in Graphics (`VEG-42`), never enabled for a city.
+	# A vegetation pack is chosen in Graphics (`VEG-54`), never enabled for a city.
 	if FileAccess.file_exists(ProjectSettings.globalize_path(MODS_DIR).path_join(pack_id)
 			.path_join("vegetation.toml")):
 		chk.button_pressed = false

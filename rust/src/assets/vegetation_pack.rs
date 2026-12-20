@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Vegetation packs (`VEG-42`): a pack folder whose `vegetation.toml` says it carries the art
+//! Vegetation packs (`VEG-54`): a pack folder whose `vegetation.toml` says it carries the art
 //! of the trees, yard plants, rocks and forest floor, in place of an `assets/` folder.
 //!
 //! Only the look moves into a pack. Species, biome mixes and placement stay in the game, so the

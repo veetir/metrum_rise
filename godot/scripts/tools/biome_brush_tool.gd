@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## The biome brush (`VEG-41`): paints the land's natural type (forest site types, mires, meadow
+## The biome brush (`VEG-53`): paints the land's natural type (forest site types, mires, meadow
 ## and the rest) in a disc, with the terrain's biome view on while the tool is active so the
 ## player sees the classes they paint. A press opens a stroke and a drag continues it; Rust paints,
 ## keeps one undo entry a stroke and moves the map's revision when the stroke ends.

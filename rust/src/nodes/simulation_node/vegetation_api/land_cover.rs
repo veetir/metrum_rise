@@ -18,7 +18,7 @@ const MAX_CROWN_M: f32 = 3.5 * 1.35;
 
 /// The texel grid of a square of `span` metres at `origin`, in texels of [`TEXEL_M`]: its first
 /// texel and the texel past its last, one texel beyond the square on every side. The land cover
-/// and the biome texture (`VEG-41`) of a patch share it.
+/// and the biome texture (`VEG-53`) of a patch share it.
 pub(super) fn texel_span(origin: Vector2, span: f32) -> (Vector2, Vector2) {
     let first = (origin / TEXEL_M).floor() - Vector2::ONE;
     let end = ((origin + Vector2::splat(span)) / TEXEL_M).ceil() + Vector2::ONE;

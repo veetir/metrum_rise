@@ -100,7 +100,7 @@ static var _card_material: ShaderMaterial
 static var _card_texture: Texture2D
 
 # The art and the tools these comments name (tools/model_trees.py and the rest) live in the
-# vegetation repository, which builds the vegetation packs (VEG-42).
+# vegetation repository, which builds the vegetation packs (VEG-54).
 # Canopy trees are authored in Blender by tools/model_trees.py and converted by
 # tools/prepare_tree_models.py into the vegetation pack (vegetation_pack.gd); the folder
 # constants are relative to its vegetation/ folder. Each species has a major and a minor form: two of each three

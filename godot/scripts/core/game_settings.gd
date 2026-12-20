@@ -68,7 +68,7 @@ const REDUCED_VIEW_DISTANCE_M := 3000.0
 ## Strengths of the ground's relief light (`RENDER-78`, add form): Off, Low, Normal, High.
 const TERRAIN_RELIEF_CHOICES := [0.0, 0.5, 1.0, 1.5]
 const DEFAULT_TERRAIN_RELIEF := 1.0
-## Which installed vegetation pack draws (`VEG-42`), as its vegetation.toml spells the quality.
+## Which installed vegetation pack draws (`VEG-54`), as its vegetation.toml spells the quality.
 const VEGETATION_QUALITY_CHOICES := ["high", "standard"]
 const DEFAULT_VEGETATION_QUALITY := "high"
 ## The shader global the relief light reads (terrain_relief_light.gdshaderinc).

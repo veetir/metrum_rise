@@ -516,7 +516,7 @@ pub(crate) fn run_sim_thread(
         let snapshot_write_start = Instant::now();
         let mut previous_snapshot = new_snapshot.install(&snapshot);
         // Every build sets the biome map again; a recycled snapshot holding the previous one
-        // made the brush's next stamp copy the map (`Arc::make_mut`, `VEG-41`).
+        // made the brush's next stamp copy the map (`Arc::make_mut`, `VEG-53`).
         previous_snapshot.biome_map = None;
         recycled_snapshot = Some(previous_snapshot);
         let snapshot_write_ms = snapshot_write_start.elapsed().as_secs_f64() * 1000.0;

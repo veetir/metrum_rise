@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The biome brush (`VEG-41`): a stroke writes exactly the samples in its discs, moves the map's
+//! The biome brush (`VEG-53`): a stroke writes exactly the samples in its discs, moves the map's
 //! revision once, undoes byte for byte, leaves water alone, and the save and the world
 //! definition keep what it painted.
 
@@ -264,7 +264,7 @@ fn the_save_and_the_world_definition_keep_the_painting() {
     assert_eq!(reloaded.biome_map.clone_dense(), painted);
 }
 
-// The forest floor restamps only what a stroke reached (`VEG-41`): the generation over a square
+// The forest floor restamps only what a stroke reached (`VEG-53`): the generation over a square
 // moves for a stroke inside it and stands for one far off, and the installed revision stands
 // through paint and undo and moves when the map is rederived.
 #[test]
@@ -289,7 +289,7 @@ fn a_stroke_moves_the_generation_only_where_it_painted_and_keeps_the_installed_r
 }
 
 // A stroke's trees regrow in its vegetation patches, but the forest floor follows those by the
-// biome map's generations (`VEG-41`): the floor revision of a chunk across the same patch
+// biome map's generations (`VEG-53`): the floor revision of a chunk across the same patch
 // keeps still through the stroke and its undo, and so does its biome generation, so the chunk is
 // not rebuilt. A vegetation edit there still moves it.
 #[test]

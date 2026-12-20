@@ -419,7 +419,7 @@ impl AssetAuthoringFiles {
         bundled_plan_dictionary(&manifest.to_string(), profile)
     }
 
-    /// Every vegetation pack under the mods folder `mods` (`VEG-42`), in name order: `path`,
+    /// Every vegetation pack under the mods folder `mods` (`VEG-54`), in name order: `path`,
     /// then either the pack's fields (`pack.toml`'s and `quality`) or `error` with the reason it
     /// cannot be read. Reads the manifests and stats the metadata files only.
     #[func]

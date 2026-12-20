@@ -25,7 +25,7 @@
 ## (enabled, seed, coverage, canopy_stems_per_ha) over the default. `visual` ({mode: value}, in the shot or the job) switches
 ## debug visual modes (also per view, persisting until changed) through the debug console after the load, as the `visual` command does.
 ## `biome_paint` ([{at: [x, z], radius, class}], in the shot) paints the biome map after the load,
-## one brush stroke a disc (`paint_biome`, `VEG-41`); a refused disc fails the shot.
+## one brush stroke a disc (`paint_biome`, `VEG-53`); a refused disc fails the shot.
 extends SceneTree
 
 # Frames over which each view's cost is averaged after its still.

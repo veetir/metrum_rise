@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## The vegetation pack the renderers draw from (`VEG-42`, docs/terrain.md#vegetation-packs--veg-42).
+## The vegetation pack the renderers draw from (`VEG-54`, docs/terrain.md#vegetation-packs--veg-54).
 ##
 ## Resolves one pack folder, once: METRUM_VEGETATION_PACK when the environment names one,
 ## otherwise the installed pack (user://mods/) of the quality chosen in Options, otherwise any

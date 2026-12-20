@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Resolves a world's [`BiomeMap`] from its authored biomes, terrain and water (`VEG-41`).
+//! Resolves a world's [`BiomeMap`] from its authored biomes, terrain and water (`VEG-53`).
 //!
 //! Runs once when a world is created or loaded from a world definition, never per frame or
 //! tick; the result is saved, so later terrain edits do not move it. Precedence per sample:

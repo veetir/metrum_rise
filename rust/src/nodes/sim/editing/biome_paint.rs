@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The biome brush (`VEG-41`): a player paints the biome map's classes in a disc, over whatever
+//! The biome brush (`VEG-53`): a player paints the biome map's classes in a disc, over whatever
 //! the rules or the open data gave.
 //!
 //! A stamp writes every sample whose position lies in the disc, except water: the resolved map
@@ -283,7 +283,7 @@ impl SimCore {
         };
         let cell = self.biome_map.cell_m();
         // Counted as the biome's, so the forest floor's ground check leaves them to its biome
-        // check, which rebuilds only the chunks the stroke reached (`VEG-41`).
+        // check, which rebuilds only the chunks the stroke reached (`VEG-53`).
         for key in self.vegetation_patches_over((
             Vector2::new(min_x - cell, min_z - cell),
             Vector2::new(max_x + cell, max_z + cell),

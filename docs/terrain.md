@@ -370,7 +370,7 @@ kerbed grass median matches open ground (`plot_material_lighting_test`).
   quiet machine; one earlier run failed in `terrain_memory_setting_test` (a frame's install
   ledger over its budget, 3,161 us, nothing the grass touches), which passed on the rerun.
 
-## Vegetation packs — VEG-42
+## Vegetation packs — VEG-54
 
 **Design (2026-12-14, branch `feat/vegetation-pack`).** The vegetation's art leaves the game
 repository for content packs, as the buildings did (`TOOLS-32`). The art is large (about 140 MB
@@ -29076,7 +29076,7 @@ Remaining direction:
 
 - integrate DEM import into the WorldEditor UI instead of keeping it as an offline tool only
 
-### 7. Biome map (`VEG-41`)
+### 7. Biome map (`VEG-53`)
 
 Every terrain sample carries one natural site type, after the Finnish forest site types. Ground
 cover placement reads it (the understory work), the terrain debug view `biome` shows it, and

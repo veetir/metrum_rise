@@ -7,7 +7,7 @@ extends Node3D
 
 const TopMenu = preload("res://scripts/ui/top_menu.gd")
 const UIStyle = preload("res://scripts/ui/ui_style.gd")
-# The land types the biome brush paints, their names and the refusals' reasons (`VEG-41`).
+# The land types the biome brush paints, their names and the refusals' reasons (`VEG-53`).
 const BiomeBrushTool = preload("res://scripts/tools/biome_brush_tool.gd")
 const DEFAULT_BIOME_DIAMETER_M := 64.0
 const MIN_BIOME_DIAMETER_M := 16.0
@@ -133,7 +133,7 @@ var _biome_group_btn: Button
 var _biome_tool_panel: PanelContainer
 var _biome_option: OptionButton
 var _biome_diameter_spin: SpinBox
-# The biome brush's open stroke (`VEG-41`): its id, and the last stamp's ground point.
+# The biome brush's open stroke (`VEG-53`): its id, and the last stamp's ground point.
 var _biome_stroke := 0
 var _biome_stroke_active := false
 var _biome_last_stamp := Vector2.INF

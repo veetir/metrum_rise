@@ -48,7 +48,7 @@ uniform vec2 world_size = vec2(256.0, 256.0);
 uniform vec4 coal_pit_overlay_world_bounds = vec4(0.0, 0.0, 0.0, 0.0);
 uniform vec4 field_overlay_world_bounds = vec4(0.0, 0.0, 0.0, 0.0);
 global uniform int terrain_visual_debug_mode;
-// Debug view 15 (`biome`, VEG-41): the world's biome map, one class id byte per terrain sample
+// Debug view 15 (`biome`, VEG-53): the world's biome map, one class id byte per terrain sample
 // (R8, id / 255), and its world rectangle (min_x, min_z, size_x, size_z). terrain.gd uploads it
 // only while the view is on.
 global uniform sampler2D terrain_biome_debug_map;

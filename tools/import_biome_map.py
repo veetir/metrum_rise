@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Write the authored biome layer (`VEG-41`) into an existing `WorldDefinition` SQLite asset.
+Write the authored biome layer (`VEG-53`) into an existing `WorldDefinition` SQLite asset.
 
 The layer holds one class id per terrain sample (`world_biome_chunks`, world format 7), from real
 open data where a source classifies the sample and 255 (unknown) elsewhere; the game fills the

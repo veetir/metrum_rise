@@ -42,7 +42,7 @@ const WATERMAP_PARAMETERS: Array[StringName] = [
 	&"watermap_inner_sample_size_texels",
 ]
 const LAND_COVER_PARAMETERS: Array[StringName] = [&"land_cover_texture", &"land_cover_world_bounds", &"grass_care"]
-# The patch's biome classes (`VEG-41`, `biome_class.gdshaderinc`) on its land cover's texels.
+# The patch's biome classes (`VEG-53`, `biome_class.gdshaderinc`) on its land cover's texels.
 const BIOME_PARAMETERS: Array[StringName] = [&"biome_texture", &"biome_world_bounds"]
 const SceneLightingConfig := preload("res://scripts/core/scene_lighting.gd")
 const TreeSpecies := preload("res://scripts/renderers/tree_species.gd")
@@ -225,7 +225,7 @@ var _surface_commit_revision := 0
 # -1 for none.
 var _land_cover_clean_epoch := -1
 # The biome map's edit generation the built patches' biome textures were last checked at
-# (`VEG-41`), or -1 for none.
+# (`VEG-53`), or -1 for none.
 var _biome_clean_generation := -1
 # Land covers asked of the land cover jobs (`RENDER-40`, built on the background pool): key ->
 # true until handed over or cancelled, so a stale patch is asked once while its job is out.
@@ -2006,7 +2006,7 @@ func _commit_patch_land_cover(patch: Dictionary, stage: Dictionary) -> void:
 	material.set_shader_parameter("land_cover_world_bounds", stage["world_bounds"])
 	_patch_parameters_changed(patch, LAND_COVER_PARAMETERS)
 
-# The patch's biome texture (`VEG-41`): native floor weights from the render snapshot, rebuilt at a
+# The patch's biome texture (`VEG-53`): native floor weights from the render snapshot, rebuilt at a
 # build only when the map's revision moved since the patch took it (a world was replaced or a
 # brush stroke ended), so a payload that only changed the ground costs one revision read; the
 # brush's own stamps reach built patches through `_sync_biome_edits`. A patch without one reads
@@ -2028,7 +2028,7 @@ func _commit_patch_biome(key: Vector2i, patch: Dictionary, force := false) -> vo
 	_graded_material_changed(key)
 	_patch_parameters_changed(patch, BIOME_PARAMETERS)
 
-# The biome brush's stamps and their undo (`VEG-41`): O(1) while the map's edit generation stands;
+# The biome brush's stamps and their undo (`VEG-53`): O(1) while the map's edit generation stands;
 # when it moved, one walk over the built patches rebuilds the textures of those whose samples a
 # stamp changed (`get_biome_patch_generation`, a few chunk reads each), and the debug view follows.
 func _sync_biome_edits() -> void:

@@ -770,7 +770,7 @@ fn product_dictionary(
 /// size_z)` and its texel counts, one 8 m texel past the patch on every side; `None` outside the
 /// world. `world_size` and `span` are the terrain's and its render patches', as
 /// [`PatchLayout::new`] reads them from the core (the render snapshot carries both). The biome
-/// texture (`VEG-41`) uses it so its texels are the land cover's. `O(1)`.
+/// texture (`VEG-53`) uses it so its texels are the land cover's. `O(1)`.
 pub(crate) fn patch_texel_grid(
     world_size: Vector2,
     span: f32,
@@ -797,7 +797,7 @@ pub(crate) const RECT_TEXEL_GRID_MAX: usize = 4096;
 /// The smallest grid of the patch textures' 8 m texels (multiples of 8 m in world space) that
 /// covers `rect` (x world x, y world z): its world rectangle `(min_x, min_z, size_x, size_z)` and
 /// texel counts. `None` for a rect without area, not finite, or over [`RECT_TEXEL_GRID_MAX`]
-/// texels a side. The CPU biome grid (`VEG-41`) uses it so its texels are the textures'. `O(1)`.
+/// texels a side. The CPU biome grid (`VEG-53`) uses it so its texels are the textures'. `O(1)`.
 pub(crate) fn rect_texel_grid(rect: Rect2) -> Option<(Vector4, usize, usize)> {
     let end = rect.position + rect.size;
     let finite = [rect.position.x, rect.position.y, end.x, end.y]

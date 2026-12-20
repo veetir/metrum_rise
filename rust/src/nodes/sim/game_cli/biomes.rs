@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `biomes WORLD`: a world definition's biome map as a new game resolves it (`VEG-41`): a row
+//! `biomes WORLD`: a world definition's biome map as a new game resolves it (`VEG-53`): a row
 //! per class with its samples, share and authored samples (from the world definition's open
 //! data), and with `--png FILE` the map drawn in the terrain debug view's colours, shaded by the
 //! terrain, one pixel per `--step` samples, north up. For checking the map against the real one

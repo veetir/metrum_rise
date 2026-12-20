@@ -212,7 +212,7 @@ func _check_residency(console: Node, terrain: Node, water: Node) -> void:
 	_expect(_lods(terrain) == terrain_lods, "switching off must return terrain to the camera-based LODs")
 	_expect(_lods(water) == water_lods, "switching off must return water to the camera-based LODs")
 
-# Every built patch's material carries its biome texture (`VEG-41`) on the bounds the bridge gives.
+# Every built patch's material carries its biome texture (`VEG-53`) on the bounds the bridge gives.
 func _check_biome_textures(terrain: Node) -> void:
 	var checked := 0
 	for key: Vector2i in terrain.patches:

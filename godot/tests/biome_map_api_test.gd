@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## The biome map's bridge (`VEG-41`): a created world has a resolved map at a fresh revision,
+## The biome map's bridge (`VEG-53`): a created world has a resolved map at a fresh revision,
 ## `get_biome_at` names its classes, `get_biome_debug_map` carries one class byte per terrain
 ## sample with texel-centred bounds, `get_biome_patch` gives native floor weights,
 ## `get_biome_grid` probes land cover texels, and the terrain debug view `biome` (15) uploads it and turning the view off

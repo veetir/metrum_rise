@@ -66,7 +66,7 @@ func _build_ui() -> void:
 	_add_choice("Terrain memory", GameSettings.KEY_TERRAIN_MEMORY, memory_labels,
 		"A target for how much of the map stays loaded around the camera. More keeps places you have left ready to show again. Fast camera moves can go briefly over it.")
 
-## Which installed vegetation pack draws (`VEG-42`), and which one draws now.
+## Which installed vegetation pack draws (`VEG-54`), and which one draws now.
 func _vegetation_hint() -> String:
 	var hint := "Which vegetation pack draws the trees, plants and forest floor. Standard uses less memory and draws faster. Takes effect after a restart."
 	if not VegetationPack.available():

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## Publishes the world's biome map (`VEG-41`) as the `terrain_biome_debug_map` /
+## Publishes the world's biome map (`VEG-53`) as the `terrain_biome_debug_map` /
 ## `terrain_biome_debug_bounds` shader globals while the terrain debug view `biome` (15) is on.
 ##
 ## The map is one class id byte per terrain sample (about 5.3 MB on the shipped Kuopio), so it is

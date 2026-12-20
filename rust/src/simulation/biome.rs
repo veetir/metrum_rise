@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The biome map: one natural site type per terrain sample (`VEG-41`).
+//! The biome map: one natural site type per terrain sample (`VEG-53`).
 //!
 //! Each terrain sample of the world carries the ground's natural site type, after the Finnish
 //! forest site types: mesic, herb-rich, dry heath and rocky forest, spruce, pine and open mire,
@@ -30,7 +30,7 @@ use std::collections::HashMap;
 pub(crate) const BIOME_UNKNOWN: u8 = 0xFF;
 
 /// Flag on a stored authored class that the biome brush painted rather than the open data
-/// gave (`VEG-41`): stored as `class | BIOME_PAINTED`.
+/// gave (`VEG-53`): stored as `class | BIOME_PAINTED`.
 pub(crate) const BIOME_PAINTED: u8 = 0x40;
 
 // The low nibble remains a class. Bits 4 and 5 are mutually exclusive
@@ -373,7 +373,7 @@ pub(crate) struct BiomeMap {
     // The revision this map was installed at by a rederivation or load (`with_revision`); paint
     // and undo leave it, so it names the map a product's per-block generations count from.
     installed_revision: u64,
-    // Advances with every painted stamp and undo (`VEG-41`), inside a stroke as well, while the
+    // Advances with every painted stamp and undo (`VEG-53`), inside a stroke as well, while the
     // revision moves once a stroke: what a live view of the painting keys on.
     edit_generation: u64,
     // Edits per block of `GENERATION_BLOCK` x `GENERATION_BLOCK` samples, by block coordinates:

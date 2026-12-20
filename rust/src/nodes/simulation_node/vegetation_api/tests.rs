@@ -2166,7 +2166,7 @@ fn surveyed_land_cover_puts_forest_where_the_map_has_it() {
     assert!(share(counts[3]) < 0.05, "open mire is open in a stand: {}", share(counts[3]));
 }
 
-// `VEG-41`: a patch's biome texture lies on its land cover's texels, and each byte is the primary
+// `VEG-53`: a patch's biome texture lies on its land cover's texels, and each byte is the primary
 // class `BiomeMap::sample_grid` gives at that texel's centre.
 #[test]
 fn a_patch_biome_texture_matches_sample_grid_on_the_land_cover_texels() {
@@ -2208,7 +2208,7 @@ fn a_patch_biome_texture_matches_sample_grid_on_the_land_cover_texels() {
     assert!(bytes.iter().any(|&b| b != bytes[0]));
 }
 
-// `VEG-41`: the CPU biome grid on a world without imported biomes gives the rules' classes (an
+// `VEG-53`: the CPU biome grid on a world without imported biomes gives the rules' classes (an
 // independent `resolve_biome_map` with no authored layer), each byte `sample_grid`'s primary at
 // its texel's centre; over a patch's texture it is that texture, texel for texel.
 #[test]

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Biome map queries for the renderer, debug views and probes, and the biome brush (`VEG-41`).
+//! Biome map queries for the renderer, debug views and probes, and the biome brush (`VEG-53`).
 
 mod floor;
 
@@ -67,7 +67,7 @@ impl SimulationNode {
     }
 
     /// Changes exactly when the biome brush or an undo changed a sample that terrain patch
-    /// `key`'s biome texture reads, also inside a stroke (`VEG-41`): the renderer re-asks
+    /// `key`'s biome texture reads, also inside a stroke (`VEG-53`): the renderer re-asks
     /// [`Self::get_biome_patch`] then. -1 outside the world or before the first snapshot.
     /// O(storage chunks under the patch), from the render snapshot without the core lock.
     #[func]
@@ -84,7 +84,7 @@ impl SimulationNode {
         self.biome_map().edit_generation() as i64
     }
 
-    /// One stamp of the biome brush (`VEG-41`): paints class `class` on every sample within
+    /// One stamp of the biome brush (`VEG-53`): paints class `class` on every sample within
     /// `radius` (up to 256 m) of `pos` (x world x, y world z) except water, over whatever the
     /// rules or open data gave. Pass the gesture's own `stroke` id on every stamp of a held drag
     /// so the drag undoes as one step, and call [`Self::end_biome_stroke`] when it ends; zero is
@@ -202,7 +202,7 @@ impl SimulationNode {
     }
 
     /// Changes exactly when the biome brush or an undo changed a sample in the `span` metre
-    /// square at `origin` (`VEG-41`), also inside a stroke; -1 for a bad rect. O(generation
+    /// square at `origin` (`VEG-53`), also inside a stroke; -1 for a bad rect. O(generation
     /// blocks under the square), from the render snapshot without the core lock.
     #[func]
     pub fn get_biome_generation(&self, origin: Vector2, span: f32) -> i64 {

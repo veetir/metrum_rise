@@ -191,7 +191,7 @@ fn count_effect(counters: &mut frame::Counters, taken: &mut [i64], effect: &Effe
 
 // The patch material parameters whose change means a drawing set's materials must sync: the
 // textures and per-patch values `terrain.gd` swaps on commits, masks, water and overlays. The
-// biome texture is a new texture at every brush stamp that reached the patch (`VEG-41`), its
+// biome texture is a new texture at every brush stamp that reached the patch (`VEG-53`), its
 // bounds with it.
 const WATCHED: [&str; 10] = [
     "heightmap",

@@ -90,7 +90,7 @@ impl SimCore {
     }
 
     /// Resolves the biome map from the authored layer, terrain, water and vegetation
-    /// (`VEG-41`). Runs when a world is created or loaded from a world definition, after its
+    /// (`VEG-53`). Runs when a world is created or loaded from a world definition, after its
     /// water: O(samples), parallel.
     pub(crate) fn resolve_biome_map_internal(&mut self) {
         let map = resolve_biome_map(

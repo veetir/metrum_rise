@@ -1146,7 +1146,7 @@ pub(super) fn load_water(
     Ok(water)
 }
 
-// The resolved biome map (`VEG-41`), leaving out chunks wholly mesic forest (the map's
+// The resolved biome map (`VEG-53`), leaving out chunks wholly mesic forest (the map's
 // default). O(samples).
 pub(super) fn save_biome_map(tx: &Transaction, biome_map: &BiomeMap) -> SaveLoadResult<()> {
     let mut stmt = tx.prepare(

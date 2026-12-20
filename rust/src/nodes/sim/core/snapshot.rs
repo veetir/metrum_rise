@@ -552,7 +552,7 @@ pub(crate) enum SimulationRuntimeSnapshot {
     TerrainStroke(Box<crate::nodes::sim::editing::TerrainStrokeHeights>),
     /// Cells changed by one vegetation brush stroke.
     VegetationEdit(VegetationEditUndo),
-    /// Samples changed by one biome brush stroke (`VEG-41`).
+    /// Samples changed by one biome brush stroke (`VEG-53`).
     BiomeEdit(crate::nodes::sim::editing::BiomeEditUndo),
     /// The buildings and occupancy a turn pocket edit moved between its pair of edges
     /// (`ROAD-95`), restored after its graph checkpoint.
@@ -839,7 +839,7 @@ pub struct RenderSnapshot {
     pub terrain_patch_interval_cells: usize,
     /// Terrain sample spacing in metres.
     pub terrain_cell_m: f32,
-    /// The biome map (`VEG-41`), so the renderer's patch textures never wait for the core;
+    /// The biome map (`VEG-53`), so the renderer's patch textures never wait for the core;
     /// `None` only in a snapshot never built.
     pub(crate) biome_map: Option<Arc<crate::simulation::biome::BiomeMap>>,
     /// Terrain storage chunk span in metres.

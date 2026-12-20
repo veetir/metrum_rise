@@ -88,7 +88,7 @@ pub(crate) struct SaveGameView<'a> {
     pub terrain: &'a TerrainSystem,
     pub water: &'a WaterSystem,
     pub resource_deposits: &'a ResourceDepositSystem,
-    /// The resolved biome map (`VEG-41`).
+    /// The resolved biome map (`VEG-53`).
     pub biome_map: &'a BiomeMap,
     pub graph: &'a RegionGraph,
     /// The parcel system's book (`docs/parcels.md` section 19.6): its paint and built parcels;

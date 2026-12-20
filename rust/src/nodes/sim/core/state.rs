@@ -290,12 +290,12 @@ pub struct SimCore {
     pub(crate) world_open_water_fills: Vec<AuthoredOpenWaterFill>,
     /// Authored natural-resource deposit layers when editing or playing from a `WorldDefinition`.
     pub(crate) resource_deposits: ResourceDepositSystem,
-    /// Authored biome classes from the world definition (`VEG-41`); what a world-definition
+    /// Authored biome classes from the world definition (`VEG-53`); what a world-definition
     /// save writes back. Empty in a game loaded from a save.
     pub(crate) authored_biomes: AuthoredBiomes,
     /// The resolved biome map every reader queries; replaced whole, never mutated in place.
     pub(crate) biome_map: Arc<BiomeMap>,
-    /// The biome brush's stroke whose changes have not moved the map's revision yet (`VEG-41`).
+    /// The biome brush's stroke whose changes have not moved the map's revision yet (`VEG-53`).
     pub(crate) open_biome_stroke: Option<u64>,
     /// Live resource-extractor polygons and depletion counters.
     pub(crate) resource_extraction: ResourceExtractionSystem,

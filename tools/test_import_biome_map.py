@@ -1,4 +1,4 @@
-"""Biome layer importer regressions (`VEG-41`): the stand codes, the sample frame, the drawing
+"""Biome layer importer regressions (`VEG-53`): the stand codes, the sample frame, the drawing
 order and the stored chunks; no Godot."""
 
 import json
