@@ -23,6 +23,8 @@ class EditTest(unittest.TestCase):
             row, = report(root)
             self.assertEqual(row['cells'][:3], [1, 2, 0])
             self.assertEqual(row['elapsed_ms'], 34)
+            self.assertEqual(row['cell_ms'][:3], [17, 34, 0])
+            self.assertEqual(row['centre_frame'], 0)
             frame.paste('red', (80, 0, 120, 40))
             frame.save(folder/'0003.jpg')
             self.assertIsNone(report(root, root)[0]['frame'])

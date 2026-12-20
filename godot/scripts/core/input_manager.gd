@@ -731,6 +731,10 @@ func _refresh_after_world_load(preload_terrain := false):
 	var vegetation := get_node_or_null("../Vegetation")
 	if vegetation:
 		vegetation.rebuild_from_simulation_state()
+	for path in ["../Grass", "../UnderstoryFloor"]:
+		var renderer := get_node_or_null(path)
+		if renderer:
+			renderer.rebuild_from_simulation_state()
 	if buildings_node:
 		buildings_node.reload_asset_packs()
 	if zoning_overlay: zoning_overlay.full_refresh()

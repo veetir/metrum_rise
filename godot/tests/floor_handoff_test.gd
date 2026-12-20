@@ -15,7 +15,16 @@ func _initialize() -> void:
 	assert(floor_node._child_masks(parent) == Vector2i(0, 32768))
 	chunk.individuals = true
 	assert(floor_node._child_masks(parent) == Vector2i(32768, 32768))
-	floor_node._drop(Vector2i(-1, -1))
+	# A stale draw stays live and precedes a closer missing chunk on both grids.
+	var missing := Vector2i.ZERO
+	var edited := Vector2i(-1, -1)
+	var eye := Vector2(8, 8)
+	assert(floor_node._next_chunk({missing: 0, edited: 1}, eye, 0) == edited)
+	floor_node._stamp = 2
+	floor_node._far[edited] = {"revision": 1, "node": null, "land": null, "water": null}
+	assert(floor_node._next_far({missing: 0.0, edited: 50.0}) == edited)
+	floor_node.rebuild_from_simulation_state()
+	assert(floor_node._far.is_empty() and floor_node._stamp == -1)
 	assert(floor_node._child_masks(parent) == Vector2i.ZERO)
 	floor_node.free()
 	quit()

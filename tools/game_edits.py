@@ -28,9 +28,19 @@ def score(folder, base=None):
     last = [max((i for i, value in enumerate(cell) if value > 4), default=-1)
             for cell in zip(*errors)]
     finish = [i+1 if i < count else None for i in last]
+    # Report the centre separately so a change at the horizon cannot hide
+    # completion at the edit. Keep the full grid for off-centre strokes.
+    centre = max(last[y*8+x] for y in range(1, 4) for x in range(2, 6))
     worst = max(last)
+
+    def elapsed(index):
+        return None if index == count else times[index] if index >= 0 else 0
+
     result = dict(name=folder.name, cells=finish, frame=None if worst == count else worst+1,
-                  elapsed_ms=None if worst == count else times[worst] if worst >= 0 else 0,
+                  elapsed_ms=elapsed(worst), cell_ms=[elapsed(i) for i in last],
+                  centre_frame=None if centre == count else centre+1, centre_ms=elapsed(centre),
+                  first_ms=rows[0]['ms'], tail_ms=median(r['ms'] for r in rows[-20:]),
+                  tail_tri=median(r['tri'] for r in rows[-20:]),
                   median_ms=median(r['ms'] for r in rows), peak_ms=max(r['ms'] for r in rows),
                   median_tri=median(r['tri'] for r in rows), peak_tri=max(r['tri'] for r in rows))
     (folder/'score.json').write_text(json.dumps(result, indent=2))
@@ -45,9 +55,14 @@ def score(folder, base=None):
     sheet.save(folder/'sheet.jpg', quality=92)
     if base:
         with Image.open(base/'sheet.jpg') as before:
-            pair = Image.new('RGB', (1920, sheet.height))
-            pair.paste(before)
-            pair.paste(sheet, (960, 0))
+            pair = Image.new('RGB', (1920, sheet.height+24))
+            for x, label, panel, stats in (
+                    (0, 'Control', before, json.loads((base/'score.json').read_text())),
+                    (960, 'Candidate', sheet, result)):
+                pair.paste(panel, (x, 24))
+                ms = stats['elapsed_ms']
+                finish = 'different after visit' if ms is None else f"{stats['frame']} frames / {ms:.0f} ms"
+                ImageDraw.Draw(pair).text((x+4, 4), f"{label}   {folder.name}   {finish}", fill='white')
             pair.save(folder/'comparison.jpg', quality=92)
     return result
 

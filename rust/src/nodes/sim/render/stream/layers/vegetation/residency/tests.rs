@@ -673,6 +673,21 @@ fn a_tier_change_draws_one_tier_and_no_hole() {
 }
 
 #[test]
+fn edited_draw_precedes_a_missing_patch() {
+    let block = [20, 20];
+    let mut world = World::new([block]);
+    let centre = TERRAIN_SPAN as f32 * 20.5 - WORLD[0] * 0.5;
+    world.settle(eye(centre, centre));
+    let r = &mut world.residency;
+    let key = *r.patches.keys().next().unwrap();
+    r.set_surface_generation(block, 99);
+    r.queue(key);
+    r.queue([21, 20, 1]);
+    r.sort_queue(&r.settings.unwrap(), [centre, centre]);
+    assert_eq!(r.queue.back(), Some(&key));
+}
+
+#[test]
 fn edits_rebuild_only_the_patches_of_the_edited_block() {
     let near = [20, 20];
     let far = [21, 20];

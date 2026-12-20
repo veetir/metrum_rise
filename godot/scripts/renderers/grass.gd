@@ -116,6 +116,18 @@ func _create_draw(
 	add_child(draw)
 	return draw
 
+# Graded cell revision numbers and RIDs may be reused after loading a save.
+func rebuild_from_simulation_state() -> void:
+	for slot in _keys.size():
+		_keys[slot] = Vector2i(-1, -1)
+		_graded_mask_revisions[slot] = -1
+		_mask_meshes[slot].mesh = null
+		for mirror: Array in _graded_mask_cells[slot]:
+			RenderingServer.instance_set_visible(mirror[0], false)
+			mirror[2] = -1
+	for binding in _bindings:
+		binding.clear()
+
 func _process(_delta: float) -> void:
 	var camera := get_viewport().get_camera_3d()
 	if camera == null:
@@ -160,11 +172,12 @@ func _process(_delta: float) -> void:
 			graded_cells = _terrain.graded_tiles.mask_sources(key)
 		_sync_graded_mask(slot, source, graded_cells, key)
 		mask_mesh.visible = graded_cells.is_empty()
-		if _keys[slot] != key or mask_mesh.mesh != source.mesh:
+		var mask_material := mask_mesh.material_override as ShaderMaterial
+		if _keys[slot] != key or mask_mesh.mesh != source.mesh or mask_material.get_shader_parameter(
+				&"heightmap") != terrain_material.get_shader_parameter(&"heightmap"):
 			_keys[slot] = key
 			mask_mesh.mesh = source.mesh
 			mask_mesh.position = source.position
-			var mask_material := mask_mesh.material_override as ShaderMaterial
 			mask_material.set_shader_parameter("patch_origin", patch_min)
 			for parameter in [&"heightmap", &"heightmap_texture_size",
 					&"inner_sample_offset_texels", &"inner_sample_size_texels", &"patch_world_size_m"]:

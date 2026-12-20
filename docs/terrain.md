@@ -29243,6 +29243,14 @@ young birch and shrubs within the existing brush invalidation margin. Unmown
 grass grows taller there. The biome view hides cosmetic floor and grass layers
 and draws the brush rim on the terrain at every zoom. Saves remain categorical.
 
+Edit capture (`VEG-48`, 2026-12-20). A stills view’s nested `edit` applies
+`biome_paint`, `road` (optional `walkway`) or `restore_house` after settling.
+`visit` gives the close camera in h format after the fixed sequence.
+`tools/game.py stills edits DIR --base SCORED_DIR` compares 8 × 5 regions to
+the return view. Readback affects elapsed time. Edited floor draws keep their
+predecessors and use the zoom catch-up allowance. Loads discard resident floor
+draws and grass mask bindings because patch generations can repeat.
+
 Zoom capture (`VEG-48`, 2026-12-20). A stills view or job with positive
 `zoom_steps` times that many steps to 8 m and back before a PNG replay.
 Run `tools/game.py stills zoom DIR` with Pillow for scores and sheets. Add

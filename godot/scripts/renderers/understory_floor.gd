@@ -268,6 +268,7 @@ var _budget_us := BUILD_BUDGET_US
 # This frame's budget: _budget_us, or the catch-up budget (_process).
 var _frame_budget_us := BUILD_BUDGET_US
 var _biome_revision := -1
+var _stamp := -1
 # get_biome_map_installed_revision at the last biome check: a new value is a new map.
 var _biome_installed := -1
 # get_land_cover_epoch when the chunks were last checked against their ground.
@@ -386,6 +387,23 @@ func _pack_tiles(data: Dictionary) -> Array:
 		tiles.append({"model": model, "x": x, "z": z, "yaw": yaw, "size": size, "kept": kept})
 	return tiles
 
+# Epochs and patch generations are local to one world. Keep the pack and its
+# meshes warm, but never let a previous world's draws stand in for this one.
+func rebuild_from_simulation_state() -> void:
+	for key: Vector2i in _chunks.keys():
+		_drop(key)
+	for entry: Dictionary in _far.values():
+		if entry.node != null:
+			entry.node.queue_free()
+	_far.clear()
+	_building = {}
+	_far_building = {}
+	_stamp = -1
+	_biome_revision = -1
+	_biome_installed = -1
+	_land_cover_epoch = -1
+	_mask_dirty = true
+
 func _process(_delta: float) -> void:
 	var camera := get_viewport().get_camera_3d()
 	if _debug and Engine.get_process_frames() % 120 == 0:
@@ -396,8 +414,10 @@ func _process(_delta: float) -> void:
 	# Keep their chunks resident so closing the map restores the same floor immediately.
 	visible = not TerrainBiomeDebug.active()
 	var revision := int(_sim.get_biome_map_revision())
-	if revision != _biome_revision:
-		var was := _biome_revision
+	var stamp := int(_sim.get_biome_edit_generation())
+	if revision != _biome_revision or stamp != _stamp:
+		var was := _stamp
+		_stamp = stamp
 		_biome_revision = revision
 		_check_biome(was)
 	_check_ground()
@@ -427,21 +447,29 @@ func _process(_delta: float) -> void:
 	# switch thins the grass for the patches, so the far chunk under it (whose nearest point is
 	# no farther) lands first; the near queue first starved the far one, which left bare ground
 	# past the plants for seconds after a zoom in.
-	# While plants within the patch switch are missing (a zoom in, a jump), the floor takes
-	# CATCH_UP_BUDGET_US a frame, then its steady budget for the rocks and the patches.
-	var first := _next_chunk(wanted, eye, height)
-	_frame_budget_us = maxi(_budget_us, CATCH_UP_BUDGET_US) if wanted.has(first) \
-		and _chunk_distance(first, eye, height) < PATCH_SWITCH_M else _budget_us
+	# A stale draw uses the existing zoom catch-up allowance. Select once
+	# on idle frames, and keep the outgoing draw until _finish publishes.
+	var next := _next_chunk(wanted, eye, height)
+	var far_next := _next_far(far_wanted)
+	var near_edit: bool = _chunks.has(next) and _chunks[next].level < 0
+	var far_edit := _far.has(far_next)
+	# Only interrupt ordinary streaming. A replacement keeps its progress
+	# across frames even if a different edited neighbour becomes closer.
+	if near_edit or far_edit:
+		if not _building.is_empty() and not _chunks.has(_building.key):
+			_building = {}
+		if not _far_building.is_empty() and not _far.has(_far_building.key):
+			_far_building = {}
+	var urgent := near_edit or far_edit or (wanted.has(next) and _chunk_distance(next, eye, height) < PATCH_SWITCH_M)
+	_frame_budget_us = maxi(_budget_us, CATCH_UP_BUDGET_US) if urgent else _budget_us
 	var started := Time.get_ticks_usec()
 	while Time.get_ticks_usec() - started < _frame_budget_us:
 		if _building.is_empty() and _far_building.is_empty():
-			var next := _next_chunk(wanted, eye, height)
 			var near_d := _chunk_distance(next, eye, height) if wanted.has(next) else INF
-			var far_next := _next_far(far_wanted)
 			var far_d: float = far_wanted.get(far_next, INF)
 			if near_d == INF and far_d == INF:
 				break
-			if near_d <= far_d:
+			if (near_edit and not far_edit) or (near_edit == far_edit and near_d <= far_d):
 				_building = _begin(next, wanted[next])
 			else:
 				_far_building = _begin_far(far_next)
@@ -452,6 +480,11 @@ func _process(_delta: float) -> void:
 		elif _step_far(_far_building, started):
 			_finish_far(_far_building)
 			_far_building = {}
+		if _building.is_empty() and _far_building.is_empty():
+			next = _next_chunk(wanted, eye, height)
+			far_next = _next_far(far_wanted)
+			near_edit = _chunks.has(next) and _chunks[next].level < 0
+			far_edit = _far.has(far_next)
 	_update_mask(eye)
 
 static func _band(d: float) -> int:
@@ -624,6 +657,8 @@ func _next_chunk(wanted: Dictionary, eye: Vector2, height: float) -> Vector2i:
 		if chunk != null and chunk.level == wanted[key]:
 			continue
 		var d := _chunk_distance(key, eye, height)
+		if chunk != null and chunk.level < 0:
+			d -= REDUCED_M
 		if d < best_d:
 			best_d = d
 			best = key
@@ -638,6 +673,8 @@ func _check_biome(was: int) -> void:
 	var installed := int(_sim.get_biome_map_installed_revision())
 	if installed != _biome_installed:
 		_biome_installed = installed
+		for entry: Dictionary in _far.values():
+			entry["revision"] = -1
 		for chunk: Chunk in _chunks.values():
 			chunk.level = -1
 		_building = {}
@@ -653,11 +690,11 @@ func _check_biome(was: int) -> void:
 		var entry: Dictionary = _far[key]
 		if int(entry["revision"]) == was and int(entry.get("biome", -1)) \
 				== _biome_generation(Vector2(key) * FAR_CHUNK_M, FAR_CHUNK_M):
-			entry["revision"] = _biome_revision
+			entry["revision"] = _stamp
 	if not _far_building.is_empty():
 		if int(_far_building["revision"]) == was and int(_far_building["biome_generation"]) \
 				== _biome_generation(_far_building["origin"], FAR_CHUNK_M):
-			_far_building["revision"] = _biome_revision
+			_far_building["revision"] = _stamp
 		else:
 			_far_building = {}
 
@@ -1504,10 +1541,11 @@ func _next_far(wanted: Dictionary) -> Vector2i:
 	var best := Vector2i(1 << 30, 0)
 	var best_d := INF
 	for key: Vector2i in wanted:
-		if int(_far.get(key, {}).get("revision", -1)) == _biome_revision:
+		if int(_far.get(key, {}).get("revision", -1)) == _stamp:
 			continue
-		if wanted[key] < best_d:
-			best_d = wanted[key]
+		var d := float(wanted[key]) - (PATCH_END_M.y if _far.has(key) else 0.0)
+		if d < best_d:
+			best_d = d
 			best = key
 	return best
 
@@ -1522,7 +1560,7 @@ func _begin_far(key: Vector2i) -> Dictionary:
 	var wet: bool = biome.get("wet", false)
 	var build := {"key": key, "origin": origin, "ground": ground, "biome": biome,
 		"field": _sim.get_vegetation_floor_field(origin, FAR_CHUNK_M), "n": int(ground.get("n", 0)),
-		"step": FAR_STEP_M, "row": 0, "transforms": [], "layers": [], "revision": _biome_revision,
+		"step": FAR_STEP_M, "row": 0, "transforms": [], "layers": [], "revision": _stamp,
 		"water_transforms": [], "water_layers": [], "wet": wet,
 		"ground_revision": _ground_revision(origin, FAR_CHUNK_M, wet),
 		"biome_generation": _biome_generation(origin, FAR_CHUNK_M)}

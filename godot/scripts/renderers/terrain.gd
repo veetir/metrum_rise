@@ -2057,21 +2057,31 @@ func _sync_land_cover() -> void:
 		_land_cover_clean_epoch = epoch
 	# The handed-over land covers upload under the frame's install ledger, the first always.
 	# O(handed over) a frame.
+	if _land_cover_landed.is_empty():
+		return
+	# A replacement for a visible cover precedes the first upload to a
+	# placeholder. Keep the same install ledger across both passes.
 	var uploaded := 0
-	for key: Vector2i in _land_cover_landed.keys():
-		if uploaded > 0 and _stream != null and _stream.get_install_room_us() < LAND_COVER_STAGE_US:
-			return
-		var start_us := Time.get_ticks_usec()
-		var patch: Dictionary = patches.get(key, {})
-		if not patch.is_empty():
-			# A stale one is asked for again and nothing changes.
-			var stage := _stage_patch_land_cover(key, patch)
-			if not stage.is_empty():
-				_commit_patch_land_cover(patch, stage)
-		_land_cover_landed.erase(key)
-		uploaded += 1
-		if _stream != null:
-			_stream.charge_install(0, float(Time.get_ticks_usec() - start_us))
+	var keys := _land_cover_landed.keys()
+	for pass_index in 2:
+		for key: Vector2i in keys:
+			if not _land_cover_landed.has(key):
+				continue
+			var patch: Dictionary = patches.get(key, {})
+			if pass_index == 0 and (patch.is_empty() or patch.land_cover.world_bounds == Vector4.ZERO):
+				continue
+			if uploaded > 0 and _stream != null and _stream.get_install_room_us() < LAND_COVER_STAGE_US:
+				return
+			var start_us := Time.get_ticks_usec()
+			if not patch.is_empty():
+				# A stale one is asked for again and nothing changes.
+				var stage := _stage_patch_land_cover(key, patch)
+				if not stage.is_empty():
+					_commit_patch_land_cover(patch, stage)
+			_land_cover_landed.erase(key)
+			uploaded += 1
+			if _stream != null:
+				_stream.charge_install(0, float(Time.get_ticks_usec() - start_us))
 
 func _upload_terrain_patch_height_texture(
 	resources: Dictionary,
