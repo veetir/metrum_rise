@@ -204,7 +204,24 @@ const FAR_BAND_M := Vector2(15.0, 45.0)
 # Four bits per child, four children per float. Bit 3 marks an outgoing child.
 const FADE_STEPS := 4
 
+# Godot's range sphere can overlap a slope when every root in the tile
+# is already beyond the shader cut. Bound the same roots, before sway.
+class RangedDraw:
+	extends MultiMeshInstance3D
+	var roots: AABB
+	var end_squared: float
+	var in_range := true
+
+	func update_range(eye: Vector3) -> void:
+		var nearest := eye.clamp(roots.position, roots.end)
+		var show_draw := nearest.distance_squared_to(eye) <= end_squared
+		if in_range != show_draw:
+			in_range = show_draw
+			visible = show_draw
+
 class Chunk:
+	var ranged: Array[RangedDraw] = []
+	var stale_cover := false
 	var progress := FADE_STEPS
 	var detail_from := 0.0
 	var outgoing: Node3D
@@ -268,6 +285,7 @@ var _near_heights := HeightWindow.new(REDUCED_M, CHUNK_M)
 var _far_heights := HeightWindow.new(PATCH_END_M.y, FAR_CHUNK_M)
 var _height_revision := -1
 var _ceiling := INF
+var _range_eye := Vector3.INF
 var _near_shown := true
 var _far_shown := true
 # Per band, per model index, its level keys (_band_keys).
@@ -552,6 +570,12 @@ func _process(_delta: float) -> void:
 			far_next = _next_far(far_wanted)
 			near_edit = _chunks.has(next) and _chunks[next].level < 0
 			far_edit = _far.has(far_next)
+	if _near_shown and _range_eye != camera.global_position:
+		_range_eye = camera.global_position
+		for key: Vector2i in _chunks:
+			var chunk: Chunk = _chunks[key]
+			for draw: RangedDraw in chunk.ranged:
+				draw.update_range(_range_eye)
 	_update_mask(eye)
 
 static func _band(d: float) -> int:
@@ -766,6 +790,10 @@ func _check_biome(was: int) -> void:
 	for chunk: Chunk in _chunks.values():
 		if chunk.biome_generation != _biome_generation(Vector2(chunk.key) * CHUNK_M, CHUNK_M):
 			chunk.level = -1
+			# The new biome is already on the terrain. Retaining its old
+			# exclusion overrides the shared cover one square at a time.
+			chunk.stale_cover = true
+			_mask_dirty = true
 	if not _building.is_empty() and int(_building["biome_generation"]) \
 			!= _biome_generation(_building["origin"], CHUNK_M):
 		_building = {}
@@ -1169,6 +1197,7 @@ func _finish(build: Dictionary) -> void:
 	node.name = "Chunk_%d_%d" % [key.x, key.y]
 	var count := 0
 	var transforms: Dictionary = build["transforms"]
+	var ranged: Array[RangedDraw] = []
 	var level: int = build["level"]
 	var nearest: float = 0.0 if level == 0 else BANDS_M[level - 1]
 	for group: String in transforms:
@@ -1190,7 +1219,7 @@ func _finish(build: Dictionary) -> void:
 		for i in list.size():
 			mm.set_instance_transform(i, list[i])
 			mm.set_instance_color(i, Color.WHITE)
-		var draw := MultiMeshInstance3D.new()
+		var draw := RangedDraw.new()
 		draw.multimesh = mm
 		# A tile's draw of a level that ends hides once every plant in it lies past the end. The
 		# visibility range measures to the draw's bounds centre, so the end reaches out by the
@@ -1201,8 +1230,13 @@ func _finish(build: Dictionary) -> void:
 		if end_m > 0.0:
 			var centre := mm.get_aabb().get_center()
 			var radius := 0.0
+			var roots := AABB((list[0] as Transform3D).origin, Vector3.ZERO)
 			for at: Transform3D in list:
 				radius = maxf(radius, at.origin.distance_to(centre))
+				roots = roots.expand(at.origin)
+			draw.roots = roots
+			draw.end_squared = end_m * end_m
+			ranged.append(draw)
 			draw.visibility_range_end = end_m + radius
 		var sway := _sway_height(name)
 		if sway > 0.0:
@@ -1226,6 +1260,10 @@ func _finish(build: Dictionary) -> void:
 	chunk.detail_from = 0.0
 	if chunk.level < 0 or chunk.individuals != (nearest < PATCH_SWITCH_M):
 		chunk.outgoing = chunk.node
+		# The retiring draw leaves the culling list. The shader keeps its
+		# exact cut even if the camera moves during those three frames.
+		for draw: RangedDraw in chunk.ranged:
+			draw.visible = true
 		chunk.progress = 1
 		_fade_pair(node, chunk.outgoing, 1)
 	elif chunk.node != null:
@@ -1234,6 +1272,8 @@ func _finish(build: Dictionary) -> void:
 			chunk.progress = 1
 			_fade_detail(node, chunk)
 		chunk.node.queue_free()
+	_range_eye = Vector3.INF
+	chunk.ranged = ranged
 	chunk.node = node
 	chunk.level = level
 	chunk.individuals = nearest < PATCH_SWITCH_M
@@ -1247,7 +1287,8 @@ func _finish(build: Dictionary) -> void:
 		for i in side - 1:
 			var k := j * side + i
 			mask[k] = 255 if _touches_slab(open, k, side) else clampi(mask[k], 1, 254)
-	chunk.previous_cover = chunk.cover if chunk.outgoing != null else null
+	chunk.previous_cover = chunk.cover if chunk.outgoing != null and not chunk.stale_cover else null
+	chunk.stale_cover = false
 	chunk.cover = Image.create_from_data(side, side, false, Image.FORMAT_R8, mask)
 	chunk.ground_revision = build["ground_revision"]
 	chunk.wet = build["wet"]
@@ -1876,7 +1917,7 @@ func _update_mask(eye: Vector2) -> void:
 		if not _near_shown:
 			break
 		var chunk: Chunk = _chunks[key]
-		if chunk.cover.get_width() < per:
+		if chunk.stale_cover or chunk.cover.get_width() < per:
 			continue
 		var base := Vector2i(((Vector2(key) * CHUNK_M - origin) / MASK_TEXEL_M).round())
 		var rect := Rect2i(0, 0, per, per)

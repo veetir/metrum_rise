@@ -219,6 +219,7 @@ void vertex() {
 #endif
 #ifdef FLOOR_IMPOSTOR_FLAT
 	patch_ground = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	patch_ground.y = 0.0; // Signed child progress. Only xz carries position.
 #endif
 	frame_uv01 = vec4(project_frame(offset, cell0), project_frame(offset, cell1));
 	cells01 = vec4(cell0, cell1);
@@ -233,7 +234,8 @@ void vertex() {
 	}
 	vec3 root = MODEL_MATRIX[3].xyz;
 	bool keep;
-	if (handoff_cell_m == 0.0 || (floor_children.z > 0.0 && view_distance_m >= floor_fade_in_m.y + abs(handoff_cell_m))) {
+	if (handoff_cell_m == 0.0 || (floor_children.z > 0.0 && abs(floor_cut) == 1.0
+			&& view_distance_m >= floor_fade_in_m.y + abs(handoff_cell_m))) {
 		// Beyond one cell of the band the snapped root cannot cross back.
 		keep = floor_fade_keeps(root, MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
 	} else {
@@ -246,14 +248,23 @@ void vertex() {
 			ivec2 cell = ivec2(clamp((anchor - floor_children.xy) / floor_children.z, vec2(0.0), vec2(3.0)));
 			int code = (int(floor_rows[cell.y]) >> (4 * cell.x)) & 15;
 			float ready = float(code & 7) * 0.25;
+#ifdef FLOOR_IMPOSTOR_FLAT
+			// A single patch can span the whole close-up. During arrival
+			// transfer small pieces of it, still culling complete cells here.
+			keep = ready < 1.0;
+			patch_ground.y = code >= 8 ? -ready : ready;
+#else
 			keep = (floor_rank(anchor) >= ready) != (code >= 8);
+#endif
 		} else if (parent) {
 			keep = floor_fade_hash(root.xz) < 1.0 - smoothstep(floor_fade_m.x, floor_fade_m.y, view_distance_m);
 		} else {
 			keep = near_side && (floor_hold || floor_fade_hash(root.xz) >=
 				floor_share(floor_fade_in_m, view_distance_m));
 		}
-		keep = keep && floor_published(parent ? root.xz : anchor);
+#ifndef FLOOR_IMPOSTOR_FLAT
+		keep = keep && floor_published(parent || handoff_cell_m > 0.0 ? root.xz : anchor);
+#endif
 	}
 	if (!keep) {
 		VERTEX = vec3(0.0);
@@ -283,6 +294,13 @@ void fragment() {
 #ifdef FLOOR_IMPOSTOR_FLAT
 	// R frays natural gaps. G thins by the stable seed of a whole plant
 	// cluster, so the built edge never acquires the fine stipple pattern.
+	if (patch_ground.y != 0.0 || floor_cut < 1.0) {
+		vec2 point = floor(patch_ground.xz * 10.0);
+		float rank = patch_fray_hash(point, 1001u);
+		if (!floor_published(point) || (patch_ground.y < 0.0 ? rank >= -patch_ground.y : rank < patch_ground.y)) {
+			discard;
+		}
+	}
 	vec2 cover = texture(patch_cover, (patch_ground.xz - patch_cover_bounds.xy) / patch_cover_bounds.zw).rg;
 	vec2 cell = floor(patch_ground.xz / PATCH_FRAY_M);
 	if (patch_frame.z >= cover.g || patch_fray_hash(cell, 0u) >= cover.r) {

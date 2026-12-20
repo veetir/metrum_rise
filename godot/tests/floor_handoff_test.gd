@@ -14,6 +14,14 @@ class Heights:
 		return 95.0 if origin.x < 0 else 0.0
 
 func _initialize() -> void:
+	var draw := Floor.RangedDraw.new()
+	draw.roots = AABB(Vector3(-2, 0, -2), Vector3(4, 3, 4))
+	draw.end_squared = 144.0
+	draw.update_range(Vector3(0, 16, 0))
+	assert(not draw.visible)
+	draw.update_range(Vector3(1, 15, 1))
+	assert(draw.visible)
+	draw.free()
 	var floor_node := Floor.new()
 	var heights := Heights.new()
 	floor_node._sim = heights
