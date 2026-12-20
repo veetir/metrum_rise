@@ -20,7 +20,7 @@ use super::{
     CANOPY_OPEN_ACCEPT, CANOPY_STAND_ACCEPT, ROCK_ACCEPT, UNDERSTORY_OPEN_ACCEPT,
     UNDERSTORY_STAND_ACCEPT, VegetationGenerator,
 };
-use crate::simulation::biome::{Biome, LandCover};
+use crate::simulation::biome::{Biome, BiomeSample, LandCover};
 
 /// Which modelled trees a canopy candidate draws.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,6 +52,35 @@ pub(crate) struct StandProfile {
     pub(crate) height: f32,
     /// Which trees the canopy draws.
     pub(crate) mix: CanopyMix,
+}
+
+impl StandProfile {
+    /// Young birch and shrubs among rejected meadow candidates. The native
+    /// bilinear stencil stays inside the brush's one-sample invalidation rim.
+    pub(crate) fn meadow_fringe(self, site: BiomeSample) -> Self {
+        let forest = if site.primary == Biome::Meadow {
+            site.secondary
+        } else if site.secondary == Biome::Meadow {
+            site.primary
+        } else {
+            return self;
+        };
+        if !forest.surveyed_forest() || forest == Biome::Lakeshore {
+            return self;
+        }
+        let edge = if forest == site.primary {
+            1.0 - site.blend
+        } else {
+            site.blend
+        };
+        named(
+            self.canopy + 0.30 * edge,
+            self.understory + 0.54 * edge,
+            self.rock,
+            0.26 + 0.32 * edge,
+            [0.12, 0.30, 0.10],
+        )
+    }
 }
 
 // A named stand's profile.
@@ -186,6 +215,31 @@ const _: () = assert!(UNDERSTORY_OPEN_ACCEPT < UNDERSTORY_STAND_ACCEPT);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn biome_meadow_fringe_tapers_and_leaves_shores_lawns_and_rocks_alone() {
+        let open = VegetationGenerator::default().stand_profile(
+            Biome::Meadow,
+            LandCover::Surveyed,
+            false,
+        );
+        let at = |secondary, blend| {
+            open.meadow_fringe(BiomeSample {
+                primary: Biome::Meadow,
+                secondary,
+                blend,
+            })
+        };
+        for other in [Biome::Lawn, Biome::Water, Biome::Lakeshore, Biome::Meadow] {
+            assert_eq!(at(other, 0.5), open);
+        }
+        let outer = at(Biome::MesicForest, 0.1);
+        let inner = at(Biome::MesicForest, 0.5);
+        assert!(open.canopy < outer.canopy && outer.canopy < inner.canopy);
+        assert!(open.understory < outer.understory && outer.understory < inner.understory);
+        assert!(outer.height < inner.height && inner.height < open.height);
+        assert_eq!(inner.rock, open.rock);
+    }
 
     #[test]
     fn mesic_and_meadow_keep_the_generic_rates() {

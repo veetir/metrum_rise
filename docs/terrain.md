@@ -28840,23 +28840,27 @@ in the tests, the reference save's `save_meta` and its pin, and this section.
 
 #### The renderer's biome texture
 
-Every terrain patch material and grass draw carries `biome_texture` (R8, nearest) and
-`biome_world_bounds`, declared in `godot/scripts/shaders/biome_class.gdshaderinc` with the class
-id constants and `biome_class_at(world_xz)` (-1 where no texture is bound). The texels are the
-patch's land cover texels (8 m, one past the patch on every side, the same
-`vegetation_api::patch_texel_grid`); a texel holds the primary class `sample_grid` gives at its
-centre. `get_biome_patch(key)` builds it from the render snapshot, which carries the map's `Arc`,
-so no patch build waits for the core; `terrain.gd` uploads it at a patch's build when the map's
-revision moved, and for the biome brush when the patch's generation moved (below). The grass
-copies both through `TERRAIN_PARAMETERS`. The forest floor (workstream A) is its first reader.
+Terrain and grass share a linearly filtered RGBA8 `biome_texture`, centred on native
+samples. In Kuopio these are 8 m apart. The old land-cover-centred R8 texture chose a winner
+halfway between them. `get_biome_patch` and `get_floor_blend` now derive identical weights
+from the render snapshot. Red is forest coverage, green the dry fraction within forest, blue
+the shore mask. Alpha carries the raw class for point inspection only. The forest-only
+1:2:1 filter at ±8 m used on both axes makes a 24 m dry-to-mesic transition. Forest
+to grass uses the central 76% of a sample interval, lawn care the central half on its
+2 m field. The plant grid and terrain share the 3.5 m warp and the same bilinear weights.
+The far backdrop reads these weights with its coarser crown cover.
+
+On Kuopio each resident texture costs 67 × 67 × 4 = 17,956 bytes, including the filter
+border. A stamp or undo refreshes only generation-touched patches. At stroke end the
+backdrop checks its blocks and refreshes changed ones (at most 1,027² × 4 bytes each).
+The separate debug R8 upload remains throttled during painting.
 
 The 3D forest floor (`understory_floor.gd`) ends by distance, not at its chunk rings: its plants,
 its duff sheet and its grass gap thin out between `74` and `88 m` from the camera
 (`floor_fade.gdshaderinc`, a per-instance hash, shadows by the main camera), and bedrock, boulders
-and logs keep to the `90 m` ring. Four of the pack's seven sets are drawn, by the ground looks
-([re-scope](#ground-looks-the-re-scope-veg-45)): mesic for mesic, herb-rich, spruce mire and
-clearcut; dry heath for dry heath, esker and pine mire; rocky for rocky forest; lakeshore. Dry
-heath, esker, rocky forest, pine mire and lakeshore grow their floor under any crown cover; the closed-stand
+and logs keep to the `90 m` ring. Three sets draw on land. Dry heath and esker use
+dry heath, lakeshore and the dry rim of water use shore, and other forest uses mesic.
+Dry heath, esker and lakeshore grow their floor under any crown cover. Closed-stand
 sets keep the `40 m` stand ramp, and both the floor and the terrain
 blend the two by the open-canopy share over about `24 m` of biome texels, so a class edge is no
 step. The terrain's and the grass's stand and open share come precomputed in the patch's land cover
@@ -28894,12 +28898,8 @@ plants no longer sink into half of each cell. The terrain reads the class throug
 `3.5 m` border jitter, so past the fade a dry heath or rocky area among sparse mesic stand shows
 as an irregular patch of its far colour rather than a block of `8 m` texels.
 
-The same classes on the CPU: `get_biome_grid(rect)` gives the bytes of the smallest grid of those
-8 m texels covering a world rectangle, with its `origin` (a multiple of 8 m), `texel_m`, size and
-the map's `revision` (`vegetation_api::rect_texel_grid`, at most 4,096 texels a side), read from
-the render snapshot, so stamping by class on the CPU agrees with `biome_class_at` texel for
-texel. On a world without imported biomes the map holds the rules' classes (meadow outside the
-generated stands), and the grid gives those.
+`get_biome_grid(rect)` remains a point-query grid of primary classes at 8 m land-cover
+texel centres. Placement uses `get_floor_blend` instead.
 
 #### Painting the biome map
 
@@ -29236,6 +29236,12 @@ sample the same world-space clumps, worn spots and irregular cut boundary.
 Only the care sample moves at edges. Paving, water and slab checks stay
 at the original root. Cost remains constant per candidate, vertex and
 fragment, with no additional geometry or draw pass.
+
+Biome edges (`VEG-48`, 2026-12-20). Native floor weights blend material and
+plant density across the same borders. Meadow candidates beside forest can grow
+young birch and shrubs within the existing brush invalidation margin. Unmown
+grass grows taller there. The biome view hides cosmetic floor and grass layers
+and draws the brush rim on the terrain at every zoom. Saves remain categorical.
 
 Pine mire leaves rock heath (`VEG-46`, 2026-12-15): räme is a wet pine bog of sphagnum and dwarf
 shrubs on peat, never lichen, so drawing it with the lichen heath said the wrong thing. It now

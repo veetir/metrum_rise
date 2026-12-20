@@ -1313,12 +1313,24 @@ fn generated_candidate(
     let biome_map = core.biome_map();
     let biome = biome_map.class_at(x, z);
     let land_cover = biome_map.land_cover();
-    let forest = site::forested(land_cover, biome, generator.in_stand(x, z));
-    let profile = generator.stand_profile(biome, land_cover, forest);
+    use crate::simulation::biome::{Biome, LandCover};
+    let in_stand = land_cover == LandCover::StandField && generator.in_stand(x, z);
+    let forest = site::forested(land_cover, biome, in_stand);
+    let mut profile = generator.stand_profile(biome, land_cover, forest);
+    let rock = !canopy && hash(cx, cz, salt.wrapping_add(5)).is_multiple_of(8);
+    let roll = unit(cx, cz, salt.wrapping_add(6));
+    // Keep established stems intact. Only a rejected, non-rock meadow
+    // candidate can become young growth. No new cells or clearance path.
+    if biome == Biome::Meadow && !forest && !rock {
+        let base = if canopy { profile.canopy } else { profile.understory };
+        if roll > base {
+            profile = profile.meadow_fringe(biome_map.biome_at(x, z));
+        }
+    }
     let (species, variant, density) = if canopy {
         let (species, variant) = canopy_tree(profile.mix, cx, cz, salt);
         (species, variant, profile.canopy)
-    } else if hash(cx, cz, salt.wrapping_add(5)).is_multiple_of(8) {
+    } else if rock {
         // Rocks are an accent, not ground cover: at bush density they read as
         // scattered debris across every open field. They are geology rather than
         // forest, so the density dial does not move them: the rate is per area, scaled
@@ -1332,7 +1344,7 @@ fn generated_candidate(
     } else {
         (SPECIES_BUSH, VARIANT_FROM_SEED, profile.understory)
     };
-    if unit(cx, cz, salt.wrapping_add(6)) > density {
+    if roll > density {
         return None;
     }
 

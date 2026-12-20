@@ -1438,7 +1438,10 @@ void fragment() {
 	}
 	if (vegetation_brush_enabled && (terrain_visual_debug_mode == 0 || terrain_visual_debug_mode == 15)
 			&& !WATER_REFLECTION_UNDERSIDE) {
-		apply_vegetation_brush(var_world_pos.xz, ALBEDO, EMISSION);
+		float rim = apply_vegetation_brush(var_world_pos.xz, ALBEDO, EMISSION);
+		if (terrain_visual_debug_mode == 15) {
+			EMISSION = mix(EMISSION, vec3(1.6), rim);
+		}
 	}
 	if (terrain_visual_debug_mode == 0) {
 #ifdef TERRAIN_GRADED

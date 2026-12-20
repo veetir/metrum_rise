@@ -187,6 +187,7 @@ void vertex() {
 	care = 0.0;
 	root_color = vec3(0.0);
 	float maintained_height = 0.0;
+	float edge_growth = 0.0;
 	forest_cover = 0.0;
 	grass_sheen = 1.0;
 	blade_height = UV.y;
@@ -230,7 +231,9 @@ void vertex() {
 		// loaded there yet: the floor's cover mask alone let a fast zoom into a forest show a sward
 		// first. The share is the terrain's own (understory_share.gdshaderinc).
 		// Draw one floor/open choice per clump, independent of blade rejection.
-		int floor_set = cell_random(cell, 443u + part_salt) < floor_weights(xz).r ? 0 : -1;
+		vec3 floor_mix = floor_weights(xz);
+		int floor_set = cell_random(cell, 443u + part_salt) < floor_mix.r ? 0 : -1;
+		edge_growth = 4.0 * floor_mix.r * (1.0 - floor_mix.r);
 		meadow = float(even && floor_set < 0 && cover < 0.35);
 		float floor_ground = biome_world_bounds.z > 0.0 ? understory_share_at(xz, land, floor_set) : 0.0;
 		// The resident mask can uncover a gap between shrubs even under a closed crown.
@@ -291,6 +294,8 @@ void vertex() {
 			root_color = mix(color, floor_color * 0.72, forest_cover);
 			float stem = cell_random(cell, 229u + part_salt);
 			float tall = mix(0.38, 0.79, blade_tone) * mix(0.64, 1.27, stem) * mix(0.66, 1.25, growth.b);
+			// Longer unmown stems among the last shrubs. Care below still sets the cut.
+			tall *= 1.0 + 0.42 * edge_growth;
 			height = mix(mix(0.27, 0.48, blade_tone) * mix(0.9, 1.1, stem), tall, meadow)
 				* mix(1.0, 0.55, forest_cover) * smoothstep(0.0, 0.85, density);
 			float cut = maintained_height * (1.0 - 0.66 * growth.a)

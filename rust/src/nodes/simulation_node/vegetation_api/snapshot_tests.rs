@@ -594,10 +594,13 @@ fn assert_floor_channels(
                     (at.x * 0.31 + (at.y * 0.23).sin() * 2.0).sin(),
                     (at.y * 0.29 + (at.x * 0.19).sin() * 2.0).cos(),
                 );
-                let p = ((at + jitter * 3.5) / land_cover::TEXEL_M).floor();
-                let texel_centre = (p + Vector2::splat(0.5)) * land_cover::TEXEL_M;
+                // Round relative to the native sample origin, independently of class_at.
+                let (ox, oz) = biomes.origin();
+                let first = Vector2::new(ox, oz);
+                let cell = biomes.cell_m();
+                let sample = first + ((at + jitter * 3.5 - first) / cell).round() * cell;
                 matches!(
-                    biomes.biome_at(texel_centre.x, texel_centre.y).primary,
+                    biomes.biome_at(sample.x, sample.y).primary,
                     Biome::DryHeathForest | Biome::Lakeshore | Biome::Esker | Biome::Water
                 )
             })
