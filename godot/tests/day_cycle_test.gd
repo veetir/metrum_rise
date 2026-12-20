@@ -171,6 +171,10 @@ func _test_night_is_dark_but_readable() -> void:
 	var noon := DayCycleConfig.create_sample()
 	DayCycleConfig.sample_into(0.0, night)
 	DayCycleConfig.sample_into(0.5, noon)
+	var twilight := DayCycleConfig.create_sample()
+	DayCycleConfig.sample_into(23.0 / 24.0, twilight)
+	_expect(twilight.moon_disk_intensity > 0.0 and twilight.key_energy == 0.0,
+		"bright summer twilight should keep the moon disk without lunar shadow passes")
 	var august := DayCycleConfig.create_sample()
 	DayCycleConfig.sample_into(0.0, august, 0, 230)
 	_expect(august.sun_elevation_deg < night.sun_elevation_deg, "August sun must dip lower")

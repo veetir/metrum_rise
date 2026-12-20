@@ -25678,6 +25678,15 @@ the existing distance fade. Water's scene mirror copies the environment ambient 
 transparent background leaves the sky reflection to the shared sky. The artist controls in
 `day_cycle.gd` act before AgX. A civil twilight fill preserves readability below sunset.
 Cloud shape, weather scheduling, morning mist and rain retain their existing owners.
+The moon disk follows its phase throughout twilight. Lunar key light fades in between
+−4° and −7° solar elevation. During brighter twilight the diffuse sky dominates and
+the directional shadow cascades stay off.
+
+The release Kuopio stills matrix (Godot 4.7.2, Metal, M2 Pro, default workers, 1600 × 1000,
+four cameras × four weather states × four hours, 120 settling frames) measured 18.71 ms
+mean against the supplied 20.31 ms baseline. The largest paired increase was 0.08 ms.
+These are whole frames at pinned hours. Evening SSIL and night shadow work changed with
+the light, so the difference does not isolate the cost of the sky shader.
 
 Weather, clouds and the night sky (`RENDER-16`, `RENDER-17`, `RENDER-20`, `RENDER-25`):
 

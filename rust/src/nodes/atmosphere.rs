@@ -3,7 +3,6 @@
 //! Fixed sea-level Hillaire atmosphere for the renderer. Distances in km.
 //! Adapted from Epic's RenderSkyRayMarching.hlsl (MIT notice in CREDITS.md).
 
-use crate::thread_pools::install;
 use glam::Vec3;
 use godot::prelude::*;
 use rayon::prelude::*;
@@ -22,7 +21,7 @@ struct Table(Vec<Vec3>);
 // Both tables concentrate samples near the ground and grazing incidence.
 impl Table {
     fn bake(f: impl Fn(f32, f32) -> Vec3 + Sync) -> Self {
-        Self(install(|| {
+        Self(crate::thread_pools::install(|| {
             (0..M * N)
                 .into_par_iter()
                 .map(|i| {
@@ -183,7 +182,7 @@ fn bake(deg: f32) -> Slice {
 
 static SKY: LazyLock<Vec<Slice>> = LazyLock::new(|| {
     LazyLock::force(&MULTIPLE);
-    install(|| {
+    crate::thread_pools::install(|| {
         (0..=172)
             .into_par_iter()
             .map(|i| {
@@ -251,7 +250,7 @@ impl SkyAtmosphere {
         let mut bytes = PackedByteArray::new();
         bytes.resize(SKY.len() * W * H * 12);
         let pixels = bytes.as_mut_slice();
-        install(|| {
+        crate::thread_pools::install(|| {
             pixels
                 .par_chunks_mut(W * H * 12)
                 .zip(SKY.par_iter())

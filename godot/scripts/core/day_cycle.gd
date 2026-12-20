@@ -367,8 +367,10 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0, day_of_y
 	out.moon_elevation_deg = rad_to_deg(asin(clampf(out.moon_disk_direction.y, -1.0, 1.0)))
 	out.moon_illumination = 0.5 * (1.0 - out.moon_disk_direction.dot(out.sun_direction))
 	var night_gate := smoothstep(-1.0, -7.0, elevation)
+	# Diffuse civil twilight overwhelms lunar shadows. Leave the disk visible,
+	# but keep the directional light and its cascades off until blue hour ends.
 	var moon_gate := (
-		night_gate * smoothstep(0.0, 4.0, out.moon_elevation_deg)
+		smoothstep(-4.0, -7.0, elevation) * smoothstep(0.0, 4.0, out.moon_elevation_deg)
 		* pow(out.moon_illumination, MOON_PHASE_EXPONENT)
 	)
 	out.moon_disk_intensity = MOON_DISK_INTENSITY * lerpf(MOON_DISK_DAY_SCALE, 1.0, night_gate)
