@@ -22,7 +22,7 @@
 ## vegetation) instead of a `save`. Its `forest` starts it with the new-game dialog's forest
 ## preset instead, "less" (a new game's default) or "more", or with a {key: value} vegetation config
 ## (enabled, seed, coverage, canopy_stems_per_ha) over the default. `visual` ({mode: value}, in the shot or the job) switches
-## debug visual modes through the debug console after the load, as the `visual` command does.
+## debug visual modes (also per view, persisting until changed) through the debug console after the load, as the `visual` command does.
 ## `biome_paint` ([{at: [x, z], radius, class}], in the shot) paints the biome map after the load,
 ## one brush stroke a disc (`paint_biome`, `VEG-41`); a refused disc fails the shot.
 extends SceneTree
@@ -327,6 +327,10 @@ func _paint_samples(shot: Dictionary) -> void:
 # range probe override (0 for the authored range) and restarts its patches, so one pose can show
 # a yard's hedge modules and, nearer than the authored range, its distant hedge boxes.
 func _view_edits(view: Dictionary) -> void:
+	for mode in view.get("visual", {}):
+		if not root.get_node("DebugConsole").set_visual_mode(str(mode), str(view["visual"][mode])):
+			_failed = true
+			push_error("STILLS: refused visual mode %s" % mode)
 	_paint_samples(view)
 	if view.has("vegetation_near_m"):
 		var vegetation: Node = _scene.get_node("Vegetation")
@@ -365,7 +369,7 @@ func _view_edits(view: Dictionary) -> void:
 			RenderingServer.global_shader_parameter_set("vegetation_brush_footprint",
 				Vector3(brush["at"][0], brush["at"][1], float(brush["radius"])))
 			RenderingServer.global_shader_parameter_set("vegetation_brush_color",
-				Color(0.95, 0.35, 0.25, 1.0))
+				_sim.get_biome_debug_colors()[int(brush["class"])] if brush.has("class") else Color(0.95, 0.35, 0.25, 1.0))
 		RenderingServer.global_shader_parameter_set("vegetation_brush_enabled", brush is Dictionary)
 
 # Until the terrain is clean and settled three frames running (at most 60 s), then `frames` more.

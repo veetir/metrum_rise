@@ -1433,7 +1433,8 @@ void fragment() {
 	if (zoning_mask_enabled && terrain_visual_debug_mode == 0 && !WATER_REFLECTION_UNDERSIDE) {
 		apply_zoning_ground(var_world_pos, CAMERA_POSITION_WORLD, ALBEDO, EMISSION);
 	}
-	if (vegetation_brush_enabled && terrain_visual_debug_mode == 0 && !WATER_REFLECTION_UNDERSIDE) {
+	if (vegetation_brush_enabled && (terrain_visual_debug_mode == 0 || terrain_visual_debug_mode == 15)
+			&& !WATER_REFLECTION_UNDERSIDE) {
 		apply_vegetation_brush(var_world_pos.xz, ALBEDO, EMISSION);
 	}
 	if (terrain_visual_debug_mode == 0) {
