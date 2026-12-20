@@ -3,11 +3,12 @@ shader_type sky;
 #include "res://scripts/shaders/weather_clouds.gdshaderinc"
 #include "res://scripts/shaders/night_sky.gdshaderinc"
 
-uniform vec4 sky_zenith_color : source_color;
-uniform vec4 sky_horizon_color : source_color;
-uniform vec4 sky_nadir_color : source_color;
-uniform float hemisphere_curve = 0.2;
-// Share of the visible sky the radiance cubemap keeps (day_cycle.gd SKY_RADIANCE_SCALE).
+uniform sampler2D sky_view : filter_linear, repeat_disable;
+uniform float solar_slice;
+uniform vec3 sky_gain;
+uniform float sky_saturation;
+uniform vec3 twilight;
+// Share of the visible sky the radiance cubemap keeps.
 uniform float radiance_scale = 1.0;
 // The day cycle's authored cloud colours: the shaded body and the sunlit side.
 uniform vec4 cloud_shadow_color : source_color = vec4(0.52, 0.58, 0.64, 1.0);
@@ -38,11 +39,21 @@ const float MOON_EARTHSHINE = 0.015;
 uniform float sun_horizon_fade_start = -0.060;
 uniform float sun_horizon_fade_end = -0.010;
 
-vec3 hemisphere_gradient(vec3 direction) {
-	float elevation = pow(abs(direction.y), 1.0 / max(hemisphere_curve, 0.001));
-	vec3 upper = mix(sky_horizon_color.rgb, sky_zenith_color.rgb, elevation);
-	vec3 lower = mix(sky_horizon_color.rgb, sky_nadir_color.rgb, elevation);
-	return mix(lower, upper, step(0.0, direction.y));
+vec3 atmosphere(vec3 eye) {
+	// Mirror about the solar meridian. The table samples squared vertical cosine.
+	vec2 horizontal = eye.xz / max(length(eye.xz), 0.00001);
+	float az = acos(clamp(dot(horizontal, normalize(sun_disk_direction.xz)), -1.0, 1.0));
+	vec2 uv = vec2(az / PI, sqrt(max(eye.y, 0.0)));
+	vec2 size = vec2(textureSize(sky_view, 0));
+	// Half-texel inset keeps bilinear filtering within a 32 x 24 slice.
+	vec2 pixel = uv * vec2(size.x - 1.0, 23.0) + 0.5;
+	pixel.y += 24.0 * floor(solar_slice);
+	vec3 lower = texture(sky_view, pixel / size).rgb;
+	vec3 upper = texture(sky_view, (pixel + vec2(0.0, 24.0)) / size).rgb;
+	vec3 light = mix(lower, upper, fract(solar_slice)) * sky_gain;
+	float grey = dot(light, vec3(0.2126, 0.7152, 0.0722));
+	vec3 sky_light = max(mix(vec3(grey), light, sky_saturation), light * 0.2);
+	return (sky_light + twilight * (1.0 - 0.55 * uv.y)) * (1.0 + min(eye.y, 0.0) * 0.65);
 }
 
 vec3 add_disk(
@@ -94,7 +105,7 @@ vec4 cloud_mean_cover(vec3 eye) {
 }
 
 void sky() {
-	vec3 base_color = hemisphere_gradient(EYEDIR);
+	vec3 base_color = atmosphere(EYEDIR);
 	if (!AT_CUBEMAP_PASS) {
 		base_color += night_sky(EYEDIR, length(fwidth(EYEDIR)));
 	}

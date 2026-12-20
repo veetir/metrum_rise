@@ -25655,6 +25655,30 @@ Profiler trace shows runtime glTF parsing of those houses' embedded PNG textures
 `1.15 s` to `2.86 s` on the main thread, with no change to the loaders. Results:
 `benchmark-results/idle/suite/20-pr-*`.
 
+### Summer atmosphere (RENDER-91)
+
+2026-12-21. The atmosphere supersedes the sky gradient and independent lighting curves
+of `RENDER-01`. The solar and lunar frame uses 62° N and a circular orbit. The optional
+one-based calendar day defaults to 172. Elapsed city days still advance the lunar phase.
+Holding the season avoids changing the light as a player advances many simulation days.
+
+`nodes/atmosphere.rs` computes sea-level radiance for a fixed air column. Rayleigh and
+aerosol densities fall exponentially with altitude and ozone peaks at 25 km. The two
+128 × 48 tables store transmission and isotropic multiple scattering. The latter integrates
+32 directions and sums successive scattering orders as a geometric series. The 173 solar
+slices use quarter-degree spacing through twilight and one degree above 12°. Each uses
+32 relative azimuths and 24 elevations with denser sampling along the horizon. Baking costs
+O(slices × texels × 24 ray steps) once, independent of world size. The immutable RGB32F
+atlas occupies 1.52 MiB before driver format conversion. The sky and reflection cubemap
+sample two adjacent slices. The existing angular and coverage gates control material writes.
+
+The sun takes ground transmission. Ambient comes from cosine-weighted upper hemisphere
+radiance, with the ground floor scaled to the plant ambient. Mean horizon radiance colours
+the existing distance fade. Water's scene mirror copies the environment ambient and its
+transparent background leaves the sky reflection to the shared sky. The artist controls in
+`day_cycle.gd` act before AgX. A civil twilight fill preserves readability below sunset.
+Cloud shape, weather scheduling, morning mist and rain retain their existing owners.
+
 Weather, clouds and the night sky (`RENDER-16`, `RENDER-17`, `RENDER-20`, `RENDER-25`):
 
 - **Ownership.** Weather is Rust state beside the clock (`simulation/core/weather.rs`): a seed, a

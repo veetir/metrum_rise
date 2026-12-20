@@ -171,6 +171,10 @@ func _test_night_is_dark_but_readable() -> void:
 	var noon := DayCycleConfig.create_sample()
 	DayCycleConfig.sample_into(0.0, night)
 	DayCycleConfig.sample_into(0.5, noon)
+	var august := DayCycleConfig.create_sample()
+	DayCycleConfig.sample_into(0.0, august, 0, 230)
+	_expect(august.sun_elevation_deg < night.sun_elevation_deg, "August sun must dip lower")
+	_expect(august.sky_zenith.b < night.sky_zenith.b, "August nights must darken")
 	_expect(night.is_moonlit, "midnight must be moonlit")
 	_expect(not noon.is_moonlit, "noon must be sunlit")
 	_expect(
@@ -280,7 +284,7 @@ func _test_sky_turns_with_the_sun() -> void:
 	# The night sky turns with the sun's hour angle, so the sun keeps one place among the stars
 	# (right ascension zero at its declination) all day, and the pole stands still.
 	var sample := DayCycleConfig.create_sample()
-	var declination := deg_to_rad(DayCycleConfig.SOLAR_DECLINATION_DEG)
+	var declination := DayCycleConfig.solar_declination()
 	var sun_fixed := Vector3(cos(declination), 0.0, sin(declination))
 	var pole := DayCycleConfig.direction_from_position(DayCycleConfig.LATITUDE_DEG, 0.0)
 	for step in range(STEPS):

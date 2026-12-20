@@ -6,6 +6,9 @@ The old monolithic ledger and numbered backlog are archived in [`archive/project
 
 ## Snapshot
 
+The [summer atmosphere](terrain.md#summer-atmosphere-render-91) supplies the visible sky,
+direct sunlight, ambient fill and distance haze from one scattering model.
+
 The road tool keeps both routes when a stroke crosses a road twice and keeps the loop when a
 stroke crosses itself. The shared topology adds degree-two nodes to keep both routes addressable
 by their node pairs. [Road crossings (`ROAD-147`)](roads.md#crossing-a-road-twice-or-crossing-the-stroke-itself-road-147).

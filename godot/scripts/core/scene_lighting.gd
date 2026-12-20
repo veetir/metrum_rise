@@ -132,6 +132,7 @@ var _simulation: Node
 # Written in place every frame, so the per-frame lighting path allocates nothing.
 var _day_sample := DayCycleConfig.create_sample()
 var _pinned_day_fraction := -1.0
+static var _sky_view: ImageTexture
 var _sky_applied_elevation_deg := INF
 var _sky_applied_azimuth_deg := INF
 var _sky_applied_coverage := INF
@@ -537,10 +538,7 @@ func _apply_sky_palette(sample: DayCycleConfig.Sample) -> void:
 	if _sky_material is ShaderMaterial:
 		var shader_sky := _sky_material as ShaderMaterial
 		shader_sky.set_shader_parameter("cloud_cover", coverage)
-		shader_sky.set_shader_parameter("sky_zenith_color", sample.sky_zenith)
-		shader_sky.set_shader_parameter("sky_horizon_color", sample.sky_horizon)
-		shader_sky.set_shader_parameter("sky_nadir_color", sample.sky_nadir)
-		shader_sky.set_shader_parameter("hemisphere_curve", sample.sky_curve)
+		apply_atmosphere(shader_sky, sample)
 		shader_sky.set_shader_parameter("radiance_scale", sample.sky_radiance_scale)
 		shader_sky.set_shader_parameter("cloud_shadow_color", sample.cloud_shadow)
 		shader_sky.set_shader_parameter("cloud_light_color", sample.cloud_light)
@@ -631,6 +629,18 @@ func _update_distance_fade() -> void:
 	_distance_fade_environment.fog_depth_end = fade_end_m
 	_distance_fade_environment.fog_enabled = true
 
+## Bind the shared, immutable solar slices for the scene or a standalone lighting rig.
+static func apply_atmosphere(material: ShaderMaterial, sample: DayCycleConfig.Sample) -> void:
+	if _sky_view == null:
+		var data := DayCycleConfig.air.atlas()
+		var image := Image.create_from_data(32, data.size() / (32 * 12), false, Image.FORMAT_RGBF, data)
+		_sky_view = ImageTexture.create_from_image(image)
+	material.set_shader_parameter("sky_view", _sky_view)
+	material.set_shader_parameter("solar_slice", DayCycleConfig.air.slice_coordinate(sample.sun_elevation_deg))
+	material.set_shader_parameter("sky_gain", sample.sky_gain)
+	material.set_shader_parameter("sky_saturation", DayCycleConfig.SATURATION)
+	material.set_shader_parameter("twilight", sample.twilight)
+
 func _create_hemisphere_sky() -> Sky:
 	var material := ShaderMaterial.new()
 	material.shader = SKY_CLOUD_SHADER
@@ -646,7 +656,7 @@ func _create_hemisphere_sky() -> Sky:
 
 func _build_sky(material: Material) -> Sky:
 	var sky := Sky.new()
-	# The sky palette changes every frame now. INCREMENTAL spreads the radiance cubemap
+	# INCREMENTAL spreads the radiance cubemap
 	# refresh across frames, which is the mode Godot provides for exactly this case; QUALITY
 	# would pay the full regeneration cost on every one of those changes.
 	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
