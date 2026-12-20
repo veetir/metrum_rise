@@ -19,9 +19,13 @@ var _revision := -1
 var _generation := -1
 var _uploaded_ms := 0
 
+## Ground detail must yield to the class map at every camera height.
+static func active() -> bool:
+	return MetrumDebug.visual_mode_index("terrain_visual") == BIOME_VIEW
+
 ## Uploads or releases the map to match the current `terrain_visual` mode.
 func sync(simulation_node: Node) -> void:
-	if MetrumDebug.visual_mode_index("terrain_visual") != BIOME_VIEW:
+	if not active():
 		_release()
 		return
 	var revision := int(simulation_node.get_biome_map_revision())

@@ -6,6 +6,8 @@
 ## blades (`VEG-38`, grass.gdshader), over the turf the terrain draws (ground_grass.gdshaderinc).
 extends Node3D
 
+const TerrainBiomeDebug := preload("res://scripts/renderers/terrain_biome_debug.gd")
+
 const GameSettings := preload("res://scripts/core/game_settings.gd")
 const GRASS_SHADER := preload("res://scripts/shaders/grass.gdshader")
 const MASK_SHADER := preload("res://scripts/shaders/grass_surface_mask.gdshader")
@@ -124,7 +126,7 @@ func _process(_delta: float) -> void:
 	if span < RADIUS_M * 2.0 + CELL_M * 2.0:
 		visible = false
 		return
-	visible = _terrain.overlay_mode == 0
+	visible = _terrain.overlay_mode == 0 and not TerrainBiomeDebug.active()
 	var center := Vector2(camera.global_position.x, camera.global_position.z)
 	var ground_y := 0.0
 	if _simulation != null:

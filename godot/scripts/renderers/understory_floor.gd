@@ -40,6 +40,8 @@
 ## which the near chunks' cover mask agrees (understory_mask).
 extends Node3D
 
+const TerrainBiomeDebug := preload("res://scripts/renderers/terrain_biome_debug.gd")
+
 const TreeSpecies := preload("res://scripts/renderers/tree_species.gd")
 const VegetationPack := preload("res://scripts/renderers/vegetation_pack.gd")
 # Relative to the vegetation pack's vegetation/ folder.
@@ -395,6 +397,9 @@ func _process(_delta: float) -> void:
 		print("UNDERSTORY frame: camera %s sim %s sets %d chunks %d" % [camera != null, _sim != null, _sets.size(), _chunks.size()])
 	if camera == null or _sim == null or _sets.is_empty():
 		return
+	# Both the duff and the distant patch impostors hide the class map up to their fade.
+	# Keep their chunks resident so closing the map restores the same floor immediately.
+	visible = not TerrainBiomeDebug.active()
 	var revision := int(_sim.get_biome_map_revision())
 	if revision != _biome_revision:
 		var was := _biome_revision
