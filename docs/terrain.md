@@ -28905,8 +28905,11 @@ generated stands), and the grid gives those.
 
 A player paints the map's classes with the biome brush: in a game from the Terrain palette's
 Land type tile (`biome_brush_tool.gd`, key 8 on the palette), before one in the world editor's
-Land Types tool (key 0). The list is the eleven land classes by plain name; water is the lakes'
-own and never painted. While the brush is the tool the terrain shows the biome view (15), the
+Land Types tool (key 0). The list offers the classes the current art covers, by plain name and
+a drawn patch of each ground (`assets/ui/biomes/`): mesic forest, dry heath, rocky forest,
+lakeshore, meadow, lawn and kept lawn. Herb-rich forest, the three mires, esker and clearcut still load, draw and
+generate but are not offered until their look is worked on; water is the lakes' own and never
+painted. The Bedrock tile's Expose rock and Cover rock have drawn pictures too. While the brush is the tool the terrain shows the biome view (15), the
 classes in their debug colours, and the disc on the ground is the painted class's colour.
 Ctrl with the wheel sizes the brush (8 to 256 m radius), Shift steps the class.
 

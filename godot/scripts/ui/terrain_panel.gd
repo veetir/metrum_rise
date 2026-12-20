@@ -3,8 +3,9 @@
 ## The Terrain palette, laid out like Services: one row of category tiles, [Raise and lower |
 ## Trees, Shrubs, Flowers, Hedges, Rocks | Remove | Land type], and beside it the open category's
 ## options as picture tiles: the game's meshes planted the way Rust's preset plants them, and for
-## Land type the biome brush's classes in the biome view's colours. A category tile shows one of
-## its options' pictures. Names, and what a mix plants, are in the tooltips.
+## Land type and Bedrock drawn patches of each kind of ground (`assets/ui/biomes/<name>.svg`). A
+## category tile shows one of its options' pictures. Names, and what a mix plants, are in the
+## tooltips.
 ##
 ## The pictures are files, `assets/ui/vegetation/<name>.png`, baked offline by
 ## `tests/bake_vegetation_pictures.gd` from Rust's preset samples and the game's meshes; the
@@ -30,8 +31,7 @@ const BiomeBrushTool = preload("res://scripts/tools/biome_brush_tool.gd")
 ## The open category id of the biome brush's land types.
 const BIOME_GROUP := "biome"
 const BEDROCK_GROUP := "bedrock"
-# Side of a land type's swatch picture, in pixels.
-const SWATCH_PX := 48
+const BIOME_PICTURE_DIR := "res://assets/ui/biomes/"
 ## Where the baked pictures live; see `picture_path`.
 const PICTURE_DIR := "res://assets/ui/vegetation/"
 
@@ -113,15 +113,15 @@ func build(input_manager: Node) -> void:
 	categories.add_child(_remove_button)
 	categories.add_child(VSeparator.new())
 	_biome_button = HudIcons.icon_button("brush", "Land type",
-		"Paint the land: forest types, mires, meadow and shore", CATEGORY_TILE)
+		"Paint the land: forest types, meadow and shore", CATEGORY_TILE)
 	_biome_button.toggle_mode = true
-	# Mesic forest, dry heath, rocky forest and spruce mire.
-	HudIcons.set_picture(_biome_button, _swatch([0, 2, 3, 4]))
+	HudIcons.set_picture(_biome_button, _biome_picture(BiomeBrushTool.OPTIONS[0].picture))
 	_biome_button.pressed.connect(func(): _on_group_pressed(BIOME_GROUP))
 	categories.add_child(_biome_button)
 	var bedrock := HudIcons.icon_button("brush", "Bedrock",
 		"Expose rock or cover it with soil", CATEGORY_TILE)
 	bedrock.toggle_mode = true
+	HudIcons.set_picture(bedrock, _biome_picture(BiomeBrushTool.ROCK_PICTURES[BiomeBrushTool.ROCK_ADD]))
 	bedrock.pressed.connect(func(): _on_group_pressed(BEDROCK_GROUP))
 	categories.add_child(bedrock)
 	_group_buttons[BEDROCK_GROUP] = bedrock
@@ -312,6 +312,7 @@ func _open(id: String) -> void:
 				BiomeBrushTool.ROCK_LABELS[key],
 				"Paint exposed granite" if add else "Erase exposed granite", HudIcons.TILE_SIZE)
 			button.toggle_mode = true
+			HudIcons.set_picture(button, _biome_picture(BiomeBrushTool.ROCK_PICTURES[key]))
 			button.pressed.connect(_on_option_pressed.bind(key))
 			_option_row.add_child(button)
 			_option_buttons[key] = button
@@ -322,7 +323,7 @@ func _open(id: String) -> void:
 			var option: Dictionary = BiomeBrushTool.OPTIONS[index]
 			var button := HudIcons.icon_button("brush", option.label, option.detail, HudIcons.TILE_SIZE)
 			button.toggle_mode = true
-			HudIcons.set_picture(button, _swatch([index]))
+			HudIcons.set_picture(button, _biome_picture(option.picture))
 			button.pressed.connect(func(): _on_option_pressed(index))
 			_option_row.add_child(button)
 			_option_buttons[index] = button
@@ -342,15 +343,8 @@ func _close_group() -> void:
 	_open_group = ""
 	_options_panel.hide()
 
-# A picture of the biome view's colours of the land types `options` (indices into the brush's
-# `OPTIONS`): one fills it; several split it in columns.
-func _swatch(options: Array) -> ImageTexture:
-	var image := Image.create_empty(SWATCH_PX, SWATCH_PX, false, Image.FORMAT_RGBA8)
-	var band := SWATCH_PX / options.size()
-	for i in options.size():
-		var width := SWATCH_PX - band * i if i == options.size() - 1 else band
-		image.fill_rect(Rect2i(band * i, 0, width, SWATCH_PX), _biome.option_color(options[i]))
-	return ImageTexture.create_from_image(image)
+func _biome_picture(name: String) -> Texture2D:
+	return load(BIOME_PICTURE_DIR + name + ".svg") as Texture2D
 
 ## The baked picture of option `index`.
 static func picture_path(index: int) -> String:
