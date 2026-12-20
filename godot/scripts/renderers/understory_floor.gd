@@ -1097,8 +1097,15 @@ func _place(build: Dictionary, cell: Vector2i, index: int, keys: Array, at: Tran
 	for key: String in keys:
 		if full_only and key != _models[index]:
 			continue
-		# A level that ends at a set distance draws per tile, so it ends by tile (_finish).
-		var group := key if _level_end_m(key) <= 0.0 else "%s#%d,%d" % [key, cell.x, cell.y]
+		# A 12 m tile can straddle the entire full-model range uphill.
+		# Only those full meshes use the same 6 m cells as the detail bound.
+		var end_m := _level_end_m(key)
+		var group := key
+		if end_m == SMALL_SWITCH_M:
+			group = "%s#%d,%d" % [key, floori(at.origin.x / DETAIL_CELL_M),
+				floori(at.origin.z / DETAIL_CELL_M)]
+		elif end_m > 0.0:
+			group = "%s#%d,%d" % [key, cell.x, cell.y]
 		(transforms.get_or_add(group, []) as Array).append(at)
 		if key == IMPOSTOR_KEY or key == WATER_IMPOSTOR_KEY:
 			(build[key] as Array).append(_impostor_datum(index))
