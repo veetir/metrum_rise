@@ -11,6 +11,7 @@
 ## (the rounds' form: heights above the drawn ground at the eye's and target's plan points), or
 ## {name: "saved"} for the camera the save restored. A view's `settle_frames` overrides the job's, so a
 ## run of views shoots what streams in after a camera move (a view a few frames after a far one).
+## A nested edit runs after settling, recording frames before a close visit and return.
 ## A view's `road`, `remove`, `brush` and `vegetation_near_m` edit the world before it is shot (`_view_edits`). A view's
 ## `measure` ([{name, rect: [x0, y0, x1, y1]}], fractions of the image) records each region's mean
 ## colour (linear and sRGB) in capture.json and the log (`_measure`). Each image is <out>/<view>[_h<hour>][_plain].png: the hour suffix
@@ -141,6 +142,8 @@ func _shoot(shot: Dictionary) -> void:
 				_failed = _failed or not saved
 				var measured := _measure(image, view.get("measure", []))
 				var cost := await _view_cost()
+				if view.has("edit"):
+					await _sequence(out.path_join(label + "_edit"), view["edit"])
 				var floor_node := _scene.get_node_or_null("UnderstoryFloor")
 				if floor_node != null:
 					cost["floor_mesh_warm_ms"] = floor_node.mesh_warm_us / 1000.0
@@ -338,6 +341,14 @@ func _view_edits(view: Dictionary) -> void:
 			_failed = true
 			push_error("STILLS: refused visual mode %s" % mode)
 	_paint_samples(view)
+	if view.has("demolish_house"):
+		var at: Array = view.demolish_house
+		var target: Dictionary = _sim.get_bulldoze_target_at(at[0], at[1], true)
+		if target.get("kind") != "building":
+			_failed = true
+			push_error("Expected a house at %s, got %s" % [at, target])
+		else:
+			_sim.bulldoze_at(at[0], at[1], true)
 	if view.has("vegetation_near_m"):
 		var vegetation: Node = _scene.get_node("Vegetation")
 		vegetation.near_range_override_m = float(view["vegetation_near_m"])
@@ -347,11 +358,7 @@ func _view_edits(view: Dictionary) -> void:
 		# publishes it (at most 30 s); the view's settle then waits for the terrain under it.
 		var road: Dictionary = view["road"]
 		var generation: int = _sim.get_network_render_generation()
-		var points := PackedVector3Array()
-		for at: Array in [road["from"], road["to"]]:
-			var xz := Vector2(at[0], at[1])
-			points.append(Vector3(xz.x, float(_sim.get_world_surface_height(xz)), xz.y))
-		_sim.add_road(points, 1, 1)
+		_road(road)
 		var deadline := Time.get_ticks_msec() + 30000
 		while _sim.get_network_render_generation() == generation and Time.get_ticks_msec() < deadline:
 			await process_frame
@@ -449,5 +456,67 @@ func _zoom(folder: String, steps: int) -> void:
 					"pipelines": RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW)})
 				last = now
 	DisplayServer.window_set_vsync_mode(vsync)
+	var file := FileAccess.open(folder.path_join("frames.json"), FileAccess.WRITE)
+	file.store_string(JSON.stringify(rows, " "))
+
+func _road(road: Dictionary) -> void:
+	var points := PackedVector3Array()
+	for at: Array in [road["from"], road["to"]]:
+		var xz := Vector2(at[0], at[1])
+		points.append(Vector3(xz.x, float(_sim.get_world_surface_height(xz)), xz.y))
+	var lanes := 0 if road.get("walkway", false) else 1
+	_sim.add_road(points, lanes, lanes)
+
+func _sequence(folder: String, edit: Dictionary) -> void:
+	DirAccess.make_dir_recursive_absolute(folder)
+	var camera := root.get_camera_3d()
+	var pose := camera.global_transform
+	var fov := camera.fov
+	var generation: int = _sim.get_network_render_generation()
+	var rows := []
+	var images: Array[Image] = [root.get_texture().get_image()]
+	var vsync := DisplayServer.window_get_vsync_mode()
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	await RenderingServer.frame_post_draw
+	var last := Time.get_ticks_usec()
+	if edit.has("road"):
+		_road(edit.road)
+	elif edit.has("restore_house"):
+		var at: Array = edit.restore_house
+		if _sim.get_bulldoze_target_at(at[0], at[1], true).get("kind") == "building" or not _sim.undo_action():
+			push_error("Missing demolition or undo refused")
+			_failed = true
+	else:
+		_paint_samples(edit)
+	for i in int(edit.get("frames", 120)):
+		await process_frame
+		await RenderingServer.frame_post_draw
+		var now := Time.get_ticks_usec()
+		var tri := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME)
+		images.append(root.get_texture().get_image())
+		var end := Time.get_ticks_usec()
+		rows.append({"ms": (now - last) / 1000.0, "read_ms": (end - now) / 1000.0, "tri": tri})
+		last = end
+	if edit.has("restore_house"):
+		var at: Array = edit.restore_house
+		if _sim.get_bulldoze_target_at(at[0], at[1], true).get("kind") != "building":
+			push_error("House missing after undo")
+			_failed = true
+	DisplayServer.window_set_vsync_mode(vsync)
+	if edit.has("road") and generation == _sim.get_network_render_generation():
+		push_error("No road publication in edit window")
+		_failed = true
+	# Compare the held tail with the same pose after visiting the edited ground.
+	_aim({"name": "visit", "h": edit.visit})
+	await _settle(120)
+	camera.fov = fov
+	camera.global_transform = pose
+	camera.current = true
+	await _settle(120)
+	await RenderingServer.frame_post_draw
+	images.append(root.get_texture().get_image())
+	for i in images.size():
+		if images[i].save_jpg(folder.path_join("%04d.jpg" % i), 0.96) != OK:
+			_failed = true
 	var file := FileAccess.open(folder.path_join("frames.json"), FileAccess.WRITE)
 	file.store_string(JSON.stringify(rows, " "))

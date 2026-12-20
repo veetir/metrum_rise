@@ -58,6 +58,8 @@ def compare(before, after):
 def report(root, base=None):
     results = []
     for path in sorted(root.rglob('frames.json')):
+        if path.parent.name.endswith("_edit"):
+            continue
         results.append(score(path.parent))
         if base:
             compare(base / path.parent.relative_to(root), path.parent)

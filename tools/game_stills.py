@@ -805,6 +805,14 @@ def command_diff(args, machine):
 
 
 def command_stills(args, machine):
+    if args.action == "edits":
+        if len(args.inputs) != 1:
+            raise Failure("stills edits DIR [--base DIR]")
+        import game_edits
+        results = game_edits.report(Path(args.inputs[0]), Path(args.base) if args.base else None)
+        if not results:
+            raise Failure("no edit frames.json found")
+        return OK, {"edits": results}, [str(result) for result in results]
     if args.action == "zoom":
         if len(args.inputs) != 1:
             raise Failure("stills zoom DIR [--base DIR]")

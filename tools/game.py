@@ -2239,6 +2239,7 @@ Example:
   tools/game.py locks""",
     "stills": """\
 stills shoot JOB [--only SCENE,..] [--sides T,..] [--by side|lot|scene] [--no-sheet] [--dry-run]
+stills edits DIR [--base DIR]  score fixed-camera edit sequences and pair baseline sheets
 stills zoom DIR [--base DIR]   score zoom_steps flights and pair with scored baseline sheets
 stills sheet NAME|DIR [--by side|lot|scene|images [--columns N]]
 stills diff A B [--out DIR]  |  stills diff NAME --base T --branch T
