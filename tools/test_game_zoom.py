@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from game_zoom import Image, patch_rgb, score
+from game_zoom import Image, compare, patch_rgb, score
 
 
 class ZoomTest(unittest.TestCase):
@@ -19,3 +19,6 @@ class ZoomTest(unittest.TestCase):
             for i in range(3):
                 Image.new('RGB', (200, 200), (10*i,)*3).save(folder / f'{i:04}.png')
             self.assertEqual(score(folder)[1:6], [1, 10, 10, 42, 10])
+            compare(folder, folder)
+            with Image.open(folder / "comparison.jpg") as pair:
+                self.assertEqual(pair.size, (2696, 164))

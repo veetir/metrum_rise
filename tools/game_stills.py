@@ -300,7 +300,7 @@ def command_shoot(args, machine):
     capture = {"size": size, "packs": job["packs"], "hours": job.get("hours", [10.0]),
                "weather": WEATHER[job.get("weather", "clear")], "grass": job.get("grass", True),
                "fill_parking": job.get("fill_parking", True), "walls": job.get("walls", "textured"),
-               "fov": job.get("fov", 60.0)}
+               "fov": job.get("fov", 60.0), "zoom_steps": job.get("zoom_steps", 0)}
     started = time.monotonic()
     record = {"v": 1, "job": job["file"], "name": job["name"], "started": game.now(), "capture": capture,
               "mods": job["mods"], "sides": [], "launches": 0, "notes": job.get("notes", ""),
@@ -805,11 +805,14 @@ def command_diff(args, machine):
 
 
 def command_stills(args, machine):
-    if args.action == "zoom" and len(args.inputs) == 1:
+    if args.action == "zoom":
+        if len(args.inputs) != 1:
+            raise Failure("stills zoom DIR [--base DIR]")
         import game_zoom
-        for result in game_zoom.report(Path(args.inputs[0])):
-            print(result)
-        return 0
+        results = game_zoom.report(Path(args.inputs[0]), Path(args.base) if args.base else None)
+        if not results:
+            raise Failure("no zoom frames.json found")
+        return OK, {"flights": results}, [str(result) for result in results]
     action = args.action
     if action == "shoot":
         if not args.inputs:

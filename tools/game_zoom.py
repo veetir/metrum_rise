@@ -43,11 +43,28 @@ def score(folder):
             [list(map(round, r['rgb'])) for r in rows[::max(1, len(rows)//4)]]]
 
 
-def report(root):
-    return [score(path.parent) for path in sorted(root.rglob('frames.json'))]
+def compare(before, after):
+    with Image.open(before / 'sheet.jpg') as left, Image.open(after / 'sheet.jpg') as right:
+        if left.size != right.size:
+            raise ValueError("Zoom sheets must have matching dimensions")
+        pair = Image.new("RGB", (left.width * 2 + 8, left.height + 24))
+        draw = ImageDraw.Draw(pair)
+        for x, label, sheet in [(0, "Baseline", left), (left.width + 8, "Candidate", right)]:
+            draw.text((x, 4), label)
+            pair.paste(sheet, (x, 24))
+        pair.save(after / 'comparison.jpg', quality=92)
+
+
+def report(root, base=None):
+    results = []
+    for path in sorted(root.rglob('frames.json')):
+        results.append(score(path.parent))
+        if base:
+            compare(base / path.parent.relative_to(root), path.parent)
+    return results
 
 
 if __name__ == '__main__':
     import sys
-    for result in report(Path(sys.argv[1])):
+    for result in report(*map(Path, sys.argv[1:])):
         print(result)

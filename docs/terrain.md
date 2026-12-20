@@ -29242,10 +29242,15 @@ plant density across the same borders. Meadow candidates beside forest can grow
 young birch and shrubs within the existing brush invalidation margin. Unmown
 grass grows taller there. The biome view hides cosmetic floor and grass layers
 and draws the brush rim on the terrain at every zoom. Saves remain categorical.
+
 Zoom capture (`VEG-48`, 2026-12-20). A stills view or job with positive
 `zoom_steps` times that many steps to 8 m and back before a PNG replay.
-Run `tools/game.py stills zoom DIR` with Pillow for scores and sheets.
-
+Run `tools/game.py stills zoom DIR` with Pillow for scores and sheets. Add
+`--base SCORED_DIR` to pair them. The 96 m floor draws now keep land and water
+cards until their 24 m children publish. Dry heath keeps its illumination in
+clearings. The floor imports both mesh levels on scene load. The first M2 Pro
+1600 × 1000 noon lakeshore approach peaked at 38.5 ms (204.3 before) with
+1.76 s of cold mesh preparation. The stills runner bypasses the main menu.
 
 Pine mire leaves rock heath (`VEG-46`, 2026-12-15): räme is a wet pine bog of sphagnum and dwarf
 shrubs on peat, never lichen, so drawing it with the lichen heath said the wrong thing. It now

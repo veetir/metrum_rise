@@ -141,6 +141,9 @@ func _shoot(shot: Dictionary) -> void:
 				_failed = _failed or not saved
 				var measured := _measure(image, view.get("measure", []))
 				var cost := await _view_cost()
+				var floor_node := _scene.get_node_or_null("UnderstoryFloor")
+				if floor_node != null:
+					cost["floor_mesh_warm_ms"] = floor_node.mesh_warm_us / 1000.0
 				var steps := int(view.get("zoom_steps", _job.get("zoom_steps", 0)))
 				if steps != 0:
 					await _zoom(out.path_join(label + "_zoom"), steps)

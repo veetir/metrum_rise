@@ -275,6 +275,7 @@ var _land_cover_epoch := -1
 var _debug := not OS.get_environment("METRUM_UNDERSTORY_DEBUG").is_empty()
 ## Debug counters.
 var chunks_built := 0
+var mesh_warm_us := 0
 var instances_drawn := 0
 
 func _ready() -> void:
@@ -296,6 +297,15 @@ func _ready() -> void:
 			_reed_models.append(_models.find(name))
 	_load_impostors()
 	_load_patches()
+	# Menu pipeline templates do not import the floor GLBs or convert their
+	# vertex colours. Prime both levels before the first streaming budget.
+	var started := Time.get_ticks_usec()
+	for model in _models:
+		_mesh(model)
+		_mesh(model + "_lod1")
+	if not _models.is_empty():
+		_duff_material()
+	mesh_warm_us = Time.get_ticks_usec() - started
 
 ## The floor models that become impostors past IMPOSTOR_SWITCH_M: every model a tile set places,
 ## less the rocks and logs (which keep their reduced model to the ring's end), sorted; an impostor
