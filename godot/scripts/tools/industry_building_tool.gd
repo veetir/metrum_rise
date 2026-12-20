@@ -11,6 +11,7 @@
 ##   get_world_surface_height(), intersect_world_surface(), hover_world_surface()
 extends Node3D
 
+const FootprintShader := preload("res://scripts/shaders/ground_footprint.gdshader")
 const WorldMaterials := preload("res://scripts/renderers/world_materials.gd")
 const ProductionPlotOverlay := preload("res://scripts/tools/production_plot_overlay.gd")
 const HighlightMesh := preload("res://scripts/renderers/highlight_mesh.gd")
@@ -96,12 +97,9 @@ func _ready() -> void:
 	preview_mesh.top_level = true
 	preview_mesh.visible = false
 
-	var mat := StandardMaterial3D.new()
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.vertex_color_use_as_albedo = true
-	mat.no_depth_test = false
+	# The footprint is pulled past the forest floor's plants, which would hide it.
+	var mat := ShaderMaterial.new()
+	mat.shader = FootprintShader
 	mat.render_priority = 6
 	preview_mesh.material_override = mat
 	add_child(preview_mesh)

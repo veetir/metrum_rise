@@ -26,6 +26,8 @@
 ## debug visual modes (also per view, persisting until changed) through the debug console after the load, as the `visual` command does.
 ## `biome_paint` ([{at: [x, z], radius, class}], in the shot) paints the biome map after the load,
 ## one brush stroke a disc (`paint_biome`, `VEG-53`); a refused disc fails the shot.
+## With `parcels` (job or shot) the parcel system's drawing (the parcels' fills and outlines) is
+## shown as the zoning tool shows it, the tool itself off.
 extends SceneTree
 
 # Frames over which each view's cost is averaged after its still.
@@ -41,6 +43,8 @@ var _camera: Camera3D
 var _patch: Node3D
 var _tiles: Node3D
 var _failed := false
+# The parcel system's drawing while a shot shows it (`parcels`), else empty.
+var _parcel_drawings: Array = []
 
 func _initialize() -> void:
 	call_deferred("_run")
@@ -115,6 +119,7 @@ func _shoot(shot: Dictionary) -> void:
 	var with_grass := bool(shot.get("grass", _job.get("grass", true)))
 	grass.visible = with_grass
 	grass.set_process(with_grass)
+	_show_parcels(bool(shot.get("parcels", _job.get("parcels", false))))
 	for hour in hours:
 		_scene.get_node("SceneLighting").pin_hour_of_day(float(hour))
 		for view: Dictionary in shot.get("views", []):
@@ -391,10 +396,26 @@ func _settle(frames: int) -> bool:
 	var stable := 0
 	while stable < 3 and Time.get_ticks_msec() < deadline:
 		await process_frame
-		stable = stable + 1 if (not _sim.is_terrain_dirty() and _terrain.is_render_settled()) else 0
+		var ready: bool = not _sim.is_terrain_dirty() and _terrain.is_render_settled()
+		for drawing: Node in _parcel_drawings:
+			ready = ready and drawing.settled()
+		stable = stable + 1 if ready else 0
 	for frame in frames:
 		await process_frame
 	return stable >= 3
+
+# The parcels' drawing shown or hidden, as the zoning tool's `_show_land_paint` shows it.
+func _show_parcels(on: bool) -> void:
+	_parcel_drawings = []
+	var drawing: Node = _scene.get_node("InputManager").parcel_outlines
+	if drawing == null:
+		if on:
+			push_error("STILLS: this build draws no parcel outlines")
+			_failed = true
+		return
+	drawing.shown = on
+	if on:
+		_parcel_drawings.append(drawing)
 
 func _free_scene() -> void:
 	if _scene != null:
