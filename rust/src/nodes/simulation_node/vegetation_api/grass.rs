@@ -5,6 +5,7 @@
 use super::{VegetationWorld, land_cover, world::VegetationPatchInputs};
 use crate::simulation::biome::Biome;
 use crate::simulation::network::roadbed::RoadVec2;
+use crate::simulation::vegetation::value_noise;
 use godot::prelude::Vector2;
 use rayon::prelude::*;
 
@@ -14,6 +15,10 @@ const STEP: f32 = land_cover::TEXEL_M / N as f32;
 const STRIP: f64 = 2.0;
 // Less care and a higher cut than a yard, even under roadside crowns.
 const VERGE: [u8; 2] = [106, 22];
+// The paint is stored on an 8 m lattice. Reading it a few metres off, by smooth noise of about
+// 11 m wavelength, turns the lattice's stair steps along a stroke into an uneven mown edge.
+const EDGE_WARP_M: f32 = 3.2;
+const EDGE_WAVE_M: f32 = 11.0;
 
 pub(super) fn bake(world: &VegetationPatchInputs, origin: Vector2, span: f32) -> Vec<u8> {
     let (first, end) = land_cover::texel_span(origin, span);
@@ -67,7 +72,12 @@ pub(super) fn bake(world: &VegetationPatchInputs, origin: Vector2, span: f32) ->
                             let p = corner
                                 + (Vector2::new(i as f32, j as f32) + Vector2::splat(0.5)) * STEP;
                             let mut care = if painted {
-                                let site = map.biome_at(p.x, p.y);
+                                let (u, v) = (p.x / EDGE_WAVE_M, p.y / EDGE_WAVE_M);
+                                let warp = Vector2::new(
+                                    value_noise(u, v, 617) - 0.5,
+                                    value_noise(u, v, 619) - 0.5,
+                                ) * (2.0 * EDGE_WARP_M);
+                                let site = map.biome_at(p.x + warp.x, p.y + warp.y);
                                 let a = site.primary.grass_care();
                                 let b = site.secondary.grass_care();
                                 // Preserve the brush blend across sample boundaries.

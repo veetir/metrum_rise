@@ -242,22 +242,14 @@ vec4 grass_growth(vec2 xz, vec2 uv, vec2 span) {
 	// Offset the cut within the padded care field. Actual paving, slab and water
 	// tests always use the undisplaced position.
 	float drift = noise2d(xz * 0.19 + vec2(17.0, 9.0));
-	// Round corners of the painted lattice inside the 8 m patch border.
-	// Keep the narrow roadside cut at its centre, feather its outer shoulder.
-	vec2 step_uv = 1.0 / max(span, vec2(1.0));
-	vec2 edge = (vec2(bank, drift) - 0.5) * 3.8 + (tuft - 0.5) * 0.75;
-	vec2 at = uv + edge * step_uv;
-	vec2 cut = textureLod(grass_care, at, 0.0).rg;
-	vec2 d = step_uv * 2.85;
-	vec2 surround = 0.25 * (textureLod(grass_care, at + d, 0.0).rg
-		+ textureLod(grass_care, at - d, 0.0).rg
-		+ textureLod(grass_care, at + vec2(d.x, -d.y), 0.0).rg
-		+ textureLod(grass_care, at + vec2(-d.x, d.y), 0.0).rg);
-	cut = mix(cut, surround, 0.42);
-	// A broken trail exposes the texture underneath without clearing all the blades.
+	vec2 edge = (vec2(bank, drift) - 0.5) * 3.65 + (tuft - 0.5) * 0.85;
+	vec2 cut = textureLod(grass_care, uv + edge / max(span, vec2(1.0)), 0.0).rg;
+	// A broken trail thins the turf without clearing it: soft-edged, patchy along its length.
 	float track = 1.0 - smoothstep(0.004, 0.052, abs(drift + 0.09 * (tuft - 0.5) - 0.51));
 	float wear = track * smoothstep(0.34, 0.75, bank) * (0.32 + 0.68 * tuft);
 	wear *= smoothstep(0.44, 0.60, cut.r) * (1.0 - smoothstep(0.64, 1.0, cut.r));
+	float stripes = sin(local.x * 2.7 + 0.38 * bank);
+	fullness += cut.r * (0.17 * stripes + 0.30 * (tuft - 0.5));
 	return vec4(cut, clamp(fullness, 0.0, 1.0), wear);
 }
 
@@ -265,13 +257,12 @@ vec3 cared_turf(vec3 color, vec4 growth) {
 	float care = growth.r;
 	// Keep the ground's relief and local light/dark variation through the cut.
 	float strength = smoothstep(0.32, 0.74, care);
-	vec3 green = mix(color, vec3(0.128, 0.193, 0.085), strength * 0.36);
+	vec3 green = mix(color, vec3(0.153, 0.217, 0.112), strength * 0.52);
 	green *= mix(vec3(1.0), vec3(0.90, 1.04, 1.0), care * care);
 	green *= 1.0 + (growth.b - 0.5) * mix(0.19, 0.39, care);
-	// Shade the rough shoulder with the neighbouring clumps.
-	float shoulder = smoothstep(0.0, 0.22, care) * (1.0 - strength);
-	green *= 1.0 - shoulder * (0.39 - 0.24 * growth.b);
-	return green * mix(vec3(1.0), vec3(1.72, 1.04, 1.24), growth.a);
+	// Worn turf is thinner and drier, with a little soil between, never a flat brown fill.
+	vec3 thin = mix(green * vec3(1.22, 1.06, 0.80), vec3(0.318, 0.268, 0.182), 0.30);
+	return mix(green, thin, growth.a);
 }
 
 // Warm stands of ripe seed seen collectively from above. Stem heights use this
@@ -424,6 +415,18 @@ const float GRASS_TURF_SHADE = 0.95;
 const float GRASS_TURF_TILT = 4.0;
 // The height photo's mean, which the layers below swing about.
 const float GRASS_HEIGHT_MEAN = 0.34;
+
+// Mown lawn seen from city zoom: groups of cut tips and alternating mowing direction, which
+// survive where life-size blades average into one pixel. The terrain and the blades standing on
+// it (grass.gdshader) apply the same factor, so the blades' window leaves no ring. `lod` is the
+// height photo's mip: the terrain lets the GPU choose, blade vertices pass a fixed one.
+float mown_pattern(vec2 xz, float care, float fullness, float lod) {
+	vec2 rows = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8)) * xz;
+	float tips = textureLod(terrain_grass_height, rows * vec2(0.12, 0.065), lod).r;
+	float nap = clamp((tips - GRASS_HEIGHT_MEAN) * 1.6, -0.15, 0.17);
+	float stripe = sin(rows.x * 2.15 + 0.34 * fullness);
+	return 1.0 + smoothstep(0.34, 0.62, care) * (nap + 0.09 * stripe);
+}
 // The nap: the same height photo magnified to a 50 m tile, so its leaves and gaps become tufts
 // and hollows 0.2 to 1 m across. From 20 to 80 m up, where the life-size layers have averaged to
 // one flat green, this is what still tells a meadow from paint.

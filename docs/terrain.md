@@ -29245,6 +29245,11 @@ native blend. The road strip uses care 106/255 and a nominal 22 cm cut.
 Round 2 feathers the cut across the forest margin, narrows near fans and
 uses the turf height map for mown detail. Wear thins grass and tints the
 remaining turf while retaining its texture.
+Round 3 reads the paint up to 3.2 m off by 11 m noise in the care bake, so a
+stroke's edge no longer steps with the 8 m lattice; the ground and the blades
+share one mild mown pattern, and the turf keeps round 1's tint (round 2's
+weaker tint showed the land's macro patches as a dark ring where the blades
+end). Mown blades end with the turf detail at 52 m and draw no sparse cards.
 
 Biome edges (`VEG-48`, 2026-12-20). Native floor weights blend material and
 plant density across the same borders. Meadow candidates beside forest can grow

@@ -276,6 +276,10 @@ void vertex() {
 		float margin = smoothstep(0.02, 0.20, care) * (1.0 - mown) * forest_cover;
 		root_share = mix(root_share, 0.72, margin);
 		maintained_height = mix(maintained_height, 0.18, margin);
+		// Mown blades stop where the terrain's turf detail ends (grass_turf_near); only rough
+		// grass reaches on towards the sparse layer, so a lawn seen from above draws no more cards.
+		density = mix(density, min(density, grass_turf_near(distance_m)), mown);
+		blade_near = density;
 		meadow *= 1.0 - mown;
 		forest_cover *= 1.0 - mown;
 		root_share *= mix(1.0, 0.43 + 0.57 * growth.b, meadow);
@@ -287,7 +291,10 @@ void vertex() {
 			&& terrain_bed_depth(water_uv, surface.x) < 0.0
 			&& dot(surface.yz, surface.yz) < 0.36
 			&& overlay_at(coal_pit_texture, coal_pit_overlay_world_bounds, xz) < 0.01
-			&& cell_random(cell, 197u + part_salt) < root_share;
+			&& cell_random(cell, 197u + part_salt) < root_share
+			// The sparse far tufts are rough grass; mown turf is the terrain's own (ground_grass).
+			&& !(sparse && mown > 0.25)
+			&& density > 0.0;
 	}
 	if (keep) {
 		// Grain stands 0.8 to 1 m. Meadow height follows its patch (tall where the meadow is
@@ -301,6 +308,7 @@ void vertex() {
 			vec3 color = terrain_surface_color(root_position.y, macro, 0.0);
 			color = apply_natural_land_variation(color, root_position.xz, 0.0, 0.0, 0.0, 0.0, 0.0);
 			color = cared_turf(grass_ground_mean(color, root_position, blade_tone), growth);
+			color *= mown_pattern(root_position.xz, care, growth.b, max(log2(distance_m * 0.06), 0.0));
 			vec3 floor_color = mix(vec3(0.26, 0.33, 0.20), vec3(0.25, 0.37, 0.24), macro);
 			floor_color *= dot(color, vec3(0.2126, 0.7152, 0.0722)) / dot(floor_color, vec3(0.2126, 0.7152, 0.0722));
 			root_color = mix(color, floor_color * 0.72, forest_cover);
