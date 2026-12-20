@@ -29237,6 +29237,12 @@ Only the care sample moves at edges. Paving, water and slab checks stay
 at the original root. Cost remains constant per candidate, vertex and
 fragment, with no additional geometry or draw pass.
 
+Grass pass 3 (`VEG-48`, 2026-12-20). Main cards retire unevenly by 70 m.
+One quad per 2 m cell fades in at 25–46 m and out from 68 m to 150 m
+(capped at half the patch span minus 2 m for four mask slots). Longer meadow
+stems contrast with leaning lawn tips and mowing stripes. Paint keeps the
+native blend. The road strip now uses care 106/255 and a 22 cm cut.
+
 Biome edges (`VEG-48`, 2026-12-20). Native floor weights blend material and
 plant density across the same borders. Meadow candidates beside forest can grow
 young birch and shrubs within the existing brush invalidation margin. Unmown

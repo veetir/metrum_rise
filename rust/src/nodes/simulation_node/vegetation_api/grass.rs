@@ -12,6 +12,8 @@ use rayon::prelude::*;
 const N: usize = 4;
 const STEP: f32 = land_cover::TEXEL_M / N as f32;
 const STRIP: f64 = 2.0;
+// Less care and a higher cut than a yard, even under roadside crowns.
+const VERGE: [u8; 2] = [106, 22];
 
 pub(super) fn bake(world: &VegetationPatchInputs, origin: Vector2, span: f32) -> Vec<u8> {
     let (first, end) = land_cover::texel_span(origin, span);
@@ -68,8 +70,8 @@ pub(super) fn bake(world: &VegetationPatchInputs, origin: Vector2, span: f32) ->
                                 let site = map.biome_at(p.x, p.y);
                                 let a = site.primary.grass_care();
                                 let b = site.secondary.grass_care();
-                                // Compress the native ramp for a short mown edge.
-                                let t = ((site.blend - 0.25) * 2.0).max(0.0);
+                                // Preserve the brush blend across sample boundaries.
+                                let t = site.blend;
                                 std::array::from_fn(|k| {
                                     let start = f32::from(a[k]);
                                     (start + (f32::from(b[k]) - start) * t).round() as u8
@@ -84,7 +86,7 @@ pub(super) fn bake(world: &VegetationPatchInputs, origin: Vector2, span: f32) ->
                                     |_| true,
                                 );
                             if care[0] == 0 && (verge || world.on_lot(p)) {
-                                care = Biome::Lawn.grass_care();
+                                care = if verge { VERGE } else { Biome::Lawn.grass_care() };
                             }
                             let k = j * stride + 3 * (x * N + i);
                             rows[k..k + 2].copy_from_slice(&care);
@@ -132,7 +134,7 @@ mod tests {
         core.precompute_road_mesh_data();
         let verge = build(&mut core);
         let texels = verge.as_chunks::<3>().0;
-        assert!(texels.iter().any(|t| t[..2] == Biome::Lawn.grass_care() && t[2] == 255));
+        assert!(texels.iter().any(|t| t[..2] == VERGE && t[2] == 255));
         assert!(texels.iter().any(|t| t[..2] == Biome::Meadow.grass_care() && t[2] == 0));
         assert!(core.undo_action_internal());
         core.precompute_road_mesh_data();

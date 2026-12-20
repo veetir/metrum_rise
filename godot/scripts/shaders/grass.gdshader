@@ -16,6 +16,7 @@ uniform int window_columns = 1;
 // One set of cards per cell of this size. The near layer (grass.gd) draws a finer grid of its
 // own, with its own hash salt, between the far layer's, and fades out by `near_fade_m.y`.
 uniform float cell_m = 0.8;
+uniform float far_radius_m = 0.0;
 uniform uint layer_salt = 0u;
 // Distances over which the near layer fades out; zero for the far layer, which fades by cover.
 uniform vec2 near_fade_m = vec2(0.0);
@@ -171,7 +172,14 @@ void vertex() {
 	float ground_y = surface.x;
 	root_position = vec3(xz.x, ground_y - 0.025, xz.y);
 	float distance_m = length(CAMERA_POSITION_WORLD - root_position);
-	float density = 1.0 - smoothstep(mix(GRASS_TURF_FADE_M.x, 45.0, field_cover), mix(GRASS_TURF_FADE_M.y, 70.0, field_cover), distance_m);
+	// Stagger the main cards' retirement so the sward thins into the sparse layer.
+	float end_m = even ? mix(47.0, 70.0, cell_random(cell, 607u + part_salt)) : 70.0;
+	float density = 1.0 - smoothstep(mix(28.0, 45.0, field_cover), end_m, distance_m);
+	bool sparse = far_radius_m > 0.0;
+	if (sparse) {
+		density = smoothstep(25.0, 46.0, distance_m)
+			* (1.0 - smoothstep(68.0, far_radius_m, distance_m)) * (1.0 - field_cover);
+	}
 	if (near_fade_m.y > 0.0) {
 		// Grain keeps the far layer's rows; a finer grid between them would break them.
 		density = (1.0 - smoothstep(near_fade_m.x, near_fade_m.y, distance_m)) * (1.0 - field_cover);
@@ -216,7 +224,7 @@ void vertex() {
 		if (even) {
 			growth = grass_growth(xz, land_uv, land_cover_world_bounds.zw);
 			care = growth.r;
-			maintained_height = growth.g * 2.55;
+			maintained_height = growth.g * 2.55 + 0.05 * smoothstep(0.45, 0.95, care);
 		}
 		// Keep the crushed shoulder clear only where there is exposed rock.
 		if (land.a > 0.16) {
@@ -293,7 +301,7 @@ void vertex() {
 			floor_color *= dot(color, vec3(0.2126, 0.7152, 0.0722)) / dot(floor_color, vec3(0.2126, 0.7152, 0.0722));
 			root_color = mix(color, floor_color * 0.72, forest_cover);
 			float stem = cell_random(cell, 229u + part_salt);
-			float tall = mix(0.38, 0.79, blade_tone) * mix(0.64, 1.27, stem) * mix(0.66, 1.25, growth.b);
+			float tall = mix(0.57, 1.06, blade_tone) * mix(0.64, 1.27, stem) * mix(0.66, 1.25, growth.b);
 			// Longer unmown stems among the last shrubs. Care below still sets the cut.
 			tall *= 1.0 + 0.42 * edge_growth;
 			height = mix(mix(0.27, 0.48, blade_tone) * mix(0.9, 1.1, stem), tall, meadow)
@@ -308,10 +316,10 @@ void vertex() {
 		// A card spans most of its cell; its row of thin blades is drawn in fragment(). A meadow
 		// card stands alone about its own root, on its own angle; grain's three cross at their
 		// cell's root.
-		float card_width = cell_m * CARD_WIDTH_CELLS;
+		float card_width = sparse ? 0.80 : cell_m * CARD_WIDTH_CELLS;
 		if (even) {
 			float close = 1.0 - smoothstep(5.0, 19.0, distance_m);
-			card_width *= near_fade_m.y > 0.0 ? 0.54 : mix(1.0, 0.57, close);
+			card_width *= near_fade_m.y > 0.0 ? 0.54 + 0.29 * care : mix(1.0, 0.57 + 0.27 * care, close);
 		}
 		float blades = even ? mix(58.0, 98.0, care) : CARD_BLADES_PER_M;
 		// Interpolate physical distance across the fan, then divide by its width
@@ -332,7 +340,7 @@ void vertex() {
 		// Each clump arches in its own plane even in still air. The two halves
 		// splay apart towards the tip without moving the roots.
 		float arch = (cell_random(cell, 503u + part_salt) - 0.5) * (1.0 - field_cover);
-		blade_xz += turn[1] * arch * height * UV.y * UV.y * mix(0.65, 0.52, care);
+		blade_xz += turn[1] * arch * height * UV.y * UV.y * mix(0.65, 2.5, care);
 		blade_xz += downwind * sin(bend) * height * UV.y;
 		vec3 world = root_position + vec3(blade_xz.x, root_slope_y + cos(bend) * height * UV.y, blade_xz.y);
 		VERTEX = world - MODEL_MATRIX[3].xyz;
@@ -381,7 +389,7 @@ void fragment() {
 		float fan = fract((slot + 0.5) * 0.25 + card_blade.y) - 0.5;
 		float curve = (h.y - 0.5) * (0.32 + t * (0.64 + 0.94 * t));
 		float centre = slot + 0.5 + curve + fan * (1.28 * t - 0.84);
-		float width = mix(0.21, 0.35, h.y) * mix(1.0 - 0.31 * forest_cover, 1.13, care);
+		float width = mix(0.21, 0.35, h.y) * mix(1.0 - 0.31 * forest_cover, 1.48, care);
 		float half_width = width * max(0.0, 1.0 - t * t);
 		if (field_cover > 0.5) {
 			centre = slot + 0.5 + (h.y - 0.5) * (0.5 + 1.6 * t * t);
@@ -411,8 +419,8 @@ void fragment() {
 		color = mix(vec3(dot(color, vec3(0.2126, 0.7152, 0.0722))), color, GRAIN_BLADE_SATURATION);
 	}
 	// A card's thin blades differ a little among themselves.
-	color *= mix(0.93, 1.07, blade_id);
-	color *= mix(1.0, mix(0.57, 1.12, sqrt(relative_tip)), blade_near * (1.0 - field_cover));
+	color *= mix(0.93 - 0.18 * care, 1.07 + 0.24 * care, blade_id);
+	color *= mix(1.0, mix(0.57, 1.12 + 0.20 * care, sqrt(relative_tip)), blade_near * (1.0 - field_cover));
 	// Drier tips where the patch is tall; grain is its own colour.
 	vec3 dry = color * vec3(1.18, 1.10, 0.72);
 	color = mix(color, dry, (0.05 + 0.2 * blade_tone) * blade_height * (1.0 - field_cover) * blade_near);

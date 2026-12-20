@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 ## Cosmetic GPU grass window. Reuses resident terrain textures and mesh coverage; never places
-## simulation vegetation. CPU work is bounded by the four patches touching the 140 m window, each
-## drawn by a far layer and a denser near layer. Each cell draws three or six cards of thin
-## blades (`VEG-38`, grass.gdshader), over the turf the terrain draws (ground_grass.gdshaderinc).
+## simulation vegetation. Four patch slots cover up to 300 m. Each slot shares its mask
+## between three grids with six, three and one card per cell from near to far.
 extends Node3D
 
 const TerrainBiomeDebug := preload("res://scripts/renderers/terrain_biome_debug.gd")
@@ -15,7 +14,7 @@ const GRADED_MASK_SHADER := preload("res://scripts/shaders/grass_graded_mask.gds
 const GradedTiles := preload("res://scripts/renderers/terrain_graded_tiles.gd")
 const PipelineTemplate := preload("res://scripts/renderers/pipeline_template.gd")
 const CELL_M := 0.8
-# Farthest a card draws (grain; meadow shrinks into the ground by 52 m, see grass.gdshader). The
+# Main layer (including grain). The
 # vertex shader runs for every cell of the window whether its cards draw or not, so the window is no larger
 # than the fade, and it shrinks as the camera rises: a camera RADIUS_M above the ground draws
 # none, and the terrain's wind waves (grass_wind.gdshaderinc) carry the wind from there.
@@ -29,6 +28,10 @@ const NEAR_RADIUS_M := 24.0
 const NEAR_FADE_M := Vector2(14.0, 22.0)
 const NEAR_WINDOW_CELLS := 75
 const NEAR_LAYER_SALT := 1
+# One quad per outer cell. Limit the diameter to two overlapping patches per axis.
+const FAR_CELL_M := 2.0
+const FAR_RADIUS_M := 150.0
+const FAR_WINDOW_CELLS := 151
 const MASK_SIZE := 1024
 const PATCH_SLOTS := 4
 # Copy bindings, never images. Changes include water uploads, crown edits and pooled materials.
@@ -51,6 +54,7 @@ const TERRAIN_PARAMETERS := [
 var _draws: Array[MultiMeshInstance3D] = []
 # Per slot, the near layer's draw over the same patch; index-aligned with _draws.
 var _near_draws: Array[MultiMeshInstance3D] = []
+var _far_draws: Array[MultiMeshInstance3D] = []
 var _masks: Array[SubViewport] = []
 var _mask_meshes: Array[MeshInstance3D] = []
 # Per mask slot, mirrors of the graded renderer's cell MultiMeshes (`RenderingServer` instances of
@@ -71,7 +75,8 @@ func _ready() -> void:
 		set_process(false)
 		return
 	var mesh := _card_mesh()
-	var tufts := _card_mesh(1)
+	var tufts := _card_mesh(1, 6)
+	var sparse := _card_mesh(1, 1)
 	for slot in PATCH_SLOTS:
 		_create_mask()
 		var draw := _create_draw(mesh, RADIUS_M, WINDOW_CELLS, slot)
@@ -82,9 +87,14 @@ func _ready() -> void:
 		near_material.set_shader_parameter("layer_salt", NEAR_LAYER_SALT)
 		near_material.set_shader_parameter("near_fade_m", NEAR_FADE_M)
 		_near_draws.append(near)
+		var outer := _create_draw(sparse, FAR_RADIUS_M, FAR_WINDOW_CELLS, slot)
+		var outer_material := outer.material_override as ShaderMaterial
+		outer_material.set_shader_parameter("cell_m", FAR_CELL_M)
+		outer_material.set_shader_parameter("layer_salt", 2)
+		_far_draws.append(outer)
 		_keys.append(Vector2i(-1, -1))
 		_graded_mask_revisions.append(-1)
-	_bindings.resize(PATCH_SLOTS * 2)
+	_bindings.resize(PATCH_SLOTS * 3)
 	for index in _bindings.size():
 		_bindings[index] = {}
 
@@ -145,13 +155,17 @@ func _process(_delta: float) -> void:
 		ground_y = float(_simulation.get_world_surface_height(center))
 	var height := camera.global_position.y - ground_y
 	var reach := sqrt(maxf(RADIUS_M * RADIUS_M - height * height, 0.0))
-	if reach <= CELL_M:
-		for draw in _draws + _near_draws:
-			draw.visible = false
+	var far_radius := minf(FAR_RADIUS_M, span * 0.5 - FAR_CELL_M)
+	var far_reach := sqrt(maxf(far_radius * far_radius - height * height, 0.0))
+	if far_reach <= FAR_CELL_M:
+		for slot in PATCH_SLOTS:
+			_draws[slot].visible = false
+			_near_draws[slot].visible = false
+			_far_draws[slot].visible = false
 		return
 	var half_cells := mini(int(ceil(reach / CELL_M)), (WINDOW_CELLS - 1) / 2)
-	var first_cell := Vector2i((center / CELL_M).floor()) - Vector2i(half_cells, half_cells)
-	var first_key := Vector2i(((Vector2(first_cell) * CELL_M + world_size * 0.5) / span).floor())
+	var far_half := int(ceil(far_reach / FAR_CELL_M))
+	var first_key := Vector2i(((center - Vector2.ONE * far_reach + world_size * 0.5) / span).floor())
 	var near_reach := sqrt(maxf(NEAR_RADIUS_M * NEAR_RADIUS_M - height * height, 0.0))
 	var near_half_cells := mini(int(ceil(near_reach / NEAR_CELL_M)), (NEAR_WINDOW_CELLS - 1) / 2)
 	for slot in PATCH_SLOTS:
@@ -159,7 +173,8 @@ func _process(_delta: float) -> void:
 		var patch: Dictionary = _terrain.patches.get(key, {})
 		var source := patch.get("node") as MeshInstance3D
 		var shown := source != null and source.visible and source.mesh != null
-		_draws[slot].visible = shown
+		_draws[slot].visible = shown and reach > CELL_M
+		_far_draws[slot].visible = shown
 		_near_draws[slot].visible = shown and near_reach > NEAR_CELL_M
 		if not shown:
 			continue
@@ -189,13 +204,18 @@ func _process(_delta: float) -> void:
 		var mask_size := (_masks[slot].get_node("Camera") as Camera3D).size
 		var mask_bounds := Vector4(source.position.x - mask_size * 0.5,
 			source.position.z - mask_size * 0.5, mask_size, mask_size)
-		_place_layer(slot, source, terrain_material, patch_min, patch_size, mask_bounds,
-			center, CELL_M, half_cells)
+		var outer_index := 2 * PATCH_SLOTS + slot
+		_set_binding(outer_index, &"far_radius_m", far_radius)
+		_place_layer(outer_index, source, terrain_material, patch_min, patch_size, mask_bounds,
+			center, FAR_CELL_M, far_half)
+		if _draws[slot].visible:
+			_place_layer(slot, source, terrain_material, patch_min, patch_size, mask_bounds,
+				center, CELL_M, half_cells)
 		if _near_draws[slot].visible:
 			_place_layer(PATCH_SLOTS + slot, source, terrain_material, patch_min, patch_size,
 				mask_bounds, center, NEAR_CELL_M, near_half_cells)
 
-# Binds one layer's draw (index into _draws then _near_draws) to the part of its window over a
+# Binds one layer's draw (index into _draws then _near_draws and _far_draws) to the part of its window over a
 # patch. Both patches submit a cell straddling their seam; the shader's half-open root test
 # chooses exactly one owner after jitter, so crossing a seam cannot move a card.
 func _place_layer(
@@ -224,6 +244,8 @@ func _place_layer(
 		_set_binding(index, parameter, terrain_material.get_shader_parameter(parameter))
 
 func _draw_at(index: int) -> MultiMeshInstance3D:
+	if index >= 2 * PATCH_SLOTS:
+		return _far_draws[index - 2 * PATCH_SLOTS]
 	return _draws[index] if index < PATCH_SLOTS else _near_draws[index - PATCH_SLOTS]
 
 func _set_binding(index: int, parameter: StringName, value: Variant) -> void:
@@ -361,13 +383,13 @@ func _render_mask_once(slot: int) -> void:
 # a meadow card on its own root and draws its row of thin blades (grass.gdshader's mesh contract).
 # Twelve triangles either way. Up close, spend the second segment on another
 # independent root. Each near quad still fans out towards the tips.
-static func _card_mesh(segments: int = 2) -> ArrayMesh:
+static func _card_mesh(segments: int = 2, cards: int = 3) -> ArrayMesh:
 	var vertices := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var uv2s := PackedVector2Array()
 	var indices := PackedInt32Array()
-	for card in range(6 if segments == 1 else 3):
+	for card in cards:
 		var angle := float(card) * PI / 3.0 + 0.2
 		var across := Vector3(cos(angle), 0.0, sin(angle))
 		var base := vertices.size()

@@ -242,22 +242,25 @@ vec4 grass_growth(vec2 xz, vec2 uv, vec2 span) {
 	// Offset the cut within the padded care field. Actual paving, slab and water
 	// tests always use the undisplaced position.
 	float drift = noise2d(xz * 0.19 + vec2(17.0, 9.0));
-	vec2 edge = (vec2(bank, drift) - 0.5) * 2.15 + (tuft - 0.5) * 0.65;
+	vec2 edge = (vec2(bank, drift) - 0.5) * 3.65 + (tuft - 0.5) * 0.85;
 	vec2 cut = textureLod(grass_care, uv + edge / max(span, vec2(1.0)), 0.0).rg;
-	float track = 1.0 - smoothstep(0.012, 0.075, abs(drift + 0.07 * (tuft - 0.5) - 0.51));
-	float wear = max(track * smoothstep(0.40, 0.78, bank), smoothstep(0.78, 0.98, bank - 0.18 * tuft));
-	wear *= smoothstep(0.28, 0.60, cut.r) * (1.0 - smoothstep(0.64, 1.0, cut.r));
-	return vec4(cut, fullness, wear);
+	// Broken tracks and clover-sized clusters share the same cut on ground and blades.
+	float track = 1.0 - smoothstep(0.023, 0.037, abs(drift + 0.11 * (tuft - 0.5) - 0.51));
+	float wear = max(track * smoothstep(0.56, 0.65, bank), smoothstep(0.77, 0.82, bank - 0.24 * tuft));
+	wear *= smoothstep(0.48, 0.60, cut.r) * (1.0 - smoothstep(0.64, 1.0, cut.r));
+	float stripes = sin(local.x * 2.7 + 0.38 * bank);
+	fullness += cut.r * (0.17 * stripes + 0.30 * (tuft - 0.5));
+	return vec4(cut, clamp(fullness, 0.0, 1.0), wear);
 }
 
 vec3 cared_turf(vec3 color, vec4 growth) {
 	float care = growth.r;
 	// Keep the ground's relief and local light/dark variation through the cut.
-	float strength = smoothstep(0.0, 0.74, care);
+	float strength = smoothstep(0.32, 0.74, care);
 	vec3 green = mix(color, vec3(0.153, 0.217, 0.112), strength * 0.52);
 	green *= mix(vec3(1.0), vec3(0.90, 1.04, 1.0), care * care);
-	green *= 1.0 + (growth.b - 0.5) * mix(0.19, 0.11, care * care);
-	return mix(green, vec3(0.318, 0.268, 0.182), growth.a * 0.57);
+	green *= 1.0 + (growth.b - 0.5) * mix(0.19, 0.39, care);
+	return mix(green, vec3(0.318, 0.268, 0.182), growth.a * 0.73);
 }
 
 // Warm stands of ripe seed seen collectively from above. Stem heights use this
