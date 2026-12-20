@@ -13,9 +13,12 @@ mod explain;
 mod foot_ways;
 mod footprint;
 mod front;
+mod line_check;
 mod ops;
 mod pack_version;
 mod plan;
+pub(crate) mod plot;
+mod plot_needs;
 pub(crate) mod raster;
 #[cfg(test)]
 mod tests;
@@ -35,6 +38,10 @@ metrum-asset <command> <asset folder> [arguments] [--json] [--dry-run] [--check]
                                           a top-down PNG (default <asset folder>/../<id>.plan.png);
                                           --solids: each footprinted part's ground solids outside
                                           its outer ring, dashed (the footprint note's slice)
+  plot [--out DIR] [--scale PX_PER_M]     its recipe's generated plot on five sample parcels (plain,
+                                          corner, curved, just large enough, much larger) through
+                                          the game's AssetPlots, as JSON with --json; --out writes
+                                          a plan image a sample (<id>.<sample>.plot.png)
   round-trip                              compare asset.toml with the editor's export of it
   move-site DX DZ                         Move whole site
   set-lot WIDTH DEPTH                     lot size in 10 m cells
@@ -50,7 +57,7 @@ metrum-asset <command> <asset folder> [arguments] [--json] [--dry-run] [--check]
   set-vertex SURFACE I X Z | insert-vertex SURFACE AFTER X Z | delete-vertex SURFACE I
   move-surface SURFACE DX DZ
   add-anchor KIND X Z [--name N] [--yaw DEG] [--width W] [--length L] [--class C]
-      KIND: entrance, driveway, parking, loading_bay
+      KIND: entrance (a dwelling's with --name), driveway, parking, loading_bay, loading_door
   set-anchor ANCHOR [--at X Z] [--yaw DEG] [--width W] [--length L] [--class C]
   move-anchor ANCHOR X Z [--carry BAY]... [--carry-route BAY]...
   part PART [--at X Z] [--yaw DEG] [--carry ANCHOR]...
@@ -74,10 +81,38 @@ metrum-asset <command> <asset folder> [arguments] [--json] [--dry-run] [--check]
                                           (mesh: for a model without a sidecar, check by eye), a
                                           free solid's rectangle (part-local) added as a further
                                           ring, or its box again
+  doors-from-facts [--facts FILE|FOLDER]  the doors of the model's facts the asset does not state
+                                          (the draft's rule: dwellings' entrances, service doors,
+                                          a workplace's loading doors), turned by the part showing
+                                          the model; the facts from FILE (a sidecar or ledger
+                                          entry), from the <model>.model.json under FOLDER named
+                                          by a part's LOD0 file, else the pack's ledger
   batch FILE|-                            edit commands one per line (' # ' comments), written once
 
 metrum-asset pack-version <pack folder> [VERSION|major|minor|patch] [--dry-run] [--json]
                                           pack.toml's version shown, set, or one part bumped
+metrum-asset pack-export <pack folder> <destination folder> [--json]
+                                          the game's share archive of the pack
+                                          (<pack id>-<version>.metrum.zip with its checksums and
+                                          .sha256 sidecar), as the editor's export writes it
+metrum-asset line-draft <pack folder> <model folder | folder of models>... [--family NAME]
+                         [--dry-run] [--json]
+                                          a prop asset (prop.boundary.<model>) with its
+                                          [prop.line] drafted from each model's facts whose line
+                                          block is a bay, post or gate: its tiers and textures
+                                          copied, kept raw, the sidecar under model_sources/;
+                                          the models are only read
+metrum-asset yard-draft <pack folder> <model folder | folder of models>... [--front]
+                         [--dry-run] [--json]
+                                          a prop asset (prop.yard.<model>) with its [prop.yard]
+                                          drafted from each model's facts (footprint, variants,
+                                          cutout), as line-draft writes a line piece; --front:
+                                          the models have a front (+Z, turned to the house), a
+                                          fact the sidecars do not state
+metrum-asset plot-needs <pack folder | folder of packs> [--json]
+                                          read only: each zoned building's land use, cell lot and
+                                          plot need, then each parcel profile's building
+                                          rectangle and grain from the assets beside those in force
 
 Names are matched exactly; #N picks the N-th entry (0-based). Vertex and waypoint indices are
 0-based. Exit status: 0 done (check: ready to export), 1 check blocked or round-trip differs,
@@ -107,7 +142,7 @@ struct Args {
     switches: Vec<String>,
 }
 
-const SWITCHES: [&str; 6] = ["--json", "--dry-run", "--check", "--setback", "--help", "--solids"];
+const SWITCHES: [&str; 7] = ["--json", "--dry-run", "--check", "--setback", "--help", "--solids", "--front"];
 
 impl Args {
     fn parse(args: &[String]) -> Result<Self, String> {
@@ -229,6 +264,80 @@ fn execute(args: &[String]) -> Result<(String, i32), String> {
         };
         return Ok((text, 0));
     }
+    if command == "pack-export" {
+        args.known(&[])?;
+        let [_, pack, destination] = args.positional.as_slice() else {
+            return Err("Usage: pack-export <pack folder> <destination folder>".into());
+        };
+        let (pack, destination) = (std::path::Path::new(pack), std::path::Path::new(destination));
+        let mods = pack.parent().ok_or("the pack folder has no parent folder")?;
+        let id = pack.file_name().ok_or("name the pack folder")?.to_string_lossy();
+        let exported = crate::assets::archive::export(mods, &id, destination, None)?;
+        let text = if args.switch("--json") {
+            format!("{}\n", json!({"archive": exported.path, "sha256": exported.sha256, "version": exported.version}))
+        } else {
+            format!("wrote {} (version {}, SHA-256 {})\n", exported.path.display(), exported.version, exported.sha256)
+        };
+        return Ok((text, 0));
+    }
+    if command == "line-draft" || command == "yard-draft" {
+        use crate::assets::authoring::model_draft::line::DraftKind;
+        let line = command == "line-draft";
+        args.known(if line { &["--family"] } else { &[] })?;
+        let usage = format!("Usage: {command} <pack folder> <model folder>...");
+        let [_, pack, models @ ..] = args.positional.as_slice() else {
+            return Err(usage);
+        };
+        if models.is_empty() {
+            return Err(usage);
+        }
+        let pack = std::path::Path::new(pack);
+        if !pack.join("pack.toml").is_file() {
+            return Err(format!("{}: no pack.toml", pack.display()));
+        }
+        let (mut drafted, mut skipped) = (Vec::new(), Vec::new());
+        for folder in models {
+            for sidecar in crate::assets::authoring::model_draft::line::sidecars(std::path::Path::new(folder))? {
+                let kind = if line {
+                    DraftKind::Line(args.value("--family"))
+                } else {
+                    DraftKind::Yard(args.switch("--front"))
+                };
+                match crate::assets::authoring::model_draft::line::draft(&sidecar, pack, kind, args.switch("--dry-run")) {
+                    Ok(line) => drafted.push(line),
+                    Err(why) => skipped.push(json!({"sidecar": sidecar, "why": why})),
+                }
+            }
+        }
+        let status = if drafted.is_empty() { 2 } else { 0 };
+        let report = json!({"drafted": drafted, "skipped": skipped});
+        let text = if args.switch("--json") {
+            format!("{}\n", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?)
+        } else {
+            let mut out = String::new();
+            for line in &drafted {
+                out.push_str(&format!("drafted {} ({})\n", line["asset"].as_str().unwrap_or_default(), line["role"].as_str().unwrap_or_default()));
+            }
+            for line in &skipped {
+                out.push_str(&format!("skipped {}: {}\n", line["sidecar"].as_str().unwrap_or_default(), line["why"].as_str().unwrap_or_default()));
+            }
+            out
+        };
+        return Ok((text, status));
+    }
+    if command == "plot-needs" {
+        args.known(&[])?;
+        let [_, path] = args.positional.as_slice() else {
+            return Err("Usage: plot-needs <pack folder | folder of packs>".into());
+        };
+        let report = plot_needs::report(std::path::Path::new(path))?;
+        let text = if args.switch("--json") {
+            format!("{}\n", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?)
+        } else {
+            plot_needs::text(&report)
+        };
+        return Ok((text, 0));
+    }
     let (folder, rest_from) = match (args.value("--pack"), args.value("--id")) {
         (Some(pack), Some(id)) => (PathBuf::from(pack).join("assets").join(id), 1),
         (None, None) => (
@@ -237,6 +346,22 @@ fn execute(args: &[String]) -> Result<(String, i32), String> {
         ),
         _ => return Err("--pack and --id go together".into()),
     };
+    let yard = command == "check" && line_check::is_yard_prop(&folder);
+    if command == "check" && (yard || line_check::is_line_piece(&folder)) {
+        args.known(&[])?;
+        let report = if yard {
+            line_check::yard_report(&folder)?
+        } else {
+            line_check::report(&folder)?
+        };
+        let status = i32::from(report["verdict"] != "ready");
+        let text = if args.switch("--json") {
+            format!("{}\n", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?)
+        } else {
+            line_check::text(&report)
+        };
+        return Ok((text, status));
+    }
     let started = std::time::Instant::now();
     let mut asset = Asset::open(&folder)?;
     let rest = &args.positional[rest_from..];
@@ -279,6 +404,35 @@ fn execute(args: &[String]) -> Result<(String, i32), String> {
             } else {
                 let notes: String = notes.iter().map(|n| format!("note: {n}\n")).collect();
                 format!("wrote {} ({})\n{notes}", out.display(), report["verdict"].as_str().unwrap_or_default())
+            };
+            return Ok((text, 0));
+        }
+        "plot" => {
+            args.known(&["--out", "--scale"])?;
+            Rest(rest, "plot <asset>").exactly(0)?;
+            let scale = args.number("--scale")?.unwrap_or(8.0);
+            if !(2.0..=64.0).contains(&scale) {
+                return Err("--scale is 2 to 64 pixels a metre".into());
+            }
+            let mut report = plot::report(&asset)?;
+            if let Some(out) = args.value("--out") {
+                let entry = plot::registered(&asset)?;
+                let out = PathBuf::from(out);
+                std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+                let id = entry.manifest.asset_id.clone();
+                let mut images = Vec::new();
+                for sample in report["samples"].as_array().into_iter().flatten() {
+                    let Some(canvas) = plot::draw(&entry, sample, scale) else { continue };
+                    let file = out.join(format!("{id}.{}.plot.png", sample["name"].as_str().unwrap_or_default()));
+                    std::fs::write(&file, canvas.png()?).map_err(|e| format!("{}: {e}", file.display()))?;
+                    images.push(file.to_string_lossy().into_owned());
+                }
+                report["images"] = json!(images);
+            }
+            let text = if json {
+                format!("{}\n", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?)
+            } else {
+                plot::text(&report)
             };
             return Ok((text, 0));
         }
@@ -456,6 +610,11 @@ fn edit(asset: &mut Asset, command: &str, rest: &[String], args: &Args) -> Resul
             let r = Rest(rest, "move-surface <asset> SURFACE DX DZ");
             r.exactly(3)?;
             ops::move_surface(asset, r.text(0)?, r.number(1)?, r.number(2)?)
+        }
+        "doors-from-facts" => {
+            args.known(&["--facts"])?;
+            Rest(rest, "doors-from-facts <asset> [--facts FILE|FOLDER]").exactly(0)?;
+            ops::doors_from_facts(asset, args.value("--facts"))
         }
         "add-anchor" => {
             args.known(&fields)?;

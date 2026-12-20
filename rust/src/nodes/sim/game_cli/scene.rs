@@ -3,7 +3,9 @@
 //! `scene SPEC --out DIR`: a scene spec built on the real placement path and saved. A `street`
 //! scene is a blank 512 m world on a plane (`world.climb` along x, `world.across` along z),
 //! street strokes following the ground, and lots placed beside a street by the hillside
-//! fixture's builders (`core::street_scene`); a `save` scene is a save loaded with its packs; a
+//! fixture's builders (`core::street_scene`: since `PARCEL-12` round p12-F3 a lot is a station,
+//! a Street stroke of the asset's land use across it and the asset on the free parcel that holds
+//! the station's point, named in the lot's row as `parcel`); a `save` scene is a save loaded with its packs; a
 //! `city` scene is a populated benchmark city or the starter town ([`super::city`]). Then the
 //! spec's `ops`, in order ([`super::stage`]: clearing lots, running hours, parking cars, setting
 //! walkers). Writes `NAME.sqlite` (saved at time 0, so the same spec gives the same bytes),
@@ -17,8 +19,9 @@ use super::output::{answer, sha256};
 use super::packs::{Entry, find_asset, guard_path, load_packs, resolve};
 use super::stage::{Clock, Stage};
 use super::{Args, Outcome};
+use crate::simulation::buildings::allocator::Site;
 use crate::nodes::sim::core::SimCore;
-use crate::nodes::sim::core::street_scene::{add_street, blank_world, kind_frame, place_kind_at, plane};
+use crate::nodes::sim::core::street_scene::{add_street, blank_world, kind_frame, place_station, plane, station_width};
 use crate::simulation::terrain::graded::eased_steepest_grade;
 use godot::prelude::Vector2;
 use serde::Deserialize;
@@ -48,7 +51,9 @@ pub(super) struct SceneSpec {
     pub(super) ops: Vec<Value>,
 }
 
-/// The plane a street scene's world lies on: rise over run along x and along z.
+/// The plane a street scene's world lies on: rise over run along x and along z, and an optional
+/// undulation over it, `[range_m, wavelength_m]` (crest to trough, and the period along both
+/// axes: `range/2 cos(2 pi x / L) cos(2 pi z / L)` on each base sample, 8 m apart).
 #[derive(Clone, Copy, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct World {
@@ -56,6 +61,8 @@ pub(super) struct World {
     pub(super) climb: f32,
     #[serde(default)]
     pub(super) across: f32,
+    #[serde(default)]
+    pub(super) wave: Option<[f32; 2]>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -65,7 +72,8 @@ struct Street {
 }
 
 // One lot, or a row of lots side by side from `along` (each next lot's centre half its width
-// and `gap` past the last one's far side).
+// and `gap` past the last one's far side; a zoned asset's width is its station's stroke,
+// `street_scene::station_width`).
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LotSpec {
@@ -135,8 +143,16 @@ impl Built {
     }
 }
 
+// How a street scene places a lot's asset at its station: the key of the free parcel that held
+// it, and the building or the refusal (`street_scene::place_station`).
+type PlaceAt = fn(&mut SimCore, &str, usize, f32, f32, Option<f32>) -> (Option<u64>, Result<usize, String>);
+
 /// Builds `spec`, its relative paths against `base`, with `entries` registered.
 pub(super) fn build(spec: &SceneSpec, base: &Path, entries: &[Entry]) -> Outcome<Built> {
+    build_with(spec, base, entries, place_station)
+}
+
+fn build_with(spec: &SceneSpec, base: &Path, entries: &[Entry], place: PlaceAt) -> Outcome<Built> {
     if let Some(save) = &spec.save {
         let path = resolve(base, save);
         let core = super::query::load_save(&path, entries)?;
@@ -149,7 +165,17 @@ pub(super) fn build(spec: &SceneSpec, base: &Path, entries: &[Entry]) -> Outcome
         return Built { core, lots: Vec::new(), clock, stage: Vec::new() }.staged(&spec.ops);
     }
     let world = spec.world;
-    let mut core = blank_world(|c| plane(c, Vector2::new(world.climb, world.across)));
+    if let Some([range, wavelength]) = world.wave
+        && !(range.is_finite() && wavelength.is_finite() && range >= 0.0 && wavelength > 0.0)
+    {
+        return Err(format!("world.wave [{range}, {wavelength}]: a range of 0 or more and a positive wavelength").into());
+    }
+    let mut core = blank_world(|c| {
+        plane(c, Vector2::new(world.climb, world.across));
+        if let Some([range, wavelength]) = world.wave {
+            c.wave_terrain_internal(range, wavelength);
+        }
+    });
     for (k, street) in spec.streets.iter().enumerate() {
         let points: Vec<Vector2> = street.points.iter().map(|p| Vector2::new(p[0], p[1])).collect();
         add_street(&mut core, &points).map_err(|e| format!("street {k}: {e}"))?;
@@ -166,12 +192,12 @@ pub(super) fn build(spec: &SceneSpec, base: &Path, entries: &[Entry]) -> Outcome
         let mut along = lot.along;
         for (k, asset) in assets.iter().enumerate() {
             if k > 0 {
-                along += 0.5 * (lot_size(&core, &assets[k - 1]).0 + lot_size(&core, asset).0) + lot.gap;
+                along += 0.5 * (station_width(&core, &assets[k - 1]) + station_width(&core, asset)) + lot.gap;
             }
             if lot.edge >= core.region_graph.edge_count() {
                 return Err(format!("lot on edge {}: the scene has {} edges", lot.edge, core.region_graph.edge_count()).into());
             }
-            let row = place_lot(&mut core, lots.len(), asset, lot.edge, along, lot.side, lot.out);
+            let row = place_lot(&mut core, lots.len(), asset, (lot.edge, along, lot.side, lot.out), place);
             lots.push(row);
         }
     }
@@ -182,17 +208,11 @@ pub(super) fn build(spec: &SceneSpec, base: &Path, entries: &[Entry]) -> Outcome
     Built { core, lots, clock: Clock::default(), stage: Vec::new() }.staged(&spec.ops)
 }
 
-// A registered asset's lot width and depth, metres.
+// A registered asset's lot width and depth, metres: its site's lot, not yet placed.
 fn lot_size(core: &SimCore, asset: &str) -> (f32, f32) {
-    let building = core
-        .allocator
-        .registry
-        .get(asset)
-        .and_then(|entry| entry.manifest.building.as_ref());
-    let cell = core.config.zone_cell_m;
-    building.map_or((0.0, 0.0), |b| {
-        (b.lot_width_cells as f32 * cell, b.lot_depth_cells as f32 * cell)
-    })
+    let site = core.allocator.registry.get(asset).map(Site::of_asset);
+    let [width, depth] = site.map_or([0.0, 0.0], |site| site.lot(core.config.zone_cell_m).size());
+    (width, depth)
 }
 
 // Places one lot and describes it.
@@ -200,18 +220,17 @@ fn place_lot(
     core: &mut SimCore,
     lot: usize,
     asset: &str,
-    edge: usize,
-    along: f32,
-    side: f32,
-    out: Option<f32>,
+    (edge, along, side, out): (usize, f32, f32, Option<f32>),
+    place: PlaceAt,
 ) -> Value {
     let (width, depth) = lot_size(core, asset);
     let (centre, outward) = kind_frame(core, asset, edge, along, side, out);
     let facing = -outward;
     let front = centre + facing * (depth * 0.5);
     let right = Vector2::new(facing.y, -facing.x);
-    let manifest = &core.allocator.registry.get(asset).expect("registered").manifest;
-    let marked: Vec<&crate::assets::SiteSurface> = manifest.site_surfaces.iter().filter(|s| s.setback).collect();
+    let site = Site::of_asset(core.allocator.registry.get(asset).expect("registered"));
+    let marked: Vec<&crate::assets::SiteSurface> =
+        site.surfaces.iter().filter(|s| s.setback).collect();
     // The first marked surface's centre across, asset-local x (the asset's +x is `right`).
     let drive_x = marked
         .first()
@@ -221,7 +240,11 @@ fn place_lot(
         "centre": [centre.x, centre.y], "front": [front.x, front.y], "facing": [facing.x, facing.y],
         "right": [right.x, right.y], "width": width, "depth": depth, "surfaces": surfaces,
         "drive_x": drive_x});
-    match place_kind_at(core, asset, edge, along, side, out) {
+    let (parcel, placed) = place(core, asset, edge, along, side, out);
+    if let Some(key) = parcel {
+        row["parcel"] = key.into();
+    }
+    match placed {
         Ok(idx) => {
             row["verdict"] = "built".into();
             row["building"] = idx.into();

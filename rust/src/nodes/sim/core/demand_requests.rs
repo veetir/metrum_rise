@@ -28,7 +28,7 @@ use super::state::SimCore;
 use crate::debug::work::{Work, add as add_work};
 use crate::debug_log;
 use crate::simulation::buildings::allocator::{
-    BuildingRemovalKind, BuildingRemovalRequest, BuildingSiteEnvironment, VacatedLot,
+    BuildingRemovalKind, BuildingRemovalRequest, BuildingSiteEnvironment,
 };
 use crate::simulation::economy::demand::{DemandBuildingActionPlan, LevelChangeRefusal};
 use crate::simulation::economy::households::QueuedAdmission;
@@ -77,7 +77,7 @@ impl SimCore {
         for use_plan in [&plan.residential, &plan.commercial, &plan.industrial] {
             for action in &use_plan.despawns {
                 let Some(building_idx) =
-                    allocator.resolve_demand_building_action(action, &self.zoning)
+                    allocator.resolve_demand_building_action(action)
                 else {
                     continue;
                 };
@@ -218,7 +218,6 @@ impl SimCore {
                 BuildingRemovalKind::Clearance => {
                     cleared |= self.allocator.remove_cleared_building(
                         building_idx,
-                        &mut self.zoning,
                         &mut self.agents,
                         &mut self.households,
                         &mut self.logistics,
@@ -231,18 +230,17 @@ impl SimCore {
                     let expired = self.allocator.compatibility_expired(
                         building_idx,
                         0,
-                        &self.zoning,
+                        &self.zone_profiles,
                         &self.region_graph,
+                        (!self.parcels.in_job()).then_some(&self.parcels),
                     );
                     if expired {
                         self.allocator.remove_incompatible_building(
                             building_idx,
-                            &mut self.zoning,
                             &mut self.agents,
                             &mut self.households,
                             &mut self.logistics,
                             &mut self.treasury.balance,
-                            VacatedLot::Release,
                         );
                     }
                     expired_any |= expired;
@@ -338,9 +336,22 @@ impl SimCore {
                     BuildingSiteEnvironment {
                         road_surface: &self.transit_network.roadbed,
                         terrain: &self.heightmap,
+                        // a house on a generated plot reads its saved rectangle (round P13c)
+                        parcels: (!self.parcels.in_job()).then_some(&self.parcels),
                     },
                 )
                 .is_some();
+            if applied && !self.parcels.in_job() {
+                // A building on a built parcel takes the attachment its new layout's rectangle
+                // projects onto, so it stands at its derivation for the next edit's repair on
+                // candidates (`PARCEL-65`, premise P3). One derivation.
+                self.allocator.rederive_parcel_attachments(
+                    &self.parcels,
+                    &self.region_graph,
+                    Some(&[building_idx]),
+                    cell_m,
+                );
+            }
             if !applied {
                 debug_log!(
                     "economy",

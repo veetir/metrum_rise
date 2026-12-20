@@ -162,7 +162,6 @@ uniform float contour_flat_relief_end_m = 1.25;
 #include "res://scripts/shaders/terrain_cells.gdshaderinc"
 #include "res://scripts/shaders/foliage_colour.gdshaderinc"
 #include "res://scripts/shaders/terrain_stroke_change.gdshaderinc"
-#include "res://scripts/shaders/zoning_ground.gdshaderinc"
 #include "res://scripts/shaders/vegetation_brush.gdshaderinc"
 
 varying float h;
@@ -1446,9 +1445,6 @@ void fragment() {
 		SPECULAR = PAVING_SPECULAR;
 	}
 #endif
-	}
-	if (zoning_mask_enabled && terrain_visual_debug_mode == 0 && !WATER_REFLECTION_UNDERSIDE) {
-		apply_zoning_ground(var_world_pos, CAMERA_POSITION_WORLD, ALBEDO, EMISSION);
 	}
 	if (vegetation_brush_enabled && (terrain_visual_debug_mode == 0 || terrain_visual_debug_mode == 15)
 			&& !WATER_REFLECTION_UNDERSIDE) {

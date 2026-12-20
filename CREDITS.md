@@ -24,6 +24,11 @@ under `GPL-3.0-or-later`. Each asset folder has a `credits.txt` with the exact t
 - [Road signs](godot/assets/models/road_signs/credits.txt): sign faces are public domain
   (Republic of Finland, via Wikimedia Commons); the geometry is original.
 - [Street lights](godot/assets/models/street_lights/credits.txt)
+- [Trees](godot/assets/models/vegetation/trees/credits.txt)
+- [Shrubs, hedges and flowers](godot/assets/models/vegetation/landscape/credits.txt)
+- [Rocks](godot/assets/models/vegetation/rocks/credits.txt)
+- [Garden and yard plants](godot/assets/models/vegetation/garden/credits.txt): the red currant
+  and the apple tree from the Metrum Rise models repository.
 - [Road textures](godot/assets/textures/road/finnish/credits.txt)
 - [Terrain wall concrete](godot/assets/textures/general/kivijalka_betoni/credits.txt): the
   `kivijalka_betoni` plinth kit's texture set from the Metrum Rise models repository.
@@ -35,11 +40,7 @@ under `GPL-3.0-or-later`. Each asset folder has a `credits.txt` with the exact t
 - Kuopio building pack (`kuopio`, the `.metrum.zip` attached beside each release, pinned in
   [`tools/ci/content_packs.txt`](tools/ci/content_packs.txt)): buildings from the Metrum Rise
   models repository; CC BY 4.0, as its `pack.toml` states.
-- Vegetation packs (`vegetation-high`, `vegetation-standard`): the trees, shrubs, hedges,
-  flowers, rocks, forest floor and tree impostors, made by the scripts of the Metrum Rise
-  vegetation repository; CC BY 4.0, as its `LICENSE.md` and each `pack.toml` state.
-- [Foliage atlas](godot/assets/textures/vegetation/credits.txt): the procedural
-  bushes' leaf cards, made by `tools/bake_foliage_atlas.py`; CC BY 4.0.
+- [Tree impostor atlases](godot/assets/textures/vegetation/credits.txt)
 
 ## Third-party assets
 
@@ -51,16 +52,10 @@ under `GPL-3.0-or-later`. Each asset folder has a `credits.txt` with the exact t
   shoals from the open topographic data service, retrieved 2026-04-17). Licence: CC BY 4.0, the
   National Land Survey's open data licence; the downloaded files carry no licence text, so this
   was not confirmed from the files themselves.
-- Kuopio map, biome layer (`tools/import_biome_map.py`, `VEG-41`), retrieved 2026-12-13, each
-  CC BY 4.0, classified into the game's biome classes (the source attributes are not kept):
-  - Finnish Forest Centre (Metsäkeskus) open forest data, forest stands
-    (`Metsävarakuviot`, map sheets P511x and P512x,
-    <https://avoin.metsakeskus.fi/aineistot/Metsavarakuviot/Karttalehti/>).
-  - National Land Survey of Finland Topographic Database, terrain classes of the same sheets
-    (the 2025 shapefile edition, through the `kartat.kapsi.fi` mirror of the open data).
-  - Geological Survey of Finland (GTK) Open Licence CC Attribution 4.0, includes material from
-    GTK glacial deposits and landforms (glaciofluvial and moraine formations, `GTK_Maapera_WMS`
-    layer 4, <https://gtkdata.gtk.fi/arcgis/rest/services/Rajapinnat/GTK_Maapera_WMS/MapServer>).
+- Parcel test blocks (`rust/tests/data/parcels/`, used by tests only, not in release packages):
+  299 block outlines of Kuopio, Tampere, Espoo and Helsinki with their street edges, and results
+  derived from them. Contains data from the National Land Survey of Finland Cadastral Index Map,
+  12/2026, and Topographic Database, 11/2026. Licence: CC BY 4.0.
   packages. Licence: CC0 1.0.
 - [Quaternius](https://quaternius.com/): character models. Licence: CC0 1.0.
 - [ambientCG](https://ambientcg.com/view?id=DaySkyHDRI059B): Day Sky HDRI 059 B. Licence: CC0 1.0.

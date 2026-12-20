@@ -51,7 +51,9 @@ use crate::simulation::terrain::{TerrainSystem, terrain_local_sample_margin_m};
 use crate::simulation::vegetation::{VegetationConfig, VegetationGenerator};
 use crate::simulation::water::WaterSystem;
 use crate::simulation::world_definition::{AuthoredLakeFill, AuthoredOpenWaterFill};
-use crate::simulation::zoning::{ZoneType, ZoningSystem};
+use crate::simulation::zoning::{
+    ZoneType, ZoningProfileRegistry, load_builtin_profile_registry,
+};
 use godot::prelude::{Vector2, Vector3};
 
 const MINUTES_PER_DAY_U64: u64 = 24 * 60;
@@ -199,8 +201,13 @@ pub struct SimCore {
     pub region_graph: crate::simulation::network::graph::RegionGraph,
     /// Lane system, CCH pathfinder, and road mutation helpers.
     pub transit_network: TransitNetwork,
-    /// Road-aligned parcel zoning.
-    pub zoning: ZoningSystem,
+    /// Validated built-in zoning-profile registry shared by the parcel tool, allocator, and saves.
+    pub zone_profiles: Arc<ZoningProfileRegistry>,
+    /// The parcel system's state beside the zoning (`PARCEL-06` round W1, `docs/parcels.md`
+    /// section 19.2): the block store, the paint and the built parcels. A road commit's job
+    /// holds its contents until the next adoption (`adopt_book_and_seal_take`); derived
+    /// and unsaved in W1.
+    pub parcels: crate::simulation::parcels::book::ParcelBook,
     /// Pollution diffusion grid.
     pub pollution: PollutionSystem,
     /// Traffic noise grid.
@@ -241,6 +248,9 @@ pub struct SimCore {
     pub(crate) parking: crate::simulation::parking::ParkingSystem,
     /// The paving edges' rows by chunk (`RENDER-83`): render data, never saved.
     pub(crate) lot_edges: crate::nodes::sim::core::lot_edges::LotEdges,
+    /// The fences of industrial plots and their rows by chunk (`PARCEL-13` round P13v): render
+    /// data, never saved.
+    pub(crate) lot_fences: crate::nodes::sim::core::lot_fences::LotFences,
     /// Explicit household runtime records and first-pass daily economy logic.
     pub households: HouseholdSystem,
     /// Active building-level freight reservations and delayed deliveries.
@@ -265,6 +275,10 @@ pub struct SimCore {
     pub(crate) undo_stack: VecDeque<SimulationSnapshot>,
     /// Forward snapshots for consecutive undos of gameplay terrain strokes.
     pub(crate) terrain_redo: Vec<SimulationSnapshot>,
+    /// Whether the last undo took back an edit that has no redo (a road edit, a bulldoze, a cell
+    /// gesture), which ended the redo history (`UI-18`): a redo with nothing to redo then says
+    /// so. Cleared by a new edit, by an undo that can be redone and by a new world. Never saved.
+    pub(crate) redo_ended: bool,
     /// The last undo group id handed out (`ROAD-112` round F): every pushed record takes a fresh
     /// one unless a batch holds `undo_batch_group` open.
     pub(crate) undo_group_counter: u64,
@@ -323,9 +337,6 @@ pub struct SimCore {
     pub last_agent_tick_us: u64,
     /// Per-phase timing breakdown from the last road placement, for profiling.
     pub last_road_timing: String,
-    /// Wall time of the last land take's paint release (`ZONE-14`): the region's free painted
-    /// cells found and their empty lots removed, in milliseconds; for the locality benchmark.
-    pub(crate) last_land_release_ms: f64,
     /// Why the last refused road placement was refused; `commit_road` reports and clears it.
     pub(crate) last_road_rejection: Option<crate::nodes::sim::core::RoadRejection>,
     /// Fixed-size diagnostics; dictionary conversion happens only when explicitly requested.
@@ -390,14 +401,10 @@ pub struct SimCore {
     pub(crate) road_tool_surface_generation: u64,
     /// What the road tool's context last received (`ROAD-68-E`); derived, never saved.
     pub(crate) road_tool_publisher: super::RoadToolPublisher,
-    /// A commit's cell-lot plan waiting for its adoption frame (`ROAD-68-G` part 7); a save
-    /// adopts it first, a load drops it.
-    pub(crate) pending_cell_lots: Option<super::lot_adoption::PendingCellLots>,
-    /// The road tool view an adoption published, until the simulation thread hands it over.
-    pub(crate) adopted_road_tool_view: Option<super::road_tool_context::RoadToolPublication>,
-    /// Test switches of the deferred cell lots.
-    #[cfg(test)]
-    pub(crate) cell_lot_hooks: super::lot_adoption::CellLotTestHooks,
+    /// The rectangles (world metres, grown by their reach) of ground changes made while a road
+    /// commit's job held the parcel book, whose yards are marked when the book is adopted
+    /// (round YD2, `yard_paving.rs`); a load drops them.
+    pub(crate) held_yard_marks: Vec<[f64; 4]>,
     /// The road tool's terrain inputs and the patches noted since their last rebuild
     /// (`ROAD-68-E`); derived, never saved.
     pub(crate) road_terrain_inputs: super::RoadTerrainInputsLog,
@@ -430,9 +437,6 @@ pub struct SimCore {
     /// The last slot the running frame crosses, `u64::MAX` outside a frame's slots: a pure job
     /// whose adoption slot the launching frame reaches runs in its slot (`TRAFFIC-17`).
     pub(crate) frame_end_slot: u64,
-    /// Whether the zoning cell overlay is shown; stale warm cell chunks then regenerate in the
-    /// same tick as the edit that invalidated them. UI state, kept across world resets.
-    pub(crate) cell_overlay_visible: bool,
     /// Each catalogue model's ground support (`RENDER-65`), from its wheel facts; one fallback
     /// profile with no model. Rendering metadata, not saved simulation state.
     pub(crate) vehicle_ground_support:
@@ -462,7 +466,11 @@ impl SimCore {
             watermap: WaterSystem::from_world_config(&config),
             region_graph: crate::simulation::network::graph::RegionGraph::new(),
             transit_network: TransitNetwork::new_for_world(&config),
-            zoning: ZoningSystem::new(&config),
+            zone_profiles: load_builtin_profile_registry()
+                .unwrap_or_else(|err| panic!("could not load built-in zoning profiles: {err}")),
+            parcels: crate::simulation::parcels::book::ParcelBook::new(
+                crate::simulation::parcels::blocks::WorldFrame::of_world(&config),
+            ),
             pollution: PollutionSystem::new(&config),
             noise: NoiseSystem::new(&config),
             desirability: DesirabilitySystem::new(&config),
@@ -483,6 +491,7 @@ impl SimCore {
             agents: AgentSystem::new(),
             parking: Default::default(),
             lot_edges: Default::default(),
+            lot_fences: Default::default(),
             households: HouseholdSystem::new(),
             logistics: ShipmentSystem::new(),
             config,
@@ -495,6 +504,7 @@ impl SimCore {
             debug_household_admissions_since_daily: 0,
             undo_stack: VecDeque::new(),
             terrain_redo: Vec::new(),
+            redo_ended: false,
             undo_group_counter: 0,
             undo_batch_group: None,
             world_lake_fills: Vec::new(),
@@ -521,7 +531,6 @@ impl SimCore {
             last_tick_duration: 0.0,
             last_agent_tick_us: 0,
             last_road_timing: String::new(),
-            last_land_release_ms: 0.0,
             last_road_rejection: None,
             last_road_edit_metrics: Default::default(),
             last_road_terrain_changes: Default::default(),
@@ -546,10 +555,7 @@ impl SimCore {
             road_mesh_lane_generation: None,
             road_tool_surface_generation: 1,
             road_tool_publisher: Default::default(),
-            pending_cell_lots: None,
-            adopted_road_tool_view: None,
-            #[cfg(test)]
-            cell_lot_hooks: Default::default(),
+            held_yard_marks: Vec::new(),
             road_terrain_inputs: Default::default(),
             frame_queries: Default::default(),
             site_rows: Default::default(),
@@ -562,7 +568,6 @@ impl SimCore {
             snapshot_agent_scratch: Default::default(),
             slot_route_scratch: Default::default(),
             frame_end_slot: u64::MAX,
-            cell_overlay_visible: false,
             vehicle_ground_support: vec![Default::default()],
             vehicle_catalogue: Default::default(),
         }
@@ -839,9 +844,10 @@ impl SimCore {
     /// Rebuilds derived queue promises after planning or loading persisted pending actions.
     pub(crate) fn refresh_demand_construction_queue(&mut self, day_index: u32, minute_of_day: u16) {
         let now = absolute_operational_minute(day_index, minute_of_day);
+        let parcels = (!self.parcels.in_job()).then_some(&self.parcels);
         self.demand.set_queued_construction_with_entrances(
             &self.allocator,
-            &self.zoning,
+            parcels,
             now,
             self.pending_demand_spawns.iter().map(|pending| {
                 (
@@ -855,7 +861,7 @@ impl SimCore {
                 self.allocator.demand_site_entrance(
                     action.parcel_id,
                     &action.asset_id,
-                    &self.zoning,
+                    parcels,
                     &self.region_graph,
                     &self.transit_network.lane_system,
                 )
@@ -895,7 +901,8 @@ impl SimCore {
             && self.demand.open_construction_epoch(
                 &self.allocator,
                 &mut self.households,
-                &self.zoning,
+                &self.zone_profiles,
+                (!self.parcels.in_job()).then_some(&self.parcels),
                 &self.region_graph,
                 &self.transit_network,
                 &mut self.logistics,
@@ -1175,7 +1182,10 @@ impl SimCore {
 
     /// Test driver of a planning slot's immediate actions without its pass: the permits as
     /// [`Self::prove_construction_permits_for_test`] proves them, then `plan`'s level changes
-    /// and despawns in the same epoch, as the hour's first slot runs them (`SIM-02-I`).
+    /// as the game runs them (`SIM-02-I`, `SIM-02-J`): proved and queued in the same epoch,
+    /// with the parcel book where no road job holds it, the epoch closed, and the whole
+    /// `level changes` queue served at once ([`Self::serve_level_change_queue`]). A plan with
+    /// despawns is not this driver's (the game clears through its `building removals` queue).
     /// Returns each queued spawn's proof in the epoch, read before the level changes run.
     #[cfg(test)]
     pub(crate) fn run_planning_slot_actions_for_test(
@@ -1184,6 +1194,12 @@ impl SimCore {
         day_index: u32,
         minute_of_day: u16,
     ) -> Vec<Option<crate::simulation::economy::demand::ProjectProof>> {
+        assert!(
+            [&plan.residential, &plan.commercial, &plan.industrial]
+                .iter()
+                .all(|plan| plan.despawns.is_empty()),
+            "the driver runs level changes only"
+        );
         self.publish_census_now_for_test(day_index, minute_of_day);
         self.demand.count_workforce_for_test(
             &self.allocator,
@@ -1196,30 +1212,32 @@ impl SimCore {
             .pending_demand_spawns
             .iter()
             .map(|pending| {
-                self.demand
-                    .project_proof_for_test(pending.action.parcel_id, &self.zoning)
+                self.demand.project_proof_for_test(pending.action.parcel_id)
             })
             .collect();
-        self.demand.execute_building_actions(
+        self.demand.queue_level_changes(
             plan,
+            absolute_slot(day_index, minute_of_day, 0),
             &mut self.allocator,
-            &mut self.zoning,
-            &mut self.agents,
+            self.config.zone_cell_m,
+            &self.zone_profiles,
             &mut self.households,
             &mut self.logistics,
-            &mut self.treasury.balance,
+            self.treasury.balance,
             &self.region_graph,
             &self.transit_network,
             &self.heightmap,
+            (!self.parcels.in_job()).then_some(&self.parcels),
             absolute_operational_minute(day_index, minute_of_day),
             &self.fiscal_policy,
         );
-        // The level changes closed the epoch before their despawns.
+        // The level changes closed the epoch; without any it closes here.
         self.demand.close_construction_epoch(
             &mut self.households,
             &self.allocator,
             &self.region_graph,
         );
+        self.serve_level_change_queue(usize::MAX, &mut ());
         proofs
     }
 
@@ -1302,7 +1320,7 @@ impl SimCore {
             &pending.action,
             pending.permit,
             &self.allocator,
-            &self.zoning,
+            (!self.parcels.in_job()).then_some(&self.parcels),
             &self.region_graph,
             &self.transit_network,
         ) {
@@ -1338,11 +1356,16 @@ impl SimCore {
             .compile_dirty(&self.region_graph);
         let compile_ms = compile_start.elapsed().as_secs_f64() * 1000.0;
         let execute_start = Instant::now();
+        // A spawn on free land of the parcel system reads its plot again now (round G2,
+        // `docs/parcels.md` section 19.3): the book as the frame adopted it.
+        let parcels = (!self.parcels.in_job()).then_some(&mut self.parcels);
         let execution = self.allocator.execute_single_demand_spawn_action(
             pending.zone_type,
             &pending.action,
-            Some(pending.action.parcel_id),
-            &mut self.zoning,
+            Some(pending.action.parcel_id.raw()),
+            parcels,
+            self.config.zone_cell_m,
+            &self.zone_profiles,
             &self.region_graph,
             &self.transit_network.lane_system,
             &self.transit_network.roadbed,
@@ -1508,9 +1531,8 @@ impl SimCore {
     /// storage that holds no census takes a copy of the prepared live books, as an
     /// uninterrupted game's census storage holds the previous published census, so the first
     /// census after loading finishes on warm planning storage and site rows; the live books
-    /// are then lent once more, last, so the first planning slot keeps their pass rows. The free
-    /// lots' site solves and business doors are made too
-    /// ([`Self::warm_loaded_site_feasibility`]).
+    /// are then lent once more, last, so the first planning slot keeps their pass rows. The road surface
+    /// is compiled first ([`Self::warm_loaded_site_feasibility`]).
     pub(crate) fn warm_loaded_planning(&mut self) {
         self.allocator
             .prepare_building_site_query_index(self.config.zone_cell_m);
@@ -1521,7 +1543,8 @@ impl SimCore {
             key,
             &self.allocator,
             &self.region_graph,
-            &self.zoning,
+            &self.zone_profiles,
+            (!self.parcels.in_job()).then_some(&self.parcels),
             &self.fiscal_policy,
             &self.transit_network,
             &mut self.logistics,
@@ -1540,7 +1563,8 @@ impl SimCore {
                 key,
                 &self.allocator,
                 &self.region_graph,
-                &self.zoning,
+                &self.zone_profiles,
+                (!self.parcels.in_job()).then_some(&self.parcels),
                 &self.fiscal_policy,
                 &self.transit_network,
                 &mut self.logistics,
@@ -1554,7 +1578,8 @@ impl SimCore {
                 key,
                 &self.allocator,
                 &self.region_graph,
-                &self.zoning,
+                &self.zone_profiles,
+                (!self.parcels.in_job()).then_some(&self.parcels),
                 &self.fiscal_policy,
                 &self.transit_network,
                 &mut self.logistics,
@@ -1564,36 +1589,14 @@ impl SimCore {
         }
     }
 
-    // Every free lot's site solves and business doors at load (`PERF-38`), as the first setup
-    // and plan of its zone would make them on the empty caches a load leaves. Both caches are
-    // derived and unsaved, so without this the first setup after a load solves every pose of
-    // every free lot (9.4 ms at 30k with 1,678 kiosk lots) and the first commercial plan
-    // derives every door. A pose's cached verdict is the solve's own, kept while what the solve
-    // read holds, and a kept door is the derived one, so warming changes no plan. The road
-    // surface is compiled first, as the setup compiles it: a solve on a stale surface is refused
-    // uncached. O(P × A) pose solves (in parallel) and doors for P free lots and A assets a
-    // lot; load only.
+    // The road surface compiled at load, as the first setup compiles it: a site solve on a
+    // stale surface is refused uncached. The free lots' site solves and business doors it
+    // warmed (`PERF-38`) went with the zoning lots (`PARCEL-12` round Z2a1); free parcels are
+    // solved by the first growth hour, as before.
     fn warm_loaded_site_feasibility(&mut self) {
         self.transit_network
             .roadbed
             .compile_dirty(&self.region_graph);
-        let catalog = self.demand.shared_runtime_catalog();
-        self.allocator.collect_demand_spawn_candidates_by_use(
-            &self.zoning,
-            &self.region_graph,
-            &catalog,
-            &[],
-            crate::simulation::buildings::allocator::BuildingSiteEnvironment {
-                road_surface: &self.transit_network.roadbed,
-                terrain: &self.heightmap,
-            },
-        );
-        self.demand.warm_site_doors(
-            &self.allocator,
-            &self.zoning,
-            &self.transit_network,
-            &self.region_graph,
-        );
     }
 
     // A finished census whose book no planning pass has prepared since the census started is
@@ -1619,7 +1622,8 @@ impl SimCore {
             key,
             &self.allocator,
             &self.region_graph,
-            &self.zoning,
+            &self.zone_profiles,
+            (!self.parcels.in_job()).then_some(&self.parcels),
             &self.fiscal_policy,
             &self.transit_network,
             &mut self.logistics,
@@ -1713,13 +1717,16 @@ impl SimCore {
             &self.allocator,
             &self.households,
             &self.region_graph,
-            &self.zoning,
+            self.config.zone_cell_m,
+            &self.zone_profiles,
             self.treasury.balance,
             &self.fiscal_policy,
             &self.transit_network,
             crate::simulation::buildings::allocator::BuildingSiteEnvironment {
                 road_surface: &self.transit_network.roadbed,
                 terrain: &self.heightmap,
+                // The book as the frame adopted it; none while a road commit's job holds it.
+                parcels: (!self.parcels.in_job()).then_some(&self.parcels),
             },
             minute_of_day,
         );
@@ -1762,7 +1769,8 @@ impl SimCore {
             &self.allocator,
             &mut self.households,
             &self.region_graph,
-            &self.zoning,
+            self.config.zone_cell_m,
+            &self.zone_profiles,
             self.treasury.balance,
             &self.fiscal_policy,
             &self.transit_network,
@@ -1770,6 +1778,8 @@ impl SimCore {
             crate::simulation::buildings::allocator::BuildingSiteEnvironment {
                 road_surface: &self.transit_network.roadbed,
                 terrain: &self.heightmap,
+                // The book as the frame adopted it; none while a road commit's job holds it.
+                parcels: (!self.parcels.in_job()).then_some(&self.parcels),
             },
             minute_of_day,
         );
@@ -1861,13 +1871,15 @@ impl SimCore {
                 &immediate_building_plan,
                 actions_slot,
                 &mut self.allocator,
-                &self.zoning,
+                self.config.zone_cell_m,
+                &self.zone_profiles,
                 &mut self.households,
                 &mut self.logistics,
                 self.treasury.balance,
                 &self.region_graph,
                 &self.transit_network,
                 &self.heightmap,
+                (!self.parcels.in_job()).then_some(&self.parcels),
                 absolute_operational_minute(day_index, minute_of_day),
                 &self.fiscal_policy,
             );
@@ -1982,9 +1994,16 @@ impl SimCore {
     // whole-catalog reload's.
     fn publish_pending_site_changes_but_terrain(&mut self, every_site: bool) {
         // The changed sites' ramps first (`TERRAIN-78`): a ramp that changed widens their
-        // records with its old and new sides.
+        // records with its old and new sides. Their yards are resolved after them (round YD2);
+        // after a whole-catalog reload every yard, whose lines' borders may have changed with
+        // the fence family (round YD3).
+        self.allocator.yards_all_pending |= every_site;
+        self.allocator.note_ramp_pending_yards();
         self.allocator
             .resolve_pending_site_ramps(&self.transit_network.roadbed);
+        // The shops' and factories' yards (round YD2): the changed sites' and those the
+        // changes' graded reach meets; their own changes ride on this publication.
+        self.resolve_publication_yards();
         self.last_site_terrain_changes.clear();
         std::mem::swap(
             &mut self.last_site_terrain_changes,
@@ -2001,29 +2020,12 @@ impl SimCore {
         self.publish_parking_sites();
         self.publish_pending_production_site_removals();
         crate::nodes::simulation_node::vegetation_api::publish_yards(self);
-        while let Some(bounds) = self.allocator.pop_pending_cell_site_dirty_bounds() {
-            self.zoning
-                .mark_cell_lots_dirty(crate::simulation::zoning::cells::CellBounds {
-                    min: glam::DVec2::new(f64::from(bounds.0), f64::from(bounds.1)),
-                    max: glam::DVec2::new(f64::from(bounds.2), f64::from(bounds.3)),
-                });
-        }
     }
 
     /// Keeps saved production polygons aligned with allocator swap removals before further use.
     pub(crate) fn publish_pending_production_site_removals(&mut self) {
         for (removed, last) in self.allocator.pending_production_site_removals.drain(..) {
-            // The allocator has already dropped clearance. Release cached cells over the
-            // entire removed field before its saved polygon is removed or swap-remapped.
-            if let Some(site) = self.agriculture.site_for_building(removed) {
-                self.zoning.mark_cell_lots_dirty(
-                    crate::simulation::zoning::cells::CellBounds::from_points(
-                        site.polygon_world
-                            .iter()
-                            .map(|p| glam::DVec2::new(f64::from(p.x), f64::from(p.y))),
-                    ),
-                );
-            }
+            // The allocator has already dropped clearance.
             self.agriculture
                 .remove_building_after_swap_remove(removed, last);
             self.resource_extraction
@@ -2032,11 +2034,6 @@ impl SimCore {
     }
 
     pub(crate) fn mark_building_site_terrain_dirty_bounds(&mut self, bounds: (f32, f32, f32, f32)) {
-        self.zoning
-            .mark_cell_lots_dirty(crate::simulation::zoning::cells::CellBounds {
-                min: glam::DVec2::new(f64::from(bounds.0), f64::from(bounds.1)),
-                max: glam::DVec2::new(f64::from(bounds.2), f64::from(bounds.3)),
-            });
         self.mark_building_site_terrain_only_boxes(&[bounds], true);
     }
 

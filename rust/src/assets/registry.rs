@@ -37,6 +37,34 @@ pub struct AssetEntry {
     /// W3), by anchor index, ascending, asset-local `[x, z]`, the stop first and the door last.
     /// Derived at registration with `door_way`, never saved.
     pub(crate) stop_ways: crate::simulation::buildings::walk_plan::AssetStopWays,
+    /// The generated plots of an asset a recipe serves (`PARCEL-13` rounds P13c and P13e2,
+    /// `docs/parcels.md` sections 21.12 and 21.16): a house's both drive sides' sites, a shop's
+    /// one site, or why the recipe refuses it (it then grows on no parcel of its land use);
+    /// `None` for an asset no recipe serves (`Recipe::serving`). Made at registration, never
+    /// saved.
+    pub(crate) plots: Option<
+        Result<
+            Box<crate::simulation::parcels::plot::AssetPlots>,
+            crate::simulation::parcels::plot::PlotRefusal,
+        >,
+    >,
+    /// Whether the manifest declares a `corner_side`, retired with the side street (`PARCEL-12`
+    /// decision D1): such an asset grows on no parcel and no level change leads to it, as before
+    /// the side road went. The one read of the key in the game; set at registration, never saved.
+    pub(crate) retired_corner_side: bool,
+}
+
+impl AssetEntry {
+    /// The plot this building asset needs of a parcel (`PARCEL-07` part 1, `docs/parcels.md`
+    /// section 5): its cell lot as a rectangle in whole millimetres seen from its street, with the
+    /// asset's origin and frontage in it. Read from the manifest on each call, never cached or
+    /// saved; the same manifest gives the same need whatever else is registered.
+    ///
+    /// `None` for an asset that is not a building and for a frontage that is not cardinal.
+    /// Nothing in the running game reads it yet. O(1).
+    pub fn plot_need(&self) -> Option<crate::assets::asset::PlotNeed> {
+        self.manifest.plot_need()
+    }
 }
 
 /// Runtime catalogue of all loaded content-pack assets.
@@ -61,6 +89,12 @@ pub struct AssetRegistry {
     /// Density → (zone, footprint, level) → sorted qualified_ids of zoned-private assets without
     /// an `asset_set`. Density is the outer key so lookups borrow the manifest's string.
     unfamilied_tiers: HashMap<String, HashMap<UnfamiliedTier, Vec<String>>>,
+    /// The qualified ids of props laid along a line (`[prop.line]`, `PARCEL-13` round P13v),
+    /// sorted: the fence families' pieces ([`Self::fence_family`]).
+    line_props: std::collections::BTreeSet<String>,
+    /// The qualified ids of yard props (`[prop.yard]`, `PARCEL-13` round P13x), sorted: a house's
+    /// back-yard props are drawn from them by index ([`Self::yard_kinds`]).
+    yard_props: std::collections::BTreeSet<String>,
 }
 
 /// Level-change pool key for assets outside any upgrade family.
@@ -70,18 +104,19 @@ struct UnfamiliedTier {
     lot_width_cells: u16,
     lot_depth_cells: u16,
     level: u8,
-    // A level change keeps a corner asset's hand (`ZONE-15`).
-    corner_side: Option<super::CornerSide>,
+    // A level change never leads to or from an asset declaring a retired corner side
+    // (`AssetEntry::retired_corner_side`).
+    retired_corner_side: bool,
 }
 
 impl UnfamiliedTier {
-    fn of(building: &BuildingData, zone: ZoneClass, level: u8) -> Self {
+    fn of(building: &BuildingData, zone: ZoneClass, level: u8, retired_corner_side: bool) -> Self {
         Self {
             zone,
             lot_width_cells: building.lot_width_cells,
             lot_depth_cells: building.lot_depth_cells,
             level,
-            corner_side: building.corner_side,
+            retired_corner_side,
         }
     }
 }
@@ -127,7 +162,8 @@ impl AssetRegistry {
             {
                 let density = building.density_key().unwrap_or("low");
                 if let Some(tiers) = self.unfamilied_tiers.get_mut(density) {
-                    let tier = UnfamiliedTier::of(building, zone, building.level);
+                    let tier =
+                        UnfamiliedTier::of(building, zone, building.level, old.retired_corner_side);
                     if let Some(ids) = tiers.get_mut(&tier) {
                         ids.retain(|id| id != &qid);
                         if ids.is_empty() {
@@ -151,6 +187,8 @@ impl AssetRegistry {
             }
         }
 
+        let retired_corner_side =
+            (manifest.building.as_ref()).is_some_and(|b| b.corner_side.is_some());
         if let Some(bd) = &manifest.building
             && bd.placement_mode == PlacementMode::ZonedPrivate
             && let Some(zone_type) = bd.zone_type
@@ -192,13 +230,24 @@ impl AssetRegistry {
                     .unfamilied_tiers
                     .entry(bd.density_key().unwrap_or("low").to_owned())
                     .or_default()
-                    .entry(UnfamiliedTier::of(bd, zone_type, bd.level))
+                    .entry(UnfamiliedTier::of(bd, zone_type, bd.level, retired_corner_side))
                     .or_default();
                 if !ids.contains(&qid) {
                     ids.push(qid.clone());
                     ids.sort_unstable();
                 }
             }
+        }
+
+        if manifest.prop_line().is_some() {
+            self.line_props.insert(qid.clone());
+        } else {
+            self.line_props.remove(&qid);
+        }
+        if manifest.prop_yard().is_some() {
+            self.yard_props.insert(qid.clone());
+        } else {
+            self.yard_props.remove(&qid);
         }
 
         // The walk plan is solved once per asset here, never per building (`PARK-40`).
@@ -210,17 +259,20 @@ impl AssetRegistry {
                 .map(|class| class.proof().clear_height),
         )
         .map(Box::new);
-        self.entries.insert(
-            qid,
-            AssetEntry {
-                manifest,
-                pack_id: pack_id.to_owned(),
-                asset_dir,
-                door_way: ways.door,
-                stop_ways: ways.stops,
-                walls,
-            },
-        );
+        let mut entry = AssetEntry {
+            manifest,
+            pack_id: pack_id.to_owned(),
+            asset_dir,
+            door_way: ways.door,
+            stop_ways: ways.stops,
+            walls,
+            plots: None,
+            retired_corner_side,
+        };
+        // And the generated plots of the recipe its kind takes (`PARCEL-13` rounds P13c and
+        // P13e2), from the walls above.
+        entry.plots = crate::simulation::parcels::plot::AssetPlots::read(&entry);
+        self.entries.insert(qid, entry);
     }
 
     /// Returns the qualified ID of the next upgrade tier for the given asset, or `None`.
@@ -229,45 +281,46 @@ impl AssetRegistry {
     /// zoned-private asset without one upgrades to an unfamilied asset of the same zone, density
     /// and lot footprint at `level + 1`; `selection` (a stable per-site hash) picks among several.
     pub fn next_level(&self, qualified_id: &str, selection: u64) -> Option<&str> {
-        let manifest = &self.entries.get(qualified_id)?.manifest;
-        let level = manifest.building.as_ref()?.level;
-        self.level_target(manifest, level.checked_add(1)?, selection)
+        let entry = self.entries.get(qualified_id)?;
+        let level = entry.manifest.building.as_ref()?.level;
+        self.level_target(entry, level.checked_add(1)?, selection)
     }
 
     /// Returns the qualified ID of the previous downgrade tier for the given asset, or `None`.
     ///
     /// Uses the same family or unfamilied-tier rules as [`Self::next_level`] at `level - 1`.
     pub fn prev_level(&self, qualified_id: &str, selection: u64) -> Option<&str> {
-        let manifest = &self.entries.get(qualified_id)?.manifest;
-        let level = manifest.building.as_ref()?.level;
+        let entry = self.entries.get(qualified_id)?;
+        let level = entry.manifest.building.as_ref()?.level;
         if level <= 1 {
             return None;
         }
-        self.level_target(manifest, level - 1, selection)
+        self.level_target(entry, level - 1, selection)
     }
 
     // O(1) hash lookups; a family is explicit, so a member never falls back to unfamilied assets.
-    // A family member changes level only to a member of the same corner hand (`ZONE-15`).
-    fn level_target(&self, manifest: &AssetManifest, level: u8, selection: u64) -> Option<&str> {
+    // A family member changes level only to a member whose `retired_corner_side` is its own.
+    fn level_target(&self, entry: &AssetEntry, level: u8, selection: u64) -> Option<&str> {
+        let manifest = &entry.manifest;
         if let Some(asset_set) = manifest.asset_set.as_deref() {
-            let corner = manifest.building.as_ref().and_then(|b| b.corner_side);
             return self
                 .upgrade_index
                 .get(usize::from(level))?
                 .get(asset_set)
                 .map(String::as_str)
                 .filter(|target| {
-                    self.entries
-                        .get(*target)
-                        .and_then(|entry| entry.manifest.building.as_ref())
-                        .is_some_and(|building| building.corner_side == corner)
+                    self.entries.get(*target).is_some_and(|target| {
+                        target.manifest.building.is_some()
+                            && target.retired_corner_side == entry.retired_corner_side
+                    })
                 });
         }
         let building = manifest.building.as_ref()?;
         if !building.is_zoned_private() {
             return None;
         }
-        let tier = UnfamiliedTier::of(building, building.zone_type?, level);
+        let tier =
+            UnfamiliedTier::of(building, building.zone_type?, level, entry.retired_corner_side);
         let ids = self
             .unfamilied_tiers
             .get(building.density_key().unwrap_or("low"))?
@@ -438,6 +491,51 @@ impl AssetRegistry {
         }
         self.upgrade_index.clear();
         self.unfamilied_tiers.clear();
+        self.line_props.clear();
+        self.yard_props.clear();
+    }
+
+    /// The fence family a generated industrial plot's border is laid from (`docs/parcels.md`
+    /// section 21.3, step 8, round P13v): of the families the registered line props make
+    /// (`family_of`: a bay, a half bay, a post, gates), the one holding the lowest qualified id;
+    /// `None` when none is registered, and the plot keeps its hedge. O(line props log line props).
+    pub(crate) fn fence_family(&self) -> Option<crate::assets::LineFamily> {
+        let mut by_family: std::collections::BTreeMap<&str, Vec<(&str, &AssetManifest)>> =
+            std::collections::BTreeMap::new();
+        for id in &self.line_props {
+            let Some(entry) = self.entries.get(id) else {
+                continue;
+            };
+            if let Some(line) = entry.manifest.prop_line() {
+                by_family
+                    .entry(line.family.as_str())
+                    .or_default()
+                    .push((id.as_str(), &entry.manifest));
+            }
+        }
+        // the ids are visited sorted, so each family's first member is its lowest id
+        (by_family.values())
+            .filter_map(|members| Some((members[0].0, crate::assets::family_of(members)?)))
+            .min_by(|a, b| a.0.cmp(b.0))
+            .map(|(_, family)| family)
+    }
+
+    /// The registered yard props (`docs/parcels.md` section 21.33, round P13x), by qualified id,
+    /// sorted: a house's props name one by its index here (the rows' piece code). Every one is
+    /// valid: an invalid `[prop.yard]` refuses its manifest. O(1) to start.
+    pub(crate) fn yard_prop_ids(&self) -> impl Iterator<Item = &str> {
+        self.yard_props.iter().map(String::as_str)
+    }
+
+    /// The plan's numbers of the registered yard props, in [`Self::yard_prop_ids`]' order,
+    /// written into `out` (cleared): no allocation once `out` has grown. O(yard props).
+    pub(crate) fn yard_kinds(&self, out: &mut Vec<crate::assets::YardKind>) {
+        out.clear();
+        for id in &self.yard_props {
+            if let Some(yard) = self.entries.get(id).and_then(|e| e.manifest.prop_yard()) {
+                out.push(yard.kind());
+            }
+        }
     }
 
     /// Revision of asset registration/removal, including replacement of an existing manifest.

@@ -5,6 +5,7 @@
 
 use crate::assets::asset::YardPlantKind;
 use crate::assets::authoring::edits::{ObjectKind, unique_name};
+use crate::assets::authoring::parcel_page;
 use godot::classes::Json;
 use godot::{builtin::vdict, prelude::*};
 use std::collections::HashSet;
@@ -131,12 +132,9 @@ fn edit(
             resolved.len() == 1 && matches!(resolved[0].3, ObjectKind::Loading | ObjectKind::Parking)
         }
         "move_site" => resolved.is_empty(),
-        // A corner asset's two streets (`ZONE-15`): the main entrance's or a Driveway's.
-        "street" => {
-            resolved.len() == 1
-                && matches!(resolved[0].3, ObjectKind::Entrance | ObjectKind::Driveway)
-        }
         "bay_at_door" => resolved.len() == 1 && resolved[0].3 == ObjectKind::Mesh,
+        // The parcel page's door edits (`PARCEL-13` round P13h): `parcel_page::edit` decides.
+        "door" => resolved.len() <= 1,
         _ => false,
     };
     if !allowed {
@@ -184,10 +182,20 @@ fn edit(
                             .is_ok_and(|v| text(&v, "anchor_type") == "entrance")
                     })
                 {
-                    return Err("Select the existing main entrance instead".into());
+                    // A dwelling's own entrance, on a building of several dwellings that are not
+                    // all served yet (`PARCEL-13` round P13f's contract); else the main one only.
+                    let door = parcel_page::new_door(&json_of(&params)?, "entrance")
+                        .ok_or("Select the existing main entrance instead")?;
+                    ("anchors", dictionary_of(&door)?)
+                } else {
+                    let entry = new_anchor(&kind, params.get("frontage_forward").unwrap_or(vec3([0.0, 0.0, 1.0]).to_variant()));
+                    ("anchors", entry)
                 }
-                let entry = new_anchor(&kind, params.get("frontage_forward").unwrap_or(vec3([0.0, 0.0, 1.0]).to_variant()));
-                ("anchors", entry)
+            }
+            "loading_door" => {
+                let door = parcel_page::new_door(&json_of(&params)?, "loading_door")
+                    .ok_or("Unsupported creation type")?;
+                ("anchors", dictionary_of(&door)?)
             }
             // Yard paving, or a yard planting area, which the editor keeps among the surfaces
             // under its plant kind and export writes out as `[[building.yard_planting]]`.
@@ -212,6 +220,7 @@ fn edit(
             _ => return Err("Unsupported creation type".into()),
         };
         let mut entries = array(&params, key);
+        // A dwelling's entrance comes with its unique name; the main one is always `main`.
         if kind != "entrance" {
             let mut names = names(&entries);
             entry.set("name", unique_name(&text(&entry, "name"), &mut names));
@@ -222,6 +231,12 @@ fn edit(
     } else if action == "bay_at_door" {
         let index = bay_at_door(&mut params, resolved[0].1, args)?;
         selection.push(&vdict! { "kind": "anchor", "index": index as i64 });
+    } else if action == "door" {
+        let index = door(&mut params, resolved.first().map(|v| v.1), args)?;
+        selection = index
+            .map(|index| vdict! { "kind": "anchor", "index": index as i64 })
+            .into_iter()
+            .collect();
     } else if action == "move_site" {
         move_site(&mut params, args)?;
         selection = targets.clone();
@@ -348,7 +363,6 @@ fn edit(
             "route" if text(args, "op") == "arc" => arc_route(&params, *index, &mut entry, args)?,
             "route" if text(args, "op") == "pin" => pin_route(&params, *index, &mut entry, args)?,
             "route" => edit_route(&mut entry, args)?,
-            "street" => street_edit(&params, *index, &mut entry, args)?,
             _ => return Err("Unsupported edit".into()),
         }
         entries.set(*index, &entry.to_variant());
@@ -726,32 +740,6 @@ fn move_site(params: &mut VarDictionary, args: &VarDictionary) -> Result<(), Str
     Ok(())
 }
 
-// The Street control (`ZONE-15`): anchor `index` (the main entrance or a Driveway) onto the
-// front or the side street (`street`), by `corner::set_street`'s rule. The entrance writes or
-// drops its `street` key; a Driveway writes only its `position` and `forward`. O(params).
-fn street_edit(
-    params: &VarDictionary,
-    index: usize,
-    anchor: &mut VarDictionary,
-    args: &VarDictionary,
-) -> Result<(), String> {
-    use crate::assets::authoring::corner::{StreetEdit, set_street};
-    let json: serde_json::Value =
-        serde_json::from_str(&Json::stringify(&params.to_variant()).to_string())
-            .map_err(|e| e.to_string())?;
-    match set_street(&json, index, &text(args, "street"))? {
-        StreetEdit::Entrance(Some(street)) => anchor.set("street", street),
-        StreetEdit::Entrance(None) => {
-            anchor.remove("street");
-        }
-        StreetEdit::Driveway { position, forward } => {
-            anchor.set("position", vec3(position));
-            anchor.set("forward", vec3(forward));
-        }
-    }
-    Ok(())
-}
-
 // A new access point of `kind` facing `forward`, with the editor's defaults: what "create" adds
 // and what "bay_at_door" starts its loading bay from, so both carry the same fields (a loading
 // bay's `stand` is absent, the default nose-in, `PARK-23`; the door's bay then backs in).
@@ -836,6 +824,91 @@ fn bay_at_door(params: &mut VarDictionary, part: usize, args: &VarDictionary) ->
     anchors.push(&bay.to_variant());
     params.set("anchors", anchors);
     Ok(array(params, "anchors").len() - 1)
+}
+
+// The params as JSON, for the editor's pure rules (Godot's own JSON text, as the other commands
+// read it). O(params).
+fn json_of(params: &VarDictionary) -> Result<serde_json::Value, String> {
+    serde_json::from_str(&Json::stringify(&params.to_variant()).to_string()).map_err(|e| e.to_string())
+}
+
+// A JSON object as a dictionary, for a value the rules made: a new anchor, a field.
+fn variant_of(value: &serde_json::Value) -> Variant {
+    Json::parse_string(&GString::from(value.to_string().as_str()))
+}
+
+fn dictionary_of(value: &serde_json::Value) -> Result<VarDictionary, String> {
+    variant_of(value)
+        .try_to::<VarDictionary>()
+        .map_err(|e| e.to_string())
+}
+
+// The parcel page's door edits (`PARCEL-13` round P13h, `parcel_page::edit`): `op` on door
+// `target` (an anchor index) with `args` (`field`, `value`; `part_bounds`, six floats a part;
+// `pack`, the folder holding the asset's model draft ledger). The rules decide; only the anchor
+// fields, anchors and keys the edit names are written, so every other value stays as authored.
+// Returns the anchor to select. O(anchors + walls), once an edit.
+fn door(
+    params: &mut VarDictionary,
+    target: Option<usize>,
+    args: &VarDictionary,
+) -> Result<Option<usize>, String> {
+    let json = json_of(params)?;
+    let bounds = args
+        .get("part_bounds")
+        .and_then(|v| v.try_to::<PackedFloat32Array>().ok())
+        .unwrap_or_default();
+    let op = text(args, "op");
+    let facts = match op.as_str() {
+        "from_facts" => parcel_page::ledger(&json, std::path::Path::new(&text(args, "pack")))
+            .transpose()?,
+        _ => None,
+    };
+    let mut fields = serde_json::Map::new();
+    for key in ["field", "value"] {
+        if let Some(value) = args.get(key) {
+            let value: serde_json::Value =
+                serde_json::from_str(&Json::stringify(&value).to_string()).map_err(|e| e.to_string())?;
+            fields.insert(key.into(), value);
+        }
+    }
+    let edit = parcel_page::edit(
+        &json,
+        &op,
+        target,
+        &serde_json::Value::Object(fields),
+        bounds.as_slice(),
+        facts.as_ref(),
+    )?;
+    let mut anchors = array(params, "anchors");
+    for (index, key, value) in &edit.set {
+        let mut anchor: VarDictionary = anchors.at(*index).try_to().map_err(|e| e.to_string())?;
+        anchor.set(*key, variant_of(value));
+        anchors.set(*index, &anchor.to_variant());
+    }
+    for (index, key) in &edit.unset {
+        let mut anchor: VarDictionary = anchors.at(*index).try_to().map_err(|e| e.to_string())?;
+        anchor.remove(*key);
+        anchors.set(*index, &anchor.to_variant());
+    }
+    let mut delete = edit.delete.clone();
+    delete.sort_unstable_by(|a, b| b.cmp(a));
+    for index in delete {
+        anchors.remove(index);
+    }
+    for anchor in &edit.push {
+        anchors.push(&dictionary_of(anchor)?.to_variant());
+    }
+    params.set("anchors", anchors);
+    for (key, value) in &edit.keys {
+        match value {
+            Some(value) => params.set(*key, variant_of(value)),
+            None => {
+                params.remove(*key);
+            }
+        }
+    }
+    Ok(edit.select)
 }
 
 fn names(entries: &VarArray) -> HashSet<String> {

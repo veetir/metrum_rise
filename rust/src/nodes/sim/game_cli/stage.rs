@@ -9,9 +9,16 @@
 //! walked; `{"op":"door_walkers"}` and `{"op":"yard_walkers"}` set walkers on a building's door
 //! leg or yard walks (`PARK-40` rounds W2 and W3); `{"op":"truck"}` and `{"op":"commuter"}` send
 //! a truck or a resident's car between two buildings and `{"op":"drive"}` ticks vehicle
-//! movement, following each vehicle's drawn pose through its joins with the road (`PARK-41`).
+//! movement, following each vehicle's drawn pose through its joins with the road (`PARK-41`);
+//! `grow_full` fills the zoned free land with buildings through growth's own execution
+//! (`PARCEL-42`: the land's capacity under today's rules, no demand asked);
+//! `{"op":"zone"}` zones the parcel system's land by frontage lines (`PARCEL-09` round F2) and
+//! `{"op":"place_parcel"}` puts one building on an exact free parcel (`PARCEL-08` round G3);
+//! `{"op":"drag"}`, `{"op":"hover"}`, `{"op":"undo"}` and `{"op":"redo"}` drive the zoning tool
+//! as a player does (`PARCEL-09` round F4).
 
 mod drive;
+mod parcels;
 mod run;
 mod walk;
 mod walkers;
@@ -20,6 +27,7 @@ use super::Outcome;
 use crate::nodes::sim::core::SimCore;
 use serde_json::{Value, json};
 
+pub(super) use parcels::land_use_name;
 pub(super) use run::{Clock, RunTo, absolute_minute, clock_text, day_row, run_to};
 
 /// The building an operation names: a scene's lot (by its row) or a building by index.
@@ -33,6 +41,7 @@ enum Target {
 #[derive(Clone, Debug)]
 enum Op {
     FreeLots,
+    GrowFull,
     Bulldoze(usize),
     FillParking,
     Run(run::RunTo),
@@ -42,6 +51,9 @@ enum Op {
     Truck { from: Target, to: Target },
     Commuter { from: Target, to: Target },
     Drive { seconds: f32, trace: bool },
+    Zone(parcels::Zoning),
+    PlaceParcel(parcels::Placing),
+    Gesture(parcels::Gesture),
 }
 
 /// A scene's state the operations work on: the core, its lot rows, its clock and the reports.
@@ -106,12 +118,13 @@ fn parse(op: &Value) -> Outcome<Op> {
     if let Some(name) = op.as_str() {
         return match name.split_once(':') {
             None if name == "free_lots" => Ok(Op::FreeLots),
+            None if name == "grow_full" => Ok(Op::GrowFull),
             None if name == "fill_parking" => Ok(Op::FillParking),
             Some(("bulldoze", which)) => which
                 .parse()
                 .map(Op::Bulldoze)
                 .map_err(|_| format!("bulldoze:I expects a building index, not '{which}'").into()),
-            _ => Err(format!("unknown op '{name}' (free_lots, bulldoze:I, fill_parking, or an object)").into()),
+            _ => Err(format!("unknown op '{name}' (free_lots, grow_full, bulldoze:I, fill_parking, or an object)").into()),
         };
     }
     let kind = op.get("op").and_then(Value::as_str).ok_or("an object op names its `op`")?;
@@ -154,13 +167,16 @@ fn parse(op: &Value) -> Outcome<Op> {
             };
             Ok(Op::Drive { seconds: number(op, "seconds")?.unwrap_or(60.0) as f32, trace })
         }
-        "free_lots" | "fill_parking" => {
+        "zone" => Ok(Op::Zone(parcels::parse_zone(op)?)),
+        "place_parcel" => Ok(Op::PlaceParcel(parcels::parse_place(op)?)),
+        "drag" | "hover" | "undo" | "redo" => Ok(Op::Gesture(parcels::parse_gesture(op)?)),
+        "free_lots" | "fill_parking" | "grow_full" => {
             known(op, &[])?;
             parse(&Value::from(kind))
         }
         other => Err(format!(
-            "unknown op '{other}' (run, walk, door_walkers, yard_walkers, truck, commuter, drive, free_lots, \
-             fill_parking, bulldoze:I)"
+            "unknown op '{other}' (run, walk, door_walkers, yard_walkers, truck, commuter, drive, zone, \
+             place_parcel, drag, hover, undo, redo, free_lots, grow_full, fill_parking, bulldoze:I)"
         )
         .into()),
     }
@@ -229,9 +245,17 @@ impl Stage<'_> {
                             return Err(format!("building {last} would not bulldoze").into());
                         }
                     }
-                    self.core.prepare_cell_lots_internal();
+                    // the parcel book's free land the bulldozed buildings left
+                    self.core.adopt_book_and_seal_take();
                     self.core.build_snapshot();
                     self.report.push(json!({"op": "free_lots", "removed": before}));
+                }
+                Op::GrowFull => {
+                    let (placed, passes) =
+                        crate::nodes::sim::core::street_scene::grow_full(self.core);
+                    self.core.build_snapshot();
+                    self.report.push(json!({"op": "grow_full", "placed": placed, "passes": passes,
+                        "buildings": self.core.allocator.buildings.len()}));
                 }
                 Op::Bulldoze(idx) => {
                     if idx >= self.core.allocator.buildings.len() || !self.core.bulldoze_building(idx) {
@@ -273,6 +297,18 @@ impl Stage<'_> {
                     self.report.push(row);
                 }
                 Op::Drive { seconds, trace } => self.report.extend(drive::drive(self.core, seconds, trace)),
+                Op::Zone(zoning) => {
+                    let row = parcels::zone(self.core, &zoning);
+                    self.report.push(row);
+                }
+                Op::PlaceParcel(placing) => {
+                    let row = parcels::place(self.core, &placing);
+                    self.report.push(row);
+                }
+                Op::Gesture(gesture) => {
+                    let row = parcels::gesture(self.core, &gesture);
+                    self.report.push(row);
+                }
             }
         }
         Ok(())

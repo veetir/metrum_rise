@@ -7,8 +7,7 @@ use crate::nodes::sim::core::RoadEditPlan;
 use crate::simulation::network::graph::SidewalkSides;
 use godot::prelude::Vector2;
 use std::time::Instant;
-
-mod memory;
+use crate::simulation::buildings::allocator::LandId;
 
 // The measured stroke: the T's side road on flat ground, a tunnel through the hill south of the
 // T, a road over that tunnel (`ROAD-61` round R8h), or a road under a bridge south of the T on
@@ -61,37 +60,23 @@ fn one_sided() -> crate::simulation::network::road_types::RoadAttributes {
     crate::simulation::network::road_types::RoadAttributes::new(50, SidewalkSides::LEFT, true)
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum CellScenario {
-    None,
-    Placement,
-    Snapshot,
-    Memory,
-}
-
 #[test]
 #[ignore = "unprofiled scaling measurement; run alone with --release --ignored --nocapture"]
 fn populated_road_plan_scaling() {
-    measure_populated_road_plan_scaling(false, false, false, CellScenario::None, Measured::Ground);
+    measure_populated_road_plan_scaling(false, false, Measured::Ground);
 }
 
 #[test]
 #[ignore = "unprofiled crossing locality; run alone with --release --ignored --nocapture"]
 fn populated_self_crossing_road_plan_scaling() {
-    measure_populated_road_plan_scaling(
-        false,
-        false,
-        false,
-        CellScenario::None,
-        Measured::SelfCrossing,
-    );
+    measure_populated_road_plan_scaling(false, false, Measured::SelfCrossing);
 }
 
 #[test]
 #[ignore = "unprofiled edit locality; run alone with --release --ignored --nocapture"]
 fn populated_zebra_scaling() {
     crate::debug::work::set_city_checks(false);
-    measure_populated_road_plan_scaling(false, false, false, CellScenario::None, Measured::Zebra);
+    measure_populated_road_plan_scaling(false, false, Measured::Zebra);
     crate::debug::work::set_city_checks(true);
 }
 
@@ -100,13 +85,7 @@ fn populated_zebra_scaling() {
 #[test]
 #[ignore = "unprofiled dissolving-joint planning locality; run alone with --release --ignored --nocapture"]
 fn populated_dissolving_road_plan_scaling() {
-    measure_populated_road_plan_scaling(
-        false,
-        false,
-        false,
-        CellScenario::None,
-        Measured::Dissolve,
-    );
+    measure_populated_road_plan_scaling(false, false, Measured::Dissolve);
 }
 
 // `ROAD-118` round JS3 locality: a side road into the street 5 m short of its dead end, refused
@@ -114,7 +93,7 @@ fn populated_dissolving_road_plan_scaling() {
 #[test]
 #[ignore = "unprofiled stub-removal planning locality; run alone with --release --ignored --nocapture"]
 fn populated_stub_road_plan_scaling() {
-    measure_populated_road_plan_scaling(false, false, false, CellScenario::None, Measured::StubGoes);
+    measure_populated_road_plan_scaling(false, false, Measured::StubGoes);
 }
 
 // `ROAD-118` round JS3 locality: a side road into the street 6 m east of a T, refused as drawn
@@ -122,7 +101,7 @@ fn populated_stub_road_plan_scaling() {
 #[test]
 #[ignore = "unprofiled end-join planning locality; run alone with --release --ignored --nocapture"]
 fn populated_joining_road_plan_scaling() {
-    measure_populated_road_plan_scaling(false, false, false, CellScenario::None, Measured::EndJoin);
+    measure_populated_road_plan_scaling(false, false, Measured::EndJoin);
 }
 
 // `ROAD-118` round JS4a locality: a side road from the south ending 6 m short of the street's
@@ -131,7 +110,7 @@ fn populated_joining_road_plan_scaling() {
 #[test]
 #[ignore = "unprofiled touching-end planning locality; run alone with --release --ignored --nocapture"]
 fn populated_touching_road_plan_scaling() {
-    measure_populated_road_plan_scaling(false, false, false, CellScenario::None, Measured::Touching);
+    measure_populated_road_plan_scaling(false, false, Measured::Touching);
 }
 
 // `ROAD-118` round JS5c locality: a road from the south ending 6 m east of the street's dead end
@@ -140,7 +119,7 @@ fn populated_touching_road_plan_scaling() {
 #[test]
 #[ignore = "unprofiled corner planning locality; run alone with --release --ignored --nocapture"]
 fn populated_corner_road_plan_scaling() {
-    measure_populated_road_plan_scaling(false, false, false, CellScenario::None, Measured::Corner);
+    measure_populated_road_plan_scaling(false, false, Measured::Corner);
 }
 
 // `ROAD-118` round JS5c locality: a road running north 6 m east of the street's dead end, its side
@@ -148,7 +127,7 @@ fn populated_corner_road_plan_scaling() {
 #[test]
 #[ignore = "unprofiled passing planning locality; run alone with --release --ignored --nocapture"]
 fn populated_passing_road_plan_scaling() {
-    measure_populated_road_plan_scaling(false, false, false, CellScenario::None, Measured::Passing);
+    measure_populated_road_plan_scaling(false, false, Measured::Passing);
 }
 
 // `ROAD-61` locality: a tunnel stroke through a hill beside the measured T, planned as the
@@ -156,7 +135,7 @@ fn populated_passing_road_plan_scaling() {
 #[test]
 #[ignore = "unprofiled tunnel planning locality; run alone with --release --ignored --nocapture"]
 fn populated_tunnel_road_plan_scaling() {
-    measure_populated_road_plan_scaling(false, false, false, CellScenario::None, Measured::Tunnel);
+    measure_populated_road_plan_scaling(false, false, Measured::Tunnel);
 }
 
 // `ROAD-61` round R8h locality: a road over that tunnel, crossing its bore on the hill, planned as
@@ -164,13 +143,7 @@ fn populated_tunnel_road_plan_scaling() {
 #[test]
 #[ignore = "unprofiled road-over-tunnel planning locality; run alone with --release --ignored --nocapture"]
 fn populated_road_over_tunnel_plan_scaling() {
-    measure_populated_road_plan_scaling(
-        false,
-        false,
-        false,
-        CellScenario::None,
-        Measured::OverTunnel,
-    );
+    measure_populated_road_plan_scaling(false, false, Measured::OverTunnel);
 }
 
 // `ROAD-99` locality: a road on the ground passing under a bridge 6 m over it, planned as the
@@ -178,13 +151,7 @@ fn populated_road_over_tunnel_plan_scaling() {
 #[test]
 #[ignore = "unprofiled road-under-bridge planning locality; run alone with --release --ignored --nocapture"]
 fn populated_road_under_bridge_plan_scaling() {
-    measure_populated_road_plan_scaling(
-        false,
-        false,
-        false,
-        CellScenario::None,
-        Measured::UnderBridge,
-    );
+    measure_populated_road_plan_scaling(false, false, Measured::UnderBridge);
 }
 
 // `ROAD-99` follow-up B1 locality: a road from the ground joining that bridge mid-span, which
@@ -192,13 +159,7 @@ fn populated_road_under_bridge_plan_scaling() {
 #[test]
 #[ignore = "unprofiled mid-span bridge join locality; run alone with --release --ignored --nocapture"]
 fn populated_bridge_join_plan_scaling() {
-    measure_populated_road_plan_scaling(
-        false,
-        false,
-        false,
-        CellScenario::None,
-        Measured::JoinBridge,
-    );
+    measure_populated_road_plan_scaling(false, false, Measured::JoinBridge);
 }
 
 // `ROAD-80` locality: the T's side road drawn with a 3 m kerbed grass median, planned as the
@@ -206,39 +167,21 @@ fn populated_bridge_join_plan_scaling() {
 #[test]
 #[ignore = "unprofiled divided-stroke planning locality; run alone with --release --ignored --nocapture"]
 fn populated_divided_road_plan_scaling() {
-    measure_populated_road_plan_scaling(
-        false,
-        false,
-        false,
-        CellScenario::None,
-        Measured::Divided,
-    );
+    measure_populated_road_plan_scaling(false, false, Measured::Divided);
 }
 
 // `ROAD-80` locality: the T's side road given a 3 m kerbed grass median in place.
 #[test]
 #[ignore = "unprofiled in-place median edit locality; run alone with --release --ignored --nocapture"]
 fn populated_median_edit_scaling() {
-    measure_populated_road_plan_scaling(
-        false,
-        false,
-        false,
-        CellScenario::None,
-        Measured::MedianEdit,
-    );
+    measure_populated_road_plan_scaling(false, false, Measured::MedianEdit);
 }
 
 // `ROAD-107` locality: the T's side road drawn with one sidewalk, planned as the remote city grows.
 #[test]
 #[ignore = "unprofiled one-sided road planning locality; run alone with --release --ignored --nocapture"]
 fn populated_one_sided_road_plan_scaling() {
-    measure_populated_road_plan_scaling(
-        false,
-        false,
-        false,
-        CellScenario::None,
-        Measured::OneSided,
-    );
+    measure_populated_road_plan_scaling(false, false, Measured::OneSided);
 }
 
 // `ROAD-107` locality: the T's side road's right sidewalk removed in place: its lanes rebuilt on
@@ -246,13 +189,7 @@ fn populated_one_sided_road_plan_scaling() {
 #[test]
 #[ignore = "unprofiled in-place sidewalk side edit locality; run alone with --release --ignored --nocapture"]
 fn populated_road_side_edit_scaling() {
-    measure_populated_road_plan_scaling(
-        false,
-        false,
-        false,
-        CellScenario::None,
-        Measured::SideEdit,
-    );
+    measure_populated_road_plan_scaling(false, false, Measured::SideEdit);
 }
 
 // Widen just the left sidewalk of the T's side road, with the right at 1.5 m.
@@ -262,13 +199,7 @@ fn populated_sidewalk_width_edit_scaling() {
     // The detached background sites are synthetic. As for the ring-join timing,
     // exclude the test-only whole-city attachment comparison from the measurements.
     crate::debug::work::set_city_checks(false);
-    measure_populated_road_plan_scaling(
-        false,
-        false,
-        false,
-        CellScenario::None,
-        Measured::SidewalkWidthEdit,
-    );
+    measure_populated_road_plan_scaling(false, false, Measured::SidewalkWidthEdit);
     crate::debug::work::set_city_checks(true);
 }
 
@@ -277,13 +208,7 @@ fn populated_sidewalk_width_edit_scaling() {
 #[ignore = "unprofiled walkway width edit locality; run alone with --release --ignored --nocapture"]
 fn populated_footpath_width_edit_scaling() {
     crate::debug::work::set_city_checks(false);
-    measure_populated_road_plan_scaling(
-        false,
-        false,
-        false,
-        CellScenario::None,
-        Measured::FootpathWidthEdit,
-    );
+    measure_populated_road_plan_scaling(false, false, Measured::FootpathWidthEdit);
     crate::debug::work::set_city_checks(true);
 }
 
@@ -292,135 +217,61 @@ fn populated_footpath_width_edit_scaling() {
 #[test]
 #[ignore = "unprofiled in-place road type edit locality; run alone with --release --ignored --nocapture"]
 fn populated_road_type_edit_scaling() {
-    measure_populated_road_plan_scaling(
-        false,
-        false,
-        false,
-        CellScenario::None,
-        Measured::TypeEdit,
-    );
+    measure_populated_road_plan_scaling(false, false, Measured::TypeEdit);
 }
 
 #[test]
 #[ignore = "unprofiled in-place lane edit locality; run alone with --release --ignored --nocapture"]
 fn populated_lane_edit_scaling() {
-    measure_populated_road_plan_scaling(
-        false,
-        false,
-        false,
-        CellScenario::None,
-        Measured::LaneEdit,
-    );
+    measure_populated_road_plan_scaling(false, false, Measured::LaneEdit);
 }
 
 // `ROAD-62` round R7b: the T converted to a 36 m ring.
 #[test]
 #[ignore = "unprofiled roundabout conversion locality; run alone with --release --ignored --nocapture"]
 fn populated_roundabout_conversion_scaling() {
-    measure_populated_road_plan_scaling(
-        false,
-        false,
-        false,
-        CellScenario::None,
-        Measured::Conversion,
-    );
+    measure_populated_road_plan_scaling(false, false, Measured::Conversion);
 }
 
 // `ROAD-62` round R7d: a 1 + 1 stroke joined to a bare 36 m ring near none of its nodes.
 #[test]
 #[ignore = "unprofiled ring join locality; run alone with --release --ignored --nocapture"]
 fn populated_ring_join_scaling() {
-    measure_populated_road_plan_scaling(
-        false,
-        false,
-        false,
-        CellScenario::None,
-        Measured::RingJoin,
-    );
+    measure_populated_road_plan_scaling(false, false, Measured::RingJoin);
 }
 
 #[test]
 #[ignore = "unprofiled ROAD-128 hover locality; run alone with --release --ignored --nocapture"]
 fn populated_road_type_pocket_scaling() {
-    measure_populated_road_plan_scaling(
-        false,
-        false,
-        false,
-        CellScenario::None,
-        Measured::PocketStroke,
-    );
+    measure_populated_road_plan_scaling(false, false, Measured::PocketStroke);
 }
 
 // `ROAD-95` round R5a2: a 40 m right turn pocket on the T's side road at the T.
 #[test]
 #[ignore = "unprofiled turn pocket edit locality; run alone with --release --ignored --nocapture"]
 fn populated_pocket_edit_scaling() {
-    measure_populated_road_plan_scaling(
-        false,
-        false,
-        false,
-        CellScenario::None,
-        Measured::PocketEdit,
-    );
+    measure_populated_road_plan_scaling(false, false, Measured::PocketEdit);
 }
 
 #[test]
 #[ignore = "unprofiled field reservation scaling; run alone with --release --ignored --nocapture"]
 fn populated_field_road_plan_scaling() {
-    measure_populated_road_plan_scaling(false, false, true, CellScenario::None, Measured::Ground);
+    measure_populated_road_plan_scaling(false, true, Measured::Ground);
 }
 
 #[test]
 #[ignore = "unprofiled paved-site scaling measurement; run alone with --release --ignored --nocapture"]
 fn populated_paved_road_plan_scaling() {
-    measure_populated_road_plan_scaling(true, false, false, CellScenario::None, Measured::Ground);
-}
-
-#[test]
-#[ignore = "unprofiled cached zoning feasibility scaling; run alone with --release --ignored --nocapture"]
-fn populated_zoning_feasibility_scaling() {
-    measure_populated_road_plan_scaling(true, true, false, CellScenario::None, Measured::Ground);
-}
-
-#[test]
-#[ignore = "matched populated cell-reservation planning locality; run without competing work"]
-fn populated_cell_road_plan_scaling() {
-    measure_populated_road_plan_scaling(
-        false,
-        false,
-        false,
-        CellScenario::Placement,
-        Measured::Ground,
-    );
-}
-
-#[test]
-#[ignore = "snapshot component diagnostic; run release alone without profiling"]
-fn populated_cell_snapshot_scaling() {
-    measure_populated_road_plan_scaling(
-        false,
-        false,
-        false,
-        CellScenario::Snapshot,
-        Measured::Ground,
-    );
+    measure_populated_road_plan_scaling(true, false, Measured::Ground);
 }
 
 fn measure_populated_road_plan_scaling(
     paved: bool,
-    zoning_only: bool,
     fields: bool,
-    scenario: CellScenario,
     measured: Measured,
 ) {
     let tunnel = measured == Measured::Tunnel;
-    let mut memory_phase = 0;
-    let mut previous_memory_products = None;
     let mut previous_mesh_products = None;
-    if scenario == CellScenario::Memory {
-        memory::calibrate(&mut memory_phase);
-    }
-    let cells = scenario != CellScenario::None;
     let mut core = test_core();
     if matches!(measured, Measured::Tunnel | Measured::OverTunnel) {
         // A 1:4 cone hill 25 m high south of the T: the measured stroke tunnels through it, or
@@ -564,35 +415,6 @@ fn measure_populated_road_plan_scaling(
     };
     let mut background_roads = 0;
     let mut previous_preview: Option<Vec<Vector3>> = None;
-    let mut initial_site_solves = None;
-    let mut background_cells = 0;
-    let cell_grid = if cells {
-        use crate::simulation::zoning::cells::{CellBounds, CellSelectionShape, GridFrame};
-        use glam::DVec2;
-        core.zoning.generate_cells(
-            &core.region_graph,
-            CellBounds {
-                min: DVec2::splat(-200.0),
-                max: DVec2::splat(200.0),
-            },
-            |_| false,
-        );
-        let selection = core
-            .zoning
-            .cells
-            .select(CellSelectionShape::Cell, &[DVec2::new(55.0, -12.0)]);
-        assert!(!selection.cells.is_empty());
-        core.zoning.paint_cells(&selection, 1, |_| false).unwrap();
-        let grid = core.zoning.cells.saved_frames().count() as u64 + 1;
-        assert!(
-            core.zoning
-                .cells
-                .restore_saved_frame(grid, GridFrame::new(DVec2::ZERO, DVec2::X, 10.0).unwrap())
-        );
-        grid
-    } else {
-        0
-    };
     if fields {
         core.allocator.field_clearance_mut().set(
             0,
@@ -667,20 +489,6 @@ fn measure_populated_road_plan_scaling(
             }
             insert_populated_site(&mut core, building);
         }
-        if cells {
-            // Reserved cells occupy separate distant land, outside the background parcels.
-            for index in background_cells..remote_buildings {
-                assert!(core.zoning.cells.restore_saved_cell(
-                    crate::simulation::zoning::cells::CellKey {
-                        grid: cell_grid,
-                        x: 200 + (index % 700) as i32,
-                        y: 200 + (index / 700) as i32,
-                    },
-                    1
-                ));
-            }
-            background_cells = remote_buildings;
-        }
         core.allocator.dirty_index = true;
         core.allocator
             .rebuild_building_site_clients(core.config.zone_cell_m);
@@ -688,21 +496,6 @@ fn measure_populated_road_plan_scaling(
             .prepare_building_site_query_index(core.config.zone_cell_m);
         core.precompute_road_mesh_data();
         assert!(core.transit_network.roadbed.is_current());
-        if scenario == CellScenario::Memory {
-            let products = memory::measure(&mut core, remote_buildings, &mut memory_phase);
-            if let Some(previous) = &previous_memory_products {
-                assert_eq!(
-                    &products, previous,
-                    "remote population changed local selections"
-                );
-            }
-            previous_memory_products = Some(products);
-            continue;
-        }
-        if scenario == CellScenario::Snapshot {
-            measure_snapshot_components(&core, remote_buildings);
-            continue;
-        }
         if in_place {
             // Widened to 2 + 2, given the grass median at 1 + 1, or 1 + 1 without sidewalks at
             // 80 km/h.
@@ -747,50 +540,6 @@ fn measure_populated_road_plan_scaling(
                 assert_eq!(&products, previous, "remote state changed local products");
             }
             previous_lane_products = Some(products);
-            continue;
-        }
-        if zoning_only {
-            let geometry = core
-                .zoning
-                .preview_parcel_at(0.0, 16.0, 20.0, 20.0, &core.region_graph)
-                .unwrap();
-            let check = || {
-                core.allocator.zoning_site_feasibility(
-                    &geometry,
-                    1,
-                    &core.zoning,
-                    &core.region_graph,
-                    crate::simulation::buildings::allocator::BuildingSiteEnvironment {
-                        road_surface: &core.transit_network.roadbed,
-                        terrain: &core.heightmap,
-                    },
-                )
-            };
-            let first = Instant::now();
-            assert!(check().is_ok());
-            let first_ms = first.elapsed().as_secs_f64() * 1000.0;
-            let solves = core.allocator.site_feasibility_solve_count();
-            assert_eq!(
-                solves,
-                *initial_site_solves.get_or_insert(solves),
-                "remote edits repeated local geometry solving"
-            );
-            let mut samples = Vec::new();
-            for _ in 0..300 {
-                let start = Instant::now();
-                std::hint::black_box(check()).unwrap();
-                samples.push(start.elapsed().as_secs_f64() * 1e6);
-            }
-            samples.sort_by(f64::total_cmp);
-            println!(
-                "ZONING_FEASIBILITY_SCALING {}",
-                serde_json::json!({
-                    "remote_buildings": remote_buildings, "remote_roads": background_roads,
-                    "agents": core.agents.len(), "parcels": core.zoning.parcels().len(),
-                    "first_or_revalidate_ms": first_ms, "warm_p50_us": samples[150], "warm_p95_us": samples[284],
-                    "local_solves": solves, "samples": samples.len(), "rayon_threads": rayon::current_num_threads(),
-                })
-            );
             continue;
         }
         let snapshot_start = Instant::now();
@@ -929,7 +678,7 @@ fn measure_populated_road_plan_scaling(
                 },
                 serde_json::json!({
                     "remote_buildings": remote_buildings, "remote_roads": background_roads,
-                    "agents": core.agents.len(), "parcels": core.zoning.parcels().len(),
+                    "agents": core.agents.len(), "parcels": built_parcels(&mut core),
                     "snapshot_ms": snapshot_ms, "capture_ms": capture_ms,
                     "p50_ms": (samples[49] + samples[50]) * 0.5, "p95_ms": samples[94],
                     "samples": samples.len(), "identical_local_products": true,
@@ -1008,8 +757,7 @@ fn measure_populated_road_plan_scaling(
                 "passing": measured == Measured::Passing,
                 "divided": measured == Measured::Divided,
                 "one_sided": measured == Measured::OneSided,
-                "cell_reservations": cells, "remote_painted_cells": background_cells,
-                "agents": core.agents.len(), "parcels": core.zoning.parcels.parcels().len(),
+                "agents": core.agents.len(), "parcels": built_parcels(&mut core),
                 "rayon_threads": rayon::current_num_threads(), "samples": samples.len(),
                 "compile_p50_ms": (samples[49] + samples[50]) * 0.5, "compile_p95_ms": samples[94],
                 "readiness_p50_ms": (status_samples[49] + status_samples[50]) * 0.5, "readiness_p95_ms": status_samples[94],
@@ -1085,7 +833,7 @@ fn measure_zebra(core: &mut SimCore, buildings: usize, roads: usize) -> String {
         "ZEBRA_SCALING {}",
         serde_json::json!({
             "remote_buildings": buildings, "remote_roads": roads,
-            "agents": core.agents.len(), "parcels": core.zoning.parcels().len(),
+            "agents": core.agents.len(), "parcels": built_parcels(core),
             "rayon_threads": rayon::current_num_threads(), "samples": 20,
             "add_plan_p50_ms": add_plan, "add_p50_ms": add,
             "remove_plan_p50_ms": remove_plan, "remove_p50_ms": remove
@@ -1195,7 +943,7 @@ fn measure_lane_edit(
         "LANE_EDIT_SCALING {}",
         serde_json::json!({
             "remote_buildings": remote_buildings, "remote_roads": remote_roads,
-            "agents": core.agents.len(), "parcels": core.zoning.parcels.parcels().len(),
+            "agents": core.agents.len(), "parcels": built_parcels(core),
             "rayon_threads": rayon::current_num_threads(), "median": median.is_some(),
             "sidewalks": attributes.sidewalks.bits(), "speed_ms": attributes.speed_ms,
             "verdict_p50_ms": p50(&mut verdicts), "verdict_samples": verdicts.len(),
@@ -1306,7 +1054,7 @@ fn measure_pocket_edit(core: &mut SimCore, remote_buildings: usize, remote_roads
         "POCKET_EDIT_SCALING {}",
         serde_json::json!({
             "remote_buildings": remote_buildings, "remote_roads": remote_roads,
-            "agents": core.agents.len(), "parcels": core.zoning.parcels.parcels().len(),
+            "agents": core.agents.len(), "parcels": built_parcels(core),
             "rayon_threads": rayon::current_num_threads(),
             "verdict_p50_ms": p50(&mut verdicts), "verdict_samples": verdicts.len(),
             "commit_p50_ms": p50(&mut commits), "undo_p50_ms": p50(&mut undos),
@@ -1408,7 +1156,7 @@ fn measure_conversion(core: &mut SimCore, remote_buildings: usize, remote_roads:
         "ROUNDABOUT_CONVERSION_SCALING {}",
         serde_json::json!({
             "remote_buildings": remote_buildings, "remote_roads": remote_roads,
-            "agents": core.agents.len(), "parcels": core.zoning.parcels.parcels().len(),
+            "agents": core.agents.len(), "parcels": built_parcels(core),
             "rayon_threads": rayon::current_num_threads(),
             "verdict_p50_ms": p50(&mut verdicts), "verdict_samples": verdicts.len(),
             "commit_p50_ms": p50(&mut commits), "undo_p50_ms": p50(&mut undos),
@@ -1553,7 +1301,7 @@ fn measure_ring_join(core: &mut SimCore, remote_buildings: usize, remote_roads: 
         "RING_JOIN_SCALING {}",
         serde_json::json!({
             "remote_buildings": remote_buildings, "remote_roads": remote_roads,
-            "agents": core.agents.len(), "parcels": core.zoning.parcels.parcels().len(),
+            "agents": core.agents.len(), "parcels": built_parcels(core),
             "rayon_threads": rayon::current_num_threads(),
             "pose_p50_ms": p50(&mut poses), "plan_p50_ms": p50(&mut plans), "pose_samples": poses.len(),
             "commit_p50_ms": p50(&mut commits), "undo_p50_ms": p50(&mut undos),
@@ -1564,97 +1312,73 @@ fn measure_ring_join(core: &mut SimCore, remote_buildings: usize, remote_roads: 
     products
 }
 
-fn measure_snapshot_components(core: &SimCore, background: usize) {
-    use std::hint::black_box;
-    let mut samples: [Vec<f64>; 6] = std::array::from_fn(|_| Vec::with_capacity(21));
-    for iteration in 0..24 {
-        let start = Instant::now();
-        let terrain = black_box(core.heightmap.clone());
-        let terrain_us = start.elapsed().as_secs_f64() * 1_000_000.0;
-        let start = Instant::now();
-        let graph = black_box(core.region_graph.clone());
-        let graph_us = start.elapsed().as_secs_f64() * 1_000_000.0;
-        let start = Instant::now();
-        let surface = black_box(core.transit_network.roadbed.clone());
-        let surface_us = start.elapsed().as_secs_f64() * 1_000_000.0;
-        let start = Instant::now();
-        let water = black_box(core.watermap.clone());
-        let water_us = start.elapsed().as_secs_f64() * 1_000_000.0;
-        assert_eq!(graph.edge_count(), core.region_graph.edge_count());
-        assert!(surface.is_current());
-        drop((terrain, graph, surface, water));
-        let start = Instant::now();
-        let snapshot = black_box(road_tool_snapshot_from_core(core).unwrap());
-        let snapshot_us = start.elapsed().as_secs_f64() * 1_000_000.0;
-        let start = Instant::now();
-        drop(snapshot);
-        let release_us = start.elapsed().as_secs_f64() * 1_000_000.0;
-        if iteration >= 3 {
-            for (values, value) in samples.iter_mut().zip([
-                terrain_us,
-                graph_us,
-                surface_us,
-                water_us,
-                snapshot_us,
-                release_us,
-            ]) {
-                values.push(value);
-            }
-        }
-    }
-    let mut result = serde_json::json!({
-        "background": background, "roads": core.region_graph.edge_count(),
-        "agents": core.agents.len(), "parcels": core.zoning.parcels().len(),
-        "samples": 21, "rayon_threads": rayon::current_num_threads(),
-    });
-    for (name, values) in [
-        "terrain", "graph", "surface", "water", "snapshot", "release",
-    ]
-    .into_iter()
-    .zip(samples.iter_mut())
-    {
-        values.sort_by(f64::total_cmp);
-        result[name] = serde_json::json!({ "p50_us": values[10], "p95_us": values[19] });
-    }
-    println!("CELL_SNAPSHOT_COMPONENTS {result}");
-}
-
+// A populated site: `building` on a hand-made built parcel of the parcel book, the square one
+// zoning cell wide centred on the building (`PARCEL-12` round Z3a: the rectangle store this
+// seeded is gone), and its residents. The building goes in where it is given and is bound to
+// its parcel as the allocator's placement binds one (`index_built_land`).
 fn insert_populated_site(core: &mut SimCore, mut building: Building) {
+    use crate::simulation::parcels::book::BuiltRecord;
+    use crate::simulation::parcels::land_use::LandUse;
     let p = Vector2::new(building.center_x, building.center_y);
     let half = core.config.zone_cell_m * 0.5;
-    building.parcel_id = core
-        .zoning
-        .parcels
-        .insert_new(
-            crate::simulation::zoning::ParcelGeometry {
-                edge_idx: building.edge_idx,
-                side: 1,
-                frontage_center_t: building.frontage_t,
-                frontage_m: half * 2.0,
-                depth_m: half * 2.0,
-                front_center: p - Vector2::new(0.0, half),
-                center: p,
-                tangent: Vector2::RIGHT,
-                normal: Vector2::DOWN,
-                corners: [
-                    p + Vector2::new(-half, -half),
-                    p + Vector2::new(half, -half),
-                    p + Vector2::new(half, half),
-                    p + Vector2::new(-half, half),
-                ],
-                aabb_min: p - Vector2::new(half, half),
-                aabb_max: p + Vector2::new(half, half),
-                corner_roads: Default::default(),
-            },
-            building.zone_profile_runtime_id,
-        )
-        .raw();
-    let id = core.allocator.buildings.len();
-    assert!(core.zoning.occupy_parcel(building.parcel_id, id));
+    let mm = |m: f32| (f64::from(m) * 1000.0).round() as i64;
+    let ([x0, z0], [x1, z1]) = ([p.x - half, p.y - half].map(mm), [p.x + half, p.y + half].map(mm));
+    // counter-clockwise from the smallest vertex
+    let polygon = vec![[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+    core.adopt_parcel_book();
+    let id = core.parcels.add_built(BuiltRecord {
+        polygon: polygon.clone(),
+        land_use: LandUse::ResidentialLow,
+        build_generation: 0,
+    });
+    building.parcel_id = LandId::built(id);
+    let index = core.allocator.buildings.len();
     for _ in 0..building.occupancy {
-        core.agents.spawn_housed_agent(id, p.x, p.y);
+        core.agents.spawn_housed_agent(index, p.x, p.y);
     }
     core.allocator.buildings.push(building);
+    core.allocator.building_handles.register_appended(index + 1);
+    let handle = core.allocator.building_handles.handle(index);
+    core.allocator.index_built_land(id, handle, &polygon);
+}
+
+// The built parcels of the book, for the records' `"parcels"` value.
+fn built_parcels(core: &mut SimCore) -> usize {
+    core.adopt_parcel_book();
+    core.parcels.built().len()
+}
+
+// Two sites seeded by `insert_populated_site` stand on their own built parcels: each building
+// names a built parcel the book holds, and the allocator's parcel-building map resolves it to
+// that building.
+#[test]
+fn populated_sites_stand_on_built_parcels_of_the_book() {
+    use crate::simulation::buildings::allocator::LandKind;
+    let mut core = test_core();
+    road_terrain_plan::commit_ready(
+        &mut core,
+        vec![Vector3::new(-96.0, 0.0, 0.0), Vector3::new(96.0, 0.0, 0.0)],
+    );
+    let asset = register_test_asset(&mut core.allocator, "populated_site", ZoneType::Residential);
+    add_test_complete_building(&mut core, asset, ZoneType::Residential);
+    let template = core.allocator.buildings[0].clone();
+    core.allocator.buildings.clear();
+    for x in [-24.0, 24.0] {
+        let mut building = template.clone();
+        building.center_x = x;
+        building.center_y = 32.0;
+        insert_populated_site(&mut core, building);
+    }
+    assert_eq!(built_parcels(&mut core), 2);
+    for index in 0..2 {
+        let LandKind::Built(id) = core.allocator.buildings[index].parcel_id.kind() else {
+            panic!("building {index} stands on no built parcel");
+        };
+        assert!(core.parcels.built().get(id).is_some(), "the book holds parcel {id}");
+        let handle = core.allocator.parcel_buildings[&id];
+        assert_eq!(core.allocator.building_handles.resolve(handle), Some(index));
+    }
+    assert_eq!(core.allocator.built_land_drift(&core.parcels), None);
 }
 
 // The populated-map locality check of a gameplay terrain stroke's release, undo and redo

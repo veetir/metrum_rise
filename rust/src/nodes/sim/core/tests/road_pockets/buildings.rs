@@ -9,10 +9,7 @@
 
 use super::cells::four_way;
 use super::*;
-use crate::simulation::buildings::allocator::BuildingSiteEnvironment;
 use crate::simulation::network::roadbed::RoadProfile;
-use crate::simulation::zoning::cells::CellSelectionShape;
-use glam::DVec2;
 use godot::prelude::Vector2;
 
 const RIGHT: (bool, bool) = (false, true);
@@ -74,73 +71,40 @@ fn curb(edge: &Edge, point: Vector2) -> (f32, f32) {
     RoadProfile::for_edge(edge).side_half_widths_m(positive)
 }
 
-// Paints the frontage row along `edge`'s curb on the side `sign` (+1 north, +z: the positive
-// lateral side of a road running east) over `xs` (world x; the arms run west or east), prepares
-// the lots and grows a house on each one that fronts that curb. Returns the buildings grown, in
-// growth order.
+// Zones `edge`'s street side `sign` (+1 north, +z: the positive lateral side of a road running
+// east) over `xs` (world x; the arms run west or east) with the low residential land use by one
+// Street stroke through the game's line step (`SimCore::zone_stretch`, 6 m past the curb's
+// sidewalk edge), then fills the zoned free land through growth's own execution
+// (`street_scene::grow_full`, built at once). Returns the buildings grown that front `edge`, in
+// growth order (`PARCEL-12` round p12-P1-5).
 pub(in crate::nodes::sim::core::tests) fn grow(
     core: &mut SimCore,
     edge: usize,
     sign: f32,
     xs: [f32; 2],
 ) -> Vec<usize> {
+    use crate::simulation::parcels::frontage::LineValue;
+    use crate::simulation::parcels::land_use::LandUse;
+    use crate::simulation::zoning::profiles::ZoneDensity;
+    // the game's per-frame publication brings the book up to the roads the test laid
+    core.adopt_book_and_seal_take();
+    core.finalize_network_render_products();
     let road = core.region_graph.edge(edge).clone();
-    let probe = Vector2::new(xs[0], sign * 10.0);
-    let (_, outer) = curb(&road, probe);
-    // The first two rows of cells (a house's lot is two deep), by their centres.
-    let cell_m = core.config.zone_cell_m;
-    let row = f64::from(sign * (outer + cell_m));
-    let path = [
-        DVec2::new(f64::from(xs[0]), row),
-        DVec2::new(f64::from(xs[1]), row),
-    ];
-    // The cell tool's gesture: its preview and commit, which keep off the road's pavement.
-    let brush = CellSelectionShape::Brush {
-        radius_m: f64::from(0.6 * cell_m),
-    };
-    let preview = core.preview_cell_selection_internal(brush, &path);
-    assert!(!preview.selection.cells.is_empty(), "cells beside the curb");
-    assert!(core.apply_cell_selection_internal(&preview, 1));
-    core.prepare_cell_lots_internal();
-    let candidates = core.allocator.collect_demand_spawn_candidates_by_use(
-        &core.zoning,
-        &core.region_graph,
-        core.demand.runtime_catalog(),
-        &[],
-        BuildingSiteEnvironment {
-            road_surface: &core.transit_network.roadbed,
-            terrain: &core.heightmap,
-        },
+    let (_, outer) = curb(&road, Vector2::new(xs[0], sign * 10.0));
+    let row = sign * (outer + 6.0);
+    let mm = |v: f32| (f64::from(v) * 1000.0).round() as i64;
+    let land_use = LandUse::of_zoning(ZoneType::Residential, ZoneDensity::Low).unwrap();
+    let written = core.zone_stretch(
+        [mm(xs[0]), mm(row)],
+        [mm(xs[1]), mm(row)],
+        LineValue::Land(land_use),
     );
-    let mut grown = Vec::new();
-    for candidate in &candidates.residential {
-        let action = &candidate.action;
-        let Some(parcel) = core.zoning.parcel_by_raw_id(action.parcel_id) else {
-            continue;
-        };
-        let front = parcel.front_center();
-        if parcel.edge_idx() != edge
-            || !parcel.is_available()
-            || front.y * sign <= 0.0
-            || front.x < xs[0]
-            || front.x > xs[1]
-        {
-            continue;
-        }
-        if let Ok(index) = core.allocator.execute_demand_spawn_action(
-            action,
-            &mut core.zoning,
-            &core.region_graph,
-            &core.transit_network.roadbed,
-            &core.heightmap,
-            core.demand.runtime_catalog(),
-            core.demand.runtime_tuning(),
-        ) {
-            grown.push(index);
-        }
-    }
-    core.rebuild_building_entrances_internal();
-    grown
+    assert!(matches!(written, Some(Ok(_))), "a street side beside the curb: {written:?}");
+    let before = core.allocator.buildings.len();
+    crate::nodes::sim::core::street_scene::grow_full(core);
+    (before..core.allocator.buildings.len())
+        .filter(|&index| core.allocator.buildings[index].edge_idx == edge)
+        .collect()
 }
 
 // A building's frontage products: what the curb sets (side offset, front gaps, support height)
@@ -187,19 +151,49 @@ fn frontage_products(core: &SimCore, building: usize) -> Vec<u32> {
     bits
 }
 
+// The front gap a straight road leaves on parcels: parcels live on the whole-millimetre lattice
+// (`docs/parcels.md` section 3.3, "Lattice"; integers decide, section 12), so the built parcel's
+// street edge lies within 1 mm of the curb (`PARCEL-12` round p12-P1-LO2), plus this file's float
+// slack (`FLOAT_SLACK_M`, the side offset's and the support's).
+const LATTICE_M: f32 = 0.001;
+const FLOAT_SLACK_M: f32 = 1e-4;
+
+// The land's front of `building`: the midpoint of its built parcel's street edge, read from the
+// book (`frontage_of`; of the frontage edges, the one nearest `edge`'s centreline, so a corner
+// parcel's side street or curb return is not taken).
+fn parcel_front(core: &SimCore, building: usize, edge: &Edge) -> Vector2 {
+    use crate::simulation::buildings::allocator::LandKind;
+    use crate::simulation::parcels::plot::border::frontage_of;
+    let LandKind::Built(id) = core.allocator.buildings[building].parcel_id.kind() else {
+        panic!("building {building} on a built parcel");
+    };
+    let polygon = &core.parcels.built().get(id).unwrap().polygon;
+    let mut flags = Vec::new();
+    frontage_of(&core.parcels, polygon, &mut flags);
+    (0..polygon.len())
+        .filter(|&i| flags[i])
+        .map(|i| {
+            let (a, b) = (polygon[i], polygon[(i + 1) % polygon.len()]);
+            Vector2::new((a[0] + b[0]) as f32, (a[1] + b[1]) as f32) * 0.0005
+        })
+        .min_by(|p, q| {
+            (lateral(edge, *p).0.abs()).total_cmp(&lateral(edge, *q).0.abs())
+        })
+        .expect("a built parcel with a street edge")
+}
+
 // The frontage contract of `building` on its curb, read from the road profile: its side offset is
-// the sidewalk's outer edge, its lot's front line stands on that edge (a plain road's setback,
-// the sidewalk's width from the kerb), a straight road leaves no front gap, its pad ties in at
-// the sidewalk's top, its entrance meets its own side's sidewalk lane on the sidewalk's centre
-// line, and its car lanes are its road's.
+// the sidewalk's outer edge, its land's front (the built parcel's street edge) stands on that
+// edge (a plain road's setback, the sidewalk's width from the kerb), a straight road leaves no
+// front gap beyond the lattice, its pad ties in at the sidewalk's top, its entrance meets its own
+// side's sidewalk lane on the sidewalk's centre line, and its car lanes are its road's.
 fn assert_on_its_curb(core: &SimCore, building: usize, label: &str) {
     let b = &core.allocator.buildings[building];
     let e = &core.allocator.entrances[building];
     let edge = core.region_graph.edge(b.edge_idx);
     let center = Vector2::new(b.center_x, b.center_y);
     let (kerb, outer) = curb(edge, center);
-    let half_depth = f32::from(b.depth_cells) * core.config.zone_cell_m * 0.5;
-    let front = center + b.facing_dir * half_depth;
+    let front = parcel_front(core, building, edge);
     let (front_offset, _) = lateral(edge, front);
     let label = format!(
         "{label}: building {building} on edge {} side {}",
@@ -218,9 +212,12 @@ fn assert_on_its_curb(core: &SimCore, building: usize, label: &str) {
         (front_offset.abs() - kerb - crate::config::SIDEWALK_WIDTH).abs() < 1e-3,
         "{label}: a plain road's setback from the kerb {kerb}"
     );
-    assert_eq!(
-        b.front_gap_m, [0.0; 3],
-        "{label}: front gaps on a straight road"
+    assert!(
+        b.front_gap_m
+            .iter()
+            .all(|&gap| gap.abs() <= LATTICE_M + FLOAT_SLACK_M),
+        "{label}: front gaps {:?} on a straight road, within the lattice",
+        b.front_gap_m
     );
     // The pad ties in at the sidewalk's top, just inside its outer edge (the support's road
     // probe), not on the carriageway.
@@ -354,7 +351,6 @@ fn the_pocket_edit_keeps_the_buildings_it_moves_on_their_curb() {
             // The curb the pocket keeps, out past a 100 m pocket's transition.
             let houses = grow(&mut core, west, -widened, [-150.0, -25.0]);
             let check = |core: &mut SimCore, step: &str| {
-                core.prepare_cell_lots_internal();
                 core.rebuild_building_entrances_internal();
                 for &building in &houses {
                     assert_on_its_curb(core, building, &format!("{label} {step}"));

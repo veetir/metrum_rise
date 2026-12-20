@@ -477,8 +477,8 @@ impl Edge {
     }
 
     /// Distance from the centreline to the carriageway's edge on the side a building or lot
-    /// fronts: `side` 1 left of the forward direction, -1 right (`Building::side`,
-    /// `ZoningParcel::side`). Half the width, moved by [`Self::kerb_shift_m`] on a pocket edge, so
+    /// fronts: `side` 1 left of the forward direction, -1 right (`Building::side`). Half the
+    /// width, moved by [`Self::kerb_shift_m`] on a pocket edge, so
     /// each side reaches its own kerb (`ROAD-95`, D17): a 1+1 road's right pocket gives 7.0 m on
     /// the right and 3.5 m on the left. Bit for bit `width / 2` without a pocket. `O(1)`.
     pub(crate) fn frontage_half_width_m(&self, side: i8) -> f32 {
@@ -606,22 +606,6 @@ impl Edge {
             width_m: median.width_m + narrowed,
             ..median
         })
-    }
-
-    /// The width as the base road carries it (`ROAD-95`): this edge's width without its pocket
-    /// lanes and with the median they narrowed, the bits removing the pocket gives the road
-    /// back ([`Self::set_pocket`]); the stored width itself without a pocket. Zoning's curb
-    /// frames read it, so a pocket edit leaves the base road's grid (round R5d1). `O(1)`.
-    pub(crate) fn base_width_m(&self) -> f32 {
-        if self.pocket.is_none() {
-            return self.width;
-        }
-        Edge::cross_section_width_m(
-            self.fwd_lanes - self.pocket_lanes(true),
-            self.bkw_lanes - self.pocket_lanes(false),
-            self.base_median(),
-            self.parking,
-        )
     }
 
     /// Whether this edge's pocket is one a pocket edit could have built (`ROAD-95`): a car road
@@ -1141,7 +1125,6 @@ mod tests {
                 right: true,
             }));
             assert_eq!(edge.width, width + config::LANE_WIDTH);
-            assert_eq!(edge.base_width_m(), width);
             assert_eq!(edge.lane_group_offset(), offset);
             assert_eq!(edge.parking, parking);
             edge.set_pocket(None);

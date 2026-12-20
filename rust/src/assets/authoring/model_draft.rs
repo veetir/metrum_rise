@@ -7,11 +7,14 @@
 //! Runs once per draft command, never in a simulation or rendering path.
 
 pub(crate) mod acceptance;
+pub(crate) mod line;
 pub(crate) mod report;
 pub(crate) mod rules;
 pub(crate) mod sidecar;
 pub(crate) mod vehicle;
 
+#[cfg(test)]
+pub(crate) mod doors_pack;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -163,6 +166,13 @@ pub(crate) fn derive(inputs: &Inputs, mods: &Path, work: &Path) -> Result<Derive
         "sidecar_commit": facts.source.commit,
         "source_commit": inputs.source_commit,
         "doors": report::doors_in_lot(facts, &placed),
+        // `PARCEL-13` round P13f: who lays out the site (no draft writes one), and the vehicle
+        // doors too narrow for a truck, which are not drafted as loading doors.
+        "site": rules::recipe(role).map_or_else(
+            || json!("authored in the editor: its land use has no recipe"),
+            |recipe| json!(format!("generated on a parcel by the {recipe:?} recipe")),
+        ),
+        "narrow_vehicle_doors": rules::other_doors(facts, role, position).1,
     });
     let document = json!({
         "params": params,

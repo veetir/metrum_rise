@@ -4,14 +4,38 @@
 
 mod feasibility;
 mod lot_verdicts;
+mod parcel_slot;
+pub(crate) use parcel_slot::{
+    ParcelSlot, ParcelSlotRejection, free_land_available, free_land_plot, generated_plot_stands,
+    parcel_need,
+};
+// Round G1b's painted grid town and placement, for the lifecycle tests of the core (round G3).
+#[cfg(test)]
+pub(crate) use parcel_slot::tests as parcel_slot_tests;
+// The checks of a building on a generated plot (rounds P13c and P13e2) and the docked shops'
+// junction tally (round P13e2), for the core's scenarios.
+#[cfg(test)]
+pub(crate) use parcel_slot::plot_tests::{
+    T_STEM, check_generated_plot, driveways_of, junction_scene, street_line_of,
+};
+#[cfg(test)]
+pub(crate) use parcel_slot::shop_tests::junction_tally;
+#[cfg(test)]
+pub(crate) use parcel_slot::ScanCounts;
+// The row houses' registry and checks (round P13r2), for the core's scenarios.
+#[cfg(test)]
+pub(crate) use parcel_slot::row_tests::{DOORS_ROW, ROW_2, ROWS, check_row, row_entries};
 pub(crate) use feasibility::{BuildingSiteEnvironment, SiteFeasibilityCache};
+// What a plot offers a wanted rectangle, for the game tool's lot query (round NP1).
+pub(crate) use lot_verdicts::FitNumbers;
 
 use crate::assets::AnchorType;
+use crate::simulation::buildings::allocator::site_source::{LotRect, Site};
 use crate::debug_log;
 use crate::simulation::agriculture::PolygonFootprint;
 use crate::simulation::buildings::allocator::{
     Building, BuildingAllocator, DemandSpawnPlacementRejection, ExplicitServicePlacementRejection,
-    baseline_private_zone_slot, resolve_building_economy_profile_binding_with_catalog,
+    LandId, LandKind, baseline_private_zone_slot, resolve_building_economy_profile_binding_with_catalog,
     zone_class_to_zone_type, zone_type_to_zone_class,
 };
 use crate::simulation::economy::definitions::{
@@ -30,11 +54,8 @@ use crate::simulation::terrain::TerrainSystem;
 use crate::simulation::work_area::{
     explicit_work_area_startup_budget, initial_work_area_scale, minimum_work_area_workers,
 };
-use crate::simulation::zoning::{
-    ParcelGeometry, ZoneType, ZoningParcel, ZoningProfileRegistry, ZoningSystem,
-};
+use crate::simulation::zoning::{ZoneType, ZoningProfileRegistry};
 use godot::prelude::{Vector2, Vector3};
-use rayon::prelude::*;
 use std::collections::{BTreeMap, HashMap};
 
 use super::geometry::frontage_side_offset_m;
@@ -46,58 +67,21 @@ const EXPLICIT_SERVICE_SITE_OVERLAP_EPS_M: f32 = 0.05;
 const EXPLICIT_SERVICE_ROAD_OVERLAP_QUERY_PAD_M: f32 = 128.0;
 
 impl BuildingAllocator {
-    /// Returns unique initial asset footprints for event-driven cell lot derivation.
-    /// Reuses the same content/profile/economy eligibility as the demand spawn selector.
-    pub(crate) fn cell_lot_sizes(
-        &self,
-        zoning: &ZoningSystem,
-        catalog: &RuntimeEconomyCatalog,
-    ) -> Vec<crate::simulation::zoning::cells::CellLotSize> {
-        use crate::simulation::zoning::cells::{CELL_DEPTH, CellLotSize};
-        let mut sizes = Vec::new();
-        for (profile, assets) in self.collect_spawn_asset_candidates_by_profile(zoning, catalog) {
-            for asset in assets.candidates {
-                let params = asset.params;
-                if params.width_cells == 0
-                    || params.depth_cells == 0
-                    || params.depth_cells > CELL_DEPTH
-                    || params.width_cells as f32 * zoning.config.zone_cell_m
-                        > crate::simulation::zoning::MAX_PARCEL_FRONTAGE_M
-                {
-                    continue;
-                }
-                let (Ok(width), Ok(depth)) = (
-                    u16::try_from(params.width_cells),
-                    u8::try_from(params.depth_cells),
-                ) else {
-                    continue;
-                };
-                sizes.push(CellLotSize {
-                    profile,
-                    width,
-                    depth,
-                    corner: params.corner_side,
-                });
-            }
-        }
-        sizes.sort_unstable();
-        sizes.dedup();
-        sizes
-    }
-
     /// Collects one preferred legal asset per lot, before economic reservations.
     pub(crate) fn collect_demand_spawn_candidates_by_use(
         &self,
-        zoning: &ZoningSystem,
+        zone_cell_m: f32,
+        profiles: &ZoningProfileRegistry,
         graph: &RegionGraph,
         catalog: &RuntimeEconomyCatalog,
         commercial_spawn_resource_priorities: &[(ResourceRuntimeId, f32)],
         environment: BuildingSiteEnvironment<'_>,
     ) -> DemandSpawnCandidatesByUse {
         let asset_candidates_by_profile =
-            self.collect_spawn_asset_candidates_by_profile(zoning, catalog);
+            self.collect_spawn_asset_candidates_by_profile(profiles, catalog);
         self.collect_demand_spawn_candidates_from_assets(
-            zoning,
+            zone_cell_m,
+            profiles,
             graph,
             catalog,
             commercial_spawn_resource_priorities,
@@ -111,7 +95,8 @@ impl BuildingAllocator {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn collect_demand_spawn_candidates_from_assets(
         &self,
-        zoning: &ZoningSystem,
+        zone_cell_m: f32,
+        profiles: &ZoningProfileRegistry,
         graph: &RegionGraph,
         catalog: &RuntimeEconomyCatalog,
         commercial_spawn_resource_priorities: &[(ResourceRuntimeId, f32)],
@@ -119,113 +104,30 @@ impl BuildingAllocator {
         asset_candidates_by_profile: &BTreeMap<u16, SpawnProfileAssetCandidates>,
         only: Option<ZoneType>,
     ) -> DemandSpawnCandidatesByUse {
-        crate::debug::work::add(
-            crate::debug::work::Work::SpawnParcelsScanned,
-            zoning.parcels().len() as u64,
-        );
-        self.prune_site_feasibility(zoning, graph);
-        let candidates = crate::thread_pools::install(|| {
-            zoning
-                .parcels()
-                .par_iter()
-                .fold(
-                    DemandSpawnCandidateSortBuckets::default,
-                    |mut candidates, parcel| {
-                        if !parcel.is_available() {
-                            return candidates;
-                        }
-                        let profile_runtime_id = parcel.zone_profile_runtime_id();
-                        let Some(profile) =
-                            zoning.profiles.profile_by_runtime_id(profile_runtime_id)
-                        else {
-                            return candidates;
-                        };
-                        let zone_type = profile.zone_type;
-                        // A zone's planning slot resolves only its own zone's lots (`SIM-02-I`).
-                        if only.is_some_and(|only| only != zone_type) {
-                            return candidates;
-                        }
-                        let Some(index) = private_zone_index(zone_type) else {
-                            return candidates;
-                        };
-                        let availability = &mut candidates.availability[index];
-                        availability.free_lots += 1;
-                        let Some(profile_candidates) = asset_candidates_by_profile
-                            .get(&profile_runtime_id)
-                            .filter(|assets| !assets.candidates.is_empty())
-                        else {
-                            availability.missing_asset_lots += 1;
-                            return candidates;
-                        };
-                        let edge_idx = parcel.edge_idx();
-                        let Some(edge) = graph.get_edge(edge_idx) else {
-                            availability.unusable_lots += 1;
-                            return candidates;
-                        };
-                        if !graph.takes_buildings(edge_idx, parcel.side())
-                            || edge.physical_length < 0.1
-                            || edge.physical_geometry.len() < 2
-                        {
-                            availability.unusable_lots += 1;
-                            return candidates;
-                        }
-
-                        let resolved = if zone_type == ZoneType::Commercial {
-                            self.select_deterministic_fresh_commercial_spawn_asset(
-                                profile_candidates,
-                                parcel,
-                                zoning,
-                                graph,
-                                catalog,
-                                commercial_spawn_resource_priorities,
-                                environment,
-                                |_| true,
-                            )
-                        } else {
-                            self.select_deterministic_fresh_spawn_asset(
-                                profile_candidates,
-                                parcel,
-                                zoning,
-                                graph,
-                                environment,
-                                |_| Some(0),
-                            )
-                        };
-                        let Some(resolved) = resolved else {
-                            candidates.availability[index].unusable_lots += 1;
-                            return candidates;
-                        };
-
-                        let sort_key = DemandSpawnCandidateSortKey::from_resolved(
-                            &resolved,
-                            zoning.lot_beside_building(parcel),
-                        );
-                        candidates.push_zone_type(
-                            zone_type,
-                            sort_key,
-                            DemandSpawnCandidate {
-                                action: DemandSpawnAction {
-                                    parcel_id: parcel.id().raw(),
-                                    asset_id: resolved.asset_id,
-                                },
-                            },
-                        );
-                        candidates
-                    },
-                )
-                .reduce(
-                    DemandSpawnCandidateSortBuckets::default,
-                    |mut left, right| {
-                        left.extend(right);
-                        left
-                    },
-                )
-        });
-
-        let mut candidates = candidates.finish();
+        self.prune_site_feasibility();
+        // Growth on painted land (`PARCEL-08` round G2); the zoning lots' fold went with them
+        // (`PARCEL-12` round Z2a1).
+        let mut candidates = match environment.parcels {
+            Some(book) => {
+                let parcels = self.collect_parcel_spawn_candidates(
+                    book,
+                    zone_cell_m,
+                    profiles,
+                    graph,
+                    catalog,
+                    commercial_spawn_resource_priorities,
+                    environment,
+                    asset_candidates_by_profile,
+                    only,
+                );
+                self.prune_parcel_site_feasibility(&parcels.parcel_lands, only, profiles);
+                parcels
+            }
+            None => DemandSpawnCandidateSortBuckets::default(),
+        }
+        .finish();
         for (profile_id, assets) in asset_candidates_by_profile {
-            if let Some(index) = zoning
-                .profiles
+            if let Some(index) = profiles
                 .profile_by_runtime_id(*profile_id)
                 .and_then(|profile| private_zone_index(profile.zone_type))
             {
@@ -245,10 +147,10 @@ impl BuildingAllocator {
     /// Prepares legal authored assets once per planning pass, shared by all lots.
     pub(crate) fn collect_spawn_asset_candidates_by_profile(
         &self,
-        zoning: &ZoningSystem,
+        profiles: &ZoningProfileRegistry,
         catalog: &RuntimeEconomyCatalog,
     ) -> BTreeMap<u16, SpawnProfileAssetCandidates> {
-        self.spawn_asset_candidates_by_profile(&zoning.profiles, catalog)
+        self.spawn_asset_candidates_by_profile(profiles, catalog)
     }
 
     /// The runtime ids, ascending, of the zoning profiles with at least one spawn candidate in
@@ -361,139 +263,31 @@ impl BuildingAllocator {
         &self,
         preferred: &DemandSpawnAction,
         assets: &BTreeMap<u16, SpawnProfileAssetCandidates>,
-        zoning: &ZoningSystem,
+        zone_cell_m: f32,
+        profiles: &ZoningProfileRegistry,
         graph: &RegionGraph,
         catalog: &RuntimeEconomyCatalog,
         resource_priorities: &[(ResourceRuntimeId, f32)],
         environment: BuildingSiteEnvironment<'_>,
-        mut accepts: impl FnMut(&str) -> bool,
+        accepts: impl FnMut(&str) -> bool,
     ) -> Option<DemandSpawnAction> {
-        let parcel = zoning.parcel_by_raw_id(preferred.parcel_id)?;
-        let profile = zoning
-            .profiles
-            .profile_by_runtime_id(parcel.zone_profile_runtime_id())?;
-        let candidates = assets.get(&profile.runtime_id)?;
-        let mut accepts = |asset: &str| asset != preferred.asset_id && accepts(asset);
-        let resolved = if profile.zone_type == ZoneType::Commercial {
-            self.select_deterministic_fresh_commercial_spawn_asset(
-                candidates,
-                parcel,
-                zoning,
-                graph,
-                catalog,
-                resource_priorities,
-                environment,
-                accepts,
-            )
-        } else {
-            self.select_deterministic_fresh_spawn_asset(
-                candidates,
-                parcel,
-                zoning,
-                graph,
-                environment,
-                |asset| accepts(asset).then_some(0),
-            )
-        }?;
-        Some(DemandSpawnAction {
-            parcel_id: preferred.parcel_id,
-            asset_id: resolved.asset_id,
-        })
-    }
-
-    fn select_deterministic_fresh_spawn_asset(
-        &self,
-        profile_candidates: &SpawnProfileAssetCandidates,
-        parcel: &ZoningParcel,
-        zoning: &ZoningSystem,
-        graph: &RegionGraph,
-        environment: BuildingSiteEnvironment<'_>,
-        mut priority: impl FnMut(&str) -> Option<usize>,
-    ) -> Option<ResolvedPlacement> {
-        let profile_runtime_id = parcel.zone_profile_runtime_id();
-        let build_generation = parcel.build_generation();
-
-        let mut best = None;
-        for candidate in &profile_candidates.candidates {
-            let Some(priority) = priority(&candidate.qualified_id) else {
-                continue;
-            };
-            if let Some(mut resolved) = self.resolve_slot(
-                &candidate.qualified_id,
-                &candidate.params,
-                parcel,
-                zoning,
-                graph,
-            ) {
-                if self
-                    .prepare_site_support_cached(&mut resolved, graph, environment)
-                    .is_err()
-                {
-                    continue;
-                }
-                // A corner asset resolves only on a lot with its side street (`ZONE-15`),
-                // so on a corner lot it comes before the ordinary assets of equal need.
-                let selection_key = (
-                    priority,
-                    candidate.store_rank,
-                    candidate.params.corner_side.is_none(),
-                    stable_parcel_selection_hash(
-                        profile_runtime_id,
-                        parcel.id().raw(),
-                        build_generation,
-                        &candidate.family_key,
-                    ),
-                    candidate.family_key.as_str(),
-                    stable_parcel_selection_hash(
-                        profile_runtime_id,
-                        parcel.id().raw(),
-                        build_generation,
-                        &candidate.qualified_id,
-                    ),
-                    candidate.qualified_id.as_str(),
-                );
-                if best
-                    .as_ref()
-                    .is_none_or(|(best_key, _)| selection_key < *best_key)
-                {
-                    best = Some((selection_key, resolved));
-                }
-            }
-        }
-
-        best.map(|(_, resolved)| resolved)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn select_deterministic_fresh_commercial_spawn_asset(
-        &self,
-        profile_candidates: &SpawnProfileAssetCandidates,
-        parcel: &ZoningParcel,
-        zoning: &ZoningSystem,
-        graph: &RegionGraph,
-        catalog: &RuntimeEconomyCatalog,
-        resource_priorities: &[(ResourceRuntimeId, f32)],
-        environment: BuildingSiteEnvironment<'_>,
-        mut accepts: impl FnMut(&str) -> bool,
-    ) -> Option<ResolvedPlacement> {
-        // Rank categories in one asset pass. Rejected variants are evaluated once,
-        // even when they output several resources or no category can open here.
-        self.select_deterministic_fresh_spawn_asset(
-            profile_candidates,
-            parcel,
-            zoning,
+        // Free land of the parcel system: its other assets on the plots their needs take now
+        // (round G2); without the book none. A built parcel or no land offers no alternative.
+        let LandKind::Free(key) = preferred.parcel_id.kind() else {
+            return None;
+        };
+        self.parcel_spawn_alternative(
+            preferred,
+            key,
+            environment.parcels?,
+            assets,
+            zone_cell_m,
+            profiles,
             graph,
+            catalog,
+            resource_priorities,
             environment,
-            |asset| {
-                accepts(asset).then(|| {
-                    resource_priorities
-                        .iter()
-                        .position(|&(resource, unmet)| {
-                            unmet > 0.0 && self.asset_outputs_resource(catalog, asset, resource)
-                        })
-                        .unwrap_or(resource_priorities.len())
-                })
-            },
+            accepts,
         )
     }
 
@@ -549,166 +343,48 @@ impl BuildingAllocator {
             width_cells: building.lot_width_cells as usize,
             depth_cells: building.lot_depth_cells as usize,
             initial_level: building.level,
-            corner_side: building.corner_side,
+            retired_corner_side: entry.retired_corner_side,
         })
     }
 
-    fn resolve_slot(
-        &self,
-        asset_id: &str,
-        params: &AssetPlacementParams,
-        parcel: &ZoningParcel,
-        zoning: &ZoningSystem,
-        graph: &RegionGraph,
-    ) -> Option<ResolvedPlacement> {
-        self.resolve_slot_replacing(asset_id, params, parcel, zoning, graph, None)
-    }
-
-    fn resolve_slot_replacing(
-        &self,
-        asset_id: &str,
-        params: &AssetPlacementParams,
-        parcel: &ZoningParcel,
-        zoning: &ZoningSystem,
-        graph: &RegionGraph,
-        replaced_building: Option<usize>,
-    ) -> Option<ResolvedPlacement> {
-        let zone_cell_m = zoning.config.zone_cell_m;
-        if parcel.occupied_building().is_some()
-            || !graph.takes_buildings(parcel.edge_idx(), parcel.side())
-        {
-            return None;
-        }
-
-        let frontage_profile_runtime_id = parcel.zone_profile_runtime_id();
-        if !params.fits_zoned_parcel(parcel, zoning) {
-            return None;
-        }
-        // A building keeps exactly its asset's plot (`ZONE-21`): on a larger cell lot it stands
-        // on the trimmed plot, which the commit makes the lot.
-        let plot = zoning.building_plot(parcel, params.width_cells, params.depth_cells, graph)?;
-        let geometry = plot.geometry;
-        let edge_idx = geometry.edge_idx;
-        if plot.trim.is_some() && !graph.takes_buildings(edge_idx, geometry.side) {
-            return None;
-        }
-        let side_offset_m = frontage_side_offset_m(graph.edge(edge_idx), geometry.side);
-
-        let depth_m = params.depth_cells as f32 * zone_cell_m;
-        let center_2d = geometry.front_center + geometry.normal * (depth_m * 0.5);
-
-        let placement = ResolvedPlacement {
-            replaced_building,
-            asset_id: asset_id.to_owned(),
-            build_generation: parcel.build_generation(),
-            zone_profile_runtime_id: frontage_profile_runtime_id,
-            zone_type: params.zone_type,
-            initial_level: params.initial_level,
-            parcel_id: parcel.id().raw(),
-            edge_idx,
-            side: geometry.side,
-            cell_x: 0,
-            width_cells: params.width_cells,
-            depth_cells: params.depth_cells,
-            zone_cell_m,
-            center_2d,
-            support_height_m: 0.0,
-            facing_dir: geometry.normal * -1.0,
-            frontage_t: geometry.frontage_center_t,
-            side_offset_m,
-            front_gap_m: [0.0; 3],
-            side_road: params.side_road(parcel),
-            plot: plot.trim.map(|lot| (lot, geometry)),
-        };
-        if self.placement_overlaps_existing_flat_support(&placement) {
-            return None;
-        }
-        Some(placement)
-    }
-
-    fn commit_resolved_slot(
-        &mut self,
-        placement: ResolvedPlacement,
-        applicant_seed: Option<u64>,
-        zoning: &mut ZoningSystem,
-        catalog: &RuntimeEconomyCatalog,
-        tuning: &RuntimeEconomyTuning,
-    ) -> usize {
-        let parcel_id = placement.parcel_id;
-        if let Some((plot, geometry)) = placement.plot {
-            let trimmed = zoning.trim_cell_lot(parcel_id, plot, geometry);
-            debug_assert!(trimmed, "a resolved plot trims its free lot");
-        }
-        let building_idx = self.place_building_instance(placement, applicant_seed, catalog, tuning);
-        zoning.occupy_parcel(parcel_id, building_idx);
-        debug_log!(
-            "economy",
-            "demand placed building idx={} asset_id={} zone={:?} edge={} cell=({}, {}) center=({:.1}, {:.1}) support_height_m={:.2} site_surfaces={}",
-            building_idx,
-            self.buildings[building_idx].asset_id,
-            self.buildings[building_idx].zone_type,
-            self.buildings[building_idx].edge_idx,
-            self.buildings[building_idx].cell_x,
-            self.buildings[building_idx].cell_y,
-            self.buildings[building_idx].center_x,
-            self.buildings[building_idx].center_y,
-            self.buildings[building_idx].support_height_m,
-            self.building_sites[building_idx].surface_debug_summary(),
-        );
-        building_idx
-    }
-
+    /// Executes a demand spawn, seeding the building's applicant stream with
+    /// `applicant_seed` (a queued spawn's parcel id), or the city counter's next value without
+    /// one. A spawn on free land of the parcel system is placed through `parcels`, the book,
+    /// adopted ([`Self::execute_parcel_spawn`], round G2); without it, it is refused as
+    /// `ParcelUnavailable`, as a retired lot's is.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn execute_demand_spawn_action(
+    pub(super) fn execute_seeded_demand_spawn_action(
         &mut self,
         action: &DemandSpawnAction,
-        zoning: &mut ZoningSystem,
+        applicant_seed: Option<u64>,
+        parcels: Option<&mut crate::simulation::parcels::book::ParcelBook>,
+        zone_cell_m: f32,
+        profiles: &ZoningProfileRegistry,
         graph: &RegionGraph,
         road_surface: &RoadbedSystem,
         terrain: &TerrainSystem,
         catalog: &RuntimeEconomyCatalog,
         tuning: &RuntimeEconomyTuning,
     ) -> Result<usize, DemandSpawnPlacementRejection> {
-        self.execute_seeded_demand_spawn_action(
+        if self.asset_placement_params(&action.asset_id, catalog).is_none() {
+            return Err(DemandSpawnPlacementRejection::AssetUnavailable);
+        }
+        // A built parcel or no land is refused as a retired lot's land is.
+        let (LandKind::Free(_), Some(book)) = (action.parcel_id.kind(), parcels) else {
+            return Err(DemandSpawnPlacementRejection::ParcelUnavailable);
+        };
+        self.execute_parcel_spawn(
+            book,
             action,
-            None,
-            zoning,
+            applicant_seed,
+            zone_cell_m,
+            profiles,
             graph,
             road_surface,
             terrain,
             catalog,
             tuning,
         )
-    }
-
-    /// [`Self::execute_demand_spawn_action`] seeding the building's applicant stream with
-    /// `applicant_seed` (a queued spawn's parcel id), or the city counter's next value without
-    /// one.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn execute_seeded_demand_spawn_action(
-        &mut self,
-        action: &DemandSpawnAction,
-        applicant_seed: Option<u64>,
-        zoning: &mut ZoningSystem,
-        graph: &RegionGraph,
-        road_surface: &RoadbedSystem,
-        terrain: &TerrainSystem,
-        catalog: &RuntimeEconomyCatalog,
-        tuning: &RuntimeEconomyTuning,
-    ) -> Result<usize, DemandSpawnPlacementRejection> {
-        let Some(params) = self.asset_placement_params(&action.asset_id, catalog) else {
-            return Err(DemandSpawnPlacementRejection::AssetUnavailable);
-        };
-        let Some(parcel) = zoning.parcel_by_raw_id(action.parcel_id) else {
-            return Err(DemandSpawnPlacementRejection::ParcelUnavailable);
-        };
-        let Some(mut resolved) =
-            self.resolve_slot(&action.asset_id, &params, parcel, zoning, graph)
-        else {
-            return Err(DemandSpawnPlacementRejection::SlotUnavailable);
-        };
-        self.prepare_site_support(&mut resolved, &[], graph, road_surface, terrain, &mut None)?;
-        Ok(self.commit_resolved_slot(resolved, applicant_seed, zoning, catalog, tuning))
     }
 
     /// Previews an explicit building of `kind` at the road frontage nearest `point`, validated
@@ -832,7 +508,7 @@ impl BuildingAllocator {
         &self,
         asset_id: &str,
         point: Vector2,
-        zoning: &ZoningSystem,
+        zone_cell_m: f32,
         graph: &RegionGraph,
         road_surface: &RoadbedSystem,
         terrain: &TerrainSystem,
@@ -842,7 +518,7 @@ impl BuildingAllocator {
             ExplicitPlacementKind::Service,
             asset_id,
             point,
-            zoning.config.zone_cell_m,
+            zone_cell_m,
             graph,
             road_surface,
             terrain,
@@ -859,7 +535,7 @@ impl BuildingAllocator {
         &mut self,
         asset_id: &str,
         point: Vector2,
-        zoning: &ZoningSystem,
+        zone_cell_m: f32,
         graph: &RegionGraph,
         road_surface: &RoadbedSystem,
         terrain: &TerrainSystem,
@@ -870,7 +546,7 @@ impl BuildingAllocator {
             ExplicitPlacementKind::Service,
             asset_id,
             point,
-            zoning.config.zone_cell_m,
+            zone_cell_m,
             graph,
             road_surface,
             terrain,
@@ -994,7 +670,7 @@ impl BuildingAllocator {
             width_cells: building.lot_width_cells as usize,
             depth_cells: building.lot_depth_cells as usize,
             initial_level: building.level,
-            corner_side: None,
+            retired_corner_side: false,
         })
     }
 
@@ -1068,7 +744,7 @@ impl BuildingAllocator {
             width_cells: building.lot_width_cells as usize,
             depth_cells: building.lot_depth_cells as usize,
             initial_level: building.level,
-            corner_side: None,
+            retired_corner_side: false,
         })
     }
 
@@ -1108,7 +784,7 @@ impl BuildingAllocator {
             zone_profile_runtime_id: 0,
             zone_type: params.zone_type,
             initial_level: params.initial_level,
-            parcel_id: 0,
+            parcel_id: LandId::NONE,
             edge_idx: projection.edge_idx,
             side: projection.side,
             cell_x: 0,
@@ -1121,8 +797,7 @@ impl BuildingAllocator {
             frontage_t: projection.t,
             side_offset_m: frontage_side_offset_m(edge, projection.side),
             front_gap_m: [0.0; 3],
-            side_road: None,
-            plot: None,
+            plot_choice: None,
         })
     }
 
@@ -1253,42 +928,8 @@ impl BuildingAllocator {
         Ok(())
     }
 
-    /// Checks reserved explicit-building lots, including land outside their flat support surfaces.
-    pub(crate) fn parcel_geometry_overlaps_explicit_site(
-        &self,
-        geometry: &ParcelGeometry,
-        zone_cell_m: f32,
-    ) -> bool {
-        self.zoning_footprint_overlaps_explicit_site(
-            geometry.aabb_min,
-            geometry.aabb_max,
-            zone_cell_m,
-            |lot| {
-                flat_support_footprints_overlap(
-                    &geometry.corners,
-                    lot,
-                    EXPLICIT_SERVICE_SITE_OVERLAP_EPS_M,
-                )
-            },
-        )
-    }
-
-    /// Checks cell/derived-lot reservations through the same explicit-site index with strict edges.
-    pub(crate) fn cell_footprint_overlaps_explicit_site(
-        &self,
-        footprint: &PolygonFootprint,
-        zone_cell_m: f32,
-    ) -> bool {
-        self.zoning_footprint_overlaps_explicit_site(
-            footprint.min,
-            footprint.max,
-            zone_cell_m,
-            |lot| footprint.overlaps(&PolygonFootprint::new(lot)),
-        )
-    }
-
-    /// The explicit cell sites' lots for a pending cell-lot plan (`ROAD-68-G` part 7), which
-    /// answers [`Self::cell_footprint_overlaps_explicit_site`] as this allocator does now.
+    /// The explicit cell sites' lots for the road tool's land view (`ROAD-68-G` part 7), as
+    /// this allocator holds them now.
     /// Call it with the site query index prepared. O(explicit sites).
     pub(crate) fn explicit_site_snapshot(&self) -> ExplicitSiteSnapshot {
         debug_assert!(self.building_site_query_index_ready());
@@ -1345,17 +986,6 @@ impl BuildingAllocator {
             })
     }
 
-    fn zoning_footprint_overlaps_explicit_site(
-        &self,
-        min: Vector2,
-        max: Vector2,
-        zone_cell_m: f32,
-        overlaps: impl Fn(&[Vector2; 4]) -> bool,
-    ) -> bool {
-        self.first_explicit_site_lot(min, max, zone_cell_m, None, overlaps)
-            .is_some()
-    }
-
     /// How many buildings an explicit-site query of `min`..`max` visits: the locality
     /// benchmark's witness that a placement's site test follows its neighbourhood.
     #[cfg(test)]
@@ -1393,7 +1023,7 @@ impl BuildingAllocator {
             ) else {
                 return false;
             };
-            if building.parcel_id != 0 || building.zone_type != ZoneType::None {
+            if !building.parcel_id.is_none() || building.zone_type != ZoneType::None {
                 return false;
             }
             let (site_min_x, site_min_z, site_max_x, site_max_z) = site.lot_bounds();
@@ -1520,11 +1150,17 @@ impl BuildingAllocator {
         zone_cell_m: f32,
         graph: &RegionGraph,
         environment: BuildingSiteEnvironment<'_>,
+        pose: Option<(Vector2, Vector2)>,
     ) -> bool {
         let Some(mut placement) = self.standing_placement(building_idx, asset_id, zone_cell_m, graph)
         else {
             return false;
         };
+        // a house's new layout on its generated plot stands at its own pose (round P13c)
+        if let Some((center, facing)) = pose {
+            placement.center_2d = center;
+            placement.facing_dir = facing;
+        }
         if self.placement_overlaps_existing_flat_support(&placement) {
             return false;
         }
@@ -1579,8 +1215,7 @@ impl BuildingAllocator {
             frontage_t: building.frontage_t,
             side_offset_m: frontage_side_offset_m(edge, building.side),
             front_gap_m: [0.0; 3],
-            side_road: building.side_road,
-            plot: None,
+            plot_choice: building.plot_choice,
         })
     }
 
@@ -1677,6 +1312,10 @@ impl BuildingAllocator {
         terrain: &TerrainSystem,
         read: &mut Option<NeighbourRead>,
     ) -> Result<(), DemandSpawnPlacementRejection> {
+        #[cfg(test)]
+        if self.site_refused_at(placement.center_2d) {
+            return Err(DemandSpawnPlacementRejection::WallsOnRoad);
+        }
         if self.placement_walls_meet_roads(placement, road_surface) {
             return Err(DemandSpawnPlacementRejection::WallsOnRoad);
         }
@@ -1686,14 +1325,23 @@ impl BuildingAllocator {
         let (preferred_height, connections) =
             self.resolve_site_support_connections(placement, graph, road_surface)?;
         placement.support_height_m = preferred_height;
-        let half_m = |cells: usize| cells as f32 * placement.zone_cell_m * 0.5;
-        placement.front_gap_m = super::geometry::lot_front_gaps(
-            graph,
-            placement.center_2d,
-            placement.facing_dir,
-            half_m(placement.width_cells),
-            half_m(placement.depth_cells),
-        );
+        // The verges along the site's lot front (a generated plot's recipe rectangle, round
+        // P13c), or the placement's whole cells without an asset.
+        placement.front_gap_m = match self.placement_site(placement) {
+            Some(site) => site
+                .world_front(placement.zone_cell_m, placement.center_2d, placement.facing_dir)
+                .gaps(graph, placement.facing_dir),
+            None => {
+                let [half_width, half_depth] = placement_lot(None, placement).half_size();
+                super::geometry::lot_front_gaps(
+                    graph,
+                    placement.center_2d,
+                    placement.facing_dir,
+                    half_width,
+                    half_depth,
+                )
+            }
+        };
         self.finalize_site_support(
             placement,
             &connections,
@@ -1822,60 +1470,57 @@ impl BuildingAllocator {
         Err(DemandSpawnPlacementRejection::FrontageRoadSurfaceMissing)
     }
 
-    // Whether a Driveway under the junction rule (a corner asset's, `ZONE-15`, or a freight one,
-    // `ZONE-23`) cuts its kerb into a junction on the street it serves: the lot proof's rule, so
-    // the asset is refused for this lot rather than built with bays or docks it cannot reach. An
-    // asset with no such Driveway projects nothing. O(anchors).
+    // Whether a Driveway under the junction rule (a generated plot's, `PARCEL-47`, a corner
+    // asset's, `ZONE-15`, or a freight one, `ZONE-23`) cuts its kerb into a junction on the street
+    // it serves: the lot proof's rule, so the asset is refused for this lot rather than built
+    // with bays or docks it cannot reach. An asset with no such Driveway projects nothing.
+    // O(anchors).
     fn placement_driveway_at_junction(
         &self,
         placement: &ResolvedPlacement,
         graph: &RegionGraph,
     ) -> bool {
         use crate::simulation::parking::obeys_junction_rule;
-        let Some(manifest) = self.registry.get(&placement.asset_id).map(|entry| &entry.manifest)
-        else {
+        let Some(site) = self.placement_site(placement) else {
             return false;
         };
         let ruled = |anchor: &crate::assets::Anchor| {
-            anchor.anchor_type == AnchorType::Driveway && obeys_junction_rule(manifest, anchor)
+            anchor.anchor_type == AnchorType::Driveway && obeys_junction_rule(&site, anchor)
         };
-        manifest.anchors.iter().any(ruled)
+        site.anchors.iter().any(ruled)
             && self
-                .placement_driveways(placement, graph)
+                .placement_driveways(&site, placement, graph)
                 .any(|driveway| ruled(driveway.anchor) && !driveway.clear_of_junctions)
     }
 
-    // Each Driveway of the placement's asset on the road of the street it serves (`ZONE-15`):
-    // its world position, road and station. A side-street Driveway without a recorded side
-    // street, or on a dead or degenerate road, is left out. O(anchors).
+    // The site the placement's asset would stand on, on the placement's lot (`PARCEL-13` round
+    // P13b): its asset's own, borrowed; a house on a generated plot's (round P13c), borrowed
+    // too. O(1), no allocation.
+    fn placement_site(&self, placement: &ResolvedPlacement) -> Option<Site<'_>> {
+        let entry = self.registry.get(&placement.asset_id)?;
+        let cells = [placement.width_cells, placement.depth_cells].map(|c| c as u16);
+        Some(Site::of_placed(entry, placement.plot_choice, cells))
+    }
+
+    // Each Driveway of the placement's asset on the placement's road: its world position, road
+    // and station. One on a dead or degenerate road is left out. O(anchors).
     fn placement_driveways<'a>(
         &'a self,
+        site: &'a Site<'_>,
         placement: &'a ResolvedPlacement,
         graph: &'a RegionGraph,
     ) -> impl Iterator<Item = PlacedDriveway<'a>> + 'a {
-        let entry = self.registry.get(&placement.asset_id);
-        let manifest = entry.map(|entry| &entry.manifest);
-        let basis = manifest.map(|manifest| {
+        let (basis_x, basis_z) =
             crate::simulation::buildings::allocator::entrance::building_local_xz_basis(
                 placement.facing_dir,
-                manifest.building_frontage_forward(),
-            )
-        });
-        manifest
-            .into_iter()
-            .flat_map(|manifest| manifest.anchors.iter().enumerate())
+                site.asset.manifest.building_frontage_forward(),
+            );
+        site.anchors
+            .iter()
+            .enumerate()
             .filter(|(_, anchor)| anchor.anchor_type == AnchorType::Driveway)
             .filter_map(move |(authored_order, anchor)| {
-                let manifest = manifest?;
-                let (basis_x, basis_z) = basis?;
-                let street = crate::simulation::parking::driveway_street(manifest, anchor);
-                let (edge_idx, side) = match street {
-                    crate::assets::AnchorStreet::Front => (placement.edge_idx, placement.side),
-                    crate::assets::AnchorStreet::Side => {
-                        let road = placement.side_road?;
-                        (road.edge_idx(), road.side())
-                    }
-                };
+                let (edge_idx, side) = (placement.edge_idx, placement.side);
                 let edge = graph.get_edge(edge_idx).filter(|edge| {
                     !edge.deleted && edge.physical_length > 1e-6 && edge.physical_geometry.len() >= 2
                 })?;
@@ -1899,17 +1544,11 @@ impl BuildingAllocator {
     }
 
     fn driveway_anchor_count(&self, placement: &ResolvedPlacement) -> usize {
-        self.registry
-            .get(&placement.asset_id)
-            .map(|entry| {
-                entry
-                    .manifest
-                    .anchors
-                    .iter()
-                    .filter(|anchor| anchor.anchor_type == AnchorType::Driveway)
-                    .count()
-            })
-            .unwrap_or(0)
+        self.placement_site(placement).map_or(0, |site| {
+            (site.anchors.iter())
+                .filter(|anchor| anchor.anchor_type == AnchorType::Driveway)
+                .count()
+        })
     }
 
     fn driveway_connection_candidates(
@@ -1924,8 +1563,17 @@ impl BuildingAllocator {
         if edge.deleted || edge.physical_length <= 1e-6 || edge.physical_geometry.len() < 2 {
             return Vec::new();
         };
-        let frontage_center = placement.center_2d
-            + placement.facing_dir * (placement.depth_cells as f32 * placement.zone_cell_m * 0.5);
+        let Some(site) = self.placement_site(placement) else {
+            return Vec::new();
+        };
+        // The lot's front centre (`docs/parcels.md` section 21.12): an authored site's centred
+        // lot fronting +Z by its z half, as before; a generated site's recipe rectangle.
+        let frontage_center = (site.world_front(
+            placement.zone_cell_m,
+            placement.center_2d,
+            placement.facing_dir,
+        ))
+        .front;
         let inward_dir = if placement.facing_dir.length_squared() > 1e-12 {
             -placement.facing_dir.normalized()
         } else {
@@ -1933,7 +1581,7 @@ impl BuildingAllocator {
         };
         // Each Driveway connects to the road of the street it serves (`ZONE-15`).
         let mut driveways = self
-            .placement_driveways(placement, graph)
+            .placement_driveways(&site, placement, graph)
             .filter_map(|driveway| {
                 let connection_pos = Self::claimed_road_side_connection_pos(
                     graph,
@@ -2022,24 +1670,18 @@ impl BuildingAllocator {
     }
 
     fn placement_site_corners(&self, placement: &ResolvedPlacement) -> [Vector2; 4] {
-        let frontage_forward = self
-            .registry
-            .get(&placement.asset_id)
-            .map(|entry| entry.manifest.building_frontage_forward())
+        let site = self.placement_site(placement);
+        let frontage_forward = (site.as_ref())
+            .map(|site| site.asset.manifest.building_frontage_forward())
             .unwrap_or([0.0, 0.0, 1.0]);
         let (basis_x, basis_z) =
             crate::simulation::buildings::allocator::entrance::building_local_xz_basis(
                 placement.facing_dir,
                 frontage_forward,
             );
-        let half_width = placement.width_cells as f32 * placement.zone_cell_m * 0.5;
-        let half_depth = placement.depth_cells as f32 * placement.zone_cell_m * 0.5;
-        [
-            placement.center_2d + basis_x * -half_width + basis_z * -half_depth,
-            placement.center_2d + basis_x * -half_width + basis_z * half_depth,
-            placement.center_2d + basis_x * half_width + basis_z * half_depth,
-            placement.center_2d + basis_x * half_width + basis_z * -half_depth,
-        ]
+        placement_lot(site.as_ref(), placement)
+            .corners()
+            .map(|[x, z]| placement.center_2d + basis_x * x + basis_z * z)
     }
 
     fn placement_site_bounds(&self, placement: &ResolvedPlacement) -> (f32, f32, f32, f32) {
@@ -2067,15 +1709,10 @@ impl BuildingAllocator {
         placement: &ResolvedPlacement,
         road_surface: &RoadbedSystem,
     ) -> bool {
-        let lot_m = Vector2::new(
-            placement.width_cells as f32 * placement.zone_cell_m,
-            placement.depth_cells as f32 * placement.zone_cell_m,
-        );
         self.any_wall_world(
             &placement.asset_id,
             placement.center_2d,
             placement.facing_dir,
-            lot_m,
             |wall| PolygonFootprint::from_precise_slice(wall).overlaps_exposed_roads(road_surface),
         )
     }
@@ -2084,14 +1721,9 @@ impl BuildingAllocator {
         &self,
         placement: &ResolvedPlacement,
     ) -> Vec<Vector2> {
-        self.required_flat_support_footprint_world(
-            &placement.asset_id,
-            placement.center_2d,
-            placement.facing_dir,
-            placement.width_cells,
-            placement.depth_cells,
-            placement.zone_cell_m,
-        )
+        let site = self.placement_site(placement);
+        let lot = placement_lot(site.as_ref(), placement);
+        Self::support_footprint_world(site.as_ref(), lot, placement.center_2d, placement.facing_dir)
     }
 
     // The pad heights the placement's setback ramps allow (`BUILD-05`): unbounded for an asset
@@ -2102,11 +1734,11 @@ impl BuildingAllocator {
         footprint: &[Vector2],
         road_surface: &RoadbedSystem,
     ) -> (f32, f32) {
-        let Some(entry) = self.registry.get(&placement.asset_id) else {
+        let Some(site) = self.placement_site(placement) else {
             return (f32::NEG_INFINITY, f32::INFINITY);
         };
         super::site::placement_setback_band(
-            &entry.manifest,
+            &site,
             placement.center_2d,
             placement.facing_dir,
             &self.placement_site_corners(placement),
@@ -2269,7 +1901,7 @@ impl BuildingAllocator {
             rezone_grace_days_remaining: 0,
             is_deserted: false,
             budget_distress: false,
-            side_road: placement.side_road,
+            plot_choice: placement.plot_choice,
         });
         self.building_handles
             .register_appended(self.buildings.len());
@@ -2392,6 +2024,17 @@ const BUILDING_SITE_NEIGHBOR_EPS_M: f32 = 0.05;
 // How far inside the sidewalk's outer edge a Driveway's road connection lies; the asset editor
 // assumes the same connection on its street (`PARK-18`).
 pub(crate) const BUILDING_SITE_ROAD_SAMPLE_INSET_M: f32 = 0.05;
+
+// The lot rectangle of a placement: its site's, or its whole cells when its asset is missing.
+fn placement_lot(site: Option<&Site<'_>>, placement: &ResolvedPlacement) -> LotRect {
+    site.map_or_else(
+        || {
+            let cells = [placement.width_cells, placement.depth_cells].map(|c| c as u16);
+            LotRect::centred(cells, placement.zone_cell_m)
+        },
+        |site| site.lot(placement.zone_cell_m),
+    )
+}
 
 // One Driveway of a placement on its street's road (`ZONE-15`).
 struct PlacedDriveway<'a> {
@@ -2576,42 +2219,8 @@ struct AssetPlacementParams {
     width_cells: usize,
     depth_cells: usize,
     initial_level: u8,
-    // The side a corner asset needs a road on (`ZONE-15`); `None` for an ordinary asset.
-    corner_side: Option<crate::assets::CornerSide>,
-}
-
-impl AssetPlacementParams {
-    // Keep missing content distinct from a compatible building whose physical site is blocked.
-    fn fits_zoned_parcel(&self, parcel: &ZoningParcel, zoning: &ZoningSystem) -> bool {
-        zoning.profiles.asset_is_legal(
-            parcel.zone_profile_runtime_id(),
-            self.zone_type,
-            &self.density,
-            &self.tags,
-        ) && self.width_cells as f32 * zoning.config.zone_cell_m
-            <= parcel.frontage_m() + f32::EPSILON
-            && self.depth_cells as f32 * zoning.config.zone_cell_m
-                <= parcel.depth_m() + f32::EPSILON
-            && self.fits_corner(parcel)
-    }
-
-    // Never mid-block (`ZONE-15`): a corner asset stands only on a cell lot of exactly its
-    // size whose lot records a road on its hand; authored parcels never take one. Ordinary
-    // assets fit corner lots as any other.
-    fn fits_corner(&self, parcel: &ZoningParcel) -> bool {
-        let Some(hand) = self.corner_side else {
-            return true;
-        };
-        parcel.cell_lot().is_some_and(|lot| {
-            usize::from(lot.width()) == self.width_cells
-                && usize::from(lot.depth()) == self.depth_cells
-        }) && parcel.corner_roads().on(hand).is_some()
-    }
-
-    // The side road a building of this asset records on `parcel` (`ZONE-15`).
-    fn side_road(&self, parcel: &ZoningParcel) -> Option<crate::simulation::zoning::SideRoad> {
-        parcel.corner_roads().on(self.corner_side?)
-    }
+    // See `AssetEntry::retired_corner_side` (`PARCEL-12` decision D1): never grown.
+    retired_corner_side: bool,
 }
 
 struct SpawnAssetCandidate {
@@ -2637,19 +2246,6 @@ impl SpawnProfileAssetCandidates {
             .iter()
             .map(|candidate| candidate.qualified_id.as_str())
     }
-
-    /// Legal authored alternatives fitting this parcel, in the prepared selection order.
-    /// Site preparation may index their doors; physical placement still checks obstructions.
-    pub(crate) fn fitting_assets<'a>(
-        &'a self,
-        parcel: &'a ZoningParcel,
-        zoning: &'a ZoningSystem,
-    ) -> impl Iterator<Item = &'a str> {
-        self.candidates
-            .iter()
-            .filter(|candidate| candidate.params.fits_zoned_parcel(parcel, zoning))
-            .map(|candidate| candidate.qualified_id.as_str())
-    }
 }
 
 struct ResolvedPlacement {
@@ -2661,7 +2257,7 @@ struct ResolvedPlacement {
     zone_profile_runtime_id: u16,
     zone_type: ZoneType,
     initial_level: u8,
-    parcel_id: u64,
+    parcel_id: LandId,
     edge_idx: usize,
     side: i8,
     cell_x: usize,
@@ -2676,36 +2272,31 @@ struct ResolvedPlacement {
     side_offset_m: f32,
     // See `Building::front_gap_m`; measured with the site support, before commit.
     front_gap_m: [f32; 3],
-    // See `Building::side_road`.
-    side_road: Option<crate::simulation::zoning::SideRoad>,
-    // The plot a free cell lot is trimmed to when this placement commits, and its geometry
-    // (`ZONE-21`); `None` when the building keeps its whole lot or site.
-    plot: Option<(
-        crate::simulation::zoning::cells::CellLot,
-        crate::simulation::zoning::ParcelGeometry,
-    )>,
+    // See `Building::plot_choice`: a building on a generated plot.
+    plot_choice: Option<crate::simulation::parcels::plot::PlotChoice>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct DemandSpawnCandidateSortKey {
     edge_idx: usize,
     side_order: u8,
-    // 0 for a free lot touching a building on its front row, else 1: within a road side, growth
-    // continues beside the buildings already there (`ZONE-20` rule G).
-    beside_order: u8,
+    // A parcel's place along its edge (its attachment's `frontage_t`, non-negative, as bits).
+    place: u32,
     cell_x: usize,
     width_cells: usize,
     depth_cells: usize,
     zone_profile_runtime_id: u16,
-    parcel_id: u64,
+    parcel_id: LandId,
 }
 
 impl DemandSpawnCandidateSortKey {
-    fn from_resolved(placement: &ResolvedPlacement, beside_building: bool) -> Self {
+    // A candidate on a parcel (round G2): its attachment's edge and side, then its place along
+    // the edge.
+    fn of_parcel(placement: &ResolvedPlacement) -> Self {
         Self {
             edge_idx: placement.edge_idx,
             side_order: spawn_side_order(placement.side),
-            beside_order: u8::from(!beside_building),
+            place: placement.frontage_t.max(0.0).to_bits(),
             cell_x: placement.cell_x,
             width_cells: placement.width_cells,
             depth_cells: placement.depth_cells,
@@ -2718,6 +2309,9 @@ impl DemandSpawnCandidateSortKey {
 #[derive(Default)]
 struct DemandSpawnCandidateSortBuckets {
     availability: [SpawnSiteAvailability; 3],
+    // The free land the parcel scan read (round G2): the keys its site solves may be cached
+    // under, for the prune.
+    parcel_lands: Vec<u64>,
     residential: Vec<(DemandSpawnCandidateSortKey, DemandSpawnCandidate)>,
     commercial: Vec<(DemandSpawnCandidateSortKey, DemandSpawnCandidate)>,
     industrial: Vec<(DemandSpawnCandidateSortKey, DemandSpawnCandidate)>,
@@ -2745,6 +2339,7 @@ impl DemandSpawnCandidateSortBuckets {
         self.residential.extend(other.residential);
         self.commercial.extend(other.commercial);
         self.industrial.extend(other.industrial);
+        self.parcel_lands.extend(other.parcel_lands);
     }
 
     fn finish(mut self) -> DemandSpawnCandidatesByUse {
@@ -2773,6 +2368,28 @@ fn sort_demand_spawn_candidates(
     candidates: &mut [(DemandSpawnCandidateSortKey, DemandSpawnCandidate)],
 ) {
     candidates.sort_unstable_by_key(|left| left.0);
+}
+
+// The tuple an asset is preferred by on a lot or a parcel, least first (round G2 shares it): the
+// commercial priority, the store rank, an ordinary asset after one declaring a retired corner side
+// (`AssetEntry::retired_corner_side`), then the stable hashes of the land, its generation and the
+// asset's family and id. `O(1)`, no allocation.
+fn spawn_selection_key(
+    priority: usize,
+    candidate: &SpawnAssetCandidate,
+    profile: u16,
+    land: u64,
+    generation: u32,
+) -> (usize, u32, bool, u64, &str, u64, &str) {
+    (
+        priority,
+        candidate.store_rank,
+        !candidate.params.retired_corner_side,
+        stable_parcel_selection_hash(profile, land, generation, &candidate.family_key),
+        candidate.family_key.as_str(),
+        stable_parcel_selection_hash(profile, land, generation, &candidate.qualified_id),
+        candidate.qualified_id.as_str(),
+    )
 }
 
 fn spawn_side_order(side: i8) -> u8 {
@@ -2819,11 +2436,6 @@ pub(crate) struct ExplicitSiteSnapshot {
 }
 
 impl ExplicitSiteSnapshot {
-    /// [`BuildingAllocator::has_explicit_cell_sites`] at the snapshot.
-    pub(crate) fn any(&self) -> bool {
-        !self.sites.is_empty()
-    }
-
     /// [`BuildingAllocator::first_explicit_site_lot`] at the snapshot (prepared index): the
     /// lowest-index site other than `ignore` of the candidate chunks whose lot bounds meet
     /// `min`..`max` and whose lot passes `test`. O(sites in the chunks the bounds touch, widened
@@ -2868,31 +2480,6 @@ impl ExplicitSiteSnapshot {
         first
     }
 
-    /// [`BuildingAllocator::cell_footprint_overlaps_explicit_site`] at the snapshot.
-    /// O(explicit sites).
-    pub(crate) fn cell_footprint_overlaps(
-        &self,
-        footprint: &PolygonFootprint,
-        zone_cell_m: f32,
-    ) -> bool {
-        let (min, max) = (footprint.min, footprint.max);
-        let [min_x, min_z, max_x, max_z] = lot_candidate_chunks(
-            (min.x, min.y, max.x, max.y),
-            self.max_lot_radius_cells,
-            zone_cell_m,
-        );
-        self.sites.iter().any(|site| {
-            let (x, z) = site.chunk;
-            let (site_min_x, site_min_z, site_max_x, site_max_z) = site.lot_bounds;
-            (min_x..=max_x).contains(&x)
-                && (min_z..=max_z).contains(&z)
-                && !(site_min_x > max.x
-                    || site_max_x < min.x
-                    || site_min_z > max.y
-                    || site_max_z < min.y)
-                && footprint.overlaps(&PolygonFootprint::new(&site.lot))
-        })
-    }
 }
 
 #[cfg(test)]
@@ -2945,7 +2532,7 @@ mod tests {
     fn spawn_candidate(parcel_id: u64) -> DemandSpawnCandidate {
         DemandSpawnCandidate {
             action: DemandSpawnAction {
-                parcel_id,
+                parcel_id: LandId::from_raw(parcel_id),
                 asset_id: "test:asset".to_owned(),
             },
         }
@@ -2983,8 +2570,8 @@ mod tests {
             .push(super::super::site::BuildingSiteClient {
                 walls: None,
                 front_dir: Default::default(),
-                corner_side: None,
                 ramps: Default::default(),
+                yard: Default::default(),
                 planting_world: Vec::new(),
                 footprint_world: square_footprint(0.0, 0.0, 10.0, 10.0),
                 lot_footprint_world: [
@@ -3003,7 +2590,7 @@ mod tests {
             zone_profile_runtime_id: 1,
             zone_type: ZoneType::Residential,
             initial_level: 1,
-            parcel_id: 2,
+            parcel_id: LandId::from_raw(2),
             edge_idx: 0,
             side: 1,
             cell_x: 0,
@@ -3016,8 +2603,7 @@ mod tests {
             frontage_t: 0.5,
             side_offset_m: 5.5,
             front_gap_m: [0.0; 3],
-            side_road: None,
-            plot: None,
+            plot_choice: None,
         };
         let overlapping = ResolvedPlacement {
             build_generation: 0,
@@ -3026,7 +2612,7 @@ mod tests {
             zone_profile_runtime_id: 1,
             zone_type: ZoneType::Residential,
             initial_level: 1,
-            parcel_id: 3,
+            parcel_id: LandId::from_raw(3),
             edge_idx: 0,
             side: 1,
             cell_x: 0,
@@ -3039,8 +2625,7 @@ mod tests {
             frontage_t: 0.5,
             side_offset_m: 5.5,
             front_gap_m: [0.0; 3],
-            side_road: None,
-            plot: None,
+            plot_choice: None,
         };
 
         assert!(!allocator.placement_overlaps_existing_flat_support(&touching));
@@ -3069,12 +2654,12 @@ mod tests {
                 DemandSpawnCandidateSortKey {
                     edge_idx: 3,
                     side_order: 0,
-                    beside_order: 1,
+                    place: 0,
                     cell_x: 0,
                     width_cells: 2,
                     depth_cells: 2,
                     zone_profile_runtime_id: 1,
-                    parcel_id: 10,
+                    parcel_id: LandId::from_raw(10),
                 },
                 spawn_candidate(10),
             ),
@@ -3082,12 +2667,12 @@ mod tests {
                 DemandSpawnCandidateSortKey {
                     edge_idx: 2,
                     side_order: 1,
-                    beside_order: 1,
+                    place: 0,
                     cell_x: 0,
                     width_cells: 2,
                     depth_cells: 2,
                     zone_profile_runtime_id: 1,
-                    parcel_id: 20,
+                    parcel_id: LandId::from_raw(20),
                 },
                 spawn_candidate(20),
             ),
@@ -3095,12 +2680,12 @@ mod tests {
                 DemandSpawnCandidateSortKey {
                     edge_idx: 2,
                     side_order: 0,
-                    beside_order: 1,
+                    place: 0,
                     cell_x: 1,
                     width_cells: 2,
                     depth_cells: 2,
                     zone_profile_runtime_id: 1,
-                    parcel_id: 30,
+                    parcel_id: LandId::from_raw(30),
                 },
                 spawn_candidate(30),
             ),
@@ -3108,12 +2693,12 @@ mod tests {
                 DemandSpawnCandidateSortKey {
                     edge_idx: 2,
                     side_order: 0,
-                    beside_order: 1,
+                    place: 0,
                     cell_x: 0,
                     width_cells: 2,
                     depth_cells: 2,
                     zone_profile_runtime_id: 1,
-                    parcel_id: 40,
+                    parcel_id: LandId::from_raw(40),
                 },
                 spawn_candidate(40),
             ),
@@ -3122,44 +2707,10 @@ mod tests {
         sort_demand_spawn_candidates(&mut candidates);
         let parcel_ids: Vec<_> = candidates
             .iter()
-            .map(|(_, candidate)| candidate.action.parcel_id)
+            .map(|(_, candidate)| candidate.action.parcel_id.raw())
             .collect();
 
         assert_eq!(parcel_ids, vec![40, 30, 20, 10]);
-    }
-
-    // `ZONE-20` rule G: within a road side the free lot beside a building comes first, whatever
-    // its id; the order between roads and sides is unchanged.
-    #[test]
-    fn a_lot_beside_a_building_leads_its_road_side_only() {
-        let key = |edge_idx, side_order, beside_order, parcel_id| {
-            (
-                DemandSpawnCandidateSortKey {
-                    edge_idx,
-                    side_order,
-                    beside_order,
-                    cell_x: 0,
-                    width_cells: 2,
-                    depth_cells: 2,
-                    zone_profile_runtime_id: 1,
-                    parcel_id,
-                },
-                spawn_candidate(parcel_id),
-            )
-        };
-        let mut candidates = vec![
-            key(1, 0, 1, 1),
-            key(1, 0, 0, 9),
-            key(1, 1, 0, 2),
-            key(2, 0, 0, 3),
-            key(1, 0, 1, 4),
-        ];
-        sort_demand_spawn_candidates(&mut candidates);
-        let parcel_ids: Vec<_> = candidates
-            .iter()
-            .map(|(_, candidate)| candidate.action.parcel_id)
-            .collect();
-        assert_eq!(parcel_ids, vec![9, 1, 4, 2, 3]);
     }
 
     #[test]

@@ -3,8 +3,8 @@
 //! Reusable populated-city SQLite fixtures for short economy performance checks, and the
 //! `ROAD-68-K22` commit breakdown's saved cities.
 
-use super::PopulatedCity;
 use super::install_city_stock;
+use super::{LAND_NAME, PopulatedCity};
 use super::stock::{city_stock, stock_manifest_roots};
 use crate::nodes::sim::core::state::SimCore;
 use crate::simulation::core::config::WorldConfig;
@@ -23,9 +23,10 @@ use std::time::{Duration, Instant};
 // timed before it records `SIM-02` reads the control's cities under a shared key (the timing
 // runner prepares the control first and never lets a branch publish under it). The save format is
 // a revision input too (`TOOLS-35`): builds on different formats name their files apart, and the
-// metadata check still refuses a file whose saved format is not this build's.
-const FIXTURE_ALGORITHM_REVISION: &[u8] = b"perf-fixture-revision-v15";
-// Dev's recorded `SIM-02` day fingerprints, as this binary was built.
+// metadata check still refuses a file whose saved format is not this build's. The city's land is
+// a revision input too (`PARCEL-12` round F2, v16): its name keys the fixture and its files.
+const FIXTURE_ALGORITHM_REVISION: &[u8] = b"perf-fixture-revision-v16";
+// Dev's recorded `SIM-02` day fingerprints of the parcels' city, as this binary was built.
 const RECORDED_SIM02: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../tools/sim02_fingerprints.json"
@@ -192,13 +193,15 @@ fn load_fixture(residents: u32, cache_dir: &Path, fixture: Fixture) -> Populated
     load_snapshot_from_path(residents, &path, fixture)
 }
 
-// Every fixture's name carries its revision, so binaries with different keys share one cache
-// directory without overwriting each other's cities; a control and a candidate timed in one
-// session each keep their own (the commit city's revision includes the binary).
+// Every fixture's name carries its land and its revision, so binaries with different keys and
+// the two cities share one cache directory without overwriting each other's cities; a control
+// and a candidate timed in one session each keep their own (the commit city's revision includes
+// the binary).
 fn snapshot_path(residents: u32, cache_dir: &Path, fixture: Fixture) -> PathBuf {
     cache_dir.join(format!(
-        "{}_{residents}_{}.sqlite",
+        "{}_{}_{residents}_{}.sqlite",
         fixture.name(),
+        LAND_NAME,
         &fixture.revision()[..16]
     ))
 }
@@ -376,7 +379,8 @@ fn read_departures(path: &Path, residents: u32, fixture: Fixture) -> (u32, (i64,
     )
 }
 
-/// The revision the baseline and fiscal fixtures are keyed and named by (prepare reports print it).
+/// The revision the baseline and fiscal fixtures are keyed and named by (prepare reports print
+/// it).
 pub(super) fn fixture_revision() -> String {
     fixture_revision_at(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join(".."),
@@ -446,9 +450,14 @@ fn recorded_sim02_behaviour(recorded: &[u8]) -> Vec<u8> {
     serde_json::to_vec(&(value.get("v"), runs)).expect("SIM-02 runs serialize")
 }
 
-fn fixture_revision_at(repository: &Path, save_version: i64, recorded_sim02: &[u8]) -> String {
+fn fixture_revision_at(
+    repository: &Path,
+    save_version: i64,
+    recorded_sim02: &[u8],
+) -> String {
     let mut hasher = Sha256::new();
     hasher.update(FIXTURE_ALGORITHM_REVISION);
+    hasher.update(LAND_NAME.as_bytes());
     hasher.update(save_version.to_le_bytes());
     let behaviour = recorded_sim02_behaviour(recorded_sim02);
     hasher.update(behaviour.len().to_le_bytes());
@@ -701,7 +710,8 @@ fn snapshot_revision_rejects_changed_economy_demand_and_assets() {
 #[test]
 fn snapshot_revision_follows_the_recorded_sim02_days() {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    let recorded: serde_json::Value = serde_json::from_slice(RECORDED_SIM02).unwrap();
+    let recorded: serde_json::Value =
+        serde_json::from_slice(RECORDED_SIM02).unwrap();
     let key = |value: &serde_json::Value| {
         fixture_revision_at(
             &repository,

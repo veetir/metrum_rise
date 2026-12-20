@@ -2,6 +2,7 @@
 
 //! Shared allocator fixtures, asset registration, and startup-demand setup.
 
+use crate::simulation::zoning::ZoningProfileRegistry;
 use super::*;
 
 pub(super) fn zone_bucket(zone: ZoneType) -> usize {
@@ -22,7 +23,7 @@ pub(crate) fn indexed_test_building(asset_id: String, zone_type: ZoneType, idx: 
         width_cells: 3,
         depth_cells: 3,
         zone_profile_runtime_id: 0,
-        parcel_id: idx.max(0) as u64,
+        parcel_id: LandId::from_raw(idx.max(0) as u64),
         applicant_seed: 0,
         zone_type,
         facing_dir: Vector2::new(0.0, 1.0),
@@ -31,7 +32,7 @@ pub(crate) fn indexed_test_building(asset_id: String, zone_type: ZoneType, idx: 
         front_gap_m: [0.0; 3],
         is_deserted: false,
         budget_distress: false,
-        side_road: None,
+        plot_choice: None,
         edge_idx: 0,
         side: 1,
         cell_x: idx.max(0) as usize,
@@ -84,69 +85,6 @@ pub(super) fn compiled_flat_test_terrain(
     let terrain = flat_test_terrain();
     network.roadbed.compile_dirty(graph);
     terrain
-}
-
-pub(super) fn paint_zone_rect(
-    zoning: &mut crate::simulation::zoning::ZoningSystem,
-    graph: &RegionGraph,
-    x0: f32,
-    z0: f32,
-    x1: f32,
-    z1: f32,
-    zone: ZoneType,
-) {
-    let runtime_id = zoning
-        .profiles
-        .default_runtime_id_for_zone_type(zone)
-        .unwrap_or(0);
-    let min_x = x0.min(x1);
-    let max_x = x0.max(x1);
-    let min_z = z0.min(z1);
-    let max_z = z0.max(z1);
-    let parcel_ids: Vec<u64> = zoning
-        .parcels()
-        .iter()
-        .filter(|parcel| {
-            let center = parcel.center();
-            center.x >= min_x && center.x <= max_x && center.y >= min_z && center.y <= max_z
-        })
-        .map(|parcel| parcel.id().raw())
-        .collect();
-    for parcel_id in parcel_ids {
-        if let Some(parcel) = zoning.parcel_by_raw_id_mut(parcel_id) {
-            parcel.set_zone_profile_runtime_id(runtime_id);
-        }
-    }
-    for edge_idx in 0..graph.edge_count() {
-        let edge = graph.edge(edge_idx);
-        if edge.deleted || edge.physical_length < 20.0 || edge.physical_geometry.len() < 2 {
-            continue;
-        }
-        let count = (edge.physical_length / 20.0).floor() as usize;
-        for side in [1_i8, -1_i8] {
-            for i in 0..count {
-                let s_m = (i as f32 + 0.5) * 20.0;
-                let t = s_m / edge.physical_length;
-                let geometry = crate::simulation::zoning::parcels::geometry_from_attachment(
-                    graph, edge_idx, side, t, 20.0, 30.0,
-                );
-                let center = geometry.center;
-                if center.x < min_x || center.x > max_x || center.y < min_z || center.y > max_z {
-                    continue;
-                }
-                let _ = zoning.restore_parcel_from_attachment(
-                    edge_idx as u64 * 10_000 + side.max(0) as u64 * 1_000 + i as u64 + 1,
-                    edge_idx,
-                    side,
-                    t,
-                    20.0,
-                    30.0,
-                    runtime_id,
-                    graph,
-                );
-            }
-        }
-    }
 }
 
 /// Registers a minimal 1×1 building asset for the given zone type so placement tests pass.
@@ -309,38 +247,79 @@ pub(super) fn register_test_power_service_asset(
     format!("{pack_id}:{asset_id}")
 }
 
-pub(super) fn execute_startup_demand_building_pass(
+// Gives the registered asset `qualified_id` (`pack:asset`) the 6 m x 8 m structure box behind
+// its door that the demand tests' assets have (`PARCEL-12`, round p12-P1-2): without one no land
+// use's recipe makes its plots and no parcel offers it (round p12-P1-4).
+pub(super) fn give_structure_box(allocator: &mut BuildingAllocator, qualified_id: &str) {
+    let (pack_id, _) = qualified_id.split_once(':').expect("a qualified asset id");
+    let mut manifest = allocator.registry.get(qualified_id).unwrap().manifest.clone();
+    manifest.mesh_parts = vec![MeshPart {
+        imported_bounds: Some([[-3.0, 0.0, -7.5], [3.0, 6.0, 0.5]]),
+        ..MeshPart::single_lod0("main", "lod0.glb")
+    }];
+    allocator.registry.register(pack_id, manifest, String::new());
+}
+
+// Places `asset_id` of `zone_type` on the free parcel `land` of `book` as the game places a
+// queued spawn on parcels (`execute_single_demand_spawn_action` with the book), on flat ground;
+// the new building's index (round p12-P1-4).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn spawn_on_free_parcel(
     allocator: &mut BuildingAllocator,
-    zoning: &mut crate::simulation::zoning::ZoningSystem,
-    agents: &mut AgentSystem,
-    households: &mut HouseholdSystem,
-    logistics: &mut ShipmentSystem,
+    book: &mut crate::simulation::parcels::book::ParcelBook,
+    zone_cell_m: f32,
+    profiles: &ZoningProfileRegistry,
     network: &mut TransitNetwork,
     graph: &RegionGraph,
-) {
-    use crate::simulation::economy::demand::DemandSystem;
-
-    let mut demand = DemandSystem::new();
+    zone_type: ZoneType,
+    land: LandId,
+    asset_id: &str,
+) -> Result<usize, String> {
+    use crate::simulation::economy::demand::{DemandSpawnAction, DemandSystem};
+    let demand = DemandSystem::new();
     let terrain = compiled_flat_test_terrain(network, graph);
-    for _ in 0..24 {
-        let building_count_before = allocator.buildings.len();
-        demand.run_hourly_pass(allocator, households, graph, zoning, 1_000.0);
-        allocator.execute_demand_building_actions(
-            &demand.building_actions,
-            zoning,
-            agents,
-            households,
-            logistics,
-            &mut 0.0,
-            graph,
-            network,
-            &terrain,
-            demand.runtime_catalog(),
-            demand.runtime_tuning(),
-            &mut (),
-        );
-        if allocator.buildings.len() > building_count_before {
-            break;
-        }
+    let action = DemandSpawnAction {
+        parcel_id: land,
+        asset_id: asset_id.to_owned(),
+    };
+    let execution = allocator.execute_single_demand_spawn_action(
+        zone_type,
+        &action,
+        None,
+        Some(book),
+        zone_cell_m,
+        profiles,
+        graph,
+        &network.lane_system,
+        &network.roadbed,
+        &terrain,
+        demand.runtime_catalog(),
+        demand.runtime_tuning(),
+    );
+    let of_use = match zone_type {
+        ZoneType::Commercial => execution.commercial,
+        ZoneType::Industrial => execution.industrial,
+        _ => execution.residential,
+    };
+    match of_use.spawn_executed {
+        1 => Ok(allocator.buildings.len() - 1),
+        _ => Err(format!("{:?}", of_use.spawn_rejections)),
+    }
+}
+
+// A Street stroke of `zone`'s low land use on both sides of a test street laid along +x from
+// the origin, between `x0` and `x1` metres (`zone_stretch_in` 20 m off the centre line on each
+// side): the parcels' twin of `paint_zone_rect` over a rectangle that holds both sides of that
+// stretch (round p12-P1-4).
+pub(super) fn zone_both_sides(
+    book: &mut crate::simulation::parcels::book::ParcelBook,
+    x0: f32,
+    x1: f32,
+    zone: ZoneType,
+) {
+    use crate::simulation::economy::demand::tests::zone_stretch_in;
+    let mm = |m: f32| (m * 1000.0).round() as i64;
+    for z in [-20_000, 20_000] {
+        zone_stretch_in(book, [mm(x0), z], [mm(x1), z], zone);
     }
 }

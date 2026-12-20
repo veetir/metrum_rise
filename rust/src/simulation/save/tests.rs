@@ -2,8 +2,8 @@
 
 //! Simulation snapshot persistence regressions.
 
-mod cell_zoning;
 
+use crate::simulation::parcels::{blocks::WorldFrame, book::ParcelBook};
 use super::*;
 use crate::assets::AssetManifest;
 use crate::assets::asset::{BuildingData, MeshPart, PlacementMode, ZoneClass};
@@ -48,10 +48,11 @@ use crate::simulation::vegetation::edits::{
     AuthoredPlant, VARIANT_FROM_SEED, VegetationCell, VegetationEdits, VegetationLayer,
 };
 use crate::simulation::water::WaterSystem;
-use crate::simulation::zoning::{ZoneType, ZoningSystem};
+use crate::simulation::zoning::{ZoneType};
 use godot::prelude::{Vector2, Vector3};
 use std::collections::VecDeque;
 use std::fs;
+use crate::simulation::buildings::allocator::LandId;
 
 fn temp_path(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!(
@@ -138,7 +139,7 @@ fn register_test_asset(
 }
 
 #[test]
-fn loaded_runtime_preserves_saved_road_grade_and_frontage() {
+fn loaded_runtime_preserves_saved_road_grade() {
     let config = WorldConfig::new(256.0, 256.0, 10.0, 10.0);
     let mut graph = RegionGraph::new();
     let points = vec![Vector3::new(-40.0, 1.0, 0.0), Vector3::new(40.0, 3.0, 0.0)];
@@ -172,10 +173,6 @@ fn loaded_runtime_preserves_saved_road_grade_and_frontage() {
         sidewalks: crate::simulation::network::graph::SidewalkSides::BOTH,
         roundabout: None,
     });
-    let mut zoning = ZoningSystem::new(&config);
-    zoning
-        .restore_parcel_from_attachment(1, edge_idx, 1, 0.85, 20.0, 20.0, 0, &graph)
-        .unwrap();
     let mut network = TransitNetwork::new_for_world(&config);
     network::rebuild_loaded_graph_runtime(&graph, &mut network).unwrap();
     network.lane_system.rebuild(&mut graph);
@@ -185,21 +182,6 @@ fn loaded_runtime_preserves_saved_road_grade_and_frontage() {
     assert_eq!(graph.edge(edge_idx).physical_geometry, points);
     assert_eq!(graph.edge(edge_idx).physical_length, length);
     assert!(network.roadbed.sections(edge_idx).is_some());
-    let parcel = &zoning.parcels()[0];
-    let mut restored = ZoningSystem::new(&config);
-    restored
-        .restore_parcel_from_attachment(
-            1,
-            edge_idx,
-            parcel.side(),
-            parcel.frontage_center_t(),
-            parcel.frontage_m(),
-            parcel.depth_m(),
-            0,
-            &graph,
-        )
-        .unwrap();
-    assert_eq!(restored.parcels()[0].front_center(), parcel.front_center());
 }
 
 fn snapshot_test_graph() -> (RegionGraph, usize) {
@@ -250,7 +232,7 @@ fn snapshot_test_building(
         width_cells: 3,
         depth_cells: 3,
         zone_profile_runtime_id: residential_profile,
-        parcel_id: 1,
+        parcel_id: LandId::from_raw(1),
         applicant_seed: 0,
         zone_type: ZoneType::Residential,
         facing_dir: Vector2::new(0.0, 1.0),
@@ -258,7 +240,7 @@ fn snapshot_test_building(
         side_offset: 1.0,
         front_gap_m: [0.0; 3],
         budget_distress: false,
-        side_road: None,
+        plot_choice: None,
         is_deserted: false,
         edge_idx: edge_id,
         side: 1,
@@ -528,14 +510,48 @@ fn sqlite_round_trip_preserves_authoritative_state() {
     let (mut graph, edge_id) = snapshot_test_graph();
     let n0 = graph.edge(edge_id).start_node;
     let n1 = graph.edge(edge_id).end_node;
-    let mut zoning = ZoningSystem::new(&config);
-    let residential_profile = zoning
-        .profiles
+    let profiles = crate::simulation::zoning::load_builtin_profile_registry().unwrap();
+    let residential_profile = profiles
         .default_runtime_id_for_zone_type(ZoneType::Residential)
         .expect("residential runtime id");
-    zoning
-        .restore_parcel_from_attachment(1, edge_id, 1, 0.5, 39.0, 40.0, residential_profile, &graph)
-        .expect("save test parcel");
+    // The land on parcels (`PARCEL-12` round p12-P1-6): a Street stroke zones the street's north
+    // side; building 0 stands on its first free parcel, built with a rectangle, and the pending
+    // spawn names the free parcel the cut leaves beside it.
+    let mut parcels = {
+        let mut road_surface = crate::simulation::network::roadbed::RoadbedSystem::new(512.0);
+        road_surface.compile_dirty(&graph);
+        ParcelBook::from_roads(WorldFrame::of_world(&config), &graph, &road_surface)
+    };
+    crate::simulation::economy::demand::tests::zone_stretch_in(
+        &mut parcels,
+        [-20_000, 10_000],
+        [20_000, 10_000],
+        ZoneType::Residential,
+    );
+    let land = crate::simulation::economy::demand::tests::free_land(&parcels, ZoneType::Residential);
+    let free_key = |land: LandId| match land.kind() {
+        crate::simulation::buildings::allocator::LandKind::Free(key) => key,
+        other => panic!("free land: {other:?}"),
+    };
+    let built_parcel = {
+        let free = parcels.free_parcel(free_key(land[0])).expect("a free parcel");
+        let (block, polygon) = (free.block, free.parcel.polygon.clone());
+        let record = crate::simulation::parcels::book::BuiltRecord {
+            polygon: parcels.to_world(block, &polygon).expect("its block"),
+            land_use: crate::simulation::parcels::land_use::LandUse::ResidentialLow,
+            build_generation: 0,
+        };
+        let site = crate::simulation::parcels::place::SavedSite {
+            block_origin: [0, 0],
+            anchor: [0, 10_000],
+            dir: [1, 0],
+            along: -15_000,
+            across: 30_000,
+        };
+        parcels.add_built_site(record, site)
+    };
+    let spawn_land =
+        crate::simulation::economy::demand::tests::free_land(&parcels, ZoneType::Residential)[0];
     let mut pollution = PollutionSystem::new(&config);
     pollution.grid.data[0] = 3.0;
     pollution.back.data[1] = 4.0;
@@ -567,12 +583,13 @@ fn sqlite_round_trip_preserves_authoritative_state() {
         residential_profile,
         residential_asset,
     ));
+    allocator.buildings[0].parcel_id = LandId::built(built_parcel);
     allocator
-        .recompute_derived_transforms(&graph, &zoning)
+        .recompute_derived_transforms(&graph, config.zone_cell_m)
         .expect("transforms");
     // An explicit site has no parcel/grid station; its fractional frontage owns placement.
     let mut explicit = allocator.buildings[0].clone();
-    explicit.parcel_id = 0;
+    explicit.parcel_id = LandId::NONE;
     explicit.frontage_t = 0.7;
     explicit.side = -1;
     explicit.center_x = 8.0;
@@ -581,7 +598,6 @@ fn sqlite_round_trip_preserves_authoritative_state() {
     explicit.support_height_m = 17.25;
     explicit.occupancy = 0;
     allocator.buildings.push(explicit);
-    world::repaint_building_occupancy(&mut zoning, &allocator).expect("occupancy");
     allocator.rebuild_zone_index();
     let resource_extraction = ResourceExtractionSystem::from_sites(vec![ExtractorSite {
         building_idx: 0,
@@ -954,7 +970,7 @@ fn sqlite_round_trip_preserves_authoritative_state() {
         due_minute: 1234,
         zone_type: ZoneType::Residential,
         action: DemandSpawnAction {
-            parcel_id: 42,
+            parcel_id: spawn_land,
             asset_id: "building.residential.save_test".to_owned(),
         },
         planned_day_index: 2,
@@ -1032,7 +1048,7 @@ fn sqlite_round_trip_preserves_authoritative_state() {
                 resource_deposits: &resource_deposits,
                 biome_map: &biome_map,
                 graph: &graph,
-                zoning: &zoning,
+                parcels: &parcels,
                 pollution: &pollution,
                 noise: &noise,
                 demand: &demand,
@@ -1473,7 +1489,7 @@ fn sqlite_round_trip_preserves_authoritative_state() {
     let loaded_pending = &loaded.pending_demand_spawns[0];
     assert_eq!(loaded_pending.due_minute, 1234);
     assert_eq!(loaded_pending.zone_type, ZoneType::Residential);
-    assert_eq!(loaded_pending.action.parcel_id, 42);
+    assert_eq!(loaded_pending.action.parcel_id, spawn_land);
     assert_eq!(
         loaded_pending.action.asset_id,
         "building.residential.save_test"
@@ -1497,15 +1513,12 @@ fn sqlite_round_trip_preserves_authoritative_state() {
         VehicleFrontageAccess::BothSides
     );
     assert_eq!(
-        loaded
-            .zoning
-            .profiles
-            .zone_type_for_runtime_id(loaded.zoning.parcels()[0].zone_profile_runtime_id()),
-        ZoneType::Residential
+        loaded.parcels.built().get(built_parcel).map(|built| built.land_use.zoning().0),
+        Some(ZoneType::Residential)
     );
     assert_eq!(loaded.allocator.buildings.len(), 2);
     let explicit = &loaded.allocator.buildings[1];
-    assert_eq!(explicit.parcel_id, 0);
+    assert_eq!(explicit.parcel_id, LandId::NONE);
     assert_eq!(explicit.frontage_t, 0.7);
     assert_eq!((explicit.center_x, explicit.center_y), (8.0, 20.0));
     assert_eq!(explicit.facing_dir, Vector2::new(0.0, -1.0));
@@ -1699,8 +1712,11 @@ fn sqlite_round_trip_preserves_authoritative_state() {
     );
 }
 
+// `PARCEL-12` round Z3a, decision D5: a building whose saved land is in the retired zoning lots'
+// range (non-zero, below bit 62) is refused at load by name; the save's own writer never makes
+// one, so the test writes the old id into the saved row.
 #[test]
-fn load_quarantines_invalid_legacy_saved_parcels() {
+fn a_building_on_a_retired_zoning_lot_is_refused_by_name() {
     let config = WorldConfig::new(256.0, 256.0, 10.0, 10.0);
     let time = TimeSystem::new();
     let terrain = TerrainSystem::from_world_config(&config);
@@ -1740,14 +1756,10 @@ fn load_quarantines_invalid_legacy_saved_parcels() {
         roundabout: None,
     });
 
-    let mut zoning = ZoningSystem::new(&config);
-    let residential_profile = zoning
-        .profiles
+    let profiles = crate::simulation::zoning::load_builtin_profile_registry().unwrap();
+    let residential_profile = profiles
         .default_runtime_id_for_zone_type(ZoneType::Residential)
         .expect("residential runtime id");
-    zoning
-        .restore_parcel_from_attachment(1, edge_id, 1, 0.5, 20.0, 20.0, residential_profile, &graph)
-        .expect("initial parcel is valid before legacy road edit");
 
     let mut allocator = BuildingAllocator::new();
     let residential_asset = register_test_asset(
@@ -1765,7 +1777,7 @@ fn load_quarantines_invalid_legacy_saved_parcels() {
         width_cells: 2,
         depth_cells: 2,
         zone_profile_runtime_id: residential_profile,
-        parcel_id: 1,
+        parcel_id: LandId::NONE,
         applicant_seed: 0,
         zone_type: ZoneType::Residential,
         facing_dir: Vector2::new(0.0, 1.0),
@@ -1773,7 +1785,7 @@ fn load_quarantines_invalid_legacy_saved_parcels() {
         side_offset: 1.0,
         front_gap_m: [0.0; 3],
         budget_distress: false,
-        side_road: None,
+        plot_choice: None,
         is_deserted: false,
         edge_idx: edge_id,
         side: 1,
@@ -1818,7 +1830,6 @@ fn load_quarantines_invalid_legacy_saved_parcels() {
         pending_redevelopment: false,
         rezone_grace_days_remaining: 0,
     });
-    world::repaint_building_occupancy(&mut zoning, &allocator).expect("occupancy");
 
     let households = HouseholdSystem::new();
     let logistics = ShipmentSystem::new();
@@ -1831,35 +1842,9 @@ fn load_quarantines_invalid_legacy_saved_parcels() {
     let service_policy = CityServicePolicy::default();
     let fiscal_policy = CityFiscalPolicy::default();
     let budget_history = VecDeque::new();
-    let mut pending_demand_spawns = VecDeque::new();
-    pending_demand_spawns.push_back(PendingDemandSpawnAction {
-        id: 0,
-        due_minute: 10,
-        zone_type: ZoneType::Residential,
-        action: DemandSpawnAction {
-            parcel_id: 1,
-            asset_id: "test:legacy_overlap_residential".to_owned(),
-        },
-        planned_day_index: 1,
-        planned_minute_of_day: 10,
-        permit: Default::default(),
-        counted: false,
-    });
-    pending_demand_spawns.push_back(PendingDemandSpawnAction {
-        id: 0,
-        due_minute: 20,
-        zone_type: ZoneType::Residential,
-        action: DemandSpawnAction {
-            parcel_id: 3,
-            asset_id: "test:legacy_overlap_residential".to_owned(),
-        },
-        planned_day_index: 1,
-        planned_minute_of_day: 20,
-        permit: Default::default(),
-        counted: false,
-    });
+    let pending_demand_spawns = VecDeque::new();
 
-    let path = temp_path("legacy_overlap");
+    let path = temp_path("retired_lot_land");
     save_to_sqlite(
         &path,
         SaveGameView {
@@ -1876,7 +1861,7 @@ fn load_quarantines_invalid_legacy_saved_parcels() {
             resource_deposits: &resource_deposits,
             biome_map: &crate::simulation::biome::BiomeMap::from_world_config(&config),
             graph: &graph,
-            zoning: &zoning,
+            parcels: &ParcelBook::new(WorldFrame::of_world(&config)),
             pollution: &pollution,
             noise: &noise,
             demand: &demand,
@@ -1897,65 +1882,18 @@ fn load_quarantines_invalid_legacy_saved_parcels() {
     )
     .expect("save");
 
-    {
-        let conn = rusqlite::Connection::open(&path).expect("open saved sqlite");
-        conn.execute(
-            "INSERT INTO network_nodes(node_id, x, y, z, node_type) VALUES (?1, ?2, ?3, ?4, ?5)",
-            rusqlite::params![2_i64, 0.0_f32, 0.0_f32, -80.0_f32, 0_i64],
-        )
-        .expect("insert crossing start node");
-        conn.execute(
-            "INSERT INTO network_nodes(node_id, x, y, z, node_type) VALUES (?1, ?2, ?3, ?4, ?5)",
-            rusqlite::params![3_i64, 0.0_f32, 0.0_f32, 80.0_f32, 0_i64],
-        )
-        .expect("insert crossing end node");
-        conn.execute(
-            "INSERT INTO network_edges(edge_id, start_node, end_node, primary_type, allowed_types, class, width, fwd_lanes, bkw_lanes, speed_limit, base_cost, physical_length, start_clip, end_clip, no_building_spawn, vehicle_frontage_access, sidewalks)
-             SELECT 1, 2, 3, primary_type, allowed_types, class, width, fwd_lanes, bkw_lanes, speed_limit, 160.0, 160.0, start_clip, end_clip, no_building_spawn, vehicle_frontage_access, sidewalks FROM network_edges WHERE edge_id = 0",
-            [],
-        )
-        .expect("insert crossing edge");
-        for physical in [0_i64, 1_i64] {
-            conn.execute(
-                "INSERT INTO network_edge_geometry(edge_id, point_index, x, y, z, physical) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                rusqlite::params![1_i64, 0_i64, 0.0_f32, 0.0_f32, -80.0_f32, physical],
-            )
-            .expect("insert crossing geometry start");
-            conn.execute(
-                "INSERT INTO network_edge_geometry(edge_id, point_index, x, y, z, physical) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                rusqlite::params![1_i64, 1_i64, 0.0_f32, 0.0_f32, 80.0_f32, physical],
-            )
-            .expect("insert crossing geometry end");
-        }
-        conn.execute(
-            "INSERT INTO zoning_parcels(parcel_id, edge_id, side, frontage_t, frontage_m, depth_m, profile_runtime_id)
-             SELECT 2, edge_id, side, 0.65, frontage_m, depth_m, profile_runtime_id FROM zoning_parcels WHERE parcel_id = 1",
-            [],
-        )
-        .expect("insert overlapping neighboring parcel");
-        conn.execute(
-            "INSERT INTO zoning_parcels(parcel_id, edge_id, side, frontage_t, frontage_m, depth_m, profile_runtime_id)
-             SELECT 3, edge_id, side, 0.80, frontage_m, depth_m, profile_runtime_id FROM zoning_parcels WHERE parcel_id = 1",
-            [],
-        )
-        .expect("insert second overlapping neighboring parcel");
-        for (parcel_id, frontage_t) in [(4_i64, 0.01_f32), (5, 0.99)] {
-            conn.execute(
-                "INSERT INTO zoning_parcels(parcel_id, edge_id, side, frontage_t, frontage_m, depth_m, profile_runtime_id)
-                 SELECT ?1, edge_id, side, ?2, frontage_m, depth_m, profile_runtime_id FROM zoning_parcels WHERE parcel_id = 1",
-                rusqlite::params![parcel_id, frontage_t],
-            )
-            .expect("insert parcel extending past road endpoint");
-        }
+    let conn = rusqlite::Connection::open(&path).expect("open saved sqlite");
+    conn.execute("UPDATE buildings SET parcel_id = 1", []).unwrap();
+    match load_from_sqlite(&path, &allocator.registry) {
+        Ok(_) => panic!("a building on a retired zoning lot loaded"),
+        Err(err) => assert!(
+            err.to_string()
+                .contains("building 0 stands on the retired zoning lot 1"),
+            "{err}"
+        ),
     }
-
-    let loaded = load_from_sqlite(&path, &allocator.registry).expect("load legacy overlap");
+    drop(conn);
     fs::remove_file(&path).ok();
-
-    assert_eq!(loaded.zoning.parcels().len(), 1);
-    assert_eq!(loaded.zoning.parcels()[0].id().raw(), 2);
-    assert!(loaded.allocator.buildings.is_empty());
-    assert!(loaded.pending_demand_spawns.is_empty());
 }
 
 #[test]
@@ -2772,7 +2710,7 @@ fn footpath_widths_round_trip_in_the_current_format() {
     conn.execute_batch(SCHEMA).unwrap();
     let maps = build_snapshot_maps(&graph, &BuildingAllocator::new()).unwrap();
     let tx = conn.transaction().unwrap();
-    assert_eq!(SAVE_VERSION, 135);
+    assert_eq!(SAVE_VERSION, 139);
     tx.execute(
         "INSERT INTO save_meta VALUES (?1, 0, 'test')",
         [SAVE_VERSION],

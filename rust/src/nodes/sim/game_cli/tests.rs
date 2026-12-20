@@ -10,6 +10,8 @@ use super::*;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
+mod zoned_record;
+
 fn args(words: &[&str]) -> Args {
     Args::parse(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>()).unwrap()
 }
@@ -136,6 +138,10 @@ fn a_street_scene_saves_the_same_bytes_and_answers_its_queries() {
     assert_eq!(plants.len(), core.allocator.buildings.len());
     assert_eq!(summary["buildings"], plants.len());
     assert!(plants.iter().all(|r| r["hedge_in_box"].as_u64() <= r["hedge"].as_u64()), "{plants:?}");
+    // `VEG-41` round V41c: the garden members among the planted plants, by name and place.
+    let garden = |r: &serde_json::Value| r["garden"].as_array().map(|g| g.len() as u64);
+    assert!(plants.iter().all(|r| garden(r) <= r["planted"].as_u64()), "{plants:?}");
+    assert_eq!(summary["garden"].as_u64(), Some(plants.iter().filter_map(garden).sum()));
     let (edges, _) = query::run(&mut core, &Default::default(), "edges", false, None).unwrap();
     assert!(!edges.is_empty());
     assert!(edges.iter().all(|r| r["kerb_in_box_m"].as_f64() <= r["kerb_m"].as_f64()), "{edges:?}");
@@ -157,6 +163,20 @@ fn a_street_scene_saves_the_same_bytes_and_answers_its_queries() {
     let (lots_free, summary) = query::run(&mut core, &Default::default(), "lots", true, None).unwrap();
     assert!(summary["free_lots"].as_u64() >= Some(3), "{summary}");
     assert!(lots_free.iter().all(|r| r["support_bits"].is_u64()));
+    // `PARCEL-12` round p12-F3: the scene's land is free parcels, and each one's lot verdict is
+    // the one `free_parcel_refusal` gives it (round X1)
+    let env = crate::simulation::buildings::allocator::BuildingSiteEnvironment {
+        road_surface: &core.transit_network.roadbed,
+        terrain: &core.heightmap,
+        parcels: Some(&core.parcels),
+    };
+    for row in &lots_free {
+        let key = row["lot"].as_u64().unwrap();
+        let land_use = core.parcels.free_parcel(key).and_then(|p| p.land_use).expect("a zoned free parcel");
+        let refusal = core.allocator.free_parcel_refusal(key, land_use, core.config.zone_cell_m, &core.zone_profiles, &core.region_graph,
+            core.demand.runtime_catalog(), env);
+        assert_eq!(row["lot_verdict"], refusal.unwrap_or_else(|| "ok".into()).as_str(), "{row}");
+    }
 }
 
 #[test]
@@ -246,7 +266,11 @@ fn staging_ops_and_clock_times_are_checked() {
         {"op": "drive", "seconds": 5, "trace": false}]}"#;
     assert!(SceneSpec::parse(ok).is_ok());
     for bad in [
-        r#"{"v": 1, "ops": ["paint"]}"#,
+        r#"{"v": 1, "ops": ["zone"]}"#,
+        r#"{"v": 1, "ops": [{"op": "paint", "value": "residential_low", "at": [0, 0]}]}"#,
+        r#"{"v": 1, "ops": [{"op": "zone", "value": "residential_low", "from": [0, 0]}]}"#,
+        r#"{"v": 1, "ops": [{"op": "zone", "value": "park", "block": [0, 0]}]}"#,
+        r#"{"v": 1, "ops": [{"op": "zone", "value": "erase", "block": [0, 0], "from": [0, 0], "to": [1, 0]}]}"#,
         r#"{"v": 1, "ops": [{"op": "run"}]}"#,
         r#"{"v": 1, "ops": [{"op": "run", "hours": 1, "until": "2:00:00"}]}"#,
         r#"{"v": 1, "ops": [{"op": "door_walkers", "at": [0.5]}]}"#,
@@ -284,7 +308,8 @@ fn door_walkers_walk_the_way_they_are_quoted() {
     let (trips, _) = query::run(&mut built.core, &built.clock, "trips", false, None).unwrap();
     assert_eq!(trips.len(), 2);
     let quoted = trips[0]["quote"]["door_m"].as_f64().unwrap();
-    assert!(quoted > 30.0, "the setback factory's way: {quoted}");
+    // on its parcel the recipe's plot gives the way 23.85 m (40 m down the cell lot's truck drive)
+    assert!(quoted > 20.0, "the setback factory's way: {quoted}");
     let mut report = Vec::new();
     stage::Stage { core: &mut built.core, lots: &built.lots, clock: &mut built.clock, report: &mut report }
         .apply(std::slice::from_ref(&walk))
@@ -384,4 +409,694 @@ fn drive_follows_each_truck_through_its_joins() {
         assert_eq!(turns.fold(0.0, f64::max), out["max_turn"].as_f64().unwrap(), "{truck}");
         assert!(rows.iter().any(|r| r["on_lane"] == true) && rows.iter().any(|r| r["on_lane"] == false));
     }
+}
+
+// `PARCEL-08` round G3 (bar G3-7), `PARCEL-09` round F2 (bar F2-6): a scene zones the land beside
+// its street by frontage lines through the game's line step (a stretch on each side of the world
+// cell's line at x = 0), puts one building on a named free parcel (by a point in it, then another
+// by its key), and reads the parcels back from its save: the built parcels with their buildings,
+// the free parcels left with their keys and land uses, and the lines.
+#[test]
+fn a_scene_zones_a_street_and_builds_on_a_named_plot() {
+    let dir = scratch("parcels");
+    let spec = SceneSpec::parse(
+        r#"{"v": 1, "streets": [{"points": [[-120, 0], [120, 0]]}], "packs": ["test"],
+        "ops": [{"op": "zone", "value": "residential_low", "from": [-110, 12], "to": [-1, 12]},
+                {"op": "zone", "value": "residential_low", "from": [1, 12], "to": [110, 12]},
+                {"op": "place_parcel", "asset": "kuopio-test:building.residential.house_1", "at": [-75, 25]},
+                {"op": "place_parcel", "asset": "kuopio-test:building.commercial.kiosk_1", "at": [60, 25]}]}"#,
+    )
+    .unwrap();
+    let (entries, _) = load_packs(&spec.packs, &dir).unwrap();
+    let mut built = build(&spec, &dir, &entries).unwrap();
+    let stage = &built.stage;
+    for row in &stage[..2] {
+        assert_eq!(row["op"], "zone");
+        assert_eq!(row["lines"], 1, "{row}");
+    }
+    assert_eq!(stage[1]["held"], 2, "{}", stage[1]);
+    let stage = &stage[1..];
+    assert_eq!(stage[1]["verdict"], "built", "{}", stage[1]);
+    let house_key = stage[1]["parcel"].as_u64().unwrap();
+    // a kiosk on land zoned for houses is not legal there
+    assert_eq!(stage[2]["verdict"], "refused", "{}", stage[2]);
+    assert_eq!(stage[2]["reason"], "NotLegal", "{}", stage[2]);
+
+    // the free parcels left, read before the save: a second house on one named by its key
+    let (rows, summary) = query::run(&mut built.core, &built.clock, "parcels", false, None).unwrap();
+    assert_eq!(summary["built_parcels"], 1, "{summary}");
+    assert!(summary["zoned"].as_u64() > Some(1), "{summary}");
+    // the widest left (the stretch's parcels are as wide as its length allows)
+    let free = rows
+        .iter()
+        .filter(|r| r["kind"] == "free" && r["land_use"] == "residential_low")
+        .max_by(|a, b| a["area"].as_f64().unwrap().total_cmp(&b["area"].as_f64().unwrap()))
+        .expect("a zoned free parcel");
+    assert_eq!(free["cut"], "residential_low", "{free}");
+    assert_ne!(free["parcel"].as_u64(), Some(house_key), "the built parcel is no longer free");
+    let key = free["parcel"].as_u64().unwrap();
+    let mut report = Vec::new();
+    let op = json!({"op": "place_parcel", "asset": "kuopio-test:building.residential.house_1", "parcel": key});
+    stage::Stage { core: &mut built.core, lots: &[], clock: &mut built.clock, report: &mut report }
+        .apply(&[op])
+        .unwrap();
+    assert_eq!(report[0]["verdict"], "built", "{}", report[0]);
+    assert_eq!(report[0]["parcel"].as_u64(), Some(key));
+
+    // read back from the save: two built parcels, each with its building, on its land
+    let save = dir.join("parcels.sqlite");
+    scene::save(&mut built.core, &save).unwrap();
+    let mut core = query::load_save(&save, &entries).unwrap();
+    let (rows, summary) = query::run(&mut core, &Default::default(), "parcels", false, None).unwrap();
+    assert_eq!(summary["built_parcels"], 2, "{summary}");
+    assert_eq!(summary["lines"], 2, "{summary}");
+    assert_eq!(rows.iter().filter(|r| r["kind"] == "line").count(), 2);
+    let built_rows: Vec<&serde_json::Value> = rows.iter().filter(|r| r["kind"] == "built").collect();
+    for (row, placed) in built_rows.iter().zip([&stage[1], &report[0]]) {
+        assert_eq!(row["built"], placed["built"], "{row}");
+        assert_eq!(row["building"], placed["building"], "{row}");
+        assert_eq!(row["land_use"], "residential_low");
+        let building = &core.allocator.buildings[row["building"].as_u64().unwrap() as usize];
+        assert_eq!(building.asset_id, "kuopio-test:building.residential.house_1");
+    }
+    assert!(rows.iter().filter(|r| r["kind"] == "free").all(|r| r["parcel"].as_u64() != Some(key)));
+    // `--box` keeps the parcels meeting it
+    let area = Some([-70.0, 0.0, -50.0, 40.0]);
+    let (boxed, _) = query::run(&mut core, &Default::default(), "parcels", false, area).unwrap();
+    assert!(!boxed.is_empty() && boxed.len() < rows.len(), "{} of {}", boxed.len(), rows.len());
+}
+
+// `PARCEL-42` (`docs/parcels.md` 20.33): `grow_full` fills a street's zoned land through
+// growth's own execution (houses on one stretch, shops on the other, a shop on the lot cut at
+// its landing), and the land query measures each building's land against its need: what the
+// land is of the free cut from nothing, its extent along its street at least its need's width
+// and its frontage on that street, with the excess the difference; a building on a lot names
+// its level targets and those its lot refuses (round UN3); a full town takes no more.
+#[test]
+fn the_land_query_measures_each_buildings_land_against_its_need() {
+    let dir = scratch("land");
+    let spec = SceneSpec::parse(
+        r#"{"v": 1, "streets": [{"points": [[-120, 0], [120, 0]]}], "packs": ["test"],
+        "ops": [{"op": "zone", "value": "residential_low", "from": [-110, 12], "to": [-1, 12]},
+                {"op": "zone", "value": "commercial_low", "from": [1, 12], "to": [110, 12]},
+                "grow_full"]}"#,
+    )
+    .unwrap();
+    let (entries, _) = load_packs(&spec.packs, &dir).unwrap();
+    let mut built = build(&spec, &dir, &entries).unwrap();
+    let grown = built.stage.last().unwrap().clone();
+    assert_eq!(grown["op"], "grow_full");
+    let placed = grown["placed"].as_u64().unwrap();
+    assert!(placed >= 2, "{grown}");
+    let (rows, summary) = query::run(&mut built.core, &built.clock, "land", false, None).unwrap();
+    let lands: Vec<&serde_json::Value> = rows.iter().filter(|r| r["kind"] == "built").collect();
+    assert_eq!(lands.len() as u64, placed);
+    assert_eq!(summary["buildings"].as_u64(), Some(placed), "{summary}");
+    for row in &lands {
+        assert_ne!(row["is"], "other", "{row}");
+        let (width, need) = (row["width"].as_f64().unwrap(), row["need"][0].as_f64().unwrap());
+        assert!(width >= need - 0.01, "{row}");
+        assert!(row["front"].as_f64().unwrap() >= need - 0.01, "{row}");
+        assert!((row["excess"]["width"].as_f64().unwrap() - (width - need)).abs() < 1e-9, "{row}");
+        // round UN3: a building on a lot names its level targets and those its lot refuses
+        let on_lot = row["is"] == "lot";
+        assert_eq!(row["level_targets"].is_u64(), on_lot, "{row}");
+        assert_eq!(row["level_refused_by_lot"].is_array(), on_lot, "{row}");
+    }
+    assert!(lands.iter().any(|r| r["is"] == "lot"), "a building on a lot");
+    for land_use in ["residential_low", "commercial_low"] {
+        let of = &summary["by_land_use"][land_use];
+        assert!(of["buildings"].as_u64() >= Some(1), "{summary}");
+        assert!(of["bound_same_mix"].as_u64() >= of["buildings"].as_u64(), "{summary}");
+        assert!(of["land_width_m"].as_f64() >= of["need_width_m"].as_f64(), "{summary}");
+        assert!(of["level_refused_by_lot"].as_u64() <= of["level_targets_on_lots"].as_u64());
+    }
+    let mut report = Vec::new();
+    stage::Stage { core: &mut built.core, lots: &[], clock: &mut built.clock, report: &mut report }
+        .apply(&[json!("grow_full")])
+        .unwrap();
+    assert_eq!(report[0]["placed"], 0, "{}", report[0]);
+}
+
+// `PARCEL-42` round YD2: a scene's `world.wave` lays its undulation over the plane, crest to
+// trough the range, period the wavelength along both axes; a wave without a positive wavelength
+// is refused.
+#[test]
+fn a_scene_world_lays_its_wave_over_the_plane() {
+    let dir = scratch("wave");
+    let spec = SceneSpec::parse(r#"{"v": 1, "world": {"climb": 0.0, "wave": [0.1, 32]}}"#).unwrap();
+    let built = build(&spec, &dir, &[]).unwrap();
+    let terrain = &built.core.heightmap;
+    let height = |x: f32, z: f32| {
+        let (gx, gz) = terrain.world_to_grid_coords(x, z);
+        terrain.get_height_interpolated(gx, gz)
+    };
+    let base = height(8.0, 0.0);
+    let heights = [height(0.0, 0.0), base, height(16.0, 0.0), height(16.0, 16.0), height(4.0, 0.0)];
+    assert!((height(0.0, 0.0) - base - 0.05).abs() < 1.0e-4, "a crest: {heights:?}");
+    assert!((height(16.0, 0.0) - base + 0.05).abs() < 1.0e-4, "a trough");
+    assert!((height(16.0, 16.0) - base - 0.05).abs() < 1.0e-4, "a crest");
+    let flat = SceneSpec::parse(r#"{"v": 1, "world": {"wave": [0.1, 0]}}"#).unwrap();
+    assert!(build(&flat, &dir, &[]).is_err());
+}
+
+// `PARCEL-42` round YD1 (`docs/parcels.md` 21.36): the paving query splits the land of each
+// building on a generated plot into the building, the paving and the rest, sampled on the
+// drawn ground's lattice, and measures the ground by zone. On a street that climbs 5 % a shop's
+// pad is level, its paving covers a part of its land only, the areas add up to the land's
+// (within the lattice's rounding of its outline), and the road's top before the land does not
+// stay level with the pad.
+#[test]
+fn the_paving_query_splits_a_shops_land_and_measures_its_ground() {
+    let dir = scratch("paving");
+    let spec = SceneSpec::parse(
+        r#"{"v": 1, "world": {"climb": 0.05, "across": 0.0},
+        "streets": [{"points": [[-120, 0], [120, 0]]}], "packs": ["test"],
+        "ops": [{"op": "zone", "value": "commercial_low", "from": [-30, 12], "to": [30, 12]},
+                "grow_full"]}"#,
+    )
+    .unwrap();
+    let (entries, _) = load_packs(&spec.packs, &dir).unwrap();
+    let mut built = build(&spec, &dir, &entries).unwrap();
+    let placed = built.stage.last().unwrap()["placed"].as_u64().unwrap();
+    assert!(placed >= 1, "{:?}", built.stage);
+    let (rows, summary) = query::run(&mut built.core, &built.clock, "paving", false, None).unwrap();
+    assert_eq!(rows.len() as u64, placed);
+    assert_eq!(summary["shop"]["buildings"].as_u64(), Some(placed), "{summary}");
+    let number = |v: &serde_json::Value| v.as_f64().unwrap();
+    for row in &rows {
+        let areas = &row["areas"];
+        let land = number(&areas["land_m2"]);
+        let parts = number(&areas["building_m2"]) + number(&areas["paved_m2"])
+            + number(&areas["unpaved_m2"]);
+        assert!((land - parts).abs() < 0.01 && land > 100.0, "{row}");
+        let share = number(&areas["paved_share"]);
+        assert!(share > 1.0 && share < 99.0, "{row}");
+        // the pad is level; the land beside it is not
+        assert_eq!(number(&row["pad"]["graded"]["over_5m"]), 0.0, "{row}");
+        assert!(number(&row["pad"]["base"]["over_5m"]) > 0.2, "{row}");
+        assert!(number(&row["around"]["graded"]["over_5m"]) > 0.0, "{row}");
+        // the street climbs past the level pad
+        let rise = &row["street"]["rise_whole_width"];
+        assert!(number(&rise[1]) - number(&rise[0]) > 0.5, "{row}");
+        assert!(number(&row["street"]["eased_ramp_holds_m"]) > 0.0, "{row}");
+        // what the site grades: a pad inside the recipe rectangle, a bank beside it; the
+        // level ground joined to the pad holds the pad's unpaved part and little more here
+        let grading = &row["grading"];
+        assert!(number(&grading["pad_m2"]) > 0.0, "{row}");
+        assert!(number(&grading["pad_m2"]) < number(&grading["lot_m2"]), "{row}");
+        assert!(number(&grading["tie_in_reach_m"]) > 0.0, "{row}");
+        assert!(number(&grading["tie_in_fall_m"]) > 0.0, "{row}");
+        assert!(number(&areas["level_joined_m2"]) >= number(&areas["unpaved_pad_m2"]), "{row}");
+        assert!(number(&areas["rule_share"]) >= share, "{row}");
+        assert!(number(&areas["rule_share"]) < 99.0, "{row}");
+        assert!(row["neighbours"].is_array(), "{row}");
+    }
+}
+
+// The review of 2026-12-09 (`docs/parcels.md` 20.24, round Q1): the parcels query gives a row
+// per zoned block, with its outline, edge kinds, zoning and the input a test cuts again, and a
+// row per piece of its land in no parcel, with its reason; here the large land north of the
+// street zoned whole by the Block click: the land behind the houses' 40 m (within the reach,
+// past the strips' depth), and no unzoned frontage.
+#[test]
+fn the_parcels_query_gives_the_blocks_and_the_land_in_no_parcel() {
+    let dir = scratch("parcel_blocks");
+    let spec = SceneSpec::parse(
+        r#"{"v": 1, "streets": [{"points": [[-120, 0], [120, 0]]}], "packs": ["test"],
+        "ops": [{"op": "zone", "value": "residential_low", "block": [-60, 12]}]}"#,
+    )
+    .unwrap();
+    let (entries, _) = load_packs(&spec.packs, &dir).unwrap();
+    let mut built = build(&spec, &dir, &entries).unwrap();
+    let (rows, summary) = query::run(&mut built.core, &built.clock, "parcels", false, None).unwrap();
+    let blocks: Vec<&serde_json::Value> = rows.iter().filter(|r| r["kind"] == "block").collect();
+    assert_eq!(blocks.len() as u64, summary["blocks"].as_u64().unwrap(), "{summary}");
+    assert_eq!(summary["blocks"], summary["painted_blocks"], "{summary}");
+    for b in &blocks {
+        let n = b["outline"].as_array().unwrap().len();
+        assert_eq!(b["edges"].as_array().unwrap().len(), n, "{b}");
+        assert_eq!(b["input"]["outline"].as_array().unwrap().len(), n, "{b}");
+        assert!(b["cuts"][0]["zoned_m"].as_f64() >= Some(70.0), "{b}");
+    }
+    let why: Vec<&str> = (rows.iter().filter(|r| r["kind"] == "unparcelled"))
+        .map(|r| r["why"].as_str().unwrap())
+        .collect();
+    assert!(why.contains(&"behind the zoned land"), "{why:?}");
+    assert!(!why.contains(&"unzoned frontage"), "{why:?}");
+
+    // `--all-blocks` (round CL2): a row for every block that can hold parcels, the zoned ones as
+    // before with `zoned` true; since round U2b (20.32) the store's closed blocks and the book's
+    // zoned blocks of open land, so the unzoned land south of the street, no block, has no row
+    let (all, all_summary) = query::parcels::parcels(&mut built.core, None, true);
+    let all_blocks: Vec<&serde_json::Value> = all.iter().filter(|r| r["kind"] == "block").collect();
+    let book = &built.core.parcels;
+    let closed = (book.store().road_blocks().blocks.iter())
+        .filter(|b| b.land == crate::simulation::parcels::blocks::BlockLand::Closed)
+        .count();
+    let can_hold = closed + book.open_blocks().iter().count();
+    assert_eq!(all_blocks.len(), can_hold, "{all_summary}");
+    assert_eq!(all_summary["blocks"].as_u64(), Some(can_hold as u64), "{all_summary}");
+    let zoned: Vec<&&serde_json::Value> = all_blocks.iter().filter(|r| r["zoned"] == true).collect();
+    assert_eq!(zoned.len(), blocks.len());
+    for (a, b) in zoned.iter().zip(&blocks) {
+        assert_eq!(a["outline"], b["outline"]);
+    }
+    for b in all_blocks.iter().filter(|r| r["zoned"] == false) {
+        assert_eq!(b["cuts"].as_array().map(Vec::len), Some(0), "{b}");
+        assert_eq!(b["edges"].as_array().unwrap().len(), b["outline"].as_array().unwrap().len());
+    }
+    assert!(all_blocks.len() >= blocks.len(), "{all_summary}");
+}
+
+// Since round U2b (`PARCEL-39`, 20.32) the book holds the zoned blocks of open land, and
+// `--zoned-blocks` (round U1) is a no-op alias: the land north of the street zoned whole is one
+// block row of open land, not parted, with the outline of the maker of zoned blocks from nothing
+// on the book's lines, and its free parcels are that block's cut.
+#[test]
+fn the_parcels_query_lists_the_books_zoned_block_of_open_land() {
+    let dir = scratch("zoned_blocks");
+    let spec = SceneSpec::parse(
+        r#"{"v": 1, "streets": [{"points": [[-120, 0], [120, 0]]}], "packs": ["test"],
+        "ops": [{"op": "zone", "value": "residential_low", "block": [-60, 12]}]}"#,
+    )
+    .unwrap();
+    let (entries, _) = load_packs(&spec.packs, &dir).unwrap();
+    let mut built = build(&spec, &dir, &entries).unwrap();
+    let (rows, summary) = query::parcels::parcels(&mut built.core, None, false);
+    let blocks: Vec<&serde_json::Value> = rows.iter().filter(|r| r["kind"] == "block").collect();
+    assert_eq!(blocks.len(), 1, "{summary}");
+    assert_eq!(blocks[0]["parted"], false);
+    assert!(blocks[0]["land"].get("large").is_some(), "{}", blocks[0]["land"]);
+    let book = &built.core.parcels;
+    let land: Vec<_> = book.built().taken_iter().flat_map(|(_, l)| l.iter().cloned()).collect();
+    let made = book.store().zoned_blocks(book.lines(), &land);
+    assert_eq!(made.blocks.len(), 1);
+    let key = blocks[0]["block"].as_u64().unwrap();
+    assert_eq!(made.blocks[0].input.key, key);
+    assert_eq!(book.block(key), Some(&made.blocks[0]), "the maker's block from nothing");
+    let free = rows.iter().filter(|r| r["kind"] == "free" && r["block"] == key).count();
+    assert!(free > 0 && summary["free_parcels"] == free, "{summary}");
+}
+
+// `PARCEL-09` round F4 (step 5): the zoning tool driven as a player drives it: a drag of houses
+// along the street's north curb, its words and numbers; the hover there takes the same run; a
+// press far from the street takes nothing and says so; undo and redo of the drag; only the marked
+// stretch is parcelled and drawn.
+#[test]
+fn a_scene_drags_the_zoning_tool_as_a_player() {
+    let dir = scratch("drag");
+    let spec = SceneSpec::parse(
+        r#"{"v": 1, "streets": [{"points": [[-120, 0], [120, 0]]}], "packs": ["test"],
+        "ops": [{"op": "hover", "at": [60, 3]},
+                {"op": "drag", "value": "residential_low", "points": [[-100, 3], [-40, 3], [40, 3], [100, 3]]},
+                {"op": "drag", "value": "residential_low", "points": [[-100, 300], [100, 300]]},
+                {"op": "undo"},
+                {"op": "redo"}]}"#,
+    )
+    .unwrap();
+    let (entries, _) = load_packs(&spec.packs, &dir).unwrap();
+    let built = build(&spec, &dir, &entries).unwrap();
+    let stage = &built.stage;
+    let (hover, drag, far, undo, redo) = (&stage[0], &stage[1], &stage[2], &stage[3], &stage[4]);
+    assert_eq!(hover["found"], true, "{hover}");
+    assert!(hover["run_m"].as_f64() > Some(200.0), "the run is the street's whole side: {hover}");
+    assert_eq!((drag["active"].clone(), drag["written"].clone()), (true.into(), 1.into()), "{drag}");
+    assert!(drag["length_m"].as_f64() > Some(190.0), "{drag}");
+    let parcels = drag["parcels"].as_u64().unwrap();
+    assert!(parcels >= 4 && drag["line"].as_str().unwrap().contains(&format!("{parcels} parcels")), "{drag}");
+    let book = &drag["book"];
+    assert_eq!((book["lines"].clone(), book["stray"].clone()), (1.into(), 0.into()), "{book}");
+    assert!(book["curb_lines"].as_u64() >= Some(1) && book["free"]["residential_low"].as_u64() >= Some(parcels), "{book}");
+    assert_eq!(far["active"], false, "{far}");
+    assert_eq!(far["reason"], crate::nodes::sim::paint::words::NO_STREET);
+    assert_eq!(undo["done"], true);
+    assert_eq!((undo["book"]["lines"].clone(), undo["book"]["curb_lines"].clone()), (0.into(), 0.into()), "{undo}");
+    assert_eq!(redo["book"], drag["book"], "the redo gives the drag's book back");
+}
+
+// Round X2: `"joined": true` builds the row house (`test:setback` holds it) on the joined plot
+// growth gives it, where a single parcel of the same land refuses it.
+#[test]
+fn a_scene_builds_a_row_house_on_a_joined_plot() {
+    let dir = scratch("joined");
+    let spec = SceneSpec::parse(
+        r#"{"v": 1, "streets": [{"points": [[-120, 0], [120, 0]]}], "packs": ["test:setback"],
+        "ops": [{"op": "zone", "value": "residential_medium", "block": [-60, 40]},
+                {"op": "zone", "value": "residential_medium", "block": [60, 40]}]}"#,
+    )
+    .unwrap();
+    let (entries, _) = load_packs(&spec.packs, &dir).unwrap();
+    let mut built = build(&spec, &dir, &entries).unwrap();
+    let (rows, _) = query::run(&mut built.core, &built.clock, "parcels", false, None).unwrap();
+    let keys: Vec<u64> = rows
+        .iter()
+        .filter(|r| r["kind"] == "free" && r["land_use"] == "residential_medium")
+        .filter_map(|r| r["parcel"].as_u64())
+        .collect();
+    assert!(!keys.is_empty(), "zoned parcels");
+    let row_house = "kuopio-test:building.residential.rowhouse_1";
+    let place = |built: &mut super::scene::Built, key: u64, joined: bool| {
+        let mut report = Vec::new();
+        let op = json!({"op": "place_parcel", "asset": row_house, "parcel": key, "joined": joined});
+        stage::Stage { core: &mut built.core, lots: &[], clock: &mut built.clock, report: &mut report }
+            .apply(&[op])
+            .unwrap();
+        report.remove(0)
+    };
+    // the first free parcel whose joined plot holds the row house
+    let (key, joined) = keys
+        .iter()
+        .find_map(|&key| {
+            let row = place(&mut built, key, true);
+            (row["verdict"] == "built").then_some((key, row))
+        })
+        .expect("a joined plot holds the row house");
+    assert!(joined["parcels"].as_u64() > Some(1), "{joined}");
+    assert_eq!(joined["parcel"].as_u64(), Some(key));
+    // alone, a parcel of the same land does not hold it
+    let single = keys.iter().filter(|&&k| k != key).find_map(|&k| {
+        let row = place(&mut built, k, false);
+        (row["verdict"] == "refused").then_some(row)
+    });
+    assert!(single.is_some(), "a single parcel refuses the row house");
+    assert!(stage::check(&[json!({"op": "place_parcel", "asset": row_house, "at": [0, 20], "joined": 1})]).is_err());
+}
+
+
+// Round NP1: the lot query says why a free parcel takes no building. On a street zoned for
+// industry each free parcel's row names its plot's parcels; a factory that fits no parcel alone
+// and whose parcel names no plot of the block's order (`noplot`) carries the refusing step with
+// what the parcel offers below the want and the block's pick; and the summary lists every joined
+// plot of the block with its verdict, the picked one among them. Since round NP2 each plot of
+// the order is named by a parcel of its own, so the street is short. Since round UN2
+// (`PARCEL-42`) the industry grain is sized for the largest factory, so every industry parcel
+// of this street holds a factory alone; the street is zoned for row houses, which take joined
+// plots of the houses' parcels: the row house's refused parcel and its block's pick.
+#[test]
+fn the_lot_query_says_why_a_free_parcel_is_refused() {
+    let dir = scratch("causes");
+    let spec = SceneSpec::parse(
+        r#"{"v": 1, "streets": [{"points": [[-70, 0], [70, 0]]}], "packs": ["test:setback"],
+        "ops": [{"op": "zone", "value": "residential_medium", "block": [-30, 40]}]}"#,
+    )
+    .unwrap();
+    let (entries, _) = load_packs(&spec.packs, &dir).unwrap();
+    let mut built = build(&spec, &dir, &entries).unwrap();
+    let (rows, summary) = query::run(&mut built.core, &built.clock, "lots", false, None).unwrap();
+    let row_house = "kuopio-test:building.residential.rowhouse_1";
+    let rows: Vec<_> = rows.iter().filter(|r| r["asset"] == row_house).collect();
+    assert!(!rows.is_empty(), "{summary}");
+    for row in &rows {
+        assert_eq!(row["parcels"][0], row["lot"], "{row}");
+        assert_eq!(row["verdict"] == "ok", row.get("cause").is_none(), "{row}");
+    }
+    let refused = rows.iter().find(|r| r["verdict"] == "noplot").expect("a parcel too small alone");
+    let (cause, fit) = (&refused["cause"], &refused["cause"]["fit"]);
+    assert!(cause["step"].as_str().is_some_and(|s| s.starts_with("alone_")), "{refused}");
+    // the row house's plot is generated: the parcel alone fails its fit along one street
+    assert!(fit["street_widest_mm"].as_i64() < cause["want_mm"][0].as_i64(), "{refused}");
+    assert!(fit["area_m2"].as_f64() > Some(0.0) && fit["runs"].is_array(), "{refused}");
+    let joins = summary["joins"].as_array().unwrap();
+    let picked = (joins.iter())
+        .find(|j| j["asset"] == row_house && j["picked"] == true)
+        .expect("the block's picked joined plot");
+    assert!(picked["parcels"].as_array().is_some_and(|p| p.len() > 1), "{picked}");
+    assert_eq!(picked["fits"], true, "{picked}");
+    assert_eq!((picked["order"].as_u64(), &picked["name"]), (Some(0), &picked["parcels"][0]));
+    // the row of the plot's first parcel is read on that plot, with its verdict
+    let first = (rows.iter()).find(|r| r["parcels"] == picked["parcels"]).expect("its row");
+    assert_eq!(first["verdict"], picked["verdict"], "{first}");
+    assert_eq!(cause["pick"], picked["parcels"], "{refused}");
+}
+
+// The record of `PARCEL-35` round NP2 on a saved town, by counters, no timing: the save
+// `$NP2_DUMP` loaded with the packs `$NP2_PACKS` as `scene` loads it, then the site solves of an
+// hour's growth scan and of the next hour's on the same land, and the candidates each offers on
+// free land. Run by hand on the branch point and the branch:
+// `NP2_DUMP=$ARTIFACTS/dump.sqlite NP2_PACKS=$ARTIFACTS/mods $TEST_BINARY ...next_plot_save_record
+// --exact --ignored --nocapture`.
+#[test]
+#[ignore = "record of PARCEL-35 round NP2"]
+fn next_plot_save_record() {
+    use crate::simulation::buildings::allocator::{BuildingSiteEnvironment, LandKind};
+    use crate::simulation::economy::demand::DemandSpawnCandidate;
+    let (Ok(dump), Ok(packs)) = (std::env::var("NP2_DUMP"), std::env::var("NP2_PACKS")) else {
+        return;
+    };
+    let dir = scratch("np2-record");
+    let spec = json!({"v": 1, "save": dump, "packs": [packs]}).to_string();
+    let spec = SceneSpec::parse(&spec).unwrap();
+    let (entries, _) = load_packs(&spec.packs, &dir).unwrap();
+    let core = &mut build(&spec, &dir, &entries).unwrap().core;
+    core.adopt_book_and_seal_take();
+    core.transit_network.roadbed.compile_dirty(&core.region_graph);
+    let catalog = core.demand.shared_runtime_catalog();
+    let hour = || {
+        let solves = core.allocator.site_feasibility_solve_count();
+        let found = core.allocator.collect_demand_spawn_candidates_by_use(
+            core.config.zone_cell_m,
+            &core.zone_profiles,
+            &core.region_graph,
+            &catalog,
+            &[],
+            BuildingSiteEnvironment {
+                road_surface: &core.transit_network.roadbed,
+                terrain: &core.heightmap,
+                parcels: Some(&core.parcels),
+            },
+        );
+        let on_free = |c: &Vec<DemandSpawnCandidate>| {
+            let free = |c: &&DemandSpawnCandidate| {
+                matches!(c.action.parcel_id.kind(), LandKind::Free(_))
+            };
+            c.iter().filter(free).count()
+        };
+        let offered = [&found.residential, &found.commercial, &found.industrial].map(on_free);
+        (core.allocator.site_feasibility_solve_count() - solves, offered)
+    };
+    let (first, next) = (hour(), hour());
+    eprintln!(
+        "NP2R user_town: site solves and candidates on free land (r, c, i), first scan \
+         {first:?}, next scan {next:?}"
+    );
+}
+
+// Round P77-A's measurement: the split tree of one painted block of a save with what the
+// picking rule reads of each node for one asset, and the walk of the asset's plots
+// (`BuildingAllocator::plot_tree_report`), printed. The save and the packs lie outside the
+// repository: `PLOT_TREE_SAVE`, `PLOT_TREE_PACKS` (a folder), `PLOT_TREE_BLOCK` (a block key),
+// `PLOT_TREE_ASSET` (a qualified id) and, optionally, `PLOT_TREE_BULLDOZE` (building indices,
+// comma-separated) name them.
+#[test]
+#[ignore = "reads a save named by PLOT_TREE_SAVE"]
+fn plot_tree_report_of_a_save() {
+    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+    let cwd = std::env::current_dir().unwrap();
+    let save = PathBuf::from(var("PLOT_TREE_SAVE"));
+    let (entries, _) = load_packs(&[var("PLOT_TREE_PACKS")], &cwd).unwrap();
+    let mut core = query::load_save(&save, &entries).unwrap();
+    let mut clock = query::save_clock(&save);
+    let mut bulldoze: Vec<usize> = (std::env::var("PLOT_TREE_BULLDOZE").unwrap_or_default())
+        .split(',')
+        .filter_map(|i| i.trim().parse().ok())
+        .collect();
+    // highest first, so each index names the building it named in the save
+    bulldoze.sort_unstable_by(|a, b| b.cmp(a));
+    let ops: Vec<serde_json::Value> = bulldoze.iter().map(|i| format!("bulldoze:{i}").into()).collect();
+    let mut report = Vec::new();
+    stage::Stage { core: &mut core, lots: &[], clock: &mut clock, report: &mut report }.apply(&ops).unwrap();
+    let block: u64 = var("PLOT_TREE_BLOCK").parse().unwrap();
+    let asset = var("PLOT_TREE_ASSET");
+    let mut lines = 0;
+    for land_use in crate::simulation::parcels::land_use::LandUse::ALL {
+        let rows = core.allocator.plot_tree_report(&core.parcels, &core.region_graph, (block, land_use, &asset));
+        if rows.len() > 1 {
+            eprintln!("P77 land_use={}", stage::land_use_name(land_use));
+            rows.iter().for_each(|row| eprintln!("P77 {row}"));
+            lines += rows.len();
+        }
+    }
+    assert!(lines > 0, "no tree of block {block} for {asset}");
+}
+
+// Round P77-L4's acceptance (`PARCEL-77`, the least land): on the save of
+// `plot_tree_report_of_a_save` (the same variables), the lot query's joined rows of the block
+// for the asset (`join_verdicts`: the land each plot offers, the one offered), the growth scan's
+// candidates of the asset on the block, and the first of them landed: its built parcel's area
+// and the block's free parcels' areas after, then the building bulldozed and the free cut
+// compared with the one before.
+#[test]
+#[ignore = "reads a save named by PLOT_TREE_SAVE"]
+fn least_land_landing_of_a_save() {
+    use crate::simulation::buildings::allocator::{BuildingSiteEnvironment, LandKind};
+    use crate::simulation::parcels::geom::twice_area;
+    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+    let cwd = std::env::current_dir().unwrap();
+    let save = PathBuf::from(var("PLOT_TREE_SAVE"));
+    let (entries, _) = load_packs(&[var("PLOT_TREE_PACKS")], &cwd).unwrap();
+    let mut core = query::load_save(&save, &entries).unwrap();
+    let mut clock = query::save_clock(&save);
+    let mut bulldoze: Vec<usize> = (std::env::var("PLOT_TREE_BULLDOZE").unwrap_or_default())
+        .split(',')
+        .filter_map(|i| i.trim().parse().ok())
+        .collect();
+    bulldoze.sort_unstable_by(|a, b| b.cmp(a));
+    let ops: Vec<serde_json::Value> = bulldoze.iter().map(|i| format!("bulldoze:{i}").into()).collect();
+    let mut report = Vec::new();
+    stage::Stage { core: &mut core, lots: &[], clock: &mut clock, report: &mut report }.apply(&ops).unwrap();
+    core.adopt_book_and_seal_take();
+    core.transit_network.roadbed.compile_dirty(&core.region_graph);
+    let block: u64 = var("PLOT_TREE_BLOCK").parse().unwrap();
+    let asset = var("PLOT_TREE_ASSET");
+    let m2 = |twice: i128| (twice as f64 / 2.0e5).round() / 10.0;
+    let free = |core: &crate::nodes::sim::core::SimCore| -> Vec<(f64, Vec<[i64; 2]>)> {
+        (core.parcels.free_block(block).map(|e| e.free_parcels().to_vec()).unwrap_or_default())
+            .into_iter()
+            .map(|p| (m2(twice_area(&p.polygon)), p.polygon))
+            .collect()
+    };
+    let before = free(&core);
+    eprintln!("P77L4 free before {:?}", before.iter().map(|p| p.0).collect::<Vec<_>>());
+    let catalog = core.demand.shared_runtime_catalog();
+    let env = BuildingSiteEnvironment {
+        road_surface: &core.transit_network.roadbed,
+        terrain: &core.heightmap,
+        parcels: Some(&core.parcels),
+    };
+    let joins = core.allocator.join_verdicts(core.config.zone_cell_m, &core.zone_profiles, &core.region_graph, &catalog, env);
+    for j in joins.iter().filter(|j| j.block == block && j.asset == asset) {
+        eprintln!(
+            "P77L4 join order={:?} parcels={} land_m2={:.1} lot={} offered={} verdict={:?}",
+            j.order, j.parcels.len(), j.land_twice_mm2 as f64 / 2.0e6, j.lot, j.offered, j.refusal
+        );
+    }
+    let found = core.allocator.collect_demand_spawn_candidates_by_use(
+        core.config.zone_cell_m,
+        &core.zone_profiles,
+        &core.region_graph,
+        &catalog,
+        &[],
+        env,
+    );
+    let mine: Vec<_> = [&found.residential, &found.commercial, &found.industrial]
+        .into_iter()
+        .flatten()
+        .filter(|c| c.action.asset_id == asset)
+        .filter(|c| match c.action.parcel_id.kind() {
+            LandKind::Free(key) => core.parcels.free_parcel(key).is_some_and(|f| f.block == block),
+            _ => false,
+        })
+        .map(|c| c.action.clone())
+        .collect();
+    eprintln!("P77L4 candidates on the block {}", mine.len());
+    let action = mine.first().expect("a candidate of the asset on the block");
+    let land = core.parcels.land_counters();
+    let idx = core
+        .allocator
+        .execute_parcel_spawn(
+            &mut core.parcels,
+            action,
+            Some(action.parcel_id.raw()),
+            core.config.zone_cell_m,
+            &core.zone_profiles,
+            &core.region_graph,
+            &core.transit_network.roadbed,
+            &core.heightmap,
+            core.demand.runtime_catalog(),
+            core.demand.runtime_tuning(),
+        )
+        .expect("the landing");
+    core.rebuild_building_entrances_internal();
+    core.prepare_site_queries();
+    core.publish_pending_building_site_changes();
+    core.complete_construction_site(idx);
+    core.adopt_book_and_seal_take();
+    let now = core.parcels.land_counters();
+    let LandKind::Built(id) = core.allocator.buildings[idx].parcel_id.kind() else {
+        panic!("a building on a built parcel");
+    };
+    let built = m2(twice_area(&core.parcels.built().get(id).unwrap().polygon));
+    let after: Vec<f64> = free(&core).iter().map(|p| p.0).collect();
+    eprintln!(
+        "P77L4 landed built_m2={built} lots={} joined_lots={} kept_lots={} lots_refused={} free after {after:?}",
+        now.lots - land.lots,
+        now.joined_lots - land.joined_lots,
+        now.kept_lots - land.kept_lots,
+        now.lots_refused - land.lots_refused,
+    );
+    assert!(core.bulldoze_building(idx));
+    core.adopt_book_and_seal_take();
+    eprintln!("P77L4 bulldozed: free cut back {}", free(&core) == before);
+}
+
+// Round P80-L1 (`PARCEL-80`, `docs/parcels.md` 3.9): the outer street corners the block maker
+// marks on the painted blocks of a save (`CORNER_MARKS_SAVE`, packs `CORNER_MARKS_PACKS`). Per painted block
+// its distinct marks, on the world lattice, as its cuts' copies carry them (a copy holds every
+// vertex of its block, so each carries all of the block's marks); and per copy the marks on its
+// street: the rounding's edges and the edge before and after it street edges of one side of the
+// copy. The save is then written to `CORNER_MARKS_RESAVE` and loaded again: the marks are the same, as
+// they are made with the blocks and not saved.
+#[test]
+#[ignore = "round P80-L1: reads a save named by CORNER_MARKS_SAVE"]
+fn corner_marks_of_a_save() {
+    use crate::nodes::sim::core::SimCore;
+    use crate::simulation::parcels::types::{Block, EdgeKind, NO_SIDE, Point};
+    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
+    let cwd = std::env::current_dir().unwrap();
+    let (entries, _) = load_packs(&[var("CORNER_MARKS_PACKS")], &cwd).unwrap();
+    // whether the mark `[f, l]` of `c` lies on its street
+    let on_street = |c: &Block, [f, l]: [u32; 2]| {
+        let n = c.outline().len();
+        let side = c.edge_sides()[f as usize];
+        let mut e = (f as usize + n - 1) % n;
+        loop {
+            if c.edge_kinds()[e] != EdgeKind::Street || c.edge_sides()[e] != side {
+                return false;
+            }
+            if e == l as usize {
+                return side != NO_SIDE;
+            }
+            e = (e + 1) % n;
+        }
+    };
+    let marks = |core: &SimCore| {
+        let (mut all, mut street): (Vec<(u64, [Point; 2])>, Vec<String>) = (Vec::new(), Vec::new());
+        for (key, entry) in core.parcels.painted_blocks() {
+            let o = entry.origin;
+            let mut mine: Vec<[Point; 2]> = Vec::new();
+            for rec in &entry.cut.cuts {
+                let c = &rec.copy;
+                for (&m, points) in c.corners().iter().zip(c.corner_points()) {
+                    let w = points.map(|p| [p[0] + o[0], p[1] + o[1]]);
+                    if !mine.contains(&w) {
+                        mine.push(w);
+                    }
+                    if on_street(c, m) {
+                        street.push(format!("block={key} cut={:?} at={w:?}", rec.cut.least()));
+                    }
+                }
+            }
+            all.extend(mine.into_iter().map(|w| (key, w)));
+        }
+        all.sort_unstable();
+        (all, street)
+    };
+    let mut core = query::load_save(&PathBuf::from(var("CORNER_MARKS_SAVE")), &entries).unwrap();
+    core.adopt_book_and_seal_take();
+    let (all, street) = marks(&core);
+    eprintln!(
+        "MARKS painted_blocks={} marks={} on_street={}",
+        core.parcels.painted_block_count(),
+        all.len(),
+        street.len()
+    );
+    all.iter().for_each(|(key, w)| eprintln!("MARKS mark block={key} at={w:?}"));
+    street.iter().for_each(|line| eprintln!("MARKS street {line}"));
+    let resave = PathBuf::from(var("CORNER_MARKS_RESAVE"));
+    scene::save(&mut core, &resave).unwrap();
+    let mut again = query::load_save(&resave, &entries).unwrap();
+    again.adopt_book_and_seal_take();
+    assert_eq!(marks(&again), (all, street), "the marks after a save and a load");
+    eprintln!("MARKS the same after a save and a load");
 }

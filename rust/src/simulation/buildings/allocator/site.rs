@@ -9,11 +9,11 @@ mod geometry;
 mod grading;
 mod model;
 mod neighbours;
+pub(crate) mod paving;
 mod query;
 mod ramp;
 
 pub(crate) use cells::SiteCells;
-pub(crate) use derive::zoning_support_footprint;
 pub(crate) use grading::building_site_support_tie_in_is_valid;
 #[cfg(test)]
 pub(crate) use grading::SiteRoads;
@@ -21,7 +21,7 @@ pub(crate) use grading::{
     site_feasibility_dependency_margin_m, solve_building_site_support_height,
 };
 pub(crate) use model::BuildingSiteSurfaceClient;
-pub(crate) use neighbours::{NEIGHBOUR_REACH_M, NEIGHBOUR_TOUCH_M};
+pub(crate) use neighbours::NEIGHBOUR_REACH_M;
 #[cfg(test)]
 pub(crate) use neighbours::{PAD_WALL_LIMIT_M, outline_distance};
 #[cfg(test)]

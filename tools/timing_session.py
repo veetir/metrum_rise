@@ -58,7 +58,7 @@ def _modules(parent, names):
 
 
 PER_FRAME = (
-    *_modules("rust/src/nodes/sim/core", ("frame", "thread", "snapshot", "parking", "lot_adoption",
+    *_modules("rust/src/nodes/sim/core", ("frame", "thread", "snapshot", "parking", "book_adoption",
                                          "turnstile", "trips", "budget")),
     "rust/src/nodes/sim/render/*", "rust/src/simulation/economy/agents/*",
     "rust/src/simulation/network/*", "rust/src/simulation/pathing/*",
@@ -535,10 +535,13 @@ def estimate_s(row):
 # ---------------------------------------------------------------------------------------------
 # Snapshots.
 
-def snapshot_name(fixture, tier, key):
+def snapshot_name(fixture, tier, key, land=None):
     """Builds with the revision in the baseline name (P1) report it from their prepare; older
-    builds use the unkeyed name."""
-    return f"{fixture}_{tier}_{key[:16]}.sqlite" if key else f"{fixture}_{tier}.sqlite"
+    builds use the unkeyed name. Builds since `PARCEL-12` round F2 report the city's land too,
+    which their names carry."""
+    if not key:
+        return f"{fixture}_{tier}.sqlite"
+    return f"{fixture}_{land}_{tier}_{key[:16]}.sqlite" if land else f"{fixture}_{tier}_{key[:16]}.sqlite"
 
 
 def snapshot_meta(path):
@@ -560,8 +563,9 @@ def snapshot_meta(path):
 
 
 def snapshot_key(binary):
-    """A binary's baseline and fiscal snapshot key (`PERF-41`), read without preparing anything;
-    None for a build older than its key test, which the prepare plan treats as shared."""
+    """A binary's baseline and fiscal snapshot key (`PERF-41`), read without preparing
+    anything; None for a build older than its key test, which the prepare plan treats as
+    shared."""
     command = [str(binary), KEY_TEST, "--exact", "--ignored", "--nocapture", "--test-threads=1"]
     result = subprocess.run(command, cwd=ROOT / "rust", capture_output=True, text=True)
     records = tagged(result.stdout + result.stderr, "PERF_KEY")
@@ -618,6 +622,8 @@ def file_state(path):
 # Running rows.
 
 def base_env(session, row=None):
+    """The environment of a run: the display variables dropped, debug logging off, the
+    session's worker count."""
     env = {key: value for key, value in os.environ.items()
            if key not in ("DISPLAY", "WAYLAND_DISPLAY")}
     env.update(METRUM_DEBUG="0", RAYON_NUM_THREADS=str(session["workers"]))
@@ -744,7 +750,7 @@ def snapshot_files(session, side, prepared):
     for fixture, name in (("baseline", "populated_city"), ("fiscal", "fiscal_stress"),
                           ("commit", "commit_city")):
         for tier, record in prepared[fixture].items():
-            path = cache / snapshot_name(name, tier, record.get("key"))
+            path = cache / snapshot_name(name, tier, record.get("key"), record.get("land"))
             entry = {"path": str(path), **file_state(path)}
             if fixture != "commit":
                 entry["meta"] = snapshot_meta(path)
@@ -847,7 +853,8 @@ def row_snapshot_key(session, row):
     records = list(prepared.get("baseline", {}).values())
     if not records:
         return None
-    path = Path(session["caches"][side]) / snapshot_name("populated_city", tier, records[0].get("key"))
+    path = Path(session["caches"][side]) / snapshot_name("populated_city", tier, records[0].get("key"),
+                                                         records[0].get("land"))
     try:
         return snapshot_meta(path)["key"]
     except (sqlite3.Error, TypeError):
@@ -922,7 +929,7 @@ def run_test_row(session, row, out):
 
 def run_k22(session, row, out):
     log = out / f"{row['label']}.log"
-    env = dict(base_env(session), METRUM_PERF_CACHE=session["caches"][row["side"]],
+    env = dict(base_env(session, row), METRUM_PERF_CACHE=session["caches"][row["side"]],
                METRUM_COMMIT_TIERS=row["tiers"])
     status = run_command(test_command(session["binaries"][row["side"]], COMMIT_TEST), env, log,
                          child_affinity(session, row))
@@ -965,7 +972,7 @@ def run_contract(session, row, out):
                session["binaries"][row["side"]], "--artifacts", str(directory)]
     if session.get("base"):
         command += ["--diff", session["base"]]
-    status = run_command(command, base_env(session), out / f"{row['label']}.log",
+    status = run_command(command, base_env(session, row), out / f"{row['label']}.log",
                          child_affinity(session, row), cwd=ROOT)
     report_path = directory / "report.json"
     report = json.loads(report_path.read_text()) if report_path.exists() else {}

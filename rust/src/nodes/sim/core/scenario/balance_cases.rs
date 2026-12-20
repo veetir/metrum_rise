@@ -2,6 +2,7 @@
 
 //! Opt-in economic experiments using ordinary placement, production, freight and settlement.
 
+use crate::simulation::core::config::WorldConfig;
 use super::*;
 use crate::simulation::economy::demand::PlanningSlot;
 
@@ -56,96 +57,6 @@ fn load_saved_scenario(source: &str, mods: &str) -> GrowthScenario {
     }
 }
 
-// `ZONE-20`: a saved city's lots cut again from its paint, its zoned buildings removed first,
-// the counts reported (with `ZONE-21`'s buildings on a lot larger than their plot); with
-// METRUM_DIAG_DAYS it then grows that many days and with METRUM_DIAG_OUT saves the regrown city
-// for stills.
-#[test]
-#[ignore = "manual saved-city lot regrowth; requires METRUM_DIAG_SAVE and METRUM_DIAG_MODS"]
-fn regrow_saved_city_lots() {
-    let source = std::env::var("METRUM_DIAG_SAVE").expect("input save path");
-    let mods = std::env::var("METRUM_DIAG_MODS").expect("matching asset pack directory");
-    let days: u32 = std::env::var("METRUM_DIAG_DAYS")
-        .map_or(0, |days| days.parse().unwrap());
-    let mut scenario = load_saved_scenario(&source, &mods);
-    let core = &mut scenario.core;
-    let count = |core: &SimCore| {
-        let lots: Vec<_> = core
-            .zoning
-            .parcels()
-            .iter()
-            .filter_map(|parcel| parcel.cell_lot())
-            .collect();
-        let cells: usize = lots.iter().map(|lot| lot.cells().count()).sum();
-        let mut sizes: Vec<_> = lots
-            .iter()
-            .map(|lot| (lot.width(), lot.depth()))
-            .collect();
-        sizes.sort_unstable();
-        let built = core
-            .zoning
-            .parcels()
-            .iter()
-            .filter(|parcel| parcel.cell_lot().is_some() && !parcel.is_available())
-            .count();
-        // Doors whose kerb station lies within a car's length (5 m) of a junction mouth, the
-        // `ZONE-17` concern.
-        let near_mouth = core
-            .allocator
-            .entrances
-            .iter()
-            .filter(|entrance| {
-                let edge = core.region_graph.edge(entrance.edge_idx);
-                let s = entrance.entrance_s_m;
-                (edge.start_clip > 0.0 && s < edge.start_clip + 5.0)
-                    || (edge.end_clip > 0.0 && s > edge.physical_length - edge.end_clip - 5.0)
-            })
-            .count();
-        // Driveways whose kerb cut reaches into a junction, the `ZONE-19` concern.
-        let [driveways, in_junction, _] = core.junction_kerb_cuts();
-        // Buildings on a cell lot larger than their asset's plot, the `ZONE-21` concern.
-        let oversized = core
-            .allocator
-            .buildings
-            .iter()
-            .filter_map(|b| {
-                let lot = core.zoning.parcel_by_raw_id(b.parcel_id)?.cell_lot()?;
-                Some((b, lot))
-            })
-            .filter(|(b, lot)| {
-                (usize::from(lot.width()), usize::from(lot.depth()))
-                    != (b.width_cells as usize, b.depth_cells as usize)
-            })
-            .count();
-        serde_json::json!({ "lots": lots.len(), "cells": cells, "built": built,
-            "oversized_lots": oversized,
-            "doors_near_mouth": near_mouth, "entrances": core.allocator.entrances.len(),
-            "driveways": driveways, "driveways_in_junction": in_junction,
-            "painted": core.zoning.cells.saved_cells().len(), "sizes": format!("{sizes:?}") })
-    };
-    eprintln!("REGROW_SAVED {}", count(core));
-    while let Some(last) = core.allocator.buildings.len().checked_sub(1) {
-        assert!(core.bulldoze_building(last));
-    }
-    core.prepare_cell_lots_internal();
-    // No size supports any lot: every empty lot retires; then the catalog's sizes cut the paint.
-    core.zoning.invalidate_cell_lot_assets();
-    core.zoning.cell_lot_sizes = Some(Vec::new());
-    core.prepare_cell_lots_internal();
-    assert!(core.zoning.parcels().iter().all(|p| p.cell_lot().is_none()));
-    core.zoning.invalidate_cell_lot_assets();
-    core.prepare_cell_lots_internal();
-    eprintln!("REGROW_CUT {}", count(core));
-    if days > 0 {
-        scenario.run_days(days);
-        scenario.core.rebuild_building_entrances_internal();
-        eprintln!("REGROW_GROWN {}", count(&scenario.core));
-    }
-    if let Ok(out) = std::env::var("METRUM_DIAG_OUT") {
-        scenario.core.save_game_internal(&out, None).unwrap();
-    }
-}
-
 #[test]
 #[ignore = "manual saved-city replay; requires METRUM_REPLAY_SAVE and METRUM_REPLAY_MODS"]
 fn replay_saved_city_without_impossible_turns() {
@@ -195,7 +106,7 @@ fn bankrupt_grocery_is_cleared_and_replaced_without_rezoning() {
         })
         .unwrap();
     let building = &mut scenario.core.allocator.buildings[failed];
-    let identity = (building.parcel_id, building.build_generation);
+    let identity = (building.parcel_id.raw(), building.build_generation);
     // A one-off uninsured loss makes this firm insolvent. Ordinary settlement, bankruptcy,
     // employment, clearance and private entry must recover the category without player edits.
     building.operating_budget = -1_000_000.0;
@@ -271,51 +182,6 @@ fn busy_city_continues_identically_after_save_load() {
             .any(|lane| lane.live_frontage_delay_s > 0.0)
     );
     assert_growth_continues_after_reload(source);
-}
-
-// A starter town whose registry also holds a right-hand corner variant of its small grocery
-// (`ZONE-15`): its door on the side street, otherwise the shipped asset. The cached lot sizes are
-// dropped so the corner size is proposed.
-fn corner_grocery_town() -> GrowthScenario {
-    let mut scenario = GrowthScenario::starter_town();
-    let core = &mut scenario.core;
-    let entry = core
-        .allocator
-        .registry
-        .get("kuopio-test:building.commercial.grocery_store_1")
-        .expect("the fixture grocery");
-    let (mut manifest, dir) = (entry.manifest.clone(), entry.asset_dir.clone());
-    manifest.asset_id = "building.commercial.grocery_store_1_corner".into();
-    manifest.building.as_mut().unwrap().corner_side = Some(crate::assets::CornerSide::Right);
-    let door = manifest.anchors.iter_mut().find(|a| a.name == "main").unwrap();
-    door.street = Some(crate::assets::AnchorStreet::Side);
-    manifest.validate().unwrap();
-    core.allocator.registry.register("kuopio-test", manifest, dir);
-    core.zoning.cell_lot_sizes = None;
-    scenario
-}
-
-// Loaded equals continuous with corner buildings placed (`ZONE-15`): a growing town whose corner
-// lots took the corner grocery runs on alike after a save and load, frame by frame for 30 days.
-#[test]
-fn a_town_with_corner_buildings_continues_identically_after_save_load() {
-    let mut source = corner_grocery_town();
-    let corner = |scenario: &GrowthScenario| {
-        scenario
-            .core
-            .allocator
-            .buildings
-            .iter()
-            .filter(|b| b.asset_id.ends_with("_corner") && b.side_road.is_some())
-            .count()
-    };
-    while corner(&source) == 0 {
-        assert!(source.core.time.day_index < 20, "no corner grocery grew");
-        source.core.step_frame(FRAME_DT_S);
-    }
-    source.run_days(2);
-    assert!(corner(&source) > 0);
-    assert_growth_continues_after_reload_into(source, corner_grocery_town);
 }
 
 fn assert_growth_continues_after_reload(source: GrowthScenario) {
@@ -419,7 +285,7 @@ fn queued_spawns(
         (
             pending.due_minute,
             pending.zone_type,
-            pending.action.parcel_id,
+            pending.action.parcel_id.raw(),
             pending.action.asset_id.as_str(),
             pending.planned_day_index,
             pending.planned_minute_of_day,
@@ -437,50 +303,83 @@ fn assert_same_queued_spawns(source: &GrowthScenario, loaded: &GrowthScenario) {
     }
 }
 
+// On the starter town on parcels (`PARCEL-12` round p12-P1-LO3). The premise is scarce labour,
+// which the cells' test set by its land: only a short extension supplies new homes. On parcels
+// the same premise is set by the town's residential land: the town's full residential strokes
+// supplied 87 to 169 workers over the run against 64 to 128 jobs (rounds p12-P1-6, p12-P1-LO
+// and p12-P1-LO2), so the town keeps the mine town's land (`mine_homes`, the low strokes of the
+// west street's both sides). The expansion is the cells' test's on parcels: the main street's
+// extension, three industrial cross streets at the cells' 160 m step (24 new parcels, 96 jobs;
+// the cells' two gave 16), and the north road's short residential strokes. Measured (debug):
+// 45 residents and 34 employed on day 30; labour bound 10 (2 standing home slots, 8 possible
+// new homes); 11 workers supplied over the run; 2 entrants.
 #[test]
 fn many_new_industrial_lots_respect_scarce_labor_and_earn_their_owner_capital() {
     use crate::simulation::buildings::allocator::BuildingSiteEnvironment;
     use crate::simulation::economy::agents::age_group_can_work;
     use crate::simulation::economy::definitions::load_runtime_economy_catalog;
+    use crate::simulation::parcels::frontage::LineValue;
+    use crate::simulation::parcels::land_use::LandUse;
 
-    let mut scenario = GrowthScenario::starter_town();
+    let mut scenario = GrowthScenario::starter_town_with_west_strokes(WORLD_SIZE_M, &mine_homes());
     // The starter town stops changing after its 10th day but for cash; 30 days leave margin.
     scenario.run_days(30);
     let before = scenario.record();
     assert!(before.residents > 20 && before.employed > 0);
     let core = &mut scenario.core;
+    // The industrial land: built parcels built under it and free parcels zoned with it.
     let industrial_lots = |core: &SimCore| {
-        core.zoning
-            .parcels()
-            .iter()
-            .filter(|parcel| {
-                core.zoning
-                    .profiles
-                    .profile_by_runtime_id(parcel.zone_profile_runtime_id())
-                    .is_some_and(|profile| profile.zone_type == ZoneType::Industrial)
+        let industrial = |land_use: LandUse| land_use.zoning().0 == ZoneType::Industrial;
+        let book = &core.parcels;
+        let built = (book.built().iter())
+            .filter(|(_, record)| industrial(record.land_use))
+            .count();
+        let free = (book.painted_blocks())
+            .flat_map(|(_, block)| block.keys.iter())
+            .filter(|&&key| {
+                book.free_parcel(key)
+                    .is_some_and(|parcel| parcel.land_use.is_some_and(industrial))
             })
-            .count()
+            .count();
+        built + free
     };
+    let stroke = |core: &mut SimCore, land_use: LandUse, from: (f32, f32), to: (f32, f32)| {
+        let mm = |(x, z): (f32, f32)| [(x * 1000.0) as i64, (z * 1000.0) as i64];
+        let done = core.zone_stretch(mm(from), mm(to), LineValue::Land(land_use));
+        assert!(matches!(done, Some(Ok(_))), "{land_use:?} {from:?}: {done:?}");
+    };
+    // The game's per-frame publication brings the book up to the roads.
+    let publish = |core: &mut SimCore| {
+        core.adopt_book_and_seal_take();
+        core.finalize_network_render_products();
+    };
+    publish(core);
     let lots_before = industrial_lots(core);
-    commit_road(core, (MAIN_STREET_END_X_M, 0.0), (600.0, 0.0));
+    commit_road(core, (MAIN_STREET_END_X_M, 0.0), (760.0, 0.0));
     // Whole industrial streets arrive in one player expansion, while only a short extension
-    // supplies new homes. Old vacant homes and unemployed adults also count. Two streets: the
-    // frozen pack's factories take 5 x 4 and 6 x 4 cell lots, the Kenney pack's 2 x 2, so one
-    // street held too few lots to keep the town's labour scarce (`TOOLS-57` TP2).
-    for x in [400.0, 560.0] {
+    // supplies new homes. Old vacant homes and unemployed adults also count. Each street zoned
+    // as the cells' brush zoned it: both sides, from the junction's clearance to the brush's
+    // reach.
+    let reach = CROSS_STREET_HALF_LENGTH_M - ZONE_BRUSH_RADIUS_M as f32;
+    let clear = JUNCTION_CLEARANCE_M as f32;
+    for x in [400.0, 560.0, 720.0] {
         commit_road(core, (x, -250.0), (x, 250.0));
-        paint_cross_street(core, f64::from(x), ZoneType::Industrial);
+        publish(core);
+        for off in [-12.0, 12.0] {
+            stroke(core, LandUse::IndustrialLow, (x + off, -reach), (x + off, -clear));
+            stroke(core, LandUse::IndustrialLow, (x + off, clear), (x + off, reach));
+        }
     }
-    commit_road(core, (0.0, 250.0), (0.0, 390.0));
-    // Two cell rows a side, the Kenney town's brush: the starter town's six-row brush
-    // (`TOOLS-57` TP2) would house the factories' whole workforce here.
-    paint(
-        core,
-        ZoneType::Residential,
-        CellSelectionShape::Brush { radius_m: 40.0 },
-        &[DVec2::new(0.0, 280.0), DVec2::new(0.0, 360.0)],
-    );
-    core.prepare_cell_lots_internal();
+    let end = GrowthScenario::STREET_END_M;
+    commit_road(core, (0.0, end), (0.0, end + 140.0));
+    publish(core);
+    // The extension's homes, both sides from 30 to 110 m past the street's end (the cells' two
+    // cell rows a side; the starter town's six-row brush, `TOOLS-57` TP2, would house the
+    // factories' whole workforce here).
+    for off in [-12.0, 12.0] {
+        stroke(core, LandUse::ResidentialLow, (off, end + 30.0), (off, end + 110.0));
+    }
+    publish(core);
     core.allocator
         .prepare_building_site_query_index(core.config.zone_cell_m);
     core.transit_network
@@ -493,13 +392,15 @@ fn many_new_industrial_lots_respect_scarce_labor_and_earn_their_owner_capital() 
     );
     let catalog = load_runtime_economy_catalog().unwrap();
     let candidates = core.allocator.collect_demand_spawn_candidates_by_use(
-        &core.zoning,
+        core.config.zone_cell_m,
+        &core.zone_profiles,
         &core.region_graph,
         &catalog,
         &[],
         BuildingSiteEnvironment {
             road_surface: &core.transit_network.roadbed,
             terrain: &core.heightmap,
+            parcels: Some(&core.parcels),
         },
     );
     let possible_new_homes: u32 = candidates
@@ -773,7 +674,6 @@ fn service_placement_and_undo_register_fiscal_capacity_before_the_hourly_census(
         let before = core.treasury.balance;
         assert!(core.allocator.remove_building_for_bulldoze(
             plant,
-            &mut core.zoning,
             &mut core.agents,
             &mut core.households,
             &mut core.logistics,
@@ -816,7 +716,6 @@ fn power_demolition_undo_restores_the_meter_and_refunds_only_its_bill() {
     assert!(core.push_building_removal_undo(plant));
     assert!(core.allocator.remove_building_for_bulldoze(
         plant,
-        &mut core.zoning,
         &mut core.agents,
         &mut core.households,
         &mut core.logistics,
@@ -845,7 +744,6 @@ fn power_demolition_undo_restores_the_meter_and_refunds_only_its_bill() {
     assert!(core.push_building_removal_undo(plant));
     assert!(core.allocator.remove_building_for_bulldoze(
         plant,
-        &mut core.zoning,
         &mut core.agents,
         &mut core.households,
         &mut core.logistics,
@@ -870,12 +768,13 @@ fn growing_town_continues_identically_after_a_mid_hour_save_load() {
 fn stale_vacancy_index_continues_identically_after_a_save_load() {
     let mut source = growing_town_mid_hour();
     // The hour's last minute with nothing else due to read the index before the hour: no
-    // construction start and no cell-lot region.
+    // construction start and no road edit the parcel book has yet to read (`PARCEL-12` round
+    // p12-P1-6; the cells' town waited for no cell-lot region).
     loop {
         let core = &source.core;
         let now = u64::from(core.time.day_index - 1) * 1440 + u64::from(core.time.minute_of_day);
         if core.time.minute_of_day % 60 == 59
-            && !core.zoning.has_dirty_cell_lots()
+            && core.parcels.is_current()
             && core
                 .pending_demand_spawns
                 .iter()
@@ -1230,7 +1129,7 @@ fn assert_same_demand_queues(source: &SimCore, loaded: &SimCore, when: &str) {
 
 // Registers a level-2 twin of every residential asset of the starter town's packs, so its homes
 // have an upgrade (`SIM-02-J` tests): the same lot, capacity and door one level up.
-fn register_home_upgrades(core: &mut SimCore) {
+pub(super) fn register_home_upgrades(core: &mut SimCore) {
     let registry = &mut core.allocator.registry;
     let twins: Vec<_> = registry
         .qualified_ids()
@@ -1263,7 +1162,7 @@ fn queue_fitting_level_change(core: &mut SimCore, zone: Option<ZoneType>) -> Opt
 }
 
 // `queue_fitting_level_change` past the buildings in `skip`.
-fn queue_fitting_level_change_skipping(
+pub(super) fn queue_fitting_level_change_skipping(
     core: &mut SimCore,
     zone: Option<ZoneType>,
     skip: &[usize],
@@ -1298,6 +1197,8 @@ fn queue_fitting_level_change_skipping(
                 BuildingSiteEnvironment {
                     road_surface: &core.transit_network.roadbed,
                     terrain: &core.heightmap,
+                    // a house on a generated plot reads its saved rectangle (round P13c)
+                    parcels: (!core.parcels.in_job()).then_some(&core.parcels),
                 },
             )
         })
@@ -1560,6 +1461,9 @@ fn a_stale_level_change_permit_is_rejected() {
                 BuildingSiteEnvironment {
                     road_surface: &core.transit_network.roadbed,
                     terrain: &core.heightmap,
+                    // as the queue reads it: a house on a generated plot reads its saved
+                    // rectangle (round P13c; `parcels: None` until round p12-F1 of `PARCEL-12`)
+                    parcels: (!core.parcels.in_job()).then_some(&core.parcels),
                 },
             )
             .is_some()
@@ -1680,7 +1584,7 @@ fn hour_plan(core: &SimCore) -> Vec<PlanRow> {
     let key = |kind: u8, key: &DemandBuildingActionKey, target: &str| {
         (
             kind,
-            key.parcel_id,
+            key.parcel_id.raw(),
             key.side,
             key.cell_x,
             key.width_cells,
@@ -1693,7 +1597,7 @@ fn hour_plan(core: &SimCore) -> Vec<PlanRow> {
     let spawn = |kind: u8, action: &crate::simulation::economy::demand::DemandSpawnAction| {
         (
             kind,
-            action.parcel_id,
+            action.parcel_id.raw(),
             0,
             0,
             0,
@@ -1850,7 +1754,7 @@ fn the_hours_plan_continues_identically_after_a_save_between_its_slots() {
 }
 
 // Steps `core` in short frames until absolute slot `slot` has run.
-fn step_to_slot(core: &mut SimCore, slot: u64) {
+pub(super) fn step_to_slot(core: &mut SimCore, slot: u64) {
     while core.time.absolute_slot() < slot {
         core.step_frame(FRAME_DT_S / 16.0);
     }
@@ -1943,19 +1847,6 @@ fn queued_business_permits_survive_edge_and_lane_renumbering_across_a_save() {
         town_with_a_queued_business_permit(),
         "renumbered-permits",
         |_| {},
-    );
-}
-
-// `ZONE-28`: the same on the starter town with the kiosk (`TOOLS-57` TP2's first town), whose
-// 1 x 1 lots stand beside the 2 x 3 and larger ones, so a commercial site that re-lots its
-// leftover cells cuts them by the generated cells it reads: the split and the bulldoze far west
-// must leave the cells near the town as a load generates them.
-#[test]
-fn queued_business_permits_survive_a_road_split_across_a_save_on_mixed_lot_sizes() {
-    permits_survive_a_road_split_across_a_save(
-        queued_business_permit_in(GrowthScenario::starter_town_with_kiosk()),
-        "mixed-lot-permits",
-        super::install_town_assets_with_kiosk,
     );
 }
 
@@ -2166,7 +2057,6 @@ fn electricity_save_continuation_preserves_bills_and_removed_meters() {
             let core = &mut source.core;
             assert!(core.allocator.remove_building_for_bulldoze(
                 plant,
-                &mut core.zoning,
                 &mut core.agents,
                 &mut core.households,
                 &mut core.logistics,
@@ -2307,6 +2197,30 @@ fn hundred_hectare_start_runs_a_labor_intensive_mine_on_owner_capital() {
     hundred_hectare_start(true);
 }
 
+// The adults the mine town's one residential street housed on day 91 on the cells' town
+// (round p12-P1-6's record): the premise's bound on parcels.
+const MINE_TOWN_CELLS_ADULTS: u32 = 56;
+
+// The mine town's residential land (`PARCEL-12` round p12-P1-LO): of the starter town's strokes
+// along the west street, the residential low ones on both sides (its south half). Day 91 on
+// parcels: both sides' low and medium strokes house 145 adults, both low strokes 37, one 17,
+// one of 150 m 8 (and no mine runs: 4 jobs).
+fn mine_homes() -> Vec<(f32, crate::simulation::parcels::land_use::LandUse, f32, f32)> {
+    [-12.0, 12.0]
+        .map(|off| GrowthScenario::starter_town_residential_side(off)[0])
+        .to_vec()
+}
+
+// The adults of the households housed in `core`'s homes.
+fn housed_adults(core: &SimCore) -> u32 {
+    (core.households.households.iter())
+        .filter(|household| {
+            crate::simulation::economy::households::household_is_housed(household, &core.allocator)
+        })
+        .map(|household| u32::from(household.adult_count))
+        .sum()
+}
+
 fn hundred_hectare_start(mine: bool) {
     // The mine's 500 jobs need far more labour than a starter town has, but the town's two
     // residential streets bring 113-132 working adults by their applicants' draw, and the mine
@@ -2314,10 +2228,25 @@ fn hundred_hectare_start(mine: bool) {
     // labour scarce in every draw (57-72 adults over 25 applicant seeds, round E4); the farm's
     // six jobs keep the whole town.
     let residential_streets = if mine { 1 } else { 2 };
-    let mut scenario =
-        GrowthScenario::starter_town_with_residential_streets(4096.0, residential_streets);
+    // The mine on the town on parcels: its premise is scarce labour in a town of the cells'
+    // size, which one street's every stroke exceeds there (145 adults on day 91, 56 on cells;
+    // round p12-P1-6), so its street is zoned by `mine_homes` (round p12-P1-LO).
+    let mut scenario = if mine {
+        GrowthScenario::starter_town_with_west_strokes(4096.0, &mine_homes())
+    } else {
+        GrowthScenario::starter_town_with_residential_streets(4096.0, residential_streets)
+    };
     place_producer(&mut scenario, mine, 100.0, -1900.0);
     let report = scenario.run_diagnosed_days(90);
+    if mine {
+        // the premise: the town's housed adults no more than the cells' town's and far under the
+        // jobs it offers
+        let (adults, jobs) = (housed_adults(&scenario.core), scenario.record().jobs);
+        assert!(
+            adults <= MINE_TOWN_CELLS_ADULTS && adults < jobs,
+            "the mine's labour is scarce: {adults} housed adults, {jobs} jobs"
+        );
+    }
     verify_accounting(&report);
     let profile = if mine {
         "coal_mine_basic"
@@ -2616,7 +2545,9 @@ fn producer_household_shopping_trace() {
 #[test]
 #[ignore = "manual DEM-02-C probe: residential land outlasts industrial land, as in the player save"]
 fn residential_rich_town_housing_balance() {
-    // Starter-town streets with residential paint on two full cross streets, but industry on
+    use crate::simulation::parcels::frontage::LineValue;
+    use crate::simulation::parcels::land_use::LandUse;
+    // Starter-town streets with residential land on two full cross streets, but industry on
     // one short frontage only, so housing need ends while residential sites remain.
     let mut core = SimCore::new(WorldConfig::new(WORLD_SIZE_M, WORLD_SIZE_M, 40.0, 10.0));
     core.precompute_road_mesh_data();
@@ -2633,25 +2564,31 @@ fn residential_rich_town_housing_balance() {
     let border_y = core.heightmap.sample_height_world(border_x, 0.0);
     let border = core.check_border_candidate_internal(Vector3::new(border_x, border_y, 0.0));
     core.set_border_connection_internal(border as i32);
-    for x in [CROSS_STREET_X_M[0], CROSS_STREET_X_M[1]] {
-        paint_cross_street(&mut core, f64::from(x), ZoneType::Residential);
+    // Zoned by Street strokes on both sides of each street (`PARCEL-12` round p12-P1-6), over
+    // the stretches the cells' brush painted.
+    core.adopt_book_and_seal_take();
+    let reach = CROSS_STREET_HALF_LENGTH_M - ZONE_BRUSH_RADIUS_M as f32;
+    let clear = JUNCTION_CLEARANCE_M as f32;
+    let east = CROSS_STREET_X_M[2];
+    let mut strokes = Vec::new();
+    for off in [-12.0, 12.0] {
+        for x in [CROSS_STREET_X_M[0], CROSS_STREET_X_M[1]] {
+            strokes.extend([
+                (LandUse::ResidentialLow, (x + off, -reach), (x + off, -clear)),
+                (LandUse::ResidentialLow, (x + off, clear), (x + off, reach)),
+            ]);
+        }
+        strokes.extend([
+            (LandUse::IndustrialLow, (east + off, clear), (east + off, 90.0)),
+            (LandUse::CommercialLow, (30.0, off), (170.0, off)),
+        ]);
     }
-    let east = f64::from(CROSS_STREET_X_M[2]);
-    paint(
-        &mut core,
-        ZoneType::Industrial,
-        ZONE_BRUSH,
-        &[
-            DVec2::new(east, JUNCTION_CLEARANCE_M),
-            DVec2::new(east, 90.0),
-        ],
-    );
-    paint(
-        &mut core,
-        ZoneType::Commercial,
-        ZONE_BRUSH,
-        &[DVec2::new(30.0, 0.0), DVec2::new(170.0, 0.0)],
-    );
+    for (land_use, from, to) in strokes {
+        let mm = |(x, z): (f32, f32)| [(x * 1000.0) as i64, (z * 1000.0) as i64];
+        let done = core.zone_stretch(mm(from), mm(to), LineValue::Land(land_use));
+        assert!(matches!(done, Some(Ok(_))), "{land_use:?} {from:?}: {done:?}");
+    }
+    core.adopt_book_and_seal_take();
     core.time.speed_multiplier = SIMULATION_SPEED_STEPS[SIMULATION_SPEED_STEPS.len() - 1];
     let mut scenario = GrowthScenario {
         core,
@@ -2729,7 +2666,6 @@ fn the_flow_field_drain_rebuilds_a_stale_zone_index_first() {
     );
     assert!(core.allocator.remove_building_for_bulldoze(
         target,
-        &mut core.zoning,
         &mut core.agents,
         &mut core.households,
         &mut core.logistics,

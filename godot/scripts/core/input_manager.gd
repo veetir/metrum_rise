@@ -2,10 +2,16 @@
 
 ## Centralized input orchestrator — owns tool activation state and global keyboard/mouse routing.
 ##
-## Routes input events to the active tool node (RoadTool, ZoningTool,
+## Routes input events to the active tool node (RoadTool, PaintTool,
 ## SelectTool, ServiceBuildingTool, IndustryBuildingTool, BulldozeTool, RoundaboutTool,
 ## VegetationTool, FieldEditTool), calls SimulationNode directly for global undo/save/load/sim-speed actions,
 ## and refreshes the thin Godot render nodes after world mutations.
+##
+## The parcel paint (`PARCEL-09` part 2, `docs/parcels.md` 19.18; the only Zoning tool since
+## `PARCEL-12`, round p12-X1): Zoning runs PaintTool, with ParcelOutlines shown only meanwhile
+## (round F3: the tool is the zoning drag; the outlines draw its preview; round V1: they fill the
+## zoned parcels too). Every way out of Zoning ends it too. Number keys 1 and 2 of Zoning choose
+## its Street and Block controls.
 ##
 ## The Building Inspector helper is always present in the scene and can be
 ## opened by the active selection workflow. With no tool active, a click on an agent opens the
@@ -31,7 +37,6 @@ signal tool_changed(tool: int)
 @onready var zoning_overlay = $"../ZoningOverlay"
 @onready var water_node = $"../Water"
 @onready var road_tool = $"../RoadTool"
-@onready var zoning_tool = $"../ZoningTool"
 var service_building_tool: Node3D
 var industry_building_tool: Node3D
 var field_edit_tool: Node3D
@@ -39,6 +44,7 @@ var bulldoze_tool: Node3D
 var roundabout_tool: Node3D
 var zebra_tool: Node3D
 @onready var vegetation_tool = $"../VegetationTool"
+const PaintToolScript := preload("res://scripts/tools/paint_tool.gd")
 const TerrainBrushTool := preload("res://scripts/tools/terrain_brush_tool.gd")
 var terrain_brush := TerrainBrushTool.new()
 const BiomeBrushTool := preload("res://scripts/tools/biome_brush_tool.gd")
@@ -50,6 +56,11 @@ var select_tool: Node3D
 var building_inspector: Node
 var junction_debug_overlay: Node3D
 var agent_inspector: Node3D
+## The parcel paint tool and its drawing (round X0); made in _ready beside the other tools.
+var paint_tool: Node3D
+var parcel_outlines: Node3D
+## The line shown when an undo or a redo is refused (round X1).
+var undo_notice: CanvasLayer
 
 enum Tool { NONE, ROAD, WALKWAY, ZONING, SERVICES, INDUSTRY, AGENT, SCULPT, SELECT, BULLDOZE, VEGETATION, FIELD_EDIT, ROUNDABOUT, ZEBRA, BIOME }
 var current_tool: Tool = Tool.NONE:
@@ -163,6 +174,13 @@ func _ready():
 	zebra_tool = preload("res://scripts/tools/zebra_tool.gd").new()
 	zebra_tool.name = "ZebraTool"
 	get_parent().call_deferred("add_child", zebra_tool)
+
+	if simulation_node != null:
+		_make_land_paint()
+		undo_notice = preload("res://scripts/ui/undo_notice.gd").new()
+		undo_notice.name = "UndoNotice"
+		undo_notice.simulation_node = simulation_node
+		add_child(undo_notice)
 
 	if has_node("../BuildingInspector"):
 		building_inspector = get_node("../BuildingInspector")
@@ -458,6 +476,7 @@ func _unhandled_input(event):
 						simulation_node.redo_terrain_action()
 					else:
 						_handle_undo()
+					if undo_notice: undo_notice.watch()
 					get_viewport().set_input_as_handled()
 				else:
 					if main_ui: main_ui._on_zoning_main_pressed()
@@ -497,7 +516,7 @@ func _unhandled_input(event):
 			KEY_PAGEDOWN: _handle_height_step(-1)
 
 			# Zoning Selection
-			KEY_1, KEY_2, KEY_3:
+			KEY_1, KEY_2:
 				_handle_zoning_selection(event.keycode)
 
 			KEY_ESCAPE:
@@ -651,8 +670,8 @@ func _activate_tool_logic(tool_type: Tool, enabled: bool):
 					road_tool.set_road_type(road_tool.WALKWAY_ROAD_TYPE)
 		Tool.AGENT: if agents_node: pass # Agents diag always available
 		Tool.ZONING:
-			if zoning_tool: zoning_tool.active = enabled
-			if zoning_overlay: zoning_overlay.set_tool_active(enabled)
+			if paint_tool != null:
+				_show_land_paint(enabled)
 		Tool.SERVICES:
 			if service_building_tool: service_building_tool.active = enabled
 			if zoning_overlay: zoning_overlay.set_tool_active(enabled)
@@ -684,11 +703,34 @@ func _activate_tool_logic(tool_type: Tool, enabled: bool):
 func _toggle_zoning_overlay():
 	_toggle_tool(Tool.ZONING)
 
+# The zoning tool and its drawing beside the cell overlay: the parcels' fills and outlines, which
+# find the tool beside them for the drag's preview (round F3).
+func _make_land_paint() -> void:
+	var stream := get_node_or_null("../StreamNode")
+	paint_tool = PaintToolScript.new()
+	paint_tool.name = "PaintTool"
+	paint_tool.simulation_node = simulation_node
+	parcel_outlines = preload("res://scripts/renderers/parcel_outlines.gd").new()
+	parcel_outlines.name = "ParcelOutlines"
+	for node in [paint_tool, parcel_outlines]:
+		if node != paint_tool:
+			node.simulation_node = simulation_node
+			node.stream_node = stream
+		get_parent().call_deferred("add_child", node)
+
+## Whether the Zoning tool is running (it is always the parcel paint tool).
+func is_land_paint() -> bool:
+	return paint_tool != null and current_tool == Tool.ZONING
+
+# The paint tool with its drawing on or off (the cells' overlay fades out while it runs).
+func _show_land_paint(enabled: bool) -> void:
+	paint_tool.active = enabled
+	parcel_outlines.shown = enabled
+
 func _handle_undo():
-	# The zoning controller cancels its pending gesture before queuing the shared Rust undo.
-	if current_tool == Tool.ZONING and zoning_tool:
-		zoning_tool.undo()
-		return
+	# The paint tool cancels its pending gesture before the shared Rust undo is queued.
+	if is_land_paint():
+		paint_tool.cancel()
 	simulation_node.undo_action()
 
 func _handle_money_and_demand_cheat() -> void:
@@ -738,6 +780,8 @@ func _refresh_after_world_load(preload_terrain := false):
 	if buildings_node:
 		buildings_node.reload_asset_packs()
 	if zoning_overlay: zoning_overlay.full_refresh()
+	if parcel_outlines:
+		parcel_outlines.full_refresh()
 	if agents_node:
 		agents_node.update_swarm()
 	# The game is handed over once the terrain near the camera is ready (_await_world_ready); a
@@ -854,18 +898,11 @@ func _restore_industry_deposits_overlay() -> void:
 func _handle_zoning_selection(keycode):
 	if current_tool != Tool.ZONING:
 		_toggle_tool(Tool.ZONING)
-	if not zoning_tool:
+	if main_ui == null:
 		return
 	match keycode:
-		KEY_1: zoning_tool.select_profile_by_zone_type("residential")
-		KEY_2: zoning_tool.select_profile_by_zone_type("commercial")
-		KEY_3: zoning_tool.select_profile_by_zone_type("industrial")
-
-func select_zone_profile(runtime_id: int) -> void:
-	if current_tool != Tool.ZONING:
-		_toggle_tool(Tool.ZONING)
-	if zoning_tool:
-		zoning_tool.select_profile(runtime_id)
+		KEY_1: main_ui.choose_zoning_control(PaintToolScript.DragControl.STREET)
+		KEY_2: main_ui.choose_zoning_control(PaintToolScript.DragControl.BLOCK)
 
 func select_service_asset(asset_id: String) -> void:
 	if current_tool != Tool.SERVICES:
@@ -884,12 +921,6 @@ func select_industry_asset(asset_id: String, resource_id: String = "") -> void:
 		industry_building_tool.select_asset(asset_id)
 	_selected_industry_resource_id = resource_id.strip_edges()
 	_sync_industry_deposits_overlay()
-
-func set_zoning_parcel_options(width_cells: int, depth_cells: int, gap_m: float) -> void:
-	if current_tool != Tool.ZONING:
-		_toggle_tool(Tool.ZONING)
-	if zoning_tool:
-		zoning_tool.set_parcel_options(width_cells, depth_cells, gap_m)
 
 func _handle_mouse(event):
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:

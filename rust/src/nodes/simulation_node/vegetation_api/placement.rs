@@ -4,7 +4,8 @@
 
 use super::*;
 use crate::simulation::buildings::allocator::yard::{self, YardEvent};
-use crate::simulation::vegetation::edits::{CanopyKind, VARIANT_COUNTS, canopy_model};
+use crate::simulation::buildings::allocator::{LandId, LandKind};
+use crate::simulation::vegetation::edits::{CanopyKind, VARIANT_COUNTS, canopy_model, garden_member};
 use brush::{BrushPreset, DEFAULT_SCALE, HEDGE_LOW_PRESET, LANDSCAPE_FIRST_VARIANT, PlantClass};
 
 /// Read-only inputs to hedge planning, supplied by the live world or an isolated flat lot.
@@ -35,7 +36,7 @@ impl HedgeSite for SimCore {
 /// Shared exclusion predicate, caching the proposal's class and spacing outside neighbor loops.
 pub(super) fn plant_conflicts(plant: &Plant) -> impl Fn(&Plant) -> bool + Copy + '_ {
     let class = PlantClass::of(plant.species, plant.variant);
-    conflicts_within(plant, class, class.spacing())
+    conflicts_within(plant, class, brush::plant_spacing(plant.species, plant.variant))
 }
 
 fn conflicts_within(
@@ -98,7 +99,7 @@ pub(super) fn authored_clear(core: &impl VegetationWorld, plant: &Plant) -> bool
     check_authored_site(core, plant, 1.0).is_ok()
 }
 
-fn check_authored_site(
+pub(super) fn check_authored_site(
     core: &impl VegetationWorld,
     plant: &Plant,
     footprint_scale: f32,
@@ -113,14 +114,17 @@ fn check_authored_site(
         class == PlantClass::Tree && core.in_yard_planting(Vector2::new(plant.x, plant.z));
     let relief = match class {
         PlantClass::Tree => 3.0,
-        PlantClass::Landscape => 1.0,
+        PlantClass::Landscape | PlantClass::Garden => 1.0,
         _ => 1.6,
     };
+    // A garden plant clears the disc of its own stems (its sidecar's `stem`).
+    let radius = garden_member(plant.species, plant.variant)
+        .map_or_else(|| authored_radius(class, in_planting), |member| member.clear_radius_m);
     check_site(
         core,
         plant.x,
         plant.z,
-        authored_radius(class, in_planting) * footprint_scale,
+        radius * footprint_scale,
         relief,
         true,
     )?;
@@ -138,7 +142,7 @@ pub(super) fn occupied(core: &SimCore, plant: &Plant) -> bool {
 
 fn occupied_at_scale(core: &SimCore, plant: &Plant, footprint_scale: f32) -> bool {
     let class = PlantClass::of(plant.species, plant.variant);
-    let radius = class.spacing() * footprint_scale;
+    let radius = brush::plant_spacing(plant.species, plant.variant) * footprint_scale;
     let pos = Vector2::new(plant.x, plant.z);
     let conflicts = conflicts_within(plant, class, radius);
     for layer in [VegetationLayer::Canopy, VegetationLayer::Understory] {
@@ -336,7 +340,7 @@ fn add_with_plan(
     let Ok(request) = request else {
         return false;
     };
-    prepare_sites(core);
+    prepare_edit(core);
     let Ok((cell, plant)) = plan(core, request) else {
         return false;
     };
@@ -382,7 +386,7 @@ const LANDSCAPE_CLEAR_RADIUS_M: f32 = 0.3;
 const YARD_TREE_CLEAR_RADIUS_M: f32 = 1.5;
 
 /// How far a drawn hedge end reaches for a hedge already standing, in metres.
-const HEDGE_SNAP_M: f32 = 1.25;
+pub(super) const HEDGE_SNAP_M: f32 = 1.25;
 // Body widths of the low, medium and tall modules, as tools/model_landscape.py builds them.
 const HEDGE_WIDTH_M: [f32; 3] = [0.6, 0.8, 0.9];
 // A face on another module's centreline is a joint, not an end. Inner faces of a row all are,
@@ -413,7 +417,7 @@ pub(super) fn line_at(
     if !preset.is_hedge() || !valid_disc(core, from, 0.0) || !valid_disc(core, to, 0.0) {
         return 0;
     }
-    prepare_sites(core);
+    prepare_edit(core);
     let modules = plan_row(core, preset, from, to, [true, true], None);
     let layout = PatchLayout::new(core);
     let mut undo = VegetationEditUndo::for_stroke(stroke);
@@ -429,7 +433,8 @@ pub(super) fn line_at(
 }
 
 /// Lays the yard hedges and plants the yard planting areas of the buildings placed since the
-/// last call, and clears the yards of the buildings removed, in that order. A yard records what
+/// last call, the border hedges of houses on generated plots (`yard_border`), and clears the
+/// yards of the buildings removed, in the order the events came. A yard records what
 /// it laid and planted under its parcel and build generation; nothing a player placed is ever
 /// recorded. Removal takes the hedge away only while every module still stands as laid, so a
 /// yard whose hedge the player cut or rebuilt keeps what is left and nothing joined to it goes;
@@ -437,10 +442,10 @@ pub(super) fn line_at(
 /// spacing²) per planting area and O(n) per removed yard of n plants; nothing when no building
 /// changed.
 pub(crate) fn publish_yards(core: &mut SimCore) {
-    let events = std::mem::take(&mut core.allocator.pending_yards);
-    if events.is_empty() {
+    if core.allocator.pending_yards.is_empty() || !super::painted_land::paint_readable(core) {
         return;
     }
+    let events = std::mem::take(&mut core.allocator.pending_yards);
     prepare_sites(core);
     let layout = PatchLayout::new(core);
     for event in events {
@@ -451,15 +456,18 @@ pub(crate) fn publish_yards(core: &mut SimCore) {
                 mut rows,
                 planting,
             } => {
+                // A building on a built parcel lays its hedge and plants its areas from its
+                // placing rectangle and pose as a lot does (`docs/parcels.md` section 18.4); the
+                // rest of its parcel takes the open planting of painted land.
                 if let Some(preset) =
                     hedge.and_then(|hedge| preset(HEDGE_LOW_PRESET + hedge.index() as i64))
                 {
                     replan_street_sides(core, key, &mut rows);
-                    // On a curve the hedge between two lots stands on the wedge's centre line.
-                    yard::fit_rows_to_shared_sides(
-                        &mut rows,
-                        &yard::shared_lot_sides(&core.zoning, key.0),
-                    );
+                    // A built parcel's neighbour stands on a rectangle of its own, placed later or
+                    // earlier, so no line is shared in advance: a yard laid beside a standing
+                    // one lays nothing where that one's hedge runs within `YARD_SHARE_M` across
+                    // its row, as two lots on a straight street share theirs (`plan_row`), on a
+                    // curve too.
                     let mut laid = Vec::new();
                     // Row by row, so each row sees the ones before it and the corners join.
                     for row in rows {
@@ -484,27 +492,67 @@ pub(crate) fn publish_yards(core: &mut SimCore) {
                 }
                 core.vegetation_edits.record_yard_planting(key, planted);
             }
-            YardEvent::Removed(key) => {
-                let remove = |core: &mut SimCore, laid: Vec<(VegetationCell, Plant)>| {
-                    for (cell, plant) in laid {
-                        core.vegetation_edits.remove_added(cell, |other| {
-                            (*other == plant).then(|| layout.key(plant.x, plant.z))
-                        });
-                    }
-                };
-                if let Some(laid) = core.vegetation_edits.take_yard_hedge(key)
-                    && laid
-                        .iter()
-                        .all(|(cell, plant)| core.vegetation_edits.cell(*cell).1.contains(plant))
-                {
-                    remove(core, laid);
-                }
-                if let Some(planted) = core.vegetation_edits.take_yard_planting(key) {
-                    // A plant the player already removed is simply not found.
-                    remove(core, planted);
-                }
+            // A house on a generated plot: its hedge on its parcel's border (round P13d).
+            YardEvent::Border(key) => {
+                super::yard_border::lay_border(core, key, &layout);
+                // a house's yard props with its border (round P13x)
+                super::yard_props::plan_props(core, key);
+                // then its garden, clear of the props (round P13y)
+                super::yard_planting::plant_garden(core, key, &layout);
             }
+            // A loaded house's yard props (round P13x): props are not saved.
+            YardEvent::Props(key) => super::yard_props::plan_props(core, key),
+            // A loaded industrial plot's fence (round P13v): fences are not saved.
+            YardEvent::Fence(key) => {
+                super::yard_border::plan_fence(core, key, false, &layout);
+            }
+            YardEvent::Removed(key) => remove_yard(core, key, &layout),
         }
+    }
+}
+
+/// The removal of the yard of `key` (`YardEvent::Removed`): its hedge goes only while every
+/// module still stands as laid, and each planted plant still standing goes. On a built parcel
+/// the modules on a line a standing neighbour with a generated plot shares pass to its record
+/// first (21.3 step 8); a border laid again keeps the edges the player cut, and a yard whose
+/// building went lets the borders its hedge stood beside be laid again (round P13k,
+/// `yard_border`). O(n) for its n plants, and the border work of those two cases.
+pub(super) fn remove_yard(core: &mut SimCore, key: yard::YardKey, layout: &PatchLayout) {
+    let remove = |core: &mut SimCore, laid: &[(VegetationCell, Plant)]| {
+        for &(cell, plant) in laid {
+            core.vegetation_edits.remove_added(cell, |other| {
+                (*other == plant).then(|| layout.key(plant.x, plant.z))
+            });
+        }
+    };
+    // a fenced plot gone takes its fence with it, and the borders beside it close the line
+    super::yard_border::drop_fence(core, key, layout);
+    // a house gone takes its yard props (round P13x)
+    super::yard_props::drop_props(core, key);
+    if let Some(laid) = core.vegetation_edits.take_yard_hedge(key) {
+        let laid = super::yard_border::hand_over(core, key, laid);
+        let laid = super::yard_border::clear_fenced_lines(core, key, laid, layout);
+        let laid = super::yard_border::keep_cut(core, key, laid);
+        // a standing plot fenced now, or bare (round P13w), takes its old hedge away whatever
+        // the player cut (round P13v): a missing module is simply not found
+        let unhedged = super::yard_border::unhedged_and_standing(core, key);
+        if unhedged
+            || (laid.iter()).all(|(cell, plant)| core.vegetation_edits.cell(*cell).1.contains(plant))
+        {
+            remove(core, &laid);
+            super::yard_border::lay_gaps_beside(core, key, &laid, layout);
+            // a row house's hedge of an earlier build gone: its neighbours take its lines
+            super::yard_border::relay_bare(core, key, layout);
+        }
+    }
+    // a standing house's garden stays through a refresh of its border (a neighbour's removal
+    // lays it again); its own border event plants it again whole (round P13y)
+    if super::yard_planting::garden_stands(core, key) {
+        return;
+    }
+    if let Some(planted) = core.vegetation_edits.take_yard_planting(key) {
+        // A plant the player already removed is simply not found.
+        remove(core, &planted);
     }
 }
 
@@ -517,17 +565,20 @@ fn replan_street_sides(
     key: yard::YardKey,
     rows: &mut Vec<yard::YardHedgeRowWorld>,
 ) {
-    let Some(index) = core
-        .zoning
-        .parcel_by_raw_id(key.0)
-        .and_then(|parcel| parcel.occupied_building())
-        .filter(|&index| {
-            core.allocator
-                .buildings
-                .get(index)
-                .is_some_and(|building| building.build_generation == key.1)
-        })
-    else {
+    // The building of the yard: a built parcel's building by its handle (no building stands on
+    // a zoning lot, `PARCEL-12` round Z2a1). Its street sides are found from its pose and
+    // rectangle.
+    let LandKind::Built(id) = LandId::from_raw(key.0).kind() else {
+        return;
+    };
+    let building = (core.allocator.parcel_buildings.get(&id))
+        .and_then(|&handle| core.allocator.building_handles.resolve(handle));
+    let Some(index) = building.filter(|&index| {
+        core.allocator
+            .buildings
+            .get(index)
+            .is_some_and(|building| building.build_generation == key.1)
+    }) else {
         return;
     };
     let cell_m = core.config.zone_cell_m;
@@ -562,10 +613,46 @@ pub(super) fn plan_row(
     join: [bool; 2],
     share_across_m: Option<f32>,
 ) -> Vec<(VegetationCell, Plant)> {
+    plan_row_beside(core, preset, from, to, join, share_across_m, None)
+}
+
+/// [`plan_row`] for a generated plot's border (round P13d) with `border`, the modules that
+/// border laid so far: those are not counted as a hedge alongside, so a border's own parallel
+/// rows closer than `share_across_m` (a notched parcel's) do not take each other's place; and
+/// a hedge on the row's own line takes a module's place only within a quarter of a module
+/// along (the same plan's module), so a row meeting a neighbour's end to end at a corner,
+/// where that row's corner fill reaches past the line, overlaps it instead of leaving a gap;
+/// and a hedge off the row's line counts only where its module's centre lies across the row's
+/// own span, between `from` and `to` as given (round P13o): a parallel row 1.2 m off that runs
+/// away from this one at a corner, its first module reaching past the corner by the joint's
+/// fill, leaves this row's first module standing. `O(row length x border)` more.
+pub(super) fn plan_row_beside(
+    core: &impl HedgeSite,
+    preset: &BrushPreset,
+    from: Vector2,
+    to: Vector2,
+    join: [bool; 2],
+    share_across_m: Option<f32>,
+    border: Option<&[(VegetationCell, Plant)]>,
+) -> Vec<(VegetationCell, Plant)> {
     let line = share_across_m.and((to - from).try_normalized());
-    let join_at =
-        |pos: Vector2, enabled: bool| enabled.then(|| hedge_join(core, pos, line)).flatten();
-    let (from_join, to_join) = (join_at(from, join[0]), join_at(to, join[1]));
+    // the row's span as given, before its joints move its ends
+    let given = border.map(|own| (own, from, to));
+    // A border's row end joins only a hedge on its own half of the row (round P13k): a row
+    // shorter than two snaps (a 1.2 m edge between collinear edges) otherwise finds the other
+    // end's joint within reach and both ends close on one point, a row of one module where
+    // two stood. Nor beyond its own end (round P13o). Authored yards' and the tool's rows keep
+    // the joint as it was.
+    let own_half = |end: Vector2, other: Vector2| {
+        let out = (end - other).try_normalized().unwrap_or_default();
+        border.map(|_| ((end + other) * 0.5, end, out))
+    };
+    let join_at = |pos: Vector2, enabled: bool, other: Vector2| {
+        enabled
+            .then(|| hedge_join(core, pos, line, own_half(pos, other)))
+            .flatten()
+    };
+    let (from_join, to_join) = (join_at(from, join[0], to), join_at(to, join[1], from));
     let (mut from, mut to) = (
         from_join.as_ref().map_or(from, |join| join.at),
         to_join.as_ref().map_or(to, |join| join.at),
@@ -619,7 +706,7 @@ pub(super) fn plan_row(
                 variant,
             };
             let taken = match share_across_m {
-                Some(across) => hedge_alongside(core, &plant, across),
+                Some(across) => hedge_alongside(core, &plant, across, given),
                 None => module_taken(core, &plant, cell_m),
             };
             (core.hedge_clear(&plant) && !taken).then_some((cell, plant))
@@ -633,7 +720,7 @@ pub(super) fn hedge_end_at(core: &SimCore, pos: Vector2) -> Vector2 {
     if !pos.is_finite() {
         return pos;
     }
-    hedge_join(core, pos, None).map_or(pos, |join| join.at)
+    hedge_join(core, pos, None, None).map_or(pos, |join| join.at)
 }
 
 // The point a new row's end moves to, with the direction and half width of the row it meets.
@@ -714,14 +801,27 @@ fn for_each_hedge(
 // free when it stands outside every other module's body, which excludes the inner faces of a row
 // and the ends already buried in a joint. O(k^2) in the k modules
 // within a few metres of `pos`; the earliest of equally near candidates wins, so the result
-// follows cell and storage order deterministically.
-fn hedge_join(core: &impl HedgeSite, pos: Vector2, line: Option<Vector2>) -> Option<HedgeJoin> {
+// follows cell and storage order deterministically. With `half`, the row's middle, the end and
+// the outward direction, only a joint strictly ahead of the middle counts (a border row's own
+// half), and none further out than the end by more than `HEDGE_FACE_TOLERANCE_M` (round P13o: a
+// border row's end stands where its line ends, at a polygon vertex, a corner of two rows or a
+// seam; a hedge crossing its line further on, such as a parallel row's first module 1.2 m off
+// past a parcel's corner, is another plot's).
+fn hedge_join(
+    core: &impl HedgeSite,
+    pos: Vector2,
+    line: Option<Vector2>,
+    half: Option<(Vector2, Vector2, Vector2)>,
+) -> Option<HedgeJoin> {
     let reach = HEDGE_SNAP_M + HEDGE_MODULE_M * 0.5;
     let mut end: Option<(f32, HedgeJoin)> = None;
     let mut side: Option<(f32, HedgeJoin)> = None;
     let keep = |best: &mut Option<(f32, HedgeJoin)>, at: Vector2, module: &HedgeModule| {
         let distance = at.distance_squared_to(pos);
         if distance <= HEDGE_SNAP_M * HEDGE_SNAP_M
+            && half.is_none_or(|(middle, end, out)| {
+                (at - middle).dot(out) > 0.0 && (at - end).dot(out) <= HEDGE_FACE_TOLERANCE_M
+            })
             && best.as_ref().is_none_or(|(d, _)| distance < *d)
         {
             *best = Some((
@@ -789,17 +889,39 @@ fn module_taken(core: &impl HedgeSite, plant: &Plant, cell_m: f32) -> bool {
 }
 
 // Whether any hedge module facing the same way as `plant` stands within half a module of it
-// along the row and within `across_m` across it. Visits the canopy cells around it.
-fn hedge_alongside(core: &impl HedgeSite, plant: &Plant, across_m: f32) -> bool {
+// along the row and within `across_m` across it. With `border` (`plan_row_beside`: that
+// border's modules and the row's span as given) the border's own modules aside, one on the
+// row's own line counted only within a quarter of a module along, and one off the line only
+// while its centre lies across the span, not beyond either end. Visits the canopy cells around
+// it.
+#[allow(clippy::type_complexity)]
+fn hedge_alongside(
+    core: &impl HedgeSite,
+    plant: &Plant,
+    across_m: f32,
+    border: Option<(&[(VegetationCell, Plant)], Vector2, Vector2)>,
+) -> bool {
     let reach = (HEDGE_MODULE_M * 0.5).max(across_m);
     let pos = Vector2::new(plant.x, plant.z);
     let along = Vector2::new(plant.yaw.cos(), -plant.yaw.sin());
     let mut found = false;
-    for_each_hedge(core, pos, reach, |_, other| {
+    for_each_hedge(core, pos, reach, |other_plant, other| {
         let offset = other.centre - pos;
+        let across = offset.dot(along.orthogonal()).abs();
+        let beyond = |(_, from, to): (&[(VegetationCell, Plant)], Vector2, Vector2)| {
+            let span = to - from;
+            let t = (other.centre - from).dot(span);
+            t < 0.0 || t > span.length_squared()
+        };
+        let within = match border {
+            Some((own, ..)) if own.iter().any(|(_, mine)| mine == other_plant) => 0.0,
+            Some(_) if across < HEDGE_FACE_TOLERANCE_M => HEDGE_MODULE_M * 0.25,
+            Some(b) if beyond(b) => 0.0,
+            _ => HEDGE_MODULE_M * 0.5,
+        };
         found |= other.along.dot(along).abs() >= HEDGE_COLLINEAR_COS
-            && offset.dot(along).abs() < HEDGE_MODULE_M * 0.5
-            && offset.dot(along.orthogonal()).abs() < across_m;
+            && offset.dot(along).abs() < within
+            && across < across_m;
     });
     found
 }
@@ -835,7 +957,7 @@ pub(super) fn paint_at(
     if preset.is_hedge() || !valid_disc(core, pos, radius) || radius > class.max_radius() {
         return 0;
     }
-    prepare_sites(core);
+    prepare_edit(core);
     let seed = core.vegetation.config.seed;
     let owner_step = core.vegetation.canopy_cell_m;
     let step = class.spacing() * std::f32::consts::FRAC_1_SQRT_2;
@@ -995,5 +1117,18 @@ mod tests {
             }
             assert!(range.0 < 0.05 && range.1 > 0.95);
         }
+    }
+
+    // The border's corner rule keeps the low hedge's outer face on the plot by its half width
+    // (round P13o): the module this file lays.
+    #[test]
+    fn the_borders_hedge_half_width_is_the_low_modules() {
+        use crate::simulation::parcels::plot::border::HEDGE_HALF_WIDTH_MM;
+        let plant = preset(brush::HEDGE_LOW_PRESET).unwrap().sample()[0];
+        let module = HedgeModule::of(&plant).unwrap();
+        assert_eq!(
+            (module.half_width * 1000.0).round() as i64,
+            HEDGE_HALF_WIDTH_MM
+        );
     }
 }

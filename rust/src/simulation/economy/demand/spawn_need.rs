@@ -2,6 +2,7 @@
 
 //! Demand spawn-need accounting and hard spawn gates.
 
+use crate::simulation::zoning::ZoningProfileRegistry;
 use super::actions::{DemandSpawnAction, DemandSpawnCandidate};
 use super::admission::HouseholdAdmissionBudget;
 use super::snapshot::DailyDemandSnapshot;
@@ -77,7 +78,7 @@ pub(super) fn incoming_household_need(
                 .and_then(|entry| entry.manifest.building.as_ref())
                 .map_or(1, |building| building.level);
             (
-                action.parcel_id as usize,
+                action.parcel_id.raw() as usize,
                 allocator.registry.flat_size_m2(&action.asset_id),
                 level,
             )
@@ -595,12 +596,12 @@ impl StoreSizes {
 /// O(assets × sizes + B/p + spawns × sizes) when a good has several sizes.
 pub(crate) fn retain_setup_store_spawns(
     allocator: &BuildingAllocator,
-    zoning: &crate::simulation::zoning::ZoningSystem,
+    profiles: &ZoningProfileRegistry,
     catalog: &RuntimeEconomyCatalog,
     residents: u32,
     spawns: &mut Vec<DemandSpawnAction>,
 ) {
-    let assets = allocator.collect_spawn_asset_candidates_by_profile(zoning, catalog);
+    let assets = allocator.collect_spawn_asset_candidates_by_profile(profiles, catalog);
     let mut sizes = BuildingAllocator::spawn_store_sizes(&assets, catalog);
     if !sizes.has_choice() {
         return;
@@ -1182,12 +1183,14 @@ mod store_size_tests {
                 .iter()
                 .enumerate()
                 .map(|(parcel_id, asset)| DemandSpawnAction {
-                    parcel_id: parcel_id as u64,
+                    parcel_id: crate::simulation::buildings::allocator::LandId::from_raw(
+                        parcel_id as u64,
+                    ),
                     asset_id: (*asset).to_owned(),
                 })
                 .collect();
             sizes.retain_filled_spawns(&catalog, (demand / rate) as u32, &mut spawns, profile_of);
-            spawns.iter().map(|spawn| spawn.parcel_id).collect::<Vec<_>>()
+            spawns.iter().map(|spawn| spawn.parcel_id.raw()).collect::<Vec<_>>()
         };
         let both = || {
             let mut sizes = StoreSizes::default();

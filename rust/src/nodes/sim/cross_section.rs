@@ -43,10 +43,9 @@ pub(crate) struct CrossSectionVerdict {
     /// demolishes (as the "No buildings" checkbox does), and those on the lots a widening newly
     /// covers (`ZONE-10`), each counted once.
     pub(crate) buildings_removed: usize,
-    /// Whether that demolition is permanent (any `buildings_removed`): an undo restores the
-    /// road, its parcels, empty, and the erased paint, but no undo path restores a road's
-    /// demolished buildings (the bulldoze journal restores one building per entry), so the
-    /// confirmation says so.
+    /// Whether that demolition is permanent: an undo restores the road, its parcels, empty,
+    /// and the erased paint, and the buildings on built parcels the widening covers
+    /// (`PARCEL-10`), but no other building, so the confirmation says so when any other goes.
     pub(crate) demolition_permanent: bool,
     /// What Apply charges: the new road type's build cost over the road's length less the
     /// current one's, floored at 0 (a cheaper type refunds nothing; `DESIGN-RB3` D10).
@@ -82,7 +81,7 @@ impl SimCore {
         attributes: RoadAttributes,
     ) -> bool {
         // A commit's deferred lots first: this edit reads or writes them (`ROAD-68-G` part 7).
-        self.adopt_pending_cell_lots();
+        self.adopt_book_and_seal_take();
         // The take reads the explicit sites through the site index, as a stroke's commit does.
         self.allocator
             .prepare_building_site_query_index(self.config.zone_cell_m);
@@ -122,16 +121,10 @@ impl SimCore {
             .into_iter()
             .chain(changed.iter().copied())
             .collect();
-        // The frontage moves with the width: the edited road's lots and its neighbours' mouths,
-        // the region whose paint the take releases (`ZONE-14`).
-        let regeneration = self
-            .zoning
-            .mark_cell_lots_for_roads(&self.region_graph, affected.iter().copied());
         // The land the wider pieces cover, before the lanes rebuild (its buildings' agents leave
-        // by the lanes they hold) and before the zoning-off parcels are captured, so that undo
-        // never restores a lot the take removed onto its erased paint (`ZONE-10`).
-        let erased = self.take_land_for_edit(take, Some(&regeneration));
-        let erased_paint = erased.is_some();
+        // by the lanes they hold, `ZONE-10`).
+        let crate::nodes::sim::editing::TakenLand { buildings: taken } =
+            self.take_land_for_edit(take);
         self.transit_network
             .mark_surface_dirty_for_nodes(&self.region_graph, &nodes);
         self.transit_network
@@ -140,25 +133,17 @@ impl SimCore {
         // an undo restores them: local, where the entrance cache rebuild would scan the city.
         // Godot's main thread runs this edit, and the passes are parallel: shared pool (CODE-17).
         crate::thread_pools::install(|| self.restore_lanes_locally(&affected, &nodes));
-        // The checkbox's side effects (`DESIGN-RB3` B.2): the road's buildings go now and its
-        // parcels with them; other roads' buildings keep their rezone grace. The undo record
-        // also restores the parcels, emptied (buildings stay demolished, as the checkbox's).
-        let mut parcels = None;
+        // The checkbox's side effects (`DESIGN-RB3` B.2): the road's buildings go now; other
+        // roads' buildings keep their rezone grace. A side that lost its sidewalk zones no more
+        // (`ROAD-109`): no door is left on it.
         if zoning_off {
             self.run_building_allocator_maintenance_internal();
-            parcels = Some(self.zoning.capture_parcel_removal_undo(edge))
-                .filter(|parcels| !parcels.is_empty());
-            self.zoning.remove_parcels_attached_to_edge(edge);
             self.allocator.dirty = true;
         } else if lost.any() {
-            // A side that lost its sidewalk zones no more (`ROAD-109`): no door is left on it,
-            // so what remains there are empty lots. The undo record restores them.
-            parcels = Some(self.zoning.capture_parcel_removal_undo_on_sides(edge, lost))
-                .filter(|parcels| !parcels.is_empty());
-            self.zoning.remove_parcels_attached_to_edge_on_sides(edge, lost);
             self.allocator.dirty = true;
         }
-        self.push_network_undo_delta(checkpoint, parcels, erased);
+        self.push_network_undo_delta(checkpoint);
+        self.keep_taken_buildings(taken);
         // The record keeps the charge, which undo refunds (U5).
         if verdict.cost_delta > 0.0 {
             self.charge_undoable_build_cost(verdict.cost_delta);
@@ -166,9 +151,6 @@ impl SimCore {
         // Deferred like a commit's (D7, `ROAD-68-G`).
         self.schedule_cch_rebuild_of_live_graph();
         self.mark_local_network_render_dirty();
-        if erased_paint {
-            self.plan_lots_after_erase();
-        }
         true
     }
 
@@ -186,7 +168,7 @@ impl SimCore {
         parking: RoadParking,
         attributes: RoadAttributes,
     ) -> Result<CrossSectionVerdict, RoadRejection> {
-        self.adopt_pending_cell_lots();
+        self.adopt_book_and_seal_take();
         self.try_cross_section_edit(edge_id, fwd, bkw, median, parking, attributes)
             .map(|(_, _, verdict)| verdict)
     }
@@ -382,9 +364,18 @@ impl SimCore {
             * BUILD_COST_PER_M
             * f64::from(current.physical_length))
         .max(0.0);
+        // The buildings on built parcels the take covers come back with the undo (`PARCEL-10`).
+        let restored = (take.buildings.iter())
+            .filter(|&&building| {
+                matches!(
+                    self.allocator.buildings[building].parcel_id.kind(),
+                    crate::simulation::buildings::allocator::LandKind::Built(_)
+                )
+            })
+            .count();
         CrossSectionVerdict {
             buildings_removed,
-            demolition_permanent: buildings_removed > 0,
+            demolition_permanent: buildings_removed > restored,
             cost_delta,
             take: take.clone(),
         }
@@ -419,11 +410,10 @@ impl SimCore {
     // `O(segments + chunks + candidates log candidates)`; stale, `O(B / P)`.
     fn buildings_fronting(&self, edge: usize, sides: SidewalkSides) -> usize {
         let buildings = &self.allocator.buildings;
-        let registry = &self.allocator.registry;
         // A corner building's door may open onto its side street (`ZONE-15`).
         let fronts = |building: &Building| {
             let (door_edge, door_side) =
-                crate::simulation::buildings::allocator::door_road(building, registry);
+                crate::simulation::buildings::allocator::door_road(building);
             (building.edge_idx == edge && sides.on_building_side(building.side))
                 || (door_edge == edge && sides.on_building_side(door_side))
         };

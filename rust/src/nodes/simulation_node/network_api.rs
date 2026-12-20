@@ -826,8 +826,9 @@ impl SimulationNode {
     /// on the lots a widening takes, `ZONE-10`, for a confirmation), `demolition_permanent`
     /// (true with any `buildings_removed`: undo restores the road and its empty parcels, never
     /// the buildings), `cost_delta` (what Apply charges: the build-cost difference over the
-    /// road's length, never negative), `demolish_count` and `demolish_lots` (the widening's land
-    /// take: its buildings, and four corners per lot as the road preview's); when refused
+    /// road's length, never negative), `demolish_count`, `demolish_parcels` and
+    /// `demolish_parcel_lines` (the widening's land take: its buildings and built parcels, as
+    /// the road preview's); when refused
     /// `invalid_reason` (stable key) and `detail`.
     /// The same check as [`Self::set_edge_cross_section`]. `sidewalk_widths` is
     /// a two-element array in metres, left then right. Omit it to keep both widths.
@@ -879,14 +880,18 @@ impl SimulationNode {
             )
         });
         match verdict {
-            Ok(verdict) => vdict! {
-                "is_valid": true,
-                "buildings_removed": verdict.buildings_removed as i64,
-                "demolition_permanent": verdict.demolition_permanent,
-                "cost_delta": verdict.cost_delta,
-                "demolish_count": verdict.take.buildings.len() as i64,
-                "demolish_lots": road_tool::core_lot_outlines(&core, &verdict.take),
-            },
+            Ok(verdict) => {
+                let (parcels, lines) = road_tool::core_parcel_highlight(&core, &verdict.take);
+                vdict! {
+                    "is_valid": true,
+                    "buildings_removed": verdict.buildings_removed as i64,
+                    "demolition_permanent": verdict.demolition_permanent,
+                    "cost_delta": verdict.cost_delta,
+                    "demolish_count": verdict.take.buildings.len() as i64,
+                    "demolish_parcels": parcels,
+                    "demolish_parcel_lines": lines,
+                }
+            }
             Err(rejection) => vdict! {
                 "is_valid": false,
                 "invalid_reason": rejection.reason,
@@ -1029,8 +1034,8 @@ impl SimulationNode {
     /// with lanes on the drivers' `left` and `right` and a `length_m` body from the junction
     /// (20-300 m by 10; both off removes the pocket) (`ROAD-95`), without applying it:
     /// `is_valid`; when valid `cost_delta` (what Apply charges, never negative),
-    /// `demolish_count` and `demolish_lots` (the zoned land the pocket takes, `ZONE-10`: its
-    /// buildings, and four corners per lot); when refused `invalid_reason` (stable key) and
+    /// `demolish_count`, `demolish_parcels` and `demolish_parcel_lines` (the zoned land the
+    /// pocket takes, `ZONE-10`: its buildings and built parcels); when refused `invalid_reason` (stable key) and
     /// `detail`. The same check as [`Self::set_road_pocket`]
     /// (D11: no geometry preview).
     #[func]
@@ -1051,12 +1056,16 @@ impl SimulationNode {
         };
         let mut core = self.lock_core();
         match core.preview_road_pocket_internal(request) {
-            Ok(verdict) => vdict! {
-                "is_valid": true,
-                "cost_delta": verdict.cost_delta,
-                "demolish_count": verdict.take.buildings.len() as i64,
-                "demolish_lots": road_tool::core_lot_outlines(&core, &verdict.take),
-            },
+            Ok(verdict) => {
+                let (parcels, lines) = road_tool::core_parcel_highlight(&core, &verdict.take);
+                vdict! {
+                    "is_valid": true,
+                    "cost_delta": verdict.cost_delta,
+                    "demolish_count": verdict.take.buildings.len() as i64,
+                    "demolish_parcels": parcels,
+                    "demolish_parcel_lines": lines,
+                }
+            }
             Err(rejection) => vdict! {
                 "is_valid": false,
                 "invalid_reason": rejection.reason,

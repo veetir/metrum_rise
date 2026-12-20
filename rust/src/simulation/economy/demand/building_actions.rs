@@ -2,6 +2,7 @@
 
 //! Private building growth, level-change, and despawn planning.
 
+use crate::simulation::zoning::ZoningProfileRegistry;
 use super::actions::{
     DemandBuildingActionKey, DemandLevelChangeAction, DemandSpawnAction, DemandSpawnCandidate,
     PlanningSlot, SpawnSiteAvailability, demand_building_action_key,
@@ -22,8 +23,8 @@ use super::viability::{
 };
 use super::workforce::WorkforceReservations;
 use crate::simulation::buildings::allocator::{
-    BuildingAllocator, BuildingSiteEnvironment, SpawnProfileAssetCandidates,
-    construction_duration_hours,
+    BuildingAllocator, BuildingSiteEnvironment, LandId, SpawnProfileAssetCandidates,
+    construction_duration_hours, free_land_available,
 };
 use crate::simulation::economy::definitions::{
     ResourceRuntimeId, RuntimeEconomyCatalog, RuntimeEconomyTuning,
@@ -35,7 +36,7 @@ use crate::simulation::economy::households::{
 };
 use crate::simulation::economy::operation::OperationPrices;
 use crate::simulation::network::graph::RegionGraph;
-use crate::simulation::zoning::{ParcelId, ZoneType, ZoningSystem};
+use crate::simulation::zoning::{ZoneType};
 use rayon::prelude::*;
 use std::collections::BTreeMap;
 
@@ -101,7 +102,7 @@ impl PlanningScans {
         use super::setup::{put_len, put_str, put_u64};
         put_len(out, self.spawns.len());
         for spawn in &self.spawns {
-            put_u64(out, spawn.action.parcel_id);
+            put_u64(out, spawn.action.parcel_id.raw());
             put_str(out, &spawn.action.asset_id);
         }
         let availability = &self.availability;
@@ -138,7 +139,7 @@ impl PlanningScans {
         for _ in 0..reader.count()? {
             scans.spawns.push(DemandSpawnCandidate {
                 action: DemandSpawnAction {
-                    parcel_id: reader.u64()?,
+                    parcel_id: LandId::from_raw(reader.u64()?),
                     asset_id: reader.string()?,
                 },
             });
@@ -258,7 +259,7 @@ fn business_spawn_rejection(
     absorption: &OutputAbsorptionContext,
     workforce: &WorkforceReservations,
     zone_type: ZoneType,
-    parcel: u64,
+    parcel: LandId,
     asset: &str,
     completion_hour: u16,
     prices: OperationPrices,
@@ -523,7 +524,8 @@ impl DemandSystem {
         slot: PlanningSlot,
         allocator: &BuildingAllocator,
         graph: &RegionGraph,
-        zoning: &ZoningSystem,
+        zone_cell_m: f32,
+        profiles: &ZoningProfileRegistry,
         snapshot: &DailyDemandSnapshot,
         funded_jobs: &JobFunding,
         catalog: &RuntimeEconomyCatalog,
@@ -551,7 +553,7 @@ impl DemandSystem {
         let commercial_spawn_resource_priorities = commercial_spawn_priorities(snapshot, catalog);
         let zone = slot.zone();
         let spawn_assets = if zone.is_some() {
-            allocator.collect_spawn_asset_candidates_by_profile(zoning, catalog)
+            allocator.collect_spawn_asset_candidates_by_profile(profiles, catalog)
         } else {
             Default::default()
         };
@@ -581,7 +583,8 @@ impl DemandSystem {
                 slot,
                 allocator,
                 graph,
-                zoning,
+                zone_cell_m,
+                profiles,
                 catalog,
                 economy_tuning,
                 residential_occupants,
@@ -615,12 +618,10 @@ impl DemandSystem {
         if slot != PlanningSlot::Residential {
             // The residential slot's homes and optional homes, which this slot's employers may
             // claim, as the single pass offered them (`SIM-02-I`). A home whose lot went since
-            // supplies nobody: the queue drops it.
+            // supplies nobody: the queue drops it. A home on free land of the parcel system the
+            // book no longer holds (round G2) supplies nobody either.
             let available = |action: &DemandSpawnAction| {
-                zoning
-                    .parcels
-                    .get(ParcelId::from_raw(action.parcel_id))
-                    .is_some_and(|parcel| parcel.is_available())
+                free_land_available(action.parcel_id, environment.parcels)
             };
             self.optional_homes.retain(available);
             for (action, optional) in self
@@ -695,7 +696,7 @@ impl DemandSystem {
                     // A building no longer standing as planned holds no claims, and slot 3
                     // skips it as it does now.
                     let Some(building_idx) =
-                        allocator.resolve_demand_building_action(&action.building, zoning)
+                        allocator.resolve_demand_building_action(&action.building)
                     else {
                         return true;
                     };
@@ -811,7 +812,8 @@ impl DemandSystem {
                             let alternative = allocator.select_demand_spawn_alternative(
                                 &candidate.action,
                                 &spawn_assets,
-                                zoning,
+                                zone_cell_m,
+                                profiles,
                                 graph,
                                 catalog,
                                 &commercial_spawn_resource_priorities,
@@ -1117,7 +1119,8 @@ impl DemandSystem {
         slot: PlanningSlot,
         allocator: &BuildingAllocator,
         graph: &RegionGraph,
-        zoning: &ZoningSystem,
+        zone_cell_m: f32,
+        profiles: &ZoningProfileRegistry,
         snapshot: &DailyDemandSnapshot,
         catalog: &RuntimeEconomyCatalog,
         economy_tuning: &RuntimeEconomyTuning,
@@ -1126,7 +1129,7 @@ impl DemandSystem {
     ) -> PlanningScans {
         let priorities = commercial_spawn_priorities(snapshot, catalog);
         let spawn_assets = if slot.zone().is_some() {
-            allocator.collect_spawn_asset_candidates_by_profile(zoning, catalog)
+            allocator.collect_spawn_asset_candidates_by_profile(profiles, catalog)
         } else {
             Default::default()
         };
@@ -1134,7 +1137,8 @@ impl DemandSystem {
             slot,
             allocator,
             graph,
-            zoning,
+            zone_cell_m,
+            profiles,
             catalog,
             economy_tuning,
             residential_occupants,
@@ -1150,7 +1154,8 @@ impl DemandSystem {
         slot: PlanningSlot,
         allocator: &BuildingAllocator,
         graph: &RegionGraph,
-        zoning: &ZoningSystem,
+        zone_cell_m: f32,
+        profiles: &ZoningProfileRegistry,
         catalog: &RuntimeEconomyCatalog,
         economy_tuning: &RuntimeEconomyTuning,
         residential_occupants: &ResidentialOccupantSnapshot,
@@ -1167,7 +1172,8 @@ impl DemandSystem {
                     rayon::join(
                         || {
                             allocator.collect_demand_spawn_candidates_from_assets(
-                                zoning,
+                                zone_cell_m,
+                                profiles,
                                 graph,
                                 catalog,
                                 priorities,
@@ -1212,7 +1218,8 @@ impl DemandSystem {
         &mut self,
         allocator: &BuildingAllocator,
         graph: &RegionGraph,
-        zoning: &ZoningSystem,
+        zone_cell_m: f32,
+        profiles: &ZoningProfileRegistry,
         snapshot: &DailyDemandSnapshot,
         funded_jobs: &JobFunding,
         catalog: &RuntimeEconomyCatalog,
@@ -1228,7 +1235,8 @@ impl DemandSystem {
                 slot,
                 allocator,
                 graph,
-                zoning,
+                zone_cell_m,
+                profiles,
                 snapshot,
                 funded_jobs,
                 catalog,

@@ -35,13 +35,17 @@ pub(crate) use arms::{
 pub(crate) use layout::{CROSSWALK_DEPTH_M, SIDEWALK_CORNER_RADIUS_M};
 pub(crate) use span::NOSE_CLEARANCE_M;
 pub(crate) use geometry::CoverageTriangle;
+// The demolition highlight of a built parcel triangulates its polygon (`PARCEL-10`).
+pub(crate) use geometry::triangulate_constrained_rings_xz;
 #[cfg(test)]
-pub(crate) use geometry::{RoadSurfaceTriangleQueryIndex, triangulate_constrained_rings_xz};
+pub(crate) use geometry::RoadSurfaceTriangleQueryIndex;
 pub use layout::{
     ArmBand, ArmInput, ArmKey, ArmKnot, ArmLayout, ArmSide, BoundaryBand, BoundaryTaper, CoreVertex,
     CoreVertexSource, Corner, CornerTangent, Crosswalk, EdgeEnd, JunctionLayout, LayoutError,
     NodeKind, SectionLine, SectorBoundary, SectorKind, SectorLayout, Side,
 };
+// The types of `JunctionLayout::attachments`, for readers outside the roadbed (`PARCEL-06`).
+pub use layout::{AttachedEdge, Attachment, BoundaryPoint};
 pub use lining::{
     COLLAR_HEIGHT_M, LiningPart, TUNNEL_COVER_M, TUNNEL_EARTH_COVER_M, TUNNEL_LINING_HEIGHT_M,
     TUNNEL_LINING_THICKNESS_M, VEHICLE_CLEARANCE_M,

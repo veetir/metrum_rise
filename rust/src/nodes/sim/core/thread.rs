@@ -37,17 +37,6 @@ pub(crate) enum SimCommand {
         /// Camera eye the agents' draw distances measure from, absent as `camera` is.
         eye: Option<godot::prelude::Vector3>,
     },
-    /// Show or hide the zoning cell overlay; shown overlays regenerate edited chunks eagerly.
-    SetCellOverlayVisible(bool),
-    /// Prepare one visible cell chunk using current authority, including while paused.
-    PrepareCellChunk {
-        /// World-zero spatial chunk address.
-        chunk: (i32, i32),
-        /// Global terrain payload epoch, advanced by world replacement and loading.
-        world_generation: u64,
-        /// Releases the bridge's single outstanding request after completion or stale rejection.
-        completion: std::sync::mpsc::SyncSender<()>,
-    },
     /// Place a new road segment.  Executed in the sim thread so the main thread
     /// never blocks on the expensive lane-rebuild and zoning-obstruction passes.
     AddRoad {
@@ -85,10 +74,17 @@ pub(crate) enum SimCommand {
         /// Single nonblocking acknowledgment after acceptance/refusal and query publication.
         completion: std::sync::mpsc::SyncSender<super::road_commit::RoadCommitAck>,
     },
-    /// Undo the latest authoring operation entirely on the simulation thread.
-    Undo,
-    /// Reapply the latest undone gameplay terrain stroke.
-    RedoTerrain,
+    /// Undo the latest authoring operation entirely on the simulation thread; `answer` gets what
+    /// it did (round X1: a refusal's reason is shown to the player).
+    Undo {
+        /// Single nonblocking answer once the undo ran.
+        answer: std::sync::mpsc::SyncSender<crate::nodes::sim::undo::UndoOutcome>,
+    },
+    /// Reapply the latest undone gameplay terrain stroke or paint gesture; `answer` as for undo.
+    RedoTerrain {
+        /// Single nonblocking answer once the redo ran.
+        answer: std::sync::mpsc::SyncSender<crate::nodes::sim::undo::UndoOutcome>,
+    },
     /// Delete one previously resolved building or road target on the simulation thread.
     Bulldoze {
         /// Immutable target token captured while the cursor still referenced the object.
@@ -148,12 +144,11 @@ pub(crate) fn run_sim_thread(
     // Coalesced controls survive wakes until the next tick or structural-edit snapshot.
     let mut pending_speed = None;
     let mut pending_camera_aabb = None;
-    let mut pending_cell_overlay_visible = None;
     let mut pending_weather = None;
     let mut pending_weather_automatic = None;
     let mut adoption_completion: Option<crate::simulation::core::pure_job::JobCompletion> = None;
-    // A commit's deferred cell-lot plan, which the next frame adopts (`ROAD-68-G` part 7).
-    let mut lots_completion: Option<crate::simulation::core::pure_job::JobCompletion> = None;
+    // A commit's parcel book job, which the next frame adopts (`PARCEL-06` round W1).
+    let mut parcels_completion: Option<crate::simulation::core::pure_job::JobCompletion> = None;
 
     loop {
         let frame_start = Instant::now();
@@ -188,10 +183,6 @@ pub(crate) fn run_sim_thread(
                     camera_aabb_commands += 1;
                     pending_camera_aabb = Some((bounds, camera, eye));
                 }
-                Ok(SimCommand::SetCellOverlayVisible(visible)) => {
-                    commands_processed += 1;
-                    pending_cell_overlay_visible = Some(visible);
-                }
                 Ok(SimCommand::SetWeather(scenario, duration_s)) => {
                     commands_processed += 1;
                     pending_weather = Some((scenario, duration_s));
@@ -201,24 +192,7 @@ pub(crate) fn run_sim_thread(
                     commands_processed += 1;
                     pending_weather_automatic = Some(automatic);
                 }
-                Ok(SimCommand::PrepareCellChunk {
-                    chunk,
-                    world_generation,
-                    completion,
-                }) => {
-                    commands_processed += 1;
-                    {
-                        let mut core = turnstile
-                            .take(&core)
-                            .expect("simulation core lock poisoned");
-                        record_crash_phase_for_core(&core, "cell chunk preparation");
-                        run_sim_phase("cell chunk preparation", || {
-                            core.prepare_requested_cell_chunk(chunk, world_generation);
-                        });
-                    }
-                    let _ = completion.try_send(());
-                }
-                Ok(command @ (SimCommand::Undo | SimCommand::RedoTerrain)) => {
+                Ok(command @ (SimCommand::Undo { .. } | SimCommand::RedoTerrain { .. })) => {
                     commands_processed += 1;
                     undo_commands += 1;
                     let road_snapshot = {
@@ -228,11 +202,15 @@ pub(crate) fn run_sim_thread(
                         record_crash_command_for_core(&core, CrashCommand::Undo);
                         record_crash_phase_for_core(&core, "undo command");
                         let generation_before = core.road_tool_surface_generation;
-                        let restored = match command {
-                            SimCommand::Undo => core.undo_action_internal(),
-                            _ => core.redo_terrain_action_internal(),
+                        let (outcome, answer) = match command {
+                            SimCommand::Undo { answer } => (core.undo_with_outcome(), answer),
+                            SimCommand::RedoTerrain { answer } => {
+                                (core.redo_with_outcome(), answer)
+                            }
+                            _ => unreachable!("matched above"),
                         };
-                        if !restored {
+                        let _ = answer.try_send(outcome);
+                        if outcome != crate::nodes::sim::undo::UndoOutcome::Done {
                             None
                         } else if core.road_tool_surface_generation != generation_before {
                             record_crash_phase_for_core(&core, "undo network finalize");
@@ -336,7 +314,7 @@ pub(crate) fn run_sim_thread(
                             road_total,
                             edit_metrics,
                         );
-                        lots_completion = c.cell_lot_completion();
+                        parcels_completion = c.parcel_book_completion();
                         outcome
                     };
                     if let Some(query_snapshot) = outcome.road_snapshot {
@@ -402,7 +380,7 @@ pub(crate) fn run_sim_thread(
                             },
                         );
                         let batch = c.commit_road_batch(request, road_total, edit_metrics);
-                        lots_completion = c.cell_lot_completion();
+                        parcels_completion = c.parcel_book_completion();
                         batch
                     };
                     let outcome = batch.outcome;
@@ -432,13 +410,6 @@ pub(crate) fn run_sim_thread(
         }
 
         let now = Instant::now();
-        // `ROAD-68-G` part 8 (`docs/roads.md` question 58): a commit that deferred its lot plan
-        // ends this frame with its edit snapshot, and the tick that adopts the plan comes a
-        // frame later rather than at once behind the commit, so the plan has that frame to
-        // finish. That tick is the routing hold's, which advances nothing.
-        if add_road_commands > 0 && lots_completion.is_some() {
-            postpone_sim_tick(&mut next_tick, now, target);
-        }
         let tick_due = begin_due_sim_tick(&mut next_tick, now, target);
         let edit_snapshot_due = add_road_commands + undo_commands + bulldoze_commands > 0;
         if !tick_due && !edit_snapshot_due {
@@ -462,8 +433,9 @@ pub(crate) fn run_sim_thread(
         if tick_due && let Some(completion) = adoption_completion.take() {
             completion.wait();
         }
-        // `ROAD-68-G` part 7: so is a commit's deferred lot plan, which the frame adopts first.
-        if tick_due && let Some(completion) = lots_completion.take() {
+        // And the parcel book's job (`PARCEL-06` round W1), which the frame adopts first. It
+        // does not move the tick: the frame waits for it either way.
+        if tick_due && let Some(completion) = parcels_completion.take() {
             completion.wait();
         }
 
@@ -471,12 +443,10 @@ pub(crate) fn run_sim_thread(
         let lock_wait_ms: f64;
         let mut step = FrameStepReport::default();
         let snapshot_ms: f64;
-        let cell_prepare_ms: f64;
         let lock_held_ms: f64;
         let agent_count: i32;
         let pathfind_count: u32;
         let crash_frame_summary: Option<CrashSimSnapshot>;
-        let adopted_view;
         let road_tool_land;
 
         // Tick and build snapshot inside one lock acquisition.
@@ -505,9 +475,6 @@ pub(crate) fn run_sim_thread(
                     },
                 );
             }
-            if let Some(visible) = pending_cell_overlay_visible.take() {
-                core.cell_overlay_visible = visible;
-            }
             if let Some((scenario, duration_s)) = pending_weather.take() {
                 core.weather.choose(scenario, duration_s);
             }
@@ -522,18 +489,9 @@ pub(crate) fn run_sim_thread(
                 step = core.step_frame(FRAME_DT_S);
                 adoption_completion = core.transit_network.cch_adoption_completion();
             }
-            adopted_view = core.take_adopted_road_tool_view();
             // The land the road tool's hover preview takes, when the frame or an edit changed
             // it (`ZONE-09`).
             road_tool_land = core.refresh_road_tool_land();
-
-            // Edits and ticks publish with their shown cell chunks already regenerated.
-            let cell_prepare_start = Instant::now();
-            record_crash_phase_for_core(&core, "stale cell chunk preparation");
-            run_sim_phase("stale cell chunk preparation", || {
-                core.prepare_stale_cell_chunks_internal()
-            });
-            cell_prepare_ms = cell_prepare_start.elapsed().as_secs_f64() * 1000.0;
 
             let snapshot_start = Instant::now();
             let available_snapshot = recycled_snapshot.take().unwrap_or_default();
@@ -550,11 +508,6 @@ pub(crate) fn run_sim_thread(
             snapshot
         };
 
-        // The road tool's view of adopted cell lots, published outside the core lock; an edit's
-        // newer view published since supersedes it.
-        if let Some(publication) = adopted_view {
-            road_tool.publish(publication);
-        }
         if let Some(land) = road_tool_land {
             road_tool.publish_land(land);
         }
@@ -589,7 +542,7 @@ pub(crate) fn run_sim_thread(
         if perf_enabled && (active_ms >= 8.0 || command_ms >= 8.0 || step.elapsed_minutes > 0) {
             crate::debug_log!(
                 "perf",
-                "sim_frame active_ms={:.3} command_ms={:.3} lock_wait_ms={:.3} lock_held_ms={:.3} pathing_ms={:.3} agent_ms={:.3} minute_ms={:.3} pending_spawn_ms={:.3} hourly_ms={:.3} daily_ms={:.3} lots_wait_ms={:.3} lots_install_ms={:.3} lots_plan_install_ms={:.3} lots_reattach_ms={:.3} lots_repair_ms={:.3} lots_publish_ms={:.3} cell_prepare_ms={:.3} snapshot_ms={:.3} snapshot_write_ms={:.3} unaccounted_ms={:.3} elapsed_minutes={} pending_spawns={} hourly_ticks={} daily_ticks={} agents={} pathfinds={} commands={} set_speed_cmds={} camera_aabb_cmds={} add_road_cmds={} undo_cmds={} bulldoze_cmds={}",
+                "sim_frame active_ms={:.3} command_ms={:.3} lock_wait_ms={:.3} lock_held_ms={:.3} pathing_ms={:.3} agent_ms={:.3} minute_ms={:.3} pending_spawn_ms={:.3} hourly_ms={:.3} daily_ms={:.3} snapshot_ms={:.3} snapshot_write_ms={:.3} unaccounted_ms={:.3} elapsed_minutes={} pending_spawns={} hourly_ticks={} daily_ticks={} agents={} pathfinds={} commands={} set_speed_cmds={} camera_aabb_cmds={} add_road_cmds={} undo_cmds={} bulldoze_cmds={}",
                 active_ms,
                 command_ms,
                 lock_wait_ms,
@@ -600,13 +553,6 @@ pub(crate) fn run_sim_thread(
                 step.pending_spawn_ms,
                 step.hourly_ms,
                 step.daily_ms,
-                step.lots_wait_ms,
-                step.lots.install_ms,
-                step.lots.plan_install_ms,
-                step.lots.reattach_ms,
-                step.lots.repair_ms,
-                step.lots.publish_ms,
-                cell_prepare_ms,
                 snapshot_ms,
                 snapshot_write_ms,
                 unaccounted_ms,
@@ -635,11 +581,6 @@ fn begin_due_sim_tick(next_tick: &mut Instant, now: Instant, interval: Duration)
     }
     *next_tick = now + interval;
     true
-}
-
-// The next tick no earlier than one interval after `now`; a later deadline stays.
-fn postpone_sim_tick(next_tick: &mut Instant, now: Instant, interval: Duration) {
-    *next_tick = (*next_tick).max(now + interval);
 }
 
 #[cfg(test)]
@@ -675,21 +616,4 @@ mod tests {
         assert_eq!(next_tick, late + interval);
     }
 
-    // `ROAD-68-G` part 8: a commit that overran the deadline and deferred its lot plan is not
-    // followed by a tick at once; the tick comes a frame after the commit.
-    #[test]
-    fn a_deferred_lot_plan_moves_the_next_tick_a_frame_past_the_commit() {
-        let start = Instant::now();
-        let interval = Duration::from_micros(16_667);
-        let mut next_tick = start;
-        assert!(begin_due_sim_tick(&mut next_tick, start, interval));
-        let commit_end = start + interval + Duration::from_millis(1);
-        postpone_sim_tick(&mut next_tick, commit_end, interval);
-        assert!(!begin_due_sim_tick(&mut next_tick, commit_end, interval));
-        assert!(begin_due_sim_tick(
-            &mut next_tick,
-            commit_end + interval,
-            interval
-        ));
-    }
 }

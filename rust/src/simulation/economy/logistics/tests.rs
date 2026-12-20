@@ -19,6 +19,7 @@ use crate::simulation::network::graph::{Edge, RegionGraph};
 use crate::simulation::network::types::{EdgeClass, NodeType, TransitFlags, TransitType};
 use crate::simulation::zoning::ZoneType;
 use godot::prelude::{Vector2, Vector3};
+use crate::simulation::buildings::allocator::LandId;
 
 #[test]
 #[ignore = "manual matched release timing of resource-keyed supplier indexing"]
@@ -718,7 +719,7 @@ fn make_building(
         width_cells: 2,
         depth_cells: 2,
         zone_profile_runtime_id: 0,
-        parcel_id: 0,
+        parcel_id: LandId::NONE,
         applicant_seed: 0,
         zone_type,
         facing_dir: Vector2::new(0.0, 1.0),
@@ -727,7 +728,7 @@ fn make_building(
         front_gap_m: [0.0; 3],
         is_deserted: false,
         budget_distress: false,
-        side_road: None,
+        plot_choice: None,
         edge_idx,
         side: 1,
         cell_x: 0,

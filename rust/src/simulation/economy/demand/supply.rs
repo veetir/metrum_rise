@@ -2,11 +2,12 @@
 
 //! Construction input quotations and transaction boundaries over the live residual market.
 
+use crate::simulation::zoning::ZoningProfileRegistry;
 use super::spawn_need::{
     OutputAbsorptionContext, candidate_economy_profile, constructing_area_covers_operation,
 };
 use crate::simulation::buildings::allocator::{
-    Building, BuildingAllocator, BuildingEntrance, FreightEntranceAccess,
+    Building, BuildingAllocator, BuildingEntrance, FreightEntranceAccess, LandId,
 };
 use crate::simulation::economy::customers::ConsumerMarket;
 use crate::simulation::economy::customers::business::{BusinessMarket, PreparedBusinessSite};
@@ -26,11 +27,13 @@ use crate::simulation::economy::operation::{
     OperationPrices, export_freight,
 };
 use crate::simulation::network::{TransitNetwork, graph::RegionGraph};
-use crate::simulation::zoning::{ParcelId, ZoningSystem};
+use crate::simulation::parcels::book::ParcelBook;
 use rayon::prelude::*;
 
 mod buyers;
 mod doors;
+mod parcel_owners;
+pub(crate) use parcel_owners::SavedParcelOwners;
 mod replacements;
 mod site_rows;
 mod storage;
@@ -97,9 +100,9 @@ pub(super) trait ProjectSupply {
         None
     }
     /// Rolls back the preceding probe and prepares the proposed asset's actual door.
-    fn begin(&mut self, parcel: u64, asset: &str) -> Option<f32>;
+    fn begin(&mut self, parcel: LandId, asset: &str) -> Option<f32>;
     /// Prices a replacement after temporarily releasing that incumbent's input claims.
-    fn begin_replacement(&mut self, _owner: usize, parcel: u64, asset: &str) -> Option<f32> {
+    fn begin_replacement(&mut self, _owner: usize, parcel: LandId, asset: &str) -> Option<f32> {
         self.begin(parcel, asset)
     }
     /// Values retained input stock at this operation's quoted replacement prices.
@@ -142,7 +145,7 @@ pub(super) struct ProjectReservations {
     /// Established buyers' shared quantities and financing after earlier project commitments.
     pub(super) business: BusinessMarket,
     pub(super) building_workers: Vec<u32>,
-    pub(super) queued_workers: Vec<(u64, u32)>,
+    pub(super) queued_workers: Vec<(LandId, u32)>,
     // The constructing buildings a pass replays, in building order; reused scratch.
     constructing: Vec<usize>,
     /// Accepted live/project plans indexed by the same owner as the reservation books.
@@ -162,9 +165,8 @@ pub(super) struct ProjectReservations {
     replacement_proof: ReplacementProof,
     // Free lots' proposed doors kept between passes (`PERF-38`).
     pub(super) doors: doors::SiteDoors,
-    // The owner slots of free lots for the storage estimates, under the parcel revisions it
-    // was counted at (`SIM-02-K`).
-    free_lot_estimate: Option<([u64; 3], usize)>,
+    // The owners of free land of the parcel system, after the live buildings (round G2).
+    parcel_owners: parcel_owners::ParcelOwners,
     prepared: bool,
     // What the live operation and site rows were derived from at the last pass's start, so
     // the next lending of the same book recomputes only what changed (`SIM-02-K`).
@@ -220,16 +222,21 @@ impl ProjectReservations {
 
     /// Finds an unplaced operation using the fixed owner namespace retained across appends.
     #[cfg(test)]
-    pub(super) fn project_operation(
-        &self,
-        parcel: u64,
-        zoning: &ZoningSystem,
-    ) -> Option<FundedOperation> {
-        let index = zoning.parcels.storage_index(ParcelId::from_raw(parcel))?;
-        self.operations
-            .get(self.owner_base + index)
-            .copied()
-            .flatten()
+    pub(super) fn project_operation(&self, parcel: LandId) -> Option<FundedOperation> {
+        let owner = self.project_owner_for_test(parcel)?;
+        self.operations.get(owner).copied().flatten()
+    }
+
+    /// The owner row of the project on `parcel`, as the epoch's `SiteSupply::project_owner`
+    /// numbers it: free land of the parcel system by its key's slot after the live buildings
+    /// (round G2); `None` for land with no owner row.
+    #[cfg(test)]
+    pub(super) fn project_owner_for_test(&self, parcel: LandId) -> Option<usize> {
+        use crate::simulation::buildings::allocator::LandKind;
+        match parcel.kind() {
+            LandKind::Free(key) => (self.parcel_owners.slot(key)).map(|slot| self.owner_base + slot),
+            LandKind::Built(_) | LandKind::None => None,
+        }
     }
 
     /// Prepared project proof for exact reload comparisons: workers, financing headroom bits
@@ -238,13 +245,12 @@ impl ProjectReservations {
     pub(super) fn project_proof_for_test(
         &self,
         book: &RecurringSupply,
-        parcel: u64,
-        zoning: &ZoningSystem,
+        parcel: LandId,
         catalog: &RuntimeEconomyCatalog,
         tuning: &RuntimeEconomyTuning,
     ) -> Option<ProjectProof> {
-        let operation = self.project_operation(parcel, zoning)?;
-        let owner = self.owner_base + zoning.parcels.storage_index(ParcelId::from_raw(parcel))?;
+        let operation = self.project_operation(parcel)?;
+        let owner = self.project_owner_for_test(parcel)?;
         let profile = catalog.profile_by_runtime_id(operation.profile)?;
         let mut sources = Vec::new();
         OperatingCosts::for_plan_with_input_quotes(
@@ -296,6 +302,21 @@ impl ProjectReservations {
         self.customers.copy_reservations_from(&funding.customers);
         self.business.copy_reservations_from(&funding.business);
         self.prepare_pass_rows(funding, allocator, catalog, tuning, fiscal, minute);
+    }
+
+    /// The owner slots of free land as a save keeps them (`parcel_owners.rs`). `O(S)`.
+    pub(super) fn saved_parcel_owners(&self) -> SavedParcelOwners {
+        self.parcel_owners.saved()
+    }
+
+    /// Puts back the owner slots a save kept (`parcel_owners.rs`). `O(S log S)`.
+    pub(super) fn restore_parcel_owners(&mut self, saved: &SavedParcelOwners) {
+        self.parcel_owners = parcel_owners::ParcelOwners::restore(saved);
+    }
+
+    /// Holds the owner slots' syncs during a load's warm preparation (`parcel_owners.rs`).
+    pub(super) fn hold_parcel_owners(&mut self, held: bool) {
+        self.parcel_owners.hold(held);
     }
 
     /// Opens a planning pass on live customer books already moved into this owner, without
@@ -562,7 +583,8 @@ pub(super) struct SiteSupply<'a> {
     customer_quote: ProjectCustomers,
     replacement: Option<usize>,
     allocator: &'a BuildingAllocator,
-    zoning: &'a ZoningSystem,
+    // The parcel book, adopted, when the pass reads painted land (round G2).
+    parcels: Option<&'a ParcelBook>,
     network: &'a TransitNetwork,
     graph: &'a RegionGraph,
     logistics: &'a mut ShipmentSystem,
@@ -587,7 +609,8 @@ impl<'a> SiteSupply<'a> {
         book: &'a mut RecurringSupply,
         reservations: &'a mut ProjectReservations,
         allocator: &'a BuildingAllocator,
-        zoning: &'a ZoningSystem,
+        profiles: &ZoningProfileRegistry,
+        parcels: Option<&'a ParcelBook>,
         network: &'a TransitNetwork,
         graph: &'a RegionGraph,
         logistics: &'a mut ShipmentSystem,
@@ -598,6 +621,9 @@ impl<'a> SiteSupply<'a> {
         vat: f32,
     ) -> Self {
         if !reservations.prepared {
+            // Free land of the parcel system takes its owners after the live buildings (round G2).
+            reservations.parcel_owners.sync(parcels);
+            let slots = reservations.parcel_owners.len();
             let mut phase = crate::debug::Channel::EconomyPhases
                 .enabled()
                 .then(std::time::Instant::now);
@@ -609,33 +635,14 @@ impl<'a> SiteSupply<'a> {
                 })
             };
             // A pass can replay a queue and select at most one new project per parcel.
-            // Existing construction and replacements retain their live building owner.
-            let owners = allocator.buildings.len() + 2 * zoning.parcels().len();
-            // New projects open only on free lots, so the warm-start storage estimates count
+            // Existing construction and replacements retain their live building owner. New
+            // projects open only on free parcels, so the warm-start storage estimates count
             // their owner slots alone (`SIM-02-K`); the census book already holds the live
             // buildings' rows, and a replacement grows through the exact preflight
-            // (`supply/storage.rs`). Estimates never change a result, so the count is kept
-            // while the parcels' layout and occupancy revisions hold. O(parcels / p) after a
-            // change, O(1) otherwise.
-            let parcels = [
-                zoning.parcel_layout_revision(),
-                zoning.overlay_occupancy_revision(),
-                zoning.parcels().len() as u64,
-            ];
-            let project_owners = match reservations.free_lot_estimate {
-                Some((key, count)) if key == parcels => count,
-                _ => {
-                    let count = crate::thread_pools::install(|| {
-                        2 * zoning
-                            .parcels()
-                            .par_iter()
-                            .filter(|parcel| parcel.is_available())
-                            .count()
-                    });
-                    reservations.free_lot_estimate = Some((parcels, count));
-                    count
-                }
-            };
+            // (`supply/storage.rs`). The zoning lots' slots went with the lots (`PARCEL-12`
+            // round Z2a1): the free parcels' slots follow the buildings directly.
+            let owners = allocator.buildings.len() + 2 * slots;
+            let project_owners = 2 * slots;
             crate::debug::work::add(crate::debug::work::Work::OwnerSlotsPrepared, owners as u64);
             let outputs = catalog
                 .all_profiles()
@@ -649,11 +656,13 @@ impl<'a> SiteSupply<'a> {
                 .map(|profile| profile.inputs.len())
                 .max()
                 .unwrap_or(0);
-            let key = site_rows::site_rows_key(allocator, zoning, network);
+            let owners_table = &reservations.parcel_owners;
+            let key = site_rows::site_rows_key(allocator, network, owners_table.revision());
             let mut changes = site_rows::SiteRowChanges::default();
             let base = allocator.buildings.len();
-            let parcel_count = zoning.parcels().len();
-            let entrance = |parcel: u64,
+            // the free parcels' slots (round G2)
+            let parcel_count = slots;
+            let entrance = |parcel: LandId,
                             asset: &str,
                             previous: Option<(
                 crate::simulation::buildings::allocator::DemandSiteEntranceKey,
@@ -662,7 +671,7 @@ impl<'a> SiteSupply<'a> {
                 allocator.demand_site_entrance_reusing(
                     parcel,
                     asset,
-                    zoning,
+                    parcels,
                     graph,
                     &network.lane_system,
                     network.cch_graph.build_generation,
@@ -694,7 +703,8 @@ impl<'a> SiteSupply<'a> {
                 }));
             };
             let factory = |previous: Vec<ProjectedSupplySource>, previous_key: Option<&[u64]>| {
-                let incremental = changes.collect(previous_key, &key, allocator, zoning);
+                let incremental =
+                    changes.collect(previous_key, &key, allocator, owners_table);
                 let rows = if incremental {
                     changes.merge(
                         previous,
@@ -749,18 +759,20 @@ impl<'a> SiteSupply<'a> {
                      previous: &[PreparedBusinessSite],
                      old_owner: usize,
                      out: &mut Vec<PreparedBusinessSite>| {
-                        let parcel = &zoning.parcels()[index];
-                        if !parcel.is_available() {
-                            return;
-                        }
                         let assets = assets.get_or_init(|| {
-                            allocator.collect_spawn_asset_candidates_by_profile(zoning, catalog)
+                            allocator.collect_spawn_asset_candidates_by_profile(profiles, catalog)
                         });
+                        // A free parcel's slot (round G2): every legal asset of its land use's
+                        // profile; its door says whether the asset stands on the plot.
+                        let Some((land, land_use)) = owners_table.key(index) else {
+                            return;
+                        };
+                        let (zone_type, density) = land_use.zoning();
+                        let profile = profiles
+                            .runtime_id_for_zone_density(zone_type, density);
                         out.extend(
-                            assets
-                                .get(&parcel.zone_profile_runtime_id())
-                                .into_iter()
-                                .flat_map(|assets| assets.fitting_assets(parcel, zoning))
+                            (profile.and_then(|profile| assets.get(&profile)).into_iter())
+                                .flat_map(|assets| assets.assets())
                                 .filter_map(|asset| {
                                     let profile =
                                         candidate_economy_profile(allocator, catalog, asset)?;
@@ -768,7 +780,7 @@ impl<'a> SiteSupply<'a> {
                                         return None;
                                     }
                                     let (key, entrance) = entrance(
-                                        parcel.id().raw(),
+                                        LandId::free(land),
                                         asset,
                                         PreparedBusinessSite::retained_entrance(
                                             previous, old_owner, asset,
@@ -818,9 +830,10 @@ impl<'a> SiteSupply<'a> {
                     components,
                     graph,
                     |previous, previous_key| {
-                        let incremental = changes.collect(previous_key, &key, allocator, zoning);
+                        let incremental =
+                            changes.collect(previous_key, &key, allocator, owners_table);
                         let rows = if incremental {
-                            let old_base = previous_key.map_or(base, |key| key[7] as usize);
+                            let old_base = previous_key.map_or(base, |key| key[site_rows::BASE] as usize);
                             changes.merge(
                                 previous,
                                 base,
@@ -910,7 +923,7 @@ impl<'a> SiteSupply<'a> {
             customer_quote: ProjectCustomers::default(),
             replacement: None,
             allocator,
-            zoning,
+            parcels,
             network,
             graph,
             logistics,
@@ -1124,7 +1137,6 @@ impl<'a> SiteSupply<'a> {
     }
 
     // Replays the constructing buildings `rows`, in building order.
-    #[allow(clippy::too_many_arguments)]
     fn reserve_constructing(
         &mut self,
         rows: &[usize],
@@ -1506,7 +1518,7 @@ impl ProjectSupply for SiteSupply<'_> {
     fn reservations(&self) -> Option<&ProjectReservations> {
         Some(self.reservations)
     }
-    fn begin_replacement(&mut self, owner: usize, parcel: u64, asset: &str) -> Option<f32> {
+    fn begin_replacement(&mut self, owner: usize, parcel: LandId, asset: &str) -> Option<f32> {
         let carrier = self.begin(parcel, asset);
         self.withdraw_replacement(owner);
         self.book.release_owner(owner, self.allocator, self.graph);
@@ -1528,7 +1540,7 @@ impl ProjectSupply for SiteSupply<'_> {
         self.book.input_price(resource)
     }
 
-    fn begin(&mut self, parcel: u64, asset: &str) -> Option<f32> {
+    fn begin(&mut self, parcel: LandId, asset: &str) -> Option<f32> {
         // The door and its freight access as an earlier pass kept them for a free lot whose
         // inputs hold, or derived now (`PERF-38`).
         let (entrance, access) = self
@@ -1538,7 +1550,7 @@ impl ProjectSupply for SiteSupply<'_> {
                 parcel,
                 asset,
                 self.allocator,
-                self.zoning,
+                self.parcels,
                 self.network,
                 self.graph,
             )
@@ -1551,7 +1563,7 @@ impl ProjectSupply for SiteSupply<'_> {
             let fresh = self.allocator.demand_site_entrance(
                 parcel,
                 asset,
-                self.zoning,
+                self.parcels,
                 self.graph,
                 &self.network.lane_system,
             );
@@ -1654,8 +1666,8 @@ impl ProjectSupply for SiteSupply<'_> {
 // Isolated selection tests inject a tariff without constructing an entire freight world.
 // Runtime callers always use SiteSupply and its finite transaction book.
 #[cfg(test)]
-impl<F: FnMut(u64, &str) -> Option<f32>> ProjectSupply for F {
-    fn begin(&mut self, parcel: u64, asset: &str) -> Option<f32> {
+impl<F: FnMut(LandId, &str) -> Option<f32>> ProjectSupply for F {
+    fn begin(&mut self, parcel: LandId, asset: &str) -> Option<f32> {
         self(parcel, asset)
     }
     fn quote(

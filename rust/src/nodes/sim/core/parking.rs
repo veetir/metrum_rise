@@ -15,6 +15,24 @@ use crate::simulation::parking::lots::{
 };
 use rayon::prelude::*;
 use std::borrow::Cow;
+
+// Test builds: whether this thread is inside a road edit's take, whose removals publish their
+// sites before the edit's refresh of the doors its graph change reaches (`PARCEL-10` round R1b),
+// or inside a whole road commit, whose site publication runs before its entrance rebuild and
+// whose doors the frame's publication heals (`PARK-46`, `PARCEL-12` round D-LOC-2).
+#[cfg(all(test, debug_assertions))]
+thread_local! {
+    static PARKING_AUDIT_PAUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Test builds: pauses (or resumes) the parking catchment audit on this thread and returns
+/// whether it was paused, for a road edit's take between its graph change and its own refresh,
+/// and for a road commit from its start to its end; the tests audit every door once the edit
+/// (for a commit, the frame's publication after it) has finished. O(1).
+#[cfg(all(test, debug_assertions))]
+pub(crate) fn pause_parking_audit(paused: bool) -> bool {
+    PARKING_AUDIT_PAUSED.with(|cell| cell.replace(paused))
+}
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 impl SimCore {
@@ -47,7 +65,7 @@ impl SimCore {
     fn reconcile_parking_supply(&mut self, edges: &BTreeSet<usize>) -> Vec<[f32; 2]> {
         if self.allocator.building_sites.len() != self.allocator.buildings.len() {
             self.allocator
-                .rebuild_building_site_clients(self.zoning.config.zone_cell_m);
+                .rebuild_building_site_clients(self.config.zone_cell_m);
         }
         // The site-cell index is maintained by site lifecycle helpers. Parking never rebuilds
         // the economy's zone/vacancy index, whose order affects admission.
@@ -86,8 +104,7 @@ impl SimCore {
         let mut points = Vec::new();
         let mut kerb_edges = edges.clone();
         for (handle, lot, blockers) in lots {
-            let LotProof { bays, issues, docks, dock_issues, dock_ways, tail_in, car_ways, side_street } =
-                lot;
+            let LotProof { bays, issues, docks, dock_issues, dock_ways, tail_in, car_ways } = lot;
             self.parking
                 .set_kerb_blockers(handle.to_bits(), blockers, &mut kerb_edges);
             points.extend(self.parking.source_points(handle.to_bits()));
@@ -100,7 +117,7 @@ impl SimCore {
                 self.parking.remove_destination_candidates(handle.to_bits());
             }
             self.parking
-                .replace_building(handle.to_bits(), &bays, &car_ways, &side_street);
+                .replace_building(handle.to_bits(), &bays, &car_ways);
             if issues.is_empty() {
                 self.parking.diagnostics.remove(&handle.to_bits());
             } else {
@@ -111,7 +128,6 @@ impl SimCore {
                 &docks,
                 &dock_ways,
                 &tail_in,
-                &side_street,
                 dock_issues,
             );
         }
@@ -176,8 +192,7 @@ impl SimCore {
             &self.region_graph,
             &self.transit_network.roadbed,
         );
-        let blockers =
-            kerb_blockers(&self.allocator, index, &self.region_graph, &lot.bays, &lot.side_street);
+        let blockers = kerb_blockers(&self.allocator, index, &self.region_graph, &lot.bays);
         if !self.holds_parking(index) {
             lot.bays.clear();
             lot.car_ways.clear();
@@ -197,7 +212,6 @@ impl SimCore {
         docks: &[(u32, Bay)],
         ways: &[(u32, DockWay)],
         tail_in: &[u32],
-        side_street: &[u32],
         issues: Vec<String>,
     ) {
         // A carrier that has left a dock does not clear its holder (`PARK-20`): clear those
@@ -205,7 +219,7 @@ impl SimCore {
         let agents = &self.agents;
         self.parking
             .clear_left_dock_holders(handle, |holder, dock| agents.holds_freight_dock(holder, dock));
-        self.parking.replace_docks(handle, docks, ways, tail_in, side_street);
+        self.parking.replace_docks(handle, docks, ways, tail_in);
         if issues.is_empty() {
             self.parking.dock_diagnostics.remove(&handle);
         } else {
@@ -273,13 +287,10 @@ impl SimCore {
         let kerbs = first.and_then(|dock| {
             Some((self.parking.dock_kerb(dock)?, self.parking.dock_departure_kerb(dock)?))
         });
-        // Each gate on its own Driveway's street (`ZONE-15`): a corner building's truck may
-        // arrive from one street and leave by the other.
-        let streets = first.and_then(|dock| self.parking.dock_streets(dock, &self.allocator));
-        let gate = building.zip(kerbs).zip(streets).and_then(|((b, (arrive, leave)), streets)| {
+        let gate = building.zip(kerbs).and_then(|(b, (arrive, leave))| {
             let door = self.allocator.entrances.get(b)?.door_pos;
             let building = &self.allocator.buildings[b];
-            let roads = (building.street_road(streets.0)?, building.street_road(streets.1)?);
+            let road = (building.edge_idx, building.side);
             let access = |[x, z]: [f32; 2], (edge, side): (usize, i8)| {
                 crate::simulation::buildings::allocator::BuildingAllocator::parking_access_at(
                     door,
@@ -299,8 +310,8 @@ impl SimCore {
                 .map(|dock| dock.to_bits())
                 .collect();
             Some(crate::simulation::buildings::allocator::FreightGate {
-                arrive: access(arrive, roads.0),
-                leave: access(leave, roads.1),
+                arrive: access(arrive, road),
+                leave: access(leave, road),
                 elsewhere,
             })
         });
@@ -393,8 +404,8 @@ impl SimCore {
     /// (a load keeps no reason) is validated here when it publishes fewer docks than it has
     /// such bays. O(its anchors and docks), plus one lot validation for such a lot.
     pub(crate) fn dock_lines(&self, index: usize) -> Option<(usize, usize, Cow<'_, [String]>)> {
-        let building = &self.allocator.buildings[index];
-        let anchors = &self.allocator.registry.get(&building.asset_id)?.manifest.anchors;
+        let parts = self.allocator.site_of(index)?;
+        let anchors = &parts.anchors[..];
         if !has_freight_anchors(anchors) {
             return None;
         }
@@ -422,15 +433,14 @@ impl SimCore {
     /// and so does one backed into (`PARK-23`).
     /// Empty for a building without docks. O(its docks).
     pub(crate) fn dock_drive_lines(&self, index: usize) -> Vec<String> {
-        let building = &self.allocator.buildings[index];
-        let Some(asset) = self.allocator.registry.get(&building.asset_id) else {
+        let Some(parts) = self.allocator.site_of(index) else {
             return Vec::new();
         };
         let handle = self.allocator.building_handles.handle(index).to_bits();
         self.parking
             .building_docks(handle)
             .filter_map(|dock| {
-                let bay = asset.manifest.anchors.get(self.parking.dock_anchor(dock)? as usize)?;
+                let bay = parts.anchors.get(self.parking.dock_anchor(dock)? as usize)?;
                 let name = if bay.name.is_empty() { "loading bay" } else { bay.name.as_str() };
                 Some(match bay.exit.as_deref().filter(|_| self.parking.dock_leaves_forward(dock)) {
                     Some(exit) => format!("{name}: drive-through, leaves forward by '{exit}'"),
@@ -489,9 +499,8 @@ impl SimCore {
     // under construction publishes no bay whatever its lot (`holds_parking`), so a site with
     // parking anchors is validated. O(the asset's anchors), plus one lot validation.
     fn unrecorded_rejections(&self, index: usize, handle: u64) -> Vec<String> {
-        let building = &self.allocator.buildings[index];
-        let anchors = self.allocator.registry.get(&building.asset_id).map_or(0, |asset| {
-            let anchors = asset.manifest.anchors.iter();
+        let anchors = self.allocator.site_of(index).map_or(0, |parts| {
+            let anchors = parts.anchors.iter();
             anchors.filter(|a| a.anchor_type == AnchorType::Parking).count()
         });
         let published =
@@ -535,8 +544,7 @@ impl SimCore {
         let mut hosts = Vec::with_capacity(lots.len());
         let mut kerb_edges = BTreeSet::new();
         for (handle, lot, blockers) in lots {
-            let LotProof { bays, issues, docks, dock_issues, dock_ways, tail_in, car_ways, side_street } =
-                lot;
+            let LotProof { bays, issues, docks, dock_issues, dock_ways, tail_in, car_ways } = lot;
             hosts.push(handle.to_bits());
             self.parking
                 .set_kerb_blockers(handle.to_bits(), blockers, &mut kerb_edges);
@@ -550,7 +558,7 @@ impl SimCore {
                 self.parking.remove_destination_candidates(handle.to_bits());
             }
             self.parking
-                .replace_building(handle.to_bits(), &bays, &car_ways, &side_street);
+                .replace_building(handle.to_bits(), &bays, &car_ways);
             if issues.is_empty() {
                 self.parking.diagnostics.remove(&handle.to_bits());
             } else {
@@ -561,7 +569,6 @@ impl SimCore {
                 &docks,
                 &dock_ways,
                 &tail_in,
-                &side_street,
                 dock_issues,
             );
         }
@@ -608,9 +615,15 @@ impl SimCore {
     }
 
     // Test builds: the doors an edit reached, sampled, and a sample of every other door, against
-    // a rebuild from scratch. Beyond the neighbourhood is where rebuilding too little shows.
+    // a rebuild from scratch. Beyond the neighbourhood is where rebuilding too little shows. Not
+    // while a road edit's take removes buildings on built parcels between its graph change and
+    // its own refresh, nor inside a road commit (`pause_parking_audit`): the doors its roads
+    // reach are stale until then.
     #[cfg(all(test, debug_assertions))]
     fn audit_parking_catchments(&mut self, near: &[usize]) {
+        if PARKING_AUDIT_PAUSED.with(std::cell::Cell::get) {
+            return;
+        }
         const SAMPLE: usize = 12;
         let every = |doors: usize| doors.div_ceil(SAMPLE).max(1);
         let mut doors: Vec<_> = near.iter().copied().step_by(every(near.len())).collect();

@@ -273,6 +273,30 @@ class ChainTests(Temp):
         self.assertEqual([s["state"] for s in record["steps"]], ["failed", "not run"])
         self.assertIn("FileNotFoundError", record["steps"][0]["note"])
 
+    def test_a_stop_while_a_step_starts_still_stops_its_children(self):
+        # The stop arrives inside the start itself, before the runner knows the step's group:
+        # the runner holds it and stops the group once it does.
+        started, real = [], subprocess.Popen
+
+        def popen_then_stop(*args, **kwargs):
+            child = real(*args, **kwargs)
+            started.append(child.pid)
+            os.kill(os.getpid(), 15)
+            return child
+        chain = self.chain([{"kind": "cmd", "cmd": "sleep 60"}, {"kind": "cmd", "cmd": "true"}])
+        game.subprocess.Popen = popen_then_stop
+        try:
+            status, record = chain.run()
+        finally:
+            game.subprocess.Popen = real
+        self.assertEqual(status, game.FAIL)
+        self.assertEqual([s["state"] for s in record["steps"]], ["killed", "not run"])
+        self.assertEqual(len(started), 1)
+        deadline = time.monotonic() + 5
+        while game.pid_alive(started[0]) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertFalse(game.pid_alive(started[0]))
+
     def test_a_stopped_chain_stops_its_steps_children(self):
         file = self.round / "k.json"
         file.write_text(json.dumps({"v": 1, "steps": [
@@ -698,6 +722,33 @@ class BuildTests(Temp):
         self.assertEqual((self.round / "bin/br/metrum-game").read_text(), "game\n")
         self.assertIn(f"lib-test needs {wt}", out)
 
+    def test_a_debug_build_copies_the_debug_profile(self):
+        wt = self.temp / "wt"
+        (wt / "rust/src").mkdir(parents=True)
+        (wt / "rust/Cargo.toml").write_text('[[bin]]\nname = "metrum-game"\n')
+        subprocess.run(["git", "init", "-q", str(wt)], check=True)
+        subprocess.run(["git", "-C", str(wt), "-c", "user.email=a@b", "-c", "user.name=a", "commit", "-q",
+                        "--allow-empty", "-m", "x"], check=True)
+        # A fake cargo that writes where the profile it is given puts its files.
+        bin_dir = self.temp / "path"
+        script(bin_dir / "cargo", """\
+            profile=debug; for a in "$@"; do [ "$a" = --release ] && profile=release; done
+            mkdir -p target/$profile
+            echo "game $profile" > target/$profile/metrum-game; echo "lib $profile" > target/$profile/libmetrum_rise.so
+            """)
+        path = os.environ["PATH"]
+        os.environ["PATH"] = f"{bin_dir}:{path}"
+        try:
+            status, out, err = run_main(["build", "--round", str(self.round), "--wt", str(wt), "--tag", "dbg",
+                                         "--what", "bins,so", "--debug"], self.machine)
+        finally:
+            os.environ["PATH"] = path
+        self.assertEqual(status, game.OK, err)
+        record = json.loads((self.round / "bin/dbg/build.json").read_text())
+        self.assertEqual(record["profile"], "debug")
+        self.assertEqual((self.round / "bin/dbg/metrum-game").read_text(), "game debug\n")
+        self.assertEqual((self.round / "bin/dbg/libmetrum_rise.so").read_text(), "lib debug\n")
+
 
 class CleanTests(Temp):
     def test_clean_refuses_a_worktree_a_kept_test_executable_needs(self):
@@ -977,11 +1028,14 @@ class LocksTests(Temp):
 
 FAKE_GAME = """\
 #!/usr/bin/env python3
-import json, sys
+import json, os, sys
 from pathlib import Path
 args = sys.argv[1:]
 if args[0] == "scene":
     out, name = Path(args[args.index("--out") + 1]), args[args.index("--name") + 1]
+    if os.environ.get("METRUM_TEST_MARK"):
+        (out.parent / "scene.mark").parent.mkdir(parents=True, exist_ok=True)
+        (out.parent / "scene.mark").write_text(os.environ["METRUM_TEST_MARK"])
     out.mkdir(parents=True, exist_ok=True)
     (out / f"{name}.sqlite").write_text("save " + name)
     lots = [{"lot": 0, "asset": "k:building.a", "verdict": "refused", "reason": "SiteSupportTieInInvalid"},
@@ -1020,12 +1074,18 @@ script = args[args.index("--script") + 1]
 assert (project / script[len("res://"):]).is_file(), script
 if "METRUM_STILLS_JOB" in os.environ:
     job = json.loads(Path(os.environ["METRUM_STILLS_JOB"]).read_text())
+    with open(os.environ["FAKE_LAUNCHES"] + ".env", "a") as out:
+        out.write(json.dumps({"mark": os.environ.get("METRUM_TEST_MARK"), "parcels": job.get("parcels"),
+                              "shots": [s.get("parcels") for s in job["shots"]]}) + "\\n")
     for shot in job["shots"]:
         out = Path(shot["out"]); out.mkdir(parents=True, exist_ok=True)
         images = []
         for view in shot["views"]:
             # Godot is given each camera once: world eye and target, or else the `h` form.
             assert not ("eye" in view and "h" in view), view
+            if any(k in view for k in ("pointer", "ui", "tooltip")):
+                with open(os.environ["FAKE_LAUNCHES"] + ".views", "a") as seen:
+                    seen.write(json.dumps({k: view.get(k) for k in ("name", "pointer", "ui", "tooltip")}) + "\\n")
             for plain in ([False, True] if job["walls"] == "both" else [False]):
                 name = view["name"] + ("_plain" if plain else "") + ".png"
                 Image.new("RGB", (160, 100), (len(view["name"]) * 7 % 255, 90, 30)).save(out / name)
@@ -1125,6 +1185,48 @@ class StillsTests(StillsBase):
         record = json.loads((folder / "shoot.json").read_text())
         self.assertEqual(record["launches"], 1)
 
+    def test_a_job_shows_the_parcels_and_passes_its_env_to_every_call(self):
+        # Round X2: `parcels` reaches the capture (the job's default and a scene's own), `env`
+        # each `metrum-game` call and the Godot launch, and both are written in INDEX.txt.
+        job = self.job(parcels=True, env={"METRUM_TEST_MARK": "x2"})
+        spec = json.loads(job.read_text())
+        spec["scenes"][1]["parcels"] = False
+        job.write_text(json.dumps(spec))
+        status, out, err = run_main(["stills", "shoot", str(job), "--round", str(self.round)], self.machine)
+        self.assertEqual(status, game.OK, out + err)
+        seen = json.loads(Path(str(self.launches) + ".env").read_text().splitlines()[0])
+        self.assertEqual(seen, {"mark": "x2", "parcels": True, "shots": [None, False]})
+        self.assertEqual((self.round / "stills/l3/saves/scene.mark").read_text(), "x2")
+        self.assertNotIn("METRUM_TEST_MARK", os.environ)
+        index = (self.round / "stills/l3/INDEX.txt").read_text()
+        self.assertIn("parcel outlines shown", index)
+        self.assertIn("Environment: METRUM_TEST_MARK=x2.", index)
+        bad = self.job(env={"METRUM_TEST_MARK": 1})
+        with self.assertRaises(game.Failure):
+            game_stills().load_job(bad)
+
+    def test_a_view_drives_the_zoning_tool_and_shows_the_interface(self):
+        # Round V1: a named view's `pointer` (a hover or a drag held open), `ui` and `tooltip`
+        # reach the capture as they stand; a malformed one is refused before any build is read.
+        drag = {"name": "drag", "eye": [0, 80, 60], "target": [0, 0, 0], "ui": True, "tooltip": "value:4",
+                "pointer": {"control": "street", "value": 4, "drag": [[-60, -98], [-20, -98]], "release": True}}
+        hover = {"name": "hover", "h": "0,0,80,0,-60,0", "pointer": {"control": "block", "value": 1, "hover": [5, 5]}}
+        job = self.job(views=[{"preset": "street"}, drag, hover])
+        status, out, err = run_main(["stills", "shoot", str(job), "--round", str(self.round), "--only", "c08"],
+                                    self.machine)
+        self.assertEqual(status, game.OK, out + err)
+        seen = [json.loads(line) for line in Path(str(self.launches) + ".views").read_text().splitlines()]
+        self.assertEqual(seen, [{k: drag.get(k) for k in ("name", "pointer", "ui", "tooltip")},
+                                {k: hover.get(k) for k in ("name", "pointer", "ui", "tooltip")}])
+        for bad in ({"name": "p", "preset": "street", "pointer": {"hover": [0, 0]}},
+                    {"name": "p", "eye": [0, 1, 0], "target": [0, 0, 0], "pointer": {"drag": [[0, 0]]}},
+                    {"name": "p", "eye": [0, 1, 0], "target": [0, 0, 0], "pointer": {"hover": [0, 0], "drag": [[0, 0], [1, 1]]}},
+                    {"name": "p", "eye": [0, 1, 0], "target": [0, 0, 0], "pointer": {"hover": [0, 0], "value": 11}},
+                    {"name": "p", "eye": [0, 1, 0], "target": [0, 0, 0], "tooltip": "value:12"},
+                    {"name": "p", "eye": [0, 1, 0], "target": [0, 0, 0], "pointer": {"hover": [0, 0], "release": True}}):
+            with self.assertRaises(game.Failure, msg=bad):
+                game_stills().load_job(self.job(views=[bad]))
+
     def test_the_launch_takes_run_then_timing_exclusive_on_the_p_cores_in_gamescope(self):
         command = [str(p) for p in game_stills().launch_command(self.machine, (1600, 1000), "/p", "res://s.gd", 60)]
         self.assertEqual(lock_positions(command), [".run.lock", ".timing.lock"])
@@ -1132,6 +1234,14 @@ class StillsTests(StillsBase):
         self.assertEqual(command[command.index("taskset") + 1:command.index("taskset") + 3], ["-c", "0,2,4,6,8,10,12,14"])
         self.assertIn("--backend", command)
         self.assertEqual(command[command.index("--resolution") + 1], "1600x1000")
+
+    def test_an_untimed_launch_takes_run_then_timing_shared_unpinned(self):
+        command = [str(p) for p in game_stills().launch_command(self.machine, (1600, 1000), "/p", "res://s.gd", 60,
+                                                                 untimed=True)]
+        self.assertEqual(lock_positions(command), [".run.lock", ".timing.lock"])
+        self.assertEqual(command[command.index(str(self.machine.lock("timing"))) - 1], "-s")
+        self.assertNotIn("taskset", command)
+        self.assertIn("--backend", command)
 
     def test_a_side_with_its_own_pack_copy_builds_its_scenes_from_it(self):
         # One build, the packs before and after an asset edit (`BUILD-07`).

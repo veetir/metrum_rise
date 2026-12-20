@@ -57,7 +57,8 @@ fn perf_contract_prepare() {
     eprintln!(
         "PERF_PREPARE {}",
         serde_json::json!({"residents":residents(),"generation_s":prepared.generation.map(|value| value.as_secs_f64()),
-            "key":snapshot::fixture_revision(),"generator":prepared.generator})
+            "key":snapshot::fixture_revision(),"generator":prepared.generator,
+            "land":super::LAND_NAME})
     );
 }
 
@@ -68,7 +69,8 @@ fn perf_contract_prepare() {
 fn perf_contract_key() {
     eprintln!(
         "PERF_KEY {}",
-        serde_json::json!({"key": snapshot::fixture_revision()})
+        serde_json::json!({"key": snapshot::fixture_revision(),
+            "land": super::LAND_NAME})
     );
 }
 
@@ -80,7 +82,8 @@ fn perf_contract_fiscal_prepare() {
     eprintln!(
         "PERF_FISCAL_PREPARE {}",
         serde_json::json!({"residents":residents(),"generation_s":prepared.generation.map(|value| value.as_secs_f64()),
-            "key":snapshot::fixture_revision(),"generator":prepared.generator})
+            "key":snapshot::fixture_revision(),"generator":prepared.generator,
+            "land":super::LAND_NAME})
     );
 }
 
@@ -268,18 +271,6 @@ fn perf_contract_phase() {
     // Prepare phase-specific inputs outside the timed interval. Each invocation starts from
     // the same saved world; setup does not depend on the previous selected phase.
     let setup = Instant::now();
-    if matches!(name.as_str(), "lots" | "settlement") {
-        // Loading invalidates all derived lots. A local edit or steady-state settlement
-        // must not accidentally measure that one-time whole-map reconstruction.
-        core.prepare_cell_lots_internal();
-    }
-    if name == "lots" {
-        core.zoning
-            .mark_cell_lots_dirty(crate::simulation::zoning::cells::CellBounds {
-                min: glam::DVec2::new(100.0, -400.0),
-                max: glam::DVec2::new(120.0, -380.0),
-            });
-    }
     let catalog = crate::simulation::economy::definitions::load_runtime_economy_catalog().unwrap();
     let tuning = crate::simulation::economy::definitions::load_runtime_economy_tuning().unwrap();
     let mut route_scratch = crate::simulation::pathing::cch::CchQueryScratch::default();
@@ -316,7 +307,8 @@ fn perf_contract_phase() {
             &core.allocator,
             &mut core.households,
             &core.region_graph,
-            &core.zoning,
+            core.config.zone_cell_m,
+            &core.zone_profiles,
             core.treasury.balance,
             &core.fiscal_policy,
             &core.transit_network,
@@ -324,6 +316,8 @@ fn perf_contract_phase() {
             crate::simulation::buildings::allocator::BuildingSiteEnvironment {
                 road_surface: &core.transit_network.roadbed,
                 terrain: &core.heightmap,
+                // The game's hour plans with the book (`PARCEL-62`).
+                parcels: Some(&core.parcels),
             },
             60,
         ),
@@ -334,7 +328,8 @@ fn perf_contract_phase() {
                 core.demand.open_construction_epoch(
                     &core.allocator,
                     &mut core.households,
-                    &core.zoning,
+                    &core.zone_profiles,
+                    Some(&core.parcels),
                     &core.region_graph,
                     &core.transit_network,
                     &mut core.logistics,
@@ -378,9 +373,6 @@ fn perf_contract_phase() {
                     crate::nodes::sim::core::schedule::FREIGHT_REQUEST_QUOTA as usize,
                 );
             }
-        }
-        "lots" => {
-            std::hint::black_box(core.prepare_cell_lots_internal());
         }
         // One day of settlement as the slots run it: each slot's daily building, household and
         // agent phases and environment sweep chunk, then the next day's calendar close.

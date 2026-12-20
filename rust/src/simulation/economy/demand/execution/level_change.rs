@@ -2,13 +2,10 @@
 
 //! Economic permits around allocator-owned physical level changes.
 
+use crate::simulation::zoning::ZoningProfileRegistry;
 use super::super::supply::ProjectSupply;
 use super::*;
-#[cfg(test)]
-use crate::simulation::buildings::allocator::DemandBuildingActionExecution;
 use crate::simulation::core::handles::Handle;
-#[cfg(test)]
-use crate::simulation::economy::agents::AgentSystem;
 use crate::simulation::economy::demand::{DemandBuildingActionPlan, DemandLevelChangeAction};
 use crate::simulation::economy::households::output_area_scale_for_building;
 use crate::simulation::terrain::TerrainSystem;
@@ -27,7 +24,7 @@ pub(crate) trait DemandLevelChangeGuard {
         allocator: &BuildingAllocator,
         households: &HouseholdSystem,
         logistics: &mut ShipmentSystem,
-        zoning: &ZoningSystem,
+        profiles: &ZoningProfileRegistry,
         treasury: f64,
     ) -> Option<Self::Permit>;
     /// Commits a placed operation or restores the entire rejected proposal.
@@ -47,7 +44,7 @@ impl DemandLevelChangeGuard for () {
         _: &BuildingAllocator,
         _: &HouseholdSystem,
         _: &mut ShipmentSystem,
-        _: &ZoningSystem,
+        _: &ZoningProfileRegistry,
         _: f64,
     ) -> Option<()> {
         Some(())
@@ -61,6 +58,10 @@ struct LevelChangeGuard<'a> {
     graph: &'a RegionGraph,
     network: &'a TransitNetwork,
     policy: &'a CityFiscalPolicy,
+    // The parcel book, adopted, as the epoch's permits read it: a building on a generated plot
+    // has the target's door at the target's pose in its saved rectangle (`docs/parcels.md`
+    // 21.12), and the doors kept for free land follow the book's revision.
+    parcels: Option<&'a crate::simulation::parcels::book::ParcelBook>,
     minute: u16,
 }
 
@@ -84,7 +85,7 @@ impl DemandLevelChangeGuard for LevelChangeGuard<'_> {
         allocator: &BuildingAllocator,
         households: &HouseholdSystem,
         logistics: &mut ShipmentSystem,
-        zoning: &ZoningSystem,
+        profiles: &ZoningProfileRegistry,
         _: f64,
     ) -> Option<LevelChangePermit> {
         let building = &allocator.buildings[owner];
@@ -132,7 +133,8 @@ impl DemandLevelChangeGuard for LevelChangeGuard<'_> {
             &mut execution.book,
             &mut execution.reservations,
             allocator,
-            zoning,
+            profiles,
+            self.parcels,
             self.network,
             self.graph,
             logistics,
@@ -241,13 +243,15 @@ impl DemandSystem {
         plan: &DemandBuildingActionPlan,
         slot: u64,
         allocator: &mut BuildingAllocator,
-        zoning: &ZoningSystem,
+        zone_cell_m: f32,
+        profiles: &ZoningProfileRegistry,
         households: &mut HouseholdSystem,
         logistics: &mut ShipmentSystem,
         treasury: f64,
         graph: &RegionGraph,
         network: &TransitNetwork,
         terrain: &TerrainSystem,
+        parcels: Option<&crate::simulation::parcels::book::ParcelBook>,
         now: u64,
         policy: &CityFiscalPolicy,
     ) {
@@ -265,11 +269,13 @@ impl DemandSystem {
             graph,
             network,
             policy,
+            parcels,
             minute: (now % 1440) as u16,
         };
         allocator.prove_demand_level_changes(
             plan,
-            zoning,
+            zone_cell_m,
+            profiles,
             households,
             logistics,
             treasury,
@@ -277,6 +283,7 @@ impl DemandSystem {
             network,
             terrain,
             &catalog,
+            parcels,
             &mut guard,
             &mut proved,
         );
@@ -324,71 +331,38 @@ impl DemandSystem {
         Ok(building_idx)
     }
 
-    /// Test driver: applies `plan`'s level changes and despawns at once, as the actions slot
-    /// did before the `level changes` and `building removals` queues (`SIM-02-J`). Business
-    /// level changes are proved in the planning slot's construction epoch
-    /// ([`Self::open_construction_epoch`]), which every level change shares and which closes
-    /// before the despawns. Failed placement consumes no claims. A business level change
-    /// without an open epoch is rejected.
+    /// Test driver (`PARCEL-12`, round p12-P1-2c; the cells' form went in round p12-P1-LO):
+    /// `plan`'s level changes as `SimCore` runs them on parcels, with the book `parcels` where
+    /// the game passes it. The workforce is counted and the construction epoch lent;
+    /// [`Self::queue_level_changes`] proves and queues the changes in it and the epoch closes,
+    /// as the hour's first slot runs them. Then the whole
+    /// `level changes` queue is served at once, oldest first, as
+    /// `SimCore::serve_level_change_queue` serves it a change a minute:
+    /// [`Self::check_level_change_permit`], `BuildingAllocator::apply_level_change_action`, and
+    /// the derived caches repaired. A plan with despawns or spawns is not this driver's (the
+    /// game runs them through its other queues).
     #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn execute_building_actions(
+    pub(crate) fn execute_level_changes_on_book_for_test(
         &mut self,
         plan: &DemandBuildingActionPlan,
         allocator: &mut BuildingAllocator,
-        zoning: &mut ZoningSystem,
-        agents: &mut AgentSystem,
+        zone_cell_m: f32,
+        profiles: &ZoningProfileRegistry,
         households: &mut HouseholdSystem,
         logistics: &mut ShipmentSystem,
-        treasury: &mut f64,
-        graph: &RegionGraph,
-        network: &TransitNetwork,
-        terrain: &TerrainSystem,
+        treasury: f64,
+        (graph, network, terrain): (&RegionGraph, &TransitNetwork, &TerrainSystem),
+        parcels: &crate::simulation::parcels::book::ParcelBook,
         now: u64,
         policy: &CityFiscalPolicy,
-    ) -> DemandBuildingActionExecution {
-        let catalog = Arc::clone(&self.runtime_catalog);
-        let tuning = Arc::clone(&self.runtime_tuning);
-        debug_assert!(
-            self.construction_execution.open
-                || [&plan.commercial, &plan.industrial]
-                    .iter()
-                    .all(|plan| plan.downgrades.is_empty() && plan.upgrades.is_empty()),
-            "business level changes are proved in the planning slot's construction epoch"
+    ) {
+        assert!(
+            [&plan.residential, &plan.commercial, &plan.industrial]
+                .iter()
+                .all(|plan| plan.despawns.is_empty() && plan.spawns.is_empty()),
+            "the book form runs level changes only"
         );
-        let mut guard = LevelChangeGuard {
-            demand: self,
-            graph,
-            network,
-            policy,
-            minute: (now % 1440) as u16,
-        };
-        allocator.execute_demand_building_actions(
-            plan, zoning, agents, households, logistics, treasury, graph, network, terrain,
-            &catalog, &tuning, &mut guard,
-        )
-    }
-
-    /// Test driver of a planning slot's immediate actions on the census `households`
-    /// publishes: counts the workforce, opens the construction epoch and runs `plan` in it, as
-    /// the hour's first slot does after its permits (`SIM-02-I`).
-    #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn execute_building_actions_for_test(
-        &mut self,
-        plan: &DemandBuildingActionPlan,
-        allocator: &mut BuildingAllocator,
-        zoning: &mut ZoningSystem,
-        agents: &mut AgentSystem,
-        households: &mut HouseholdSystem,
-        logistics: &mut ShipmentSystem,
-        treasury: &mut f64,
-        graph: &RegionGraph,
-        network: &TransitNetwork,
-        terrain: &TerrainSystem,
-        now: u64,
-        policy: &CityFiscalPolicy,
-    ) -> DemandBuildingActionExecution {
         self.workforce_view.count_live(
             allocator,
             households,
@@ -396,15 +370,77 @@ impl DemandSystem {
             &self.runtime_tuning,
             policy.income_tax_rate,
         );
-        // Fixtures build their census with `JobFunding::refresh` at a minute of their own.
         self.lend_construction_epoch(
-            allocator, households, zoning, graph, network, logistics, policy, *treasury, now,
+            allocator,
+            households,
+            profiles,
+            Some(parcels),
+            graph,
+            network,
+            logistics,
+            policy,
+            treasury,
+            now,
         );
-        let execution = self.execute_building_actions(
-            plan, allocator, zoning, agents, households, logistics, treasury, graph, network,
-            terrain, now, policy,
+        self.queue_level_changes(
+            plan,
+            now,
+            allocator,
+            zone_cell_m,
+            profiles,
+            households,
+            logistics,
+            treasury,
+            graph,
+            network,
+            terrain,
+            Some(parcels),
+            now,
+            policy,
         );
         self.close_construction_epoch(households, allocator, graph);
-        execution
+
+        let cell_m = zone_cell_m;
+        allocator.prepare_building_site_query_index(cell_m);
+        let catalog = Arc::clone(&self.runtime_catalog);
+        let entrances_clean =
+            !allocator.entrances_dirty && allocator.entrances.len() == allocator.buildings.len();
+        let mut applied_any = false;
+        while let Some(request) = self.level_change_requests.pop_front() {
+            let Ok(building_idx) =
+                self.check_level_change_permit(&request, allocator, graph, &network.lane_system)
+            else {
+                continue;
+            };
+            let applied = allocator
+                .apply_level_change_action(
+                    building_idx,
+                    &request.target_asset_id,
+                    &catalog,
+                    cell_m,
+                    graph,
+                    crate::simulation::buildings::allocator::BuildingSiteEnvironment {
+                        road_surface: &network.roadbed,
+                        terrain,
+                        parcels: Some(parcels),
+                    },
+                )
+                .is_some();
+            if applied && !parcels.in_job() {
+                // its own attachment, as the game's level change derives it (`PARCEL-65`)
+                allocator.rederive_parcel_attachments(parcels, graph, Some(&[building_idx]), cell_m);
+            }
+            if applied && entrances_clean {
+                allocator.rebuild_entrances_of(&[building_idx], graph, &network.lane_system);
+            }
+            applied_any |= applied;
+        }
+        if applied_any {
+            allocator.rebuild_kept_zone_index();
+            if allocator.entrances_dirty || allocator.entrances.len() != allocator.buildings.len()
+            {
+                allocator.rebuild_entrance_cache(graph, &network.lane_system);
+            }
+        }
     }
 }

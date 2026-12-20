@@ -6,10 +6,10 @@
 //! the simulation core itself on the simulation's own paths (edits, picking, tests), or a
 //! [`VegetationPatchInputs`] snapshot that a background worker queries off the simulation lock.
 //! The snapshot is the graded bakes' kind (`GradedInputs` in `graded_tiles_api.rs`): the
-//! heightmap, roadbed, road mesh chunks, water depth and biome map shared in `O(1)`, and for
-//! the patch's window only the building sites, the terrain query index entries, the committed
-//! fields and the vegetation edits copied. Inside its window every answer equals the core's bitwise, so a
-//! patch built from a snapshot equals the live patch.
+//! heightmap, roadbed, road mesh chunks, water depth and biome map shared in `O(1)`, and for the
+//! patch's window only the building sites, the terrain query index entries, the committed fields,
+//! the yard props' footprints, the vegetation edits and the paint chunks copied. Inside its window
+//! every answer equals the core's bitwise, so a patch built from a snapshot equals the live patch.
 
 use super::*;
 use crate::simulation::agriculture::FieldClearanceIndex;
@@ -17,6 +17,7 @@ use crate::simulation::biome::BiomeMap;
 use crate::simulation::buildings::allocator::SiteSnapshot;
 use crate::simulation::network::render::RoadChunkMap;
 use crate::simulation::network::roadbed::RoadbedSystem;
+use crate::simulation::parcels::paint::PaintRaster;
 use crate::simulation::terrain::TerrainSystem;
 use crate::simulation::terrain::graded::{GradedSurface, QueryScratch, TerrainQueryIndex};
 use crate::simulation::vegetation::VegetationGenerator;
@@ -56,10 +57,15 @@ pub(crate) trait VegetationWorld: Sync {
     fn field_covers(&self, pos: Vector2) -> bool;
     /// Occupied lot including ground outside the support pad.
     fn on_lot(&self, pos: Vector2) -> bool;
+    /// Whether a house's yard prop's grown footprint covers the point (`PARCEL-13` round P13x).
+    fn yard_prop_covers(&self, pos: Vector2) -> bool;
     /// Whether a building site stops an authored plant at the point.
     fn blocks_yard_plant(&self, pos: Vector2) -> bool;
     /// Whether the point lies in a building's yard planting area.
     fn in_yard_planting(&self, pos: Vector2) -> bool;
+    /// Whether the paint at the point is not none (`docs/parcels.md` section 18.4): the
+    /// generator then reads "not in a stand". `O(log C)` for `C` held paint chunks.
+    fn painted(&self, x: f32, z: f32) -> bool;
     /// Whether the queries split their loops over the Rayon pool: the core's callers wait for
     /// the answer (Godot's main thread, the simulation's own edits); a snapshot's background job
     /// runs them sequentially, so a capped number of jobs bounds the threads the vegetation takes
@@ -129,12 +135,23 @@ impl VegetationWorld for SimCore {
         hit
     }
 
+    fn yard_prop_covers(&self, pos: Vector2) -> bool {
+        self.lot_fences.clearance.covers_point(pos)
+    }
+
     fn blocks_yard_plant(&self, pos: Vector2) -> bool {
         self.allocator.building_site_blocks_yard_plant(pos)
     }
 
     fn in_yard_planting(&self, pos: Vector2) -> bool {
         self.allocator.in_yard_planting(pos)
+    }
+
+    // A road commit's job holds the raster until the frame adopts it. Every path that writes
+    // vegetation adopts first, and the yards and a snapshot adopt or wait (`paint_readable`), so
+    // only a read-only preview in the frame after a commit reads this "none".
+    fn painted(&self, x: f32, z: f32) -> bool {
+        !self.parcels.in_job() && super::painted_land::painted_at(self.parcels.raster(), x, z)
     }
 }
 
@@ -165,7 +182,13 @@ pub(crate) struct VegetationPatchInputs {
     lots: std::sync::OnceLock<built::Lots>,
     index: TerrainQueryIndex,
     fields: FieldClearanceIndex,
+    // the houses' yard props' grown footprints (round P13x)
+    props: FieldClearanceIndex,
     water: VisibleDepth,
+    // The paint chunks the window meets (`docs/parcels.md` section 18.4), and whether it holds
+    // any: a window with none answers "none" without a lookup.
+    paint: PaintRaster,
+    painted: bool,
     // The patch's square, which every query must stay inside (with `QUERY_PAD_M`).
     origin: Vector2,
     span: f32,
@@ -173,11 +196,15 @@ pub(crate) struct VegetationPatchInputs {
 
 impl VegetationPatchInputs {
     /// Copies what the patch at `origin` (`span` metres square) reads. `None` when the roadbed
-    /// does not match the graph yet or the building site index is being rebuilt; Godot then
-    /// asks again. `O(1)` for the shared parts, plus the window's sites, index tiles, fields
-    /// and edited cells.
+    /// does not match the graph yet, the building site index is being rebuilt or, on a pool
+    /// worker, a road commit's job holds the paint (`paint_readable`; elsewhere the book is
+    /// adopted first); Godot then asks again. `O(1)` for the shared parts, plus
+    /// the window's sites, index tiles, fields, edited cells and paint chunks (32 KiB a chunk
+    /// held; nothing where nothing is painted).
     pub(crate) fn take(core: &mut SimCore, origin: Vector2, span: f32) -> Option<Self> {
-        if !core.transit_network.roadbed.is_current() {
+        if !core.transit_network.roadbed.is_current()
+            || !super::painted_land::paint_readable(core)
+        {
             return None;
         }
         core.prepare_site_queries();
@@ -204,6 +231,8 @@ impl VegetationPatchInputs {
             range(VegetationLayer::Canopy),
             range(VegetationLayer::Understory),
         ]);
+        let paint = super::painted_land::paint_window(core.parcels.raster(), low, high);
+        let painted = paint.chunks().next().is_some();
         Some(Self {
             generator: core.vegetation,
             edits,
@@ -215,7 +244,10 @@ impl VegetationPatchInputs {
             lots: Default::default(),
             index: core.terrain_query_index.window(tiles),
             fields: core.allocator.field_clearance.window(low, high),
+            props: core.lot_fences.clearance.window(low, high),
             water: core.watermap.visible_depth(),
+            paint,
+            painted,
             origin,
             span,
         })
@@ -298,6 +330,14 @@ impl VegetationWorld for VegetationPatchInputs {
             .any(|&lot| bedrock::cut::contains(lot, pos))
     }
 
+    fn yard_prop_covers(&self, pos: Vector2) -> bool {
+        debug_assert!(
+            self.holds(pos),
+            "vegetation snapshot read outside its window"
+        );
+        self.props.covers_point(pos)
+    }
+
     fn blocks_yard_plant(&self, pos: Vector2) -> bool {
         debug_assert!(
             self.holds(pos),
@@ -312,6 +352,14 @@ impl VegetationWorld for VegetationPatchInputs {
             "vegetation snapshot read outside its window"
         );
         self.sites.in_yard_planting(pos)
+    }
+
+    fn painted(&self, x: f32, z: f32) -> bool {
+        debug_assert!(
+            self.holds(Vector2::new(x, z)),
+            "vegetation snapshot read outside its window"
+        );
+        self.painted && super::painted_land::painted_at(&self.paint, x, z)
     }
 
     fn parallel(&self) -> bool {

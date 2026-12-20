@@ -5,13 +5,12 @@
 use crate::nodes::sim::core::PendingDemandSpawnAction;
 use crate::simulation::agriculture::{AgricultureSystem, FieldSite, validate_field_polygon_world};
 use crate::simulation::buildings::allocator::{
-    Building, BuildingAllocator, SavedVacancyOrder, placed_building_asset,
+    Building, BuildingAllocator, LandId, SavedVacancyOrder, placed_building_asset,
     resolve_building_economy_profile_binding,
 };
 use crate::simulation::core::config::WorldConfig;
 use crate::simulation::core::request_queue::RequestQueue;
 use crate::simulation::core::scheduler::{LEVELER_MINUTES, MinuteLeveler};
-use crate::simulation::economy::agents::AgentSystem;
 use crate::simulation::economy::definitions::{
     QuantityUnit, load_runtime_economy_catalog, load_runtime_economy_tuning,
 };
@@ -36,7 +35,6 @@ use crate::simulation::extraction::{
 use crate::simulation::grid::data_grid::DataGrid;
 use crate::simulation::grid::noise::NoiseSystem;
 use crate::simulation::grid::pollution::PollutionSystem;
-use crate::simulation::network::graph::RegionGraph;
 use crate::simulation::biome::{
     Biome, BiomeChunkRow, BiomeMap, LandCover, apply_biome_chunk_row, biome_chunk_rows,
 };
@@ -46,18 +44,18 @@ use crate::simulation::resources::{
 use crate::simulation::terrain::TerrainSystem;
 use crate::simulation::water::WaterSystem;
 use crate::simulation::work_area::initial_work_area_scale;
-use crate::simulation::zoning::{ZoneType, ZoningSystem};
+use crate::simulation::zoning::{ZoneType};
 use godot::prelude::Vector2;
 use rusqlite::{Connection, Transaction, params};
 
 use super::schema::*;
 use super::{SaveLoadError, SaveLoadResult, SnapshotMaps, handle_from_db, handle_to_db};
 use super::{
-    db_to_optional_usize, i64_to_i8, i64_to_u8, i64_to_u16, i64_to_u32, i64_to_u64, i64_to_usize,
+    bits_from_db, bits_to_db, db_to_optional_usize, i64_to_i8, i64_to_u8, i64_to_u16, i64_to_u32, i64_to_u64, i64_to_usize,
     optional_building_to_db, pack_f32_slice, pack_u16_slice, u64_to_i64, unpack_f32_blob,
     unpack_u16_blob, usize_to_i64,
 };
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 
 const SHIPMENT_ENDPOINT_BUILDING: i64 = 0;
 const SHIPMENT_ENDPOINT_OWA_BORDER: i64 = 1;
@@ -164,7 +162,6 @@ pub(super) fn save_world(
     terrain: &TerrainSystem,
     water: &WaterSystem,
     resource_deposits: &ResourceDepositSystem,
-    zoning: &ZoningSystem,
     buildings: &BuildingAllocator,
     households: &HouseholdSystem,
     logistics: &ShipmentSystem,
@@ -234,7 +231,7 @@ pub(super) fn save_world(
             usize_to_i64(sequence)?,
             u64_to_i64(pending.due_minute)?,
             demand_spawn_zone_to_db(pending.zone_type)?,
-            u64_to_i64(pending.action.parcel_id)?,
+            bits_to_db(pending.action.parcel_id.raw()),
             &pending.action.asset_id,
             i64::from(pending.planned_day_index),
             i64::from(pending.planned_minute_of_day),
@@ -274,58 +271,6 @@ pub(super) fn save_world(
         ],
     )?;
 
-    // Zoning parcels
-    {
-        // In storage order, which a format-121 load keeps (`SAVE-11`): demand's project owners
-        // are numbered by parcel storage index, as agents' lanes by lane id.
-        let mut parcel_stmt = tx.prepare("INSERT INTO zoning_parcels(parcel_id, edge_id, side, frontage_t, frontage_m, depth_m, profile_runtime_id, build_generation, storage_index) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)")?;
-        for (storage_index, parcel) in zoning.parcels().iter().enumerate() {
-            let saved_eid = maps
-                .edge(parcel.edge_idx())
-                .ok_or_else(|| SaveLoadError::custom("missing parcel edge mapping"))?;
-            parcel_stmt.execute(params![
-                i64::try_from(parcel.id().raw())
-                    .map_err(|_| SaveLoadError::custom("parcel id overflow"))?,
-                usize_to_i64(saved_eid)?,
-                i64::from(parcel.side()),
-                parcel.frontage_center_t(),
-                parcel.frontage_m(),
-                parcel.depth_m(),
-                i64::from(parcel.zone_profile_runtime_id()),
-                i64::from(parcel.build_generation()),
-                usize_to_i64(storage_index)?,
-            ])?;
-        }
-    }
-
-    // A cell lot's side streets (`ZONE-15`): hand 0 is its right side, 1 its left. They are
-    // derived from the cells' frontage links, which a lot refresh re-reads: a record naming a
-    // road an edit removed before the refresh is dropped, as the refresh would drop it.
-    {
-        let mut side_stmt = tx.prepare(
-            "INSERT INTO cell_lot_side_roads(parcel_id, hand, edge_id, side) VALUES (?1, ?2, ?3, ?4)",
-        )?;
-        for parcel in zoning.parcels() {
-            let roads = parcel.corner_roads();
-            for (hand, road) in [(0_i64, roads.right), (1, roads.left)] {
-                let Some((road, saved_eid)) =
-                    road.and_then(|road| Some((road, maps.edge(road.edge_idx())?)))
-                else {
-                    continue;
-                };
-                side_stmt.execute(params![
-                    i64::try_from(parcel.id().raw())
-                        .map_err(|_| SaveLoadError::custom("parcel id overflow"))?,
-                    hand,
-                    usize_to_i64(saved_eid)?,
-                    i64::from(road.side()),
-                ])?;
-            }
-        }
-    }
-
-    super::cell_zoning::save(tx, zoning, maps)?;
-
     // Buildings
     let mut bld_stmt = tx.prepare("INSERT INTO buildings(building_id, parcel_id, edge_id, frontage_t, side, cell_x, cell_y, profile_runtime_id, occupancy, worker_count, service_funding_override, revenue, operating_budget, profit_tax_budget_baseline, last_day_profit, shipment_cooldown_until_slot, width, depth, asset_id, level, construction_total_hours, construction_complete_slot, broken, pending_redevelopment, rezone_grace_days_remaining, is_deserted, budget_distress, daily_household_sales_value, daily_power_service_units, daily_power_served_units, recent_power_service_units, recent_power_served_units, recent_household_sales_value, support_height_m, build_generation, electricity_usage, hourly_economy_activity, commercial_activity_floor_scale, paid_workers_in_window, funded_job_capacity, unpaid_cash_wages_in_window, service_sales_capacity, service_sales_profile_runtime_id, funded_activity, applicant_seed, daily_owa_input_value, daily_local_input_value) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, ?46, ?47)")?;
     let mut inventory_stmt = tx.prepare(
@@ -333,7 +278,6 @@ pub(super) fn save_world(
     )?;
     let mut detached_stmt =
         tx.prepare("INSERT INTO building_detached_poses VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)")?;
-    let mut side_road_stmt = tx.prepare("INSERT INTO building_side_roads VALUES (?1,?2,?3)")?;
     for (saved_bid, b) in buildings.buildings.iter().enumerate() {
         if !b.daily_city_funded_input_cost.is_finite() {
             return Err(SaveLoadError::custom("invalid city input cost"));
@@ -347,22 +291,12 @@ pub(super) fn save_world(
             validate_electricity_usage(usage)?;
         }
         let saved_bid_db = usize_to_i64(saved_bid)?;
-        if let Some(road) = b.side_road {
-            let saved_eid = maps
-                .edge(road.edge_idx())
-                .ok_or_else(|| SaveLoadError::custom("missing building side road edge mapping"))?;
-            side_road_stmt.execute(params![
-                saved_bid_db,
-                usize_to_i64(saved_eid)?,
-                i64::from(road.side())
-            ])?;
-        }
         let saved_eid = maps
             .edge(b.edge_idx)
             .map(usize_to_i64)
             .transpose()?;
         if saved_eid.is_none() {
-            if b.parcel_id != 0
+            if !b.parcel_id.is_none()
                 || b.zone_type != ZoneType::None
                 || ![
                     b.center_x,
@@ -396,8 +330,7 @@ pub(super) fn save_world(
         }
         bld_stmt.execute(params![
             saved_bid_db,
-            i64::try_from(b.parcel_id)
-                .map_err(|_| SaveLoadError::custom("building parcel id overflow"))?,
+            bits_to_db(b.parcel_id.raw()),
             saved_eid.unwrap_or(NONE_REF),
             b.frontage_t,
             i64::from(b.side),
@@ -445,7 +378,7 @@ pub(super) fn save_world(
             b.service_sales_capacity,
             i64::from(b.service_sales_profile_runtime_id),
             b.funded_activity,
-            u64_to_i64(b.applicant_seed)?,
+            bits_to_db(b.applicant_seed),
             b.daily_owa_input_value,
             b.daily_local_input_value,
         ])?;
@@ -1377,7 +1310,7 @@ pub(super) fn load_pending_demand_spawns(
             due_minute: i64_to_u64(due_minute)?,
             zone_type: demand_spawn_zone_from_db(zone_type)?,
             action: DemandSpawnAction {
-                parcel_id: i64_to_u64(parcel_id)?,
+                parcel_id: LandId::from_raw(bits_from_db(parcel_id)),
                 asset_id,
             },
             planned_day_index: i64_to_u32(planned_day)?,
@@ -1418,7 +1351,7 @@ fn save_demand_hour_plan(
             sequence,
             kind,
             demand_spawn_zone_to_db(zone)?,
-            u64_to_i64(key.parcel_id)?,
+            bits_to_db(key.parcel_id.raw()),
             edge,
             i64::from(key.side),
             usize_to_i64(key.cell_x)?,
@@ -1480,7 +1413,7 @@ pub(super) fn load_demand_hour_plan(
         let kind: i64 = row.get(0)?;
         let zone = demand_spawn_zone_from_db(row.get(1)?)?;
         let key = DemandBuildingActionKey {
-            parcel_id: i64_to_u64(row.get(2)?)?,
+            parcel_id: LandId::from_raw(bits_from_db(row.get(2)?)),
             edge_idx: db_to_optional_usize(row.get(3)?)?,
             side: i64_to_i8(row.get(4)?)?,
             cell_x: i64_to_usize(row.get(5)?)?,
@@ -1544,179 +1477,7 @@ fn unpack_spawn_permit(bytes: Option<&[u8]>) -> SaveLoadResult<SpawnPermit> {
     }
 }
 
-pub(super) fn load_zoning(
-    conn: &Connection,
-    config: &WorldConfig,
-    graph: &RegionGraph,
-) -> SaveLoadResult<(ZoningSystem, Vec<u64>)> {
-    let mut zoning = ZoningSystem::new(config);
-    let mut cell_lots = super::cell_zoning::load(conn, &mut zoning, graph)?;
-    let mut quarantined_parcels = Vec::new();
-    let mut road_overlap_count = 0usize;
-    let mut existing_overlap_count = 0usize;
-    let mut frontage_out_of_bounds_count = 0usize;
-    // A save keeps the parcels' storage order (`SAVE-11`).
-    let mut stmt = conn.prepare(
-        "SELECT parcel_id, edge_id, side, frontage_t, frontage_m, depth_m, profile_runtime_id, build_generation FROM zoning_parcels ORDER BY storage_index, parcel_id",
-    )?;
-    let mut saved = Vec::new();
-    let mut rows = stmt.query([])?;
-    while let Some(row) = rows.next()? {
-        let attachment = (
-            i64_to_usize(row.get(0)?)? as u64,
-            i64_to_usize(row.get(1)?)?,
-            i64_to_i8(row.get(2)?)?,
-            row.get::<_, f32>(3)?,
-            row.get::<_, f32>(4)?,
-            row.get::<_, f32>(5)?,
-        );
-        saved.push((
-            attachment,
-            i64_to_u16(row.get(6)?)?,
-            i64_to_u32(row.get(7)?)?,
-        ));
-    }
-    // Road-attached lots a "Roads follow" stroke left overlapping in a save from before
-    // `SAVE-13` are re-spaced first; a save without such lots loads every fraction as saved.
-    let mut attachments: Vec<_> = saved
-        .iter()
-        .map(|&(attachment, ..)| attachment)
-        .filter(|&(parcel_id, ..)| !cell_lots.contains_key(&parcel_id))
-        .collect();
-    let respaced =
-        crate::simulation::zoning::respace_legacy_followed_attachments(graph, &mut attachments);
-    if respaced > 0 {
-        let respaced_t: std::collections::HashMap<u64, f32> = attachments
-            .iter()
-            .map(|&(parcel_id, _, _, t, ..)| (parcel_id, t))
-            .collect();
-        for ((parcel_id, _, _, t, ..), ..) in &mut saved {
-            if let Some(&respaced) = respaced_t.get(parcel_id) {
-                *t = respaced;
-            }
-        }
-        crate::debug_log!(
-            "save",
-            "legacy_followed_parcels_respaced count={}",
-            respaced
-        );
-    }
-    for (
-        (parcel_id, edge_idx, side, frontage_t, frontage_m, depth_m),
-        profile_runtime_id,
-        build_generation,
-    ) in saved
-    {
-        let restored = if let Some(lot) = cell_lots.remove(&parcel_id) {
-            zoning
-                .restore_saved_cell_lot(
-                    crate::simulation::zoning::ParcelId::from_raw(parcel_id),
-                    lot,
-                    edge_idx,
-                    side,
-                    frontage_t,
-                    frontage_m,
-                    depth_m,
-                    profile_runtime_id,
-                    graph,
-                )
-                .map(|()| (false, false))
-        } else {
-            zoning.restore_saved_parcel_from_attachment(
-                parcel_id,
-                edge_idx,
-                side,
-                frontage_t,
-                frontage_m,
-                depth_m,
-                profile_runtime_id,
-                graph,
-            )
-        };
-        let (overlaps_road, overlaps_existing) = match restored {
-            Ok(overlaps) => overlaps,
-            Err(crate::simulation::zoning::ParcelPlacementError::FrontageOutOfBounds) => {
-                // Older curved-run spacing could advance beyond an edge endpoint. Use the
-                // existing quarantine lifecycle so no building retains an illegal attachment.
-                quarantined_parcels.push(parcel_id);
-                frontage_out_of_bounds_count += 1;
-                continue;
-            }
-            Err(err) => {
-                return Err(SaveLoadError::custom(format!(
-                    "invalid saved parcel parcel_id={parcel_id} edge_id={edge_idx} side={side} frontage_t={frontage_t:.6}: {err:?}"
-                )));
-            }
-        };
-        zoning.restore_parcel_build_generation(parcel_id, build_generation);
-        if overlaps_road || overlaps_existing {
-            quarantined_parcels.push(parcel_id);
-        }
-        if overlaps_road {
-            road_overlap_count += 1;
-        }
-        existing_overlap_count += usize::from(overlaps_existing);
-    }
-    if !cell_lots.is_empty() {
-        return Err(SaveLoadError::custom("cell lot references missing parcel"));
-    }
-    load_cell_lot_side_roads(conn, &mut zoning, graph)?;
-    super::cell_zoning::load_lot_queue(conn, &mut zoning)?;
-    if !quarantined_parcels.is_empty() {
-        crate::debug_log!(
-            "save",
-            "legacy_saved_parcel_quarantine road_overlaps={} existing_overlaps={} frontage_out_of_bounds={}",
-            road_overlap_count,
-            existing_overlap_count,
-            frontage_out_of_bounds_count
-        );
-    }
-    Ok((zoning, quarantined_parcels))
-}
-
-// Restores the cell lots' side streets (`ZONE-15`, format 132): each row names a cell lot and a
-// live road side. O(rows).
-fn load_cell_lot_side_roads(
-    conn: &Connection,
-    zoning: &mut ZoningSystem,
-    graph: &RegionGraph,
-) -> SaveLoadResult<()> {
-    let mut stmt = conn.prepare(
-        "SELECT parcel_id, hand, edge_id, side FROM cell_lot_side_roads ORDER BY parcel_id, hand",
-    )?;
-    let mut rows = stmt.query([])?;
-    while let Some(row) = rows.next()? {
-        let id = crate::simulation::zoning::ParcelId::from_raw(i64_to_usize(row.get(0)?)? as u64);
-        let hand: i64 = row.get(1)?;
-        let road = saved_side_road(graph, i64_to_usize(row.get(2)?)?, i64_to_i8(row.get(3)?)?)?;
-        let parcel = zoning
-            .parcels
-            .get_mut(id)
-            .filter(|parcel| parcel.cell_lot().is_some())
-            .ok_or_else(|| SaveLoadError::custom("side road of a missing cell lot"))?;
-        let mut roads = parcel.corner_roads();
-        match hand {
-            0 => roads.right = Some(road),
-            1 => roads.left = Some(road),
-            _ => return Err(SaveLoadError::custom("invalid cell lot side road hand")),
-        }
-        parcel.set_corner_roads(roads);
-    }
-    Ok(())
-}
-
-// A saved side street: a live edge and a road side.
-fn saved_side_road(
-    graph: &RegionGraph,
-    edge_idx: usize,
-    side: i8,
-) -> SaveLoadResult<crate::simulation::zoning::SideRoad> {
-    crate::simulation::zoning::SideRoad::new(edge_idx, side)
-        .filter(|_| graph.get_edge(edge_idx).is_some_and(|edge| !edge.deleted))
-        .ok_or_else(|| SaveLoadError::custom("invalid saved side road"))
-}
-
-/// Loads the buildings with their daily input values (`SAVE-09`) and side streets (`ZONE-15`).
+/// Loads the buildings with their daily input values (`SAVE-09`).
 pub(super) fn load_buildings(
     conn: &Connection,
     registry: &crate::assets::AssetRegistry,
@@ -1797,8 +1558,8 @@ pub(super) fn load_buildings(
             width_cells,
             depth_cells,
             zone_profile_runtime_id: profile_runtime_id,
-            parcel_id: i64_to_u64(row.get(1)?)?,
-            applicant_seed: i64_to_u64(row.get(44)?)?,
+            parcel_id: LandId::from_raw(bits_from_db(row.get(1)?)),
+            applicant_seed: bits_from_db(row.get(44)?),
             zone_type,
             facing_dir: Vector2::ZERO,
             frontage_t: row.get(3)?,
@@ -1806,7 +1567,7 @@ pub(super) fn load_buildings(
             front_gap_m: [0.0; 3],
             is_deserted: row.get::<_, i64>(25)? != 0,
             budget_distress: row.get::<_, i64>(26)? != 0,
-            side_road: None,
+            plot_choice: None,
             edge_idx: db_to_optional_usize(row.get(2)?)?,
             side: i64_to_i8(row.get(4)?)?,
             cell_x: i64_to_usize(row.get(5)?)?,
@@ -1877,7 +1638,7 @@ pub(super) fn load_buildings(
                 row.get(8)?,
             ];
             if b.edge_idx != usize::MAX
-                || b.parcel_id != 0
+                || !b.parcel_id.is_none()
                 || b.zone_type != ZoneType::None
                 || !values.into_iter().all(f32::is_finite)
                 || (values[2] * values[2] + values[3] * values[3] - 1.0).abs() > 0.001
@@ -1899,22 +1660,6 @@ pub(super) fn load_buildings(
         {
             return Err(SaveLoadError::custom("detached building has no saved pose"));
         }
-    }
-    let mut stmt = conn
-        .prepare("SELECT building_id, edge_id, side FROM building_side_roads ORDER BY building_id")?;
-    let mut rows = stmt.query([])?;
-    while let Some(row) = rows.next()? {
-        let b = allocator
-            .buildings
-            .get_mut(i64_to_usize(row.get(0)?)?)
-            .filter(|b| b.parcel_id != 0)
-            .ok_or_else(|| SaveLoadError::custom("orphan building side road"))?;
-        let road = crate::simulation::zoning::SideRoad::new(
-            i64_to_usize(row.get(1)?)?,
-            i64_to_i8(row.get(2)?)?,
-        )
-        .ok_or_else(|| SaveLoadError::custom("invalid building side road"))?;
-        b.side_road = Some(road);
     }
     let mut stmt = conn.prepare(
         "SELECT building_id, resource_runtime_id, amount FROM building_inventories ORDER BY building_id, resource_runtime_id",
@@ -2402,90 +2147,6 @@ pub(super) fn load_shipments(conn: &Connection) -> SaveLoadResult<ShipmentSystem
     logistics.rebuild_request_pending();
     logistics.supplier_roll = load_supplier_roll(conn)?;
     Ok(logistics)
-}
-
-pub(super) fn repaint_building_occupancy(
-    zoning: &mut ZoningSystem,
-    allocator: &BuildingAllocator,
-) -> SaveLoadResult<()> {
-    zoning.clear_all_parcel_occupancy();
-    for (building_idx, b) in allocator.buildings.iter().enumerate() {
-        if b.parcel_id == 0 {
-            continue;
-        }
-        if !zoning.restore_parcel_occupancy(b.parcel_id, building_idx) {
-            return Err(SaveLoadError::custom("building parcel occupancy mismatch"));
-        }
-    }
-    if zoning.parcels().iter().any(|parcel| {
-        parcel.cell_lot().is_some()
-            && parcel.is_available()
-            && parcel.zone_profile_runtime_id() == 0
-    }) {
-        return Err(SaveLoadError::custom(
-            "incompatible cell lot has no occupying building",
-        ));
-    }
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn repair_quarantined_loaded_parcels(
-    zoning: &mut ZoningSystem,
-    allocator: &mut BuildingAllocator,
-    households: &mut HouseholdSystem,
-    logistics: &mut ShipmentSystem,
-    treasury_balance: &mut f64,
-    resource_extraction: &mut ResourceExtractionSystem,
-    agriculture: &mut AgricultureSystem,
-    agents: &mut AgentSystem,
-    pending_demand_spawns: &mut VecDeque<PendingDemandSpawnAction>,
-    parcel_ids: &[u64],
-) -> SaveLoadResult<()> {
-    if parcel_ids.is_empty() {
-        return Ok(());
-    }
-
-    let invalid: HashSet<u64> = parcel_ids.iter().copied().collect();
-    let pending_before = pending_demand_spawns.len();
-    pending_demand_spawns.retain(|spawn| !invalid.contains(&spawn.action.parcel_id));
-    let dropped_pending_spawns = pending_before - pending_demand_spawns.len();
-
-    let mut removed_buildings = 0usize;
-    while let Some(building_idx) = allocator
-        .buildings
-        .iter()
-        .position(|building| building.parcel_id != 0 && invalid.contains(&building.parcel_id))
-    {
-        let last_building_idx_before_remove = allocator.buildings.len().saturating_sub(1);
-        if !allocator.remove_building_for_bulldoze(
-            building_idx,
-            zoning,
-            agents,
-            households,
-            logistics,
-            treasury_balance,
-        ) {
-            return Err(SaveLoadError::custom(
-                "legacy invalid parcel repair could not remove building",
-            ));
-        }
-        resource_extraction
-            .remove_building_after_swap_remove(building_idx, last_building_idx_before_remove);
-        agriculture
-            .remove_building_after_swap_remove(building_idx, last_building_idx_before_remove);
-        removed_buildings += 1;
-    }
-
-    let removed_parcels = zoning.remove_parcels_by_raw_ids(&invalid);
-    crate::debug_log!(
-        "save",
-        "legacy_invalid_parcel_repair removed_parcels={} removed_buildings={} dropped_pending_spawns={}",
-        removed_parcels,
-        removed_buildings,
-        dropped_pending_spawns
-    );
-    Ok(())
 }
 
 fn bool_to_db(value: bool) -> i64 {

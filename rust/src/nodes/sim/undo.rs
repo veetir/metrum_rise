@@ -7,15 +7,82 @@ use crate::nodes::sim::core::{
     VegetationEditUndo, WaterRuntimeSnapshot,
 };
 use crate::simulation::agriculture::PolygonFootprint;
+use crate::simulation::buildings::allocator::LandKind;
 use crate::simulation::network::graph::RegionGraphUndoDelta;
 use crate::simulation::network::lanes::LaneSystem;
-use crate::simulation::zoning::{CellPaintUndo, ZoningParcelRemovalUndo};
+use crate::simulation::network::roadbed::RebuiltOwners;
 use godot::prelude::Vector3;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 // The undo history keeps this many groups: actions, a batch commit counting once.
 const UNDO_GROUP_CAP: usize = 30;
+
+/// The player's line for a redo after an undo that ended the redo history (`UI-18`).
+pub(crate) const REDO_ENDED: &str =
+    "Nothing to redo: the last undo took back an edit that cannot be redone";
+
+/// What an undo or a redo did (round X1, `docs/parcels.md` 19.27): the simulation thread answers
+/// the bridge with it, and a refusal's reason is shown to the player in one line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UndoOutcome {
+    /// The edit was taken back, or applied again.
+    Done,
+    /// Nothing to undo or redo.
+    Nothing,
+    /// Nothing to redo, because the last undo took back an edit that has no redo (a road edit, a
+    /// bulldoze, a cell gesture) and so ended the redo history (`UI-18`): said to the player,
+    /// where a plain [`Self::Nothing`] is silent.
+    RedoEnded,
+    /// The edit's record no longer matches the city: nothing changed and the record stays where
+    /// it was.
+    Refused(UndoRefusal),
+}
+
+/// Why an undo or a redo was refused: each check the undo makes before it restores anything.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UndoRefusal {
+    /// A building removal (a bulldoze, or the buildings on built parcels a road edit took) is
+    /// taken back only on the day it was made: its utility bills closed at midnight.
+    NextDay,
+    /// A bulldoze's journal no longer names the city's buildings: buildings, residents or
+    /// freight changed since, or its land is taken.
+    BuildingsChanged,
+    /// A road edit took buildings on built parcels, and the city's buildings, households or
+    /// residents changed since (round R1b's refused batch among them).
+    RoadTakeChanged,
+    /// A building placed since needs the sidewalk the undo would take away.
+    SidewalkInUse,
+    /// A redone terrain stroke's roads could not follow the ground (its reason as the terrain
+    /// brush gives it).
+    Terrain(&'static str),
+}
+
+impl UndoOutcome {
+    /// The player's line for a refusal, `None` otherwise: the one place its wording is decided.
+    pub(crate) fn refusal_text(self, redo: bool) -> Option<String> {
+        let refusal = match self {
+            UndoOutcome::Refused(refusal) => refusal,
+            UndoOutcome::RedoEnded => return Some(REDO_ENDED.to_owned()),
+            UndoOutcome::Done | UndoOutcome::Nothing => return None,
+        };
+        let verb = if redo { "redo" } else { "undo" };
+        let why = match refusal {
+            UndoRefusal::NextDay => "the buildings were removed before midnight".to_owned(),
+            UndoRefusal::BuildingsChanged => {
+                "the city has changed since the building was removed".to_owned()
+            }
+            UndoRefusal::RoadTakeChanged => {
+                "the city has changed since the road took the buildings on its parcels".to_owned()
+            }
+            UndoRefusal::SidewalkInUse => {
+                "a building placed since needs the sidewalk it would remove".to_owned()
+            }
+            UndoRefusal::Terrain(reason) => reason.to_owned(),
+        };
+        Some(format!("Cannot {verb}: {why}"))
+    }
+}
 
 impl SimCore {
     /// Stores a stroke and its optional pockets as one local inverse (`ROAD-128`): `records` the
@@ -35,12 +102,13 @@ impl SimCore {
             return;
         }
         let mut graphs = Vec::new();
-        let mut paints: Vec<_> = first.cells.take().into_iter().collect();
         let mut dependents = Vec::new();
         for record in records {
             first.charged += record.charged;
+            // The pockets' takes came after the stroke's: removal order is kept.
+            first.taken.journals.extend(record.taken.journals);
+            first.taken.open |= record.taken.open;
             graphs.extend(record.trans_graph);
-            paints.extend(record.cells);
             if let Some(SimulationRuntimeSnapshot::RoadDependents(edit)) = record.runtime {
                 dependents.push(edit);
             }
@@ -50,7 +118,6 @@ impl SimCore {
             .trans_graph
             .take()
             .map(|base| RegionGraphUndoDelta::combine(base, graphs));
-        first.cells = CellPaintUndo::combine(paints);
         first.runtime = Some(SimulationRuntimeSnapshot::RoadDependents(
             crate::simulation::network::pockets::PocketDependentsUndo::combine(dependents),
         ));
@@ -60,26 +127,19 @@ impl SimCore {
         self.push_undo_snapshot(first);
     }
 
-    /// Adds one local paint inverse after a completed cell gesture; cancellation adds no entry.
-    pub(crate) fn push_cell_zoning_undo(
-        &mut self,
-        edit: crate::simulation::zoning::CellZoningEdit,
-    ) {
-        if edit.paint.previous.is_empty() {
-            return;
-        }
+    /// Adds one committed parcel paint gesture (`PARCEL-09` part 2) as an undo step of its own,
+    /// so Ctrl+Z takes it back like any other edit; a cancelled or empty gesture adds none. O(1).
+    pub(crate) fn push_paint_undo(&mut self, step: crate::nodes::sim::paint::PaintStep) {
         self.push_undo_snapshot(SimulationSnapshot {
             roadbed: None,
             graded: None,
             terrain: None,
             water: None,
             trans_graph: None,
-            zoning: None,
-            cells: None,
-            alignments: None,
-            runtime: Some(SimulationRuntimeSnapshot::CellZoningEdit(edit)),
+            runtime: Some(SimulationRuntimeSnapshot::ParcelPaint(step)),
             group: 0,
             charged: 0.0,
+            taken: Default::default(),
         });
     }
 
@@ -133,9 +193,6 @@ impl SimCore {
             } else {
                 None
             },
-            zoning: None,
-            cells: None,
-            alignments: None,
             runtime: if inc_runtime {
                 Some(SimulationRuntimeSnapshot::PendingDemandSpawns(
                     self.pending_demand_spawns.clone(),
@@ -145,6 +202,7 @@ impl SimCore {
             },
             group: 0,
             charged: 0.0,
+            taken: Default::default(),
         });
     }
 
@@ -178,35 +236,25 @@ impl SimCore {
             terrain: None,
             water: None,
             trans_graph: Some(graph),
-            zoning: None,
-            cells: None,
-            alignments: Some(self.zoning.cells.road_alignment_records()),
             runtime: None,
             group: 0,
             charged: 0.0,
+            taken: Default::default(),
         });
     }
 
-    /// Pushes a graph edit's undo record: its local graph checkpoint, the parcels it removed and
-    /// the paint its land take erased (`ZONE-10`).
-    pub(crate) fn push_network_undo_delta(
-        &mut self,
-        graph: RegionGraphUndoDelta,
-        zoning: Option<ZoningParcelRemovalUndo>,
-        cells: Option<CellPaintUndo>,
-    ) {
+    /// Pushes a graph edit's undo record: its local graph checkpoint (`ZONE-10`).
+    pub(crate) fn push_network_undo_delta(&mut self, graph: RegionGraphUndoDelta) {
         self.push_undo_snapshot(SimulationSnapshot {
             roadbed: None,
             graded: None,
             terrain: None,
             water: None,
             trans_graph: Some(graph),
-            zoning,
-            cells,
-            alignments: None,
             runtime: None,
             group: 0,
             charged: 0.0,
+            taken: Default::default(),
         });
     }
 
@@ -236,19 +284,14 @@ impl SimCore {
             terrain: None,
             water: None,
             trans_graph: None,
-            zoning: None,
-            cells: None,
-            alignments: None,
             runtime: Some(SimulationRuntimeSnapshot::VegetationEdit(journal)),
             group: 0,
             charged: 0.0,
+            taken: Default::default(),
         });
     }
 
     pub(super) fn push_undo_snapshot(&mut self, mut snapshot: SimulationSnapshot) {
-        // Every edit adopts a commit's deferred lots before it records its undo (`ROAD-68-G`
-        // part 7), so the record holds them.
-        debug_assert!(!self.cell_lots_pending());
         snapshot.group = match self.undo_batch_group {
             Some(group) => group,
             None => self.next_undo_group(),
@@ -264,6 +307,7 @@ impl SimCore {
             self.pop_oldest_undo_group();
         }
         self.terrain_redo.clear();
+        self.redo_ended = false;
         self.undo_stack.push_back(snapshot);
     }
 
@@ -271,8 +315,6 @@ impl SimCore {
     pub(super) fn push_zebra_undo(
         &mut self,
         graph: RegionGraphUndoDelta,
-        alignments: crate::simulation::zoning::RoadAlignmentRecords,
-        cells: Option<CellPaintUndo>,
         dependents: Option<crate::simulation::network::pockets::PocketDependentsUndo>,
     ) {
         self.push_undo_snapshot(SimulationSnapshot {
@@ -281,12 +323,10 @@ impl SimCore {
             terrain: None,
             water: None,
             trans_graph: Some(graph),
-            zoning: None,
-            cells,
-            alignments: Some(alignments),
             runtime: dependents.map(SimulationRuntimeSnapshot::RoadDependents),
             group: 0,
             charged: 0.0,
+            taken: Default::default(),
         });
     }
 
@@ -352,14 +392,6 @@ impl SimCore {
         self.transit_network
             .rollback_road_edit_dependents(&mut self.allocator);
         self.region_graph.restore_undo_delta_local(&graph);
-        if let Some(alignments) = &state.alignments {
-            let edges = edge_ids.iter().copied().collect();
-            self.zoning
-                .cells
-                .restore_road_alignments(&self.region_graph, alignments, &edges);
-        }
-        self.zoning
-            .mark_cell_lots_for_roads(&self.region_graph, edge_ids.iter().copied());
         self.transit_network.bulk_dirty_edges.clear();
         self.reset_local_network_render_state(&edge_ids, &node_ids, restore, None, None);
         self.rebuild_network_surface_terrain_internal_with_entrance_rebuild(false);
@@ -386,19 +418,17 @@ impl SimCore {
             terrain: None,
             water: None,
             trans_graph: None,
-            zoning: None,
-            cells: None,
-            alignments: None,
             runtime: Some(SimulationRuntimeSnapshot::BuildingRemoval(Box::new(
                 runtime,
             ))),
             group: 0,
             charged: 0.0,
+            taken: Default::default(),
         });
         true
     }
 
-    fn capture_building_removal_undo(
+    pub(super) fn capture_building_removal_undo(
         &mut self,
         building_idx: usize,
     ) -> Option<BuildingRemovalUndo> {
@@ -420,9 +450,10 @@ impl SimCore {
 
         let mut building_ids = BTreeSet::from([building_idx, last_idx]);
         // The preview reads the vacancy list the removal's rehousing will claim from, which
-        // rebuilds a stale index first (`SIM-02`).
+        // rebuilds a stale index first (`SIM-02`; inside a road edit's removal span it repairs a
+        // kept one, `PARCEL-67`).
         if self.allocator.dirty_index {
-            self.allocator.rebuild_zone_index();
+            self.allocator.repair_stale_zone_index();
         }
         building_ids.extend(
             self.allocator
@@ -489,10 +520,18 @@ impl SimCore {
             .filter_map(|idx| self.agriculture.site_for_building(idx).cloned())
             .collect();
 
+        let land = self.allocator.buildings[building_idx].parcel_id;
+        // A built parcel of the parcel book: its record and placing rectangle as they stand,
+        // read before the removal releases it (the book is adopted: every editor path adopts
+        // first).
+        let built_parcel = match land.kind() {
+            LandKind::Built(id) => (self.parcels.built().get(id).cloned())
+                .map(|record| (id, record, self.parcels.built().site(id).copied())),
+            _ => None,
+        };
         Some(BuildingRemovalUndo {
-            cell_lot: self
-                .zoning
-                .capture_cell_lot_removal_undo(self.allocator.buildings[building_idx].parcel_id),
+            released_from: None,
+            built_parcel,
             treasury_refund: 0.0,
             day_index: self.time.day_index,
             building_idx,
@@ -516,6 +555,76 @@ impl SimCore {
         })
     }
 
+    /// Keeps the journals of the buildings on built parcels a road edit took (`PARCEL-10`,
+    /// [`super::editing::TakenLand`]) on the edit's undo record, the newest: its undo restores
+    /// them. The newest journal is sealed again when the edit has finished
+    /// ([`Self::seal_road_take`]). Nothing for none, or without a record (benchmark mode keeps
+    /// no undo). O(journals).
+    pub(crate) fn keep_taken_buildings(&mut self, journals: Vec<BuildingRemovalUndo>) {
+        if journals.is_empty() {
+            return;
+        }
+        if let Some(record) = self.undo_stack.back_mut() {
+            record.taken.journals.extend(journals);
+            record.taken.open = true;
+        }
+    }
+
+    /// Seals the newest road edit's taken buildings (`PARCEL-10`) as the edit has left the
+    /// city: the newest journal of the newest undo group (a batch's strokes share one, round
+    /// R1b) expects the building revision as it stands, as a bulldoze's journal expects the one
+    /// its removal left, so any later change to the buildings refuses the undo whole. Called at
+    /// each adoption of the book and the cell lots, which every editor path, the undo and every
+    /// frame make first, so the edit's own repairs and deferred lot plan are inside it; the
+    /// group stays open (sealed again at the next adoption) until a frame closes it
+    /// ([`Self::close_road_take`]) before the simulation moves on. Should buildings have been
+    /// removed or placed since the take within the edit (a later stroke of the batch or a pocket
+    /// took a lot's building, a removed road's buildings went), the journals no longer name the
+    /// stores' indices: the newest is left unsealed, so the undo refuses, as a bulldoze's does
+    /// once the city moved on, and the road and the buildings stay (logged with the reason).
+    /// O(group records) with an open take, O(1) without.
+    pub(crate) fn seal_road_take(&mut self) {
+        let count = self.allocator.buildings.len();
+        let revision = self.allocator.building_ref_revision;
+        let Some(group) = self.undo_stack.back().map(|record| record.group) else {
+            return;
+        };
+        let Some(record) = (self.undo_stack.iter_mut().rev())
+            .take_while(|record| record.group == group)
+            .find(|record| record.taken.open)
+        else {
+            return;
+        };
+        let Some(newest) = record.taken.journals.last_mut() else {
+            record.taken.open = false;
+            return;
+        };
+        if newest.original_building_count != count + 1 {
+            crate::debug_log!(
+                "road",
+                "road_take_unsealed buildings={} expected={}: buildings were placed or removed after the take, its undo refuses",
+                count,
+                newest.original_building_count - 1
+            );
+            return;
+        }
+        newest.expected_post_building_ref_revision = revision;
+    }
+
+    /// Seals the newest road edit's taken buildings a last time and closes its group
+    /// (`PARCEL-10`): a frame calls it after its adoption, before its slots change anything.
+    /// O(group records).
+    pub(crate) fn close_road_take(&mut self) {
+        self.seal_road_take();
+        let Some(group) = self.undo_stack.back().map(|record| record.group) else {
+            return;
+        };
+        for record in (self.undo_stack.iter_mut().rev()).take_while(|record| record.group == group)
+        {
+            record.taken.open = false;
+        }
+    }
+
     /// Seals the latest building-removal journal after all deletion-side maintenance completes.
     pub(crate) fn seal_building_removal_undo(&mut self, treasury_refund: f64) {
         let Some(SimulationSnapshot {
@@ -526,9 +635,6 @@ impl SimCore {
             return;
         };
         undo.expected_post_building_ref_revision = self.allocator.building_ref_revision;
-        if let Some(lot) = &mut undo.cell_lot {
-            self.zoning.seal_cell_lot_removal_undo(lot);
-        }
         undo.treasury_refund = treasury_refund;
     }
 
@@ -550,11 +656,16 @@ impl SimCore {
     /// Pops the last state snapshot from the undo stack and restores simulation state.
     /// Returns true if an action was undone.
     pub fn undo_action_internal(&mut self) -> bool {
+        self.undo_with_outcome() == UndoOutcome::Done
+    }
+
+    /// [`Self::undo_action_internal`], saying why an undo was refused (round X1).
+    pub(crate) fn undo_with_outcome(&mut self) -> UndoOutcome {
         // A biome stroke still open moves its revision before anything is restored.
         self.end_biome_stroke_internal();
         // A commit's deferred lots first: the undo restores what they changed (`ROAD-68-G`
         // part 7).
-        self.adopt_pending_cell_lots();
+        self.adopt_book_and_seal_take();
         // The restore's rebuilds are parallel: shared pool (CODE-17).
         crate::thread_pools::install(|| {
             let forward = self.undo_stack.back().and_then(|record| {
@@ -564,25 +675,58 @@ impl SimCore {
                 };
                 Some(Self::terrain_history_record(Box::new(heights.inverse())))
             });
-            if !self.undo_action_in_pool() {
-                return false;
+            // A paint gesture's undo leaves its own record for redo (`undo_action_in_pool`).
+            let paint = self.undo_stack.back().is_some_and(|record| {
+                matches!(
+                    record.runtime,
+                    Some(SimulationRuntimeSnapshot::ParcelPaint(_))
+                )
+            });
+            let outcome = self.undo_in_pool();
+            if outcome != UndoOutcome::Done {
+                return outcome;
             }
             if let Some(forward) = forward {
                 self.terrain_redo.push(forward);
-            } else {
+            } else if !paint {
                 self.terrain_redo.clear();
             }
-            true
+            // an edit with no redo was taken back: the redo history ends here, and a redo says so
+            self.redo_ended = self.terrain_redo.is_empty();
+            // The yards over what it restored (round YD2).
+            self.publish_pending_yards();
+            UndoOutcome::Done
         })
     }
 
-    /// Reapplies the most recently undone gameplay stroke, if its history is still current.
+    /// Reapplies the most recently undone gameplay stroke or parcel paint gesture (the redo
+    /// history holds both, in the order they were undone), if its history is still current.
+    /// The tests' entry; the simulation thread asks [`Self::redo_with_outcome`].
+    #[cfg(test)]
     pub(crate) fn redo_terrain_action_internal(&mut self) -> bool {
-        self.adopt_pending_cell_lots();
+        self.redo_with_outcome() == UndoOutcome::Done
+    }
+
+    /// [`Self::redo_terrain_action_internal`], saying why a redo was refused (round X1): a
+    /// terrain stroke whose roads cannot follow the ground again.
+    pub(crate) fn redo_with_outcome(&mut self) -> UndoOutcome {
+        self.adopt_book_and_seal_take();
         crate::thread_pools::install(|| {
             let Some(forward) = self.terrain_redo.pop() else {
-                return false;
+                return if self.redo_ended {
+                    UndoOutcome::RedoEnded
+                } else {
+                    UndoOutcome::Nothing
+                };
             };
+            if let Some(SimulationRuntimeSnapshot::ParcelPaint(step)) = &forward.runtime {
+                self.apply_paint_step(step, true);
+                // Back on the undo stack, keeping what is left to redo.
+                let remaining = std::mem::take(&mut self.terrain_redo);
+                self.push_undo_snapshot(forward);
+                self.terrain_redo = remaining;
+                return UndoOutcome::Done;
+            }
             let Some(SimulationRuntimeSnapshot::TerrainStroke(heights)) = &forward.runtime else {
                 unreachable!("redo contains only terrain stroke records");
             };
@@ -592,7 +736,13 @@ impl SimCore {
             // The stroke's roads move with the ground again, in the same group as its terrain.
             let stands = self.record_game_terrain_stroke(backward);
             self.terrain_redo = remaining;
-            stands
+            self.publish_pending_yards();
+            if stands {
+                UndoOutcome::Done
+            } else {
+                let reason = (self.game_terrain_rejection).unwrap_or("the roads cannot follow");
+                UndoOutcome::Refused(UndoRefusal::Terrain(reason))
+            }
         })
     }
 
@@ -606,19 +756,22 @@ impl SimCore {
             water: None,
             roadbed: None,
             graded: None,
-            zoning: None,
-            cells: None,
-            alignments: None,
             group: 0,
             charged: 0.0,
+            taken: Default::default(),
         }
     }
 
     pub(super) fn undo_action_in_pool(&mut self) -> bool {
+        self.undo_in_pool() == UndoOutcome::Done
+    }
+
+    // The newest group's undo, with why it was refused.
+    fn undo_in_pool(&mut self) -> UndoOutcome {
         // The newest group, oldest record first (`ROAD-112` round F): one record unless a batch
         // commit pushed several.
         let Some(group) = self.undo_stack.back().map(|record| record.group) else {
-            return false;
+            return UndoOutcome::Nothing;
         };
         let count = self
             .undo_stack
@@ -630,67 +783,60 @@ impl SimCore {
             .undo_stack
             .drain(self.undo_stack.len() - count..)
             .collect();
+        // A paint gesture always restores: nothing but paint writes the raster, and every paint
+        // write is on this stack. Its record waits for redo.
         if let [record] = records.as_slice()
-            && let Some(SimulationRuntimeSnapshot::CellZoningEdit(edit)) = &record.runtime
+            && let Some(SimulationRuntimeSnapshot::ParcelPaint(step)) = &record.runtime
         {
-            let restored = self.restore_cell_gesture_internal(edit);
-            if !restored {
-                self.undo_stack.extend(records);
-            }
-            return restored;
+            self.apply_paint_step(step, false);
+            self.terrain_redo.extend(records);
+            return UndoOutcome::Done;
         }
         // Every record's checks before anything is restored: a group restores whole or not at
         // all. A batch's strokes place no site, building or door, so no record's check depends
-        // on another's restore.
-        if !records
-            .iter()
-            .all(|record| self.can_restore_undo_record(record))
-        {
+        // on another's restore, but for the buildings on built parcels they took: those are one
+        // chain over the group's records in removal order (round R1b), the newest checked against
+        // the city, each older one against the next.
+        let taken: Vec<&BuildingRemovalUndo> = (records.iter())
+            .flat_map(|record| &record.taken.journals)
+            .collect();
+        let refusal = self.taken_buildings_refusal(&taken).or_else(|| {
+            (records.iter()).find_map(|record| self.undo_record_refusal(record))
+        });
+        if let Some(refusal) = refusal {
             self.undo_stack.extend(records);
-            return false;
+            return UndoOutcome::Refused(refusal);
         }
         // Newest first; the oldest restores last and schedules the group's routing rebuild.
         let mut group_synced = false;
         for (index, record) in records.into_iter().enumerate().rev() {
             group_synced |= self.restore_undo_record(record, index == 0, group_synced);
         }
-        true
+        UndoOutcome::Done
     }
 
     // The checks a record's restore must pass now: a building removal's journal, the parcels a
     // bulldoze removed, the paint a stroke erased (only onto free land, `ZONE-09` D5), and no
     // building placed since on a sidewalk the restore takes back (`ROAD-109`).
-    fn can_restore_undo_record(&mut self, state: &SimulationSnapshot) -> bool {
+    // `None` when they pass, else why not.
+    fn undo_record_refusal(&mut self, state: &SimulationSnapshot) -> Option<UndoRefusal> {
         if let Some(SimulationRuntimeSnapshot::BuildingRemoval(removal)) = &state.runtime
             && !self.can_restore_building_removal_undo(removal)
         {
-            return false;
+            return Some(if removal.day_index != self.time.day_index {
+                UndoRefusal::NextDay
+            } else {
+                UndoRefusal::BuildingsChanged
+            });
         }
-        // The paint restore removes the lots its inherited cells hold before the parcels come
-        // back, so those are not counted.
-        if let Some(zoning) = &state.zoning
-            && !self.zoning.can_restore_parcel_removal_undo(
-                zoning,
-                state
-                    .cells
-                    .as_ref()
-                    .map_or(0, |cells| self.zoning.inherited_paint_lots(cells).len()),
-            )
-        {
-            return false;
-        }
-        if let Some(cells) = &state.cells
-            && !self.can_restore_road_cell_paint(cells)
-        {
-            return false;
-        }
-        !state.trans_graph.as_ref().is_some_and(|graph| {
+        (state.trans_graph.as_ref().is_some_and(|graph| {
             graph.restored_sidewalks().any(|(edge, sidewalks)| {
                 edge < self.region_graph.edge_count()
                     && !self.region_graph.edge(edge).deleted
                     && self.door_on_lost_sidewalk(edge, sidewalks).is_some()
             })
-        })
+        }))
+        .then_some(UndoRefusal::SidewalkInUse)
     }
 
     // Restores one checked record and refunds what its edit charged (U5). `last` is the group's
@@ -708,13 +854,23 @@ impl SimCore {
             trans_graph,
             roadbed,
             graded,
-            zoning,
-            cells,
-            alignments,
             runtime,
             group: _,
             charged,
+            taken,
         } = state;
+        // The buildings a road edit took on built parcels come back first, newest first, on the
+        // edited roads they were removed from (`PARCEL-10`): their journals name the stores as
+        // the edit left them. The graph's restore below then repairs their attachments with the
+        // buildings along the restored roads. Their yards are laid again at the end, on the
+        // restored roads (`PARCEL-31`).
+        let restored: Vec<_> = (taken.journals.into_iter().rev())
+            .map(|journal| {
+                let index = journal.building_idx;
+                self.restore_building_removal_undo(journal);
+                self.allocator.building_handles.handle(index)
+            })
+            .collect();
         let restored_dense_terrain = terrain.is_some();
         let mut sync_trans_graph = false;
         let mut restored_topology_scope = None;
@@ -743,8 +899,6 @@ impl SimCore {
                 self.region_graph.edge_count(),
             ));
             if let Some((edge_ids, _)) = &restored_topology_scope {
-                self.zoning
-                    .mark_cell_lots_for_roads(&self.region_graph, edge_ids.iter().copied());
                 // Read while the edges the restore takes away still have their geometry.
                 let candidates = self.allocator.attachment_repair_candidates(
                     &self.region_graph,
@@ -757,39 +911,10 @@ impl SimCore {
             }
             // `O(delta records * log edges)`; the same records as the full restore.
             self.region_graph.restore_undo_delta_local(&tr_graph);
-            if let Some((edge_ids, _)) = &restored_topology_scope {
-                // The frames the edit's refresh changed come back first, so the refresh below
-                // reads the roads' own records as they stood (`ROAD-118` round JS5c).
-                if let Some(alignments) = &alignments {
-                    let edges = edge_ids.iter().copied().collect();
-                    self.zoning.cells.restore_road_alignments(
-                        &self.region_graph,
-                        alignments,
-                        &edges,
-                    );
-                }
-                self.zoning
-                    .mark_cell_lots_for_roads(&self.region_graph, edge_ids.iter().copied());
-            }
             sync_trans_graph = true;
-        }
-        // The paint the new cells inherited goes, with its empty lots; lots re-derive from the
-        // restored paint (D6); the demolished buildings stay gone. Before the parcels come back:
-        // those lots came after the zoning capture, which counted the parcels without them.
-        if let Some(cells) = cells
-            && self.zoning.restore_cell_paint_undo(cells) > 0
-        {
-            // Pending spawns resolve their parcel when they start; ids are never reused.
-            self.allocator.dirty = true;
-        }
-        if let Some(zoning) = zoning {
-            self.zoning.restore_parcel_removal_undo(zoning);
         }
         if let Some(runtime) = runtime {
             match runtime {
-                SimulationRuntimeSnapshot::CellZoningEdit(_) => {
-                    unreachable!("handled before restoring snapshot fields")
-                }
                 SimulationRuntimeSnapshot::TerrainStroke(heights) => {
                     self.restore_game_terrain_heights(&heights);
                 }
@@ -808,9 +933,10 @@ impl SimCore {
                 SimulationRuntimeSnapshot::RoadDependents(dependents) => {
                     dependents.restore(&mut self.allocator);
                 }
-                // On the restored profiles; the buildings' doors follow below, as above.
-                SimulationRuntimeSnapshot::ParcelGeometries(rows) => {
-                    self.set_parcel_geometries(&rows);
+                // A paint gesture is its own group (`undo_action_in_pool`); taken back the same
+                // way should one ever share a group.
+                SimulationRuntimeSnapshot::ParcelPaint(step) => {
+                    self.apply_paint_step(&step, false);
                 }
                 SimulationRuntimeSnapshot::BiomeEdit(journal) => {
                     self.restore_biome_edit(journal);
@@ -853,9 +979,23 @@ impl SimCore {
         }
         if sync_trans_graph {
             if restored_dense_terrain {
-                self.zoning.invalidate_cell_lot_assets();
                 self.reset_network_render_state();
             } else if let Some((edge_ids, node_ids)) = restored_topology_scope {
+                // The book follows the restored edges at once for the yards given back below:
+                // their owners as the restore rebuilt them, the nodes with the edges. A node
+                // the restore took away (one the edit made) is at no restored edge's end, and
+                // a store not told of it holds its chains and leaves its pieces whole, with a
+                // window of the world's zoned land after it and another at the publication
+                // (round PF3).
+                if !restored.is_empty() {
+                    let owners = RebuiltOwners {
+                        all: false,
+                        nodes: node_ids.iter().copied().collect(),
+                        edges: edge_ids.iter().copied().collect(),
+                    };
+                    let generation = self.transit_network.roadbed.generation();
+                    (self.parcels).note_rebuilt(&self.region_graph, &owners, generation);
+                }
                 self.debug_assert_closure_compiles(&edge_ids, &node_ids);
                 self.reset_local_network_render_state(
                     &edge_ids,
@@ -869,7 +1009,31 @@ impl SimCore {
             // an edge it took away (`SAVE-07`); after the repair this finds none.
             self.remove_buildings_of_removed_roads(
                 (!fronting_stale).then_some(fronting.as_slice()),
+                false,
             );
+        }
+        // The yards of the buildings taken back above (`PARCEL-31`). A border reads its
+        // parcel's frontage from the book, and the restore's roadbed publication lays the yards
+        // pending then on the edited roads' blocks, where a street row the edit's road covered
+        // lays nothing and no later frontage change finds it to lay again. So the book follows
+        // the restored edges, in place, as a no-build flag's edit does (the publication's own
+        // note of the rebuilt pieces then changes nothing), on the roadbed the restore
+        // published, and each yard is laid again (its removal, then its yard, as a road edit's
+        // frontage follow does); a dense terrain restore, whose roadbed waits for the next
+        // publication, lays them on the book as it stands. `O(restored)` yards and the store's
+        // update of the restored edges' pieces.
+        if !restored.is_empty() {
+            self.adopt_parcel_book();
+            (self.parcels).update_in_place(&self.region_graph, &self.transit_network.roadbed);
+            let cell_m = self.config.zone_cell_m;
+            for handle in restored {
+                if let Some(index) = self.allocator.building_handles.resolve(handle) {
+                    self.allocator.queue_border_again(index, cell_m);
+                }
+            }
+            // the yards beside their lands first (round YD3), as at a removal's undo
+            self.publish_pending_yards();
+            crate::nodes::simulation_node::vegetation_api::publish_yards(self);
         }
         // The authored water follows the restored ground through the edit's own update
         // (`TERRAIN-37`).
@@ -966,8 +1130,7 @@ impl SimCore {
         // Buildings first: a split moved them onto an edge the restore took away, and their
         // lots, kerb blockers and door lists are read from that attachment (`PARK-10`).
         let cache_current = self.entrance_cache_current();
-        let lots = self.prepare_cell_lots_internal();
-        self.repair_commit_entrances(edge_ids, cache_current, &lots, fronting);
+        self.repair_commit_entrances(edge_ids, cache_current, fronting);
         self.reconcile_parking_frontages(&edge_ids.iter().copied().collect());
     }
 
@@ -1052,14 +1215,52 @@ impl SimCore {
         self.mark_local_network_render_dirty();
     }
 
-    fn can_restore_building_removal_undo(&self, undo: &BuildingRemovalUndo) -> bool {
-        if undo
-            .cell_lot
-            .as_ref()
-            .is_some_and(|lot| !self.zoning.can_restore_cell_lot_removal_undo(lot))
-        {
-            return false;
+    // A road edit's taken buildings (`PARCEL-10`), the journals of an undo group in removal
+    // order: the newest passes a bulldoze's checks against the city as it stands; each older one
+    // was captured before the next removal of the same edit or of a later stroke of its batch,
+    // with nothing placed or removed between (a batch's strokes place nothing; a removal between
+    // breaks the chain), so its stores' counts are the next one's plus what its removal took,
+    // which is checked as a chain. A refusal is logged with its reason, which it returns (`None`
+    // when the chain passes). O(journals) beside the newest's check.
+    fn taken_buildings_refusal(&self, journals: &[&BuildingRemovalUndo]) -> Option<UndoRefusal> {
+        let newest = journals.last()?;
+        if !self.can_restore_building_removal_undo(newest) {
+            crate::debug_log!(
+                "road",
+                "road_take_undo_refused taken={}: the newest journal does not match the city (day {} now {}, buildings {} expected {})",
+                journals.len(),
+                newest.day_index,
+                self.time.day_index,
+                self.allocator.buildings.len(),
+                newest.original_building_count - 1
+            );
+            return Some(if newest.day_index != self.time.day_index {
+                UndoRefusal::NextDay
+            } else {
+                UndoRefusal::RoadTakeChanged
+            });
         }
+        let broken = journals.windows(2).position(|pair| {
+            let (older, next) = (pair[0], pair[1]);
+            !(older.day_index == next.day_index
+                && older.original_building_count == next.original_building_count + 1
+                && older.original_household_count == next.original_household_count
+                && older.original_agent_count
+                    == next.original_agent_count + older.removed_carriers.len())
+        });
+        if let Some(at) = broken {
+            crate::debug_log!(
+                "road",
+                "road_take_undo_refused taken={}: buildings were placed or removed between removals {} and {}",
+                journals.len(),
+                at,
+                at + 1
+            );
+        }
+        broken.map(|_| UndoRefusal::RoadTakeChanged)
+    }
+
+    fn can_restore_building_removal_undo(&self, undo: &BuildingRemovalUndo) -> bool {
         if undo.day_index != self.time.day_index
             || undo.original_building_count == 0
             || undo.building_idx >= undo.original_building_count
@@ -1141,13 +1342,8 @@ impl SimCore {
         // Recheck current land owners before restoring either the lot or its larger field.
         if let Some((_, site)) = undo.sites.iter().find(|(idx, _)| *idx == undo.building_idx) {
             let footprint = PolygonFootprint::new(&site.lot_footprint_world);
-            let explicit_site = undo
-                .buildings
-                .iter()
-                .any(|(idx, building)| *idx == undo.building_idx && building.parcel_id == 0);
             if self.allocator.field_clearance.overlaps(&footprint, None)
                 || self.allocator.extraction_clearance.overlaps(&footprint, None)
-                || (explicit_site && self.zoning.overlaps_reservation(&footprint))
             {
                 return false;
             }
@@ -1160,7 +1356,6 @@ impl SimCore {
             let footprint = PolygonFootprint::new(&field.polygon_world);
             if self.allocator.field_clearance.overlaps(&footprint, None)
                 || self.allocator.extraction_clearance.overlaps(&footprint, None)
-                || self.zoning.overlaps_reservation(&footprint)
             {
                 return false;
             }
@@ -1194,6 +1389,9 @@ impl SimCore {
         true
     }
 
+    // Every restored building repairs its entrance on candidates (`PARCEL-65`, C10): the restore
+    // marks the cache stale and publishes parking sites inside itself, which read current
+    // entrances, so a road edit's undo repairs here too, before the road restore's repair.
     fn restore_building_removal_undo(&mut self, undo: BuildingRemovalUndo) {
         self.treasury.balance -= undo.treasury_refund;
         let building_idx = undo.building_idx;
@@ -1202,7 +1400,6 @@ impl SimCore {
         let removed_building = buildings
             .remove(&building_idx)
             .expect("building undo journal was prevalidated");
-        let removed_parcel_id = removed_building.parcel_id;
         // The building returns to its old dense slot with a new handle; the building it
         // displaces keeps its handle at the end of the store. A site still under construction
         // completes at its saved deadline, or at the next slot once that has passed.
@@ -1249,7 +1446,7 @@ impl SimCore {
         }
         if self.allocator.building_sites.len() != undo.original_site_count {
             self.allocator
-                .rebuild_building_site_clients(self.zoning.config.zone_cell_m);
+                .rebuild_building_site_clients(self.config.zone_cell_m);
         } else {
             self.allocator.recompute_max_site_radius_m();
         }
@@ -1259,11 +1456,6 @@ impl SimCore {
             self.agents.remap_building_indices(&inverse);
             self.households.remap_building_indices(&inverse);
             self.logistics.remap_building_indices(&inverse);
-            self.zoning.remap_parcel_occupancy(
-                self.allocator.buildings[last_idx].parcel_id,
-                building_idx,
-                last_idx,
-            );
         }
         self.resource_extraction
             .restore_sites_after_building_removal_undo(
@@ -1286,11 +1478,6 @@ impl SimCore {
             &mut self.allocator,
         );
         if let Some(bounds) = restored_field_bounds {
-            self.zoning.mark_cell_lots_dirty(
-                crate::simulation::zoning::cells::CellBounds::from_points(
-                    [bounds.0, bounds.1].map(|p| glam::DVec2::new(f64::from(p.x), f64::from(p.y))),
-                ),
-            );
             self.invalidate_vegetation_over(bounds);
         }
 
@@ -1338,13 +1525,16 @@ impl SimCore {
         // Their trip events may have fired while they were removed (`SIM-02-J`).
         self.resume_restored_freight(&restored_shipments);
         self.register_service_input_capacity(building_idx);
-        if let Some(lot) = undo.cell_lot {
-            self.zoning.restore_cell_lot_removal_undo(lot);
+        // A built parcel comes back under its id, its block's release taken back (the book is
+        // adopted: undo adopts first, and the removal's release was told then); the building's
+        // land is told again under its new handle.
+        if let Some((id, record, site)) = undo.built_parcel {
+            let released = undo.released_from.as_deref();
+            let land = record.polygon.clone();
+            self.parcels.restore_built(id, record, site, released);
+            self.allocator.index_built_land(id, handle, &land);
         }
-        if removed_parcel_id != 0 {
-            self.zoning
-                .restore_parcel_occupancy(removed_parcel_id, building_idx);
-        }
+        self.allocator.land_noted.push(handle);
 
         self.allocator.rebuild_zone_index();
         self.allocator.dirty = true;
@@ -1352,8 +1542,8 @@ impl SimCore {
         self.allocator.entrances_dirty = true;
         self.allocator.bump_building_ref_revision();
         self.allocator.entrance_ref_revision = self.allocator.entrance_ref_revision.wrapping_add(1);
-        self.rebuild_building_entrances_internal();
         let handle = self.allocator.building_handles.handle(building_idx);
+        self.repair_entrances_after_edit(&HashSet::new(), &[building_idx]);
         self.allocator.parking_site_changes.push(handle);
         // Its paving is back: it and the sites it touches plan their edges again (`RENDER-83`).
         let bounds = undo
@@ -1372,9 +1562,16 @@ impl SimCore {
             self.mark_lot_edge_ground_near(ground, reach);
         }
         // The bulldoze took the yard's hedge with it; restoring the building lays it again,
-        // skipping whatever of it still stands.
+        // skipping whatever of it still stands. Its removal first, as every path that lays a
+        // yard again queues it (`PARCEL-53`): the entrance rebuild above has already queued the
+        // border of a house whose attachment or front verges it derived again, and a border
+        // laid over its own record plans its rows against its own corners, a second row at
+        // another pitch beside the first. With no record the removal does nothing.
         self.allocator
-            .queue_yard(building_idx, self.zoning.config.zone_cell_m);
+            .queue_border_again(building_idx, self.config.zone_cell_m);
+        // The yards beside its land first (round YD3): a shop's paving that reached the line
+        // while it was gone stops short of its hedge before the hedge is laid.
+        self.publish_pending_yards();
         crate::nodes::simulation_node::vegetation_api::publish_yards(self);
         self.transit_network.flow_fields.mark_all_dirty();
         self.terrain_dirty = true;

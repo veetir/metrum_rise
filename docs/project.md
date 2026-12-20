@@ -27,9 +27,13 @@ reach Godot through the render snapshot from cached poses, and a building stands
 with a sidewalk (`ROAD-109`). Only format 118 loads
 ([save contract](simulation.md#save-bytes-road-68-k16)). See [Parking](traffic.md#parking).
 
+On the branch `parcel` the cell zoning is removed (`PARCEL-12`, 2026-12-17) and the parcel system
+([`parcels.md`](parcels.md)) is the only zoning; the next paragraph describes the cells as they
+stand on `dev`.
+
 Zoning cells, parcels and the painting preview are now drawn into the ground surface itself
 (graded terrain included), so trees and buildings stand on them and roads stay clear; the overlay
-meshes are gone ([ground mask](zoning.md#ground-mask-rendering)). Veeti's branch came in as one
+meshes are gone ([ground mask](archive/zoning_cells_2026-12-17.md#ground-mask-rendering)). Veeti's branch came in as one
 squashed commit in round `Z1` with two fixes, verified on the RX 7900 XTX (`ZONE-08`).
 
 Veeti's road-render and signs/parking fixes are merged on `dev` (round `VM`): a graded page grows by device copy, so committed roads no longer drop out (`TERRAIN-21`; on Compatibility the move copies a CPU copy of the uploaded layers since round `T22`, landed on `dev`: `TERRAIN-22`), a ring entry's crossing sign carries B5 + D2 (`ROAD-62`), parking lots refuse walkways (`PARK-01`) and kerb bays save with renumbered roads (`PARK-05`).
@@ -38,13 +42,13 @@ Roads, road edits and service/industry placements now take zoned land instead of
 it: the lots they cover go with their houses, the covered cells lose their paint, placed buildings,
 fields and mine areas still refuse, and every tool outlines what it would demolish first (branch
 `roads-over-zoning`, level L timing level with `dev`, waiting for the user's in-game test;
-`ZONE-09`-`ZONE-11`, [zoning](zoning.md#roads-road-edits-and-placements-over-zoned-land-zone-09-zone-10-zone-11)).
+`ZONE-09`-`ZONE-11`, [zoning](archive/zoning_cells_2026-12-17.md#roads-road-edits-and-placements-over-zoned-land-zone-09-zone-10-zone-11)).
 
 Painted land re-lays itself around a road, a road edit or a placement as unpainted land does: a
 diagonal through a zoned block leaves no slivers, gaps or cells without a street, a removed road no
 orphaned paint, no cell stands on a ring's island, and undo gives the old cells and paint back
 exactly (branch `zone-relay-2`, rounds RL1 and RL2, not landed; `ZONE-14`, `ZONE-13` closed,
-[zoning](zoning.md#roads-road-edits-and-placements-over-zoned-land-zone-09-zone-10-zone-11)).
+[zoning](archive/zoning_cells_2026-12-17.md#roads-road-edits-and-placements-over-zoned-land-zone-09-zone-10-zone-11)).
 
 Camera moves are the next rendering focus (`RENDER-32`, planned and adopted 2026-11-11): on the
 30k city a 1 s orbit turn spends 23.5 ms a frame in renderer scripts against 16.5 ms of GPU, led
@@ -321,7 +325,7 @@ A road can have its sidewalk on one side only: the road builder has Left and Rig
 checkboxes and Road Properties changes a built road's sides
 ([ROAD-107](roads.md#one-sided-sidewalks-road-107)). A building stands on a side with a sidewalk:
 a side without one makes no zoning cells, takes no placed building, and a sidewalk under a door
-cannot be removed ([ROAD-109](zoning.md#8-road-no-build-flag)). The Roundabout tool (`O`) builds a ring on
+cannot be removed ([ROAD-109](zoning.md#road-no-build-flag)). The Roundabout tool (`O`) builds a ring on
 empty ground or in place of a junction of 3 to 6 arms: one lane 30-60 m, two lanes 45-80 m,
 one-way, 20 km/h, no zoning, a sidewalk on the outer side, one undo step, and bulldozing a ring
 piece removes the whole ring. Roads join a bare ring from outside. Entering cars give way to the
@@ -426,7 +430,8 @@ Vegetation painting now uses live, clumped darts with separate tree, ground-cove
   rendered junction checks and Rustdoc pass. Release extension deployed. New geometry may
   intersect unchanged terrain during hover. See [scope, measurements and limits](archive/roads_legacy_surface_2026-10-23.md#junction-preview-without-terrain-reconstruction-road-28).
 
-- **Road-generated cell zoning (`ZONE-04`, done)**: 10 m square cells extend six rows on
+- **Road-generated cell zoning (`ZONE-04`, done; removed on the branch `parcel` by `PARCEL-12`,
+  2026-12-17)**: 10 m square cells extend six rows on
   both sides of eligible roads. Compatible orthogonal junctions share a grid; curves and
   competing roads retain non-overlapping cells. Existing paint/buildings remain fixed when
   incompatible grids meet. Cells/Parcels controls expose Cell, Marquee, Fill and Brush with
@@ -451,7 +456,7 @@ Vegetation painting now uses live, clumped darts with separate tree, ground-cove
   Straight endpoint extensions now inherit both curb phases, closing gaps when the original
   length is not a cell multiple. All 2,016 Rust tests and both zoning bridge suites pass;
   the updated extension is deployed.
-  See [feature handoff](zoning.md#feature-handoff--zone-04).
+  See [feature handoff](archive/zoning_cells_2026-12-17.md#feature-handoff--zone-04).
 
 - **Plot material consistency (`RENDER-13`, done)**: plot grass shares terrain's palette and
   settings; frontage, yards and sidewalks share paving sampling and lighting, with one
@@ -582,6 +587,9 @@ Vegetation painting now uses live, clumped darts with separate tree, ground-cove
 - **Scale target**: at least 1,000,000 total population across simulation tiers in one large world.
 - **Simulation model**: full-FSM simulation stays inside the active area of interest; distant world regions are expected to degrade to coarser flow-field or aggregate simulation.
 - **Current focus**: keep the playable small-to-medium city slice correct, deterministic, and scalable while the docs/planning cleanup continues and baseline water/render plus local road-build performance are hardened.
+- **Zoning removal (`PARCEL-12`, done on the branch `parcel`, 2026-12-17)**: the cell zoning is removed: its cells and lots, their stores, paint tools, renderer, bridge functions, save tables and the `ZoningSystem` type are gone, and parcels are the only way land is zoned ([`parcels.md` section 22](parcels.md#22-removing-the-old-zoning-parcel-12)). Saves of format 137 and older are refused (`SAVE_VERSION` 138, no migration). [`zoning.md`](zoning.md) now owns only the zone profiles and the road no-build flag; the old contract is history in [`archive/zoning_cells_2026-12-17.md`](archive/zoning_cells_2026-12-17.md). The subsystem documents' remaining cell wording is `DOC-02`.
+- **`PARCEL-77`**: a building on a joined plot takes a lot of it, the rest stays free ([parcels.md 10](parcels.md#10-joined-plots))
+- **`PARCEL-80`**: land round an outer street corner is cut at the corner, for every land use ([parcels.md 3.9](parcels.md#39-street-sides-dead-ends-and-keys))
 
 ## Shipped Foundations
 
@@ -617,7 +625,7 @@ Vegetation painting now uses live, clumped darts with separate tree, ground-cove
   See [`terrain.md`](terrain.md).
 - **Level building yards (`EARTH-02`)**: buildings and usable yard interiors share a level pad; 2 m lot-edge strips provide graded road/neighbor/terrain tie-ins. Zoned, service and explicit industry placement now share support preparation, installation and site-terrain invalidation. Mixed 2D/3D frontage projection and the explicit-mode raw-height fallback are removed. Paired zoned/service tests compare final site and terrain geometry; `farms.sqlite` now reproduces and verifies the corrected terrain-rejection path; the original unsaved view remains unavailable. See [`earthworks.md`](earthworks.md).
 - **Road network and routing**: modular `RegionGraph`, lane system, CCH pathfinding, road rendering, border nodes, and roadway editing are all live.
-- **Zoning and building allocation**: Rust-owned road-aligned parcels, parcel occupancy, roadside building placement, vacancy indexing, and no-build edge flags are live. Road hover previews both sides using the selected zoning options; one press creates the valid lots (`ZONE-03`). Manual drags and automatic fill share a layout anchored to existing parcels, respecting mixed lot widths and the selected gap. Slopes, bends and endpoint rounding retain the shared spacing corrections. Every density uses the same terrain check for the selected lot dimensions, independent of assets. Missing compatible assets permit terrain-valid zoning while growth waits for suitable content. Actual site failures use red preview feedback without cursor warning text. See [`zoning.md`](zoning.md) and [`building_allocator.md`](building_allocator.md).
+- **Zoning and building allocation** (as on `dev`; on the branch `parcel` the lots below are removed by `PARCEL-12` and land is zoned by [`parcels.md`](parcels.md)): Rust-owned road-aligned parcels, parcel occupancy, roadside building placement, vacancy indexing, and no-build edge flags are live. Road hover previews both sides using the selected zoning options; one press creates the valid lots (`ZONE-03`). Manual drags and automatic fill share a layout anchored to existing parcels, respecting mixed lot widths and the selected gap. Slopes, bends and endpoint rounding retain the shared spacing corrections. Every density uses the same terrain check for the selected lot dimensions, independent of assets. Missing compatible assets permit terrain-valid zoning while growth waits for suitable content. Actual site failures use red preview feedback without cursor warning text. See [`zoning.md`](zoning.md) and [`building_allocator.md`](building_allocator.md).
 - **Entrance-aware movement**: the building entrance/exit rewrite is implemented through the exact-plan system described in [`entrance_and_exit.md`](entrance_and_exit.md), including the Phase 1–6 and Phase 8 slices already verified against the live code. Cars and pedestrians share road/pad/graded-terrain height ownership in both access directions; source terrain no longer overrides cut or filled yards. Off-lane cars now use mesh-sized rigid footprint support, including after interpolation, so grade breaks cannot bury the sampled bottom contacts despite a correctly grounded centre. The shared Rust solver preserves horizontal heading and remains level on wholly flat pads; lane/access handoffs do not blend across height owners.
 - **Benchmark coverage**: Criterion covers live agent access and isolated road kernels; the chunk suite measures generation and fixed-payload Godot upload. Release gameplay measurements separate paired flat layouts, remote-grid scaling, pointer interaction, and pinned saved-city edits; authored Kuopio replays and Samply runs provide diagnostics. Comparisons require matched inputs, complete generation-matched output, and independent process pairs. See [`roads.md`](roads.md).
 - **Economy foundation**: household records, building-centric daily economy, physical truck freight jobs, `OWA` fallback, exact entrance-side freight routing/ETA, household transfer disbursement (unemployment, pension, and child support), two-day building bankruptcy, short private-building construction timers, baseline fiscal revenue (income tax, household VAT, business profit tax, and daily property tax), live `CityFiscalPolicy` controls/save state, first city-owned service-building placement/funding, explicit field-backed grain farms, aggregate `service_store` commercial services, and the starter `grain -> packaged_food -> household_supplies` chain are all live. See [`economy.md`](economy.md).
@@ -651,6 +659,378 @@ Vegetation painting now uses live, clumped darts with separate tree, ground-cove
 
 ## Current Priorities
 
+- **Parcels (`PARCEL-01` to `PARCEL-20`, planned; the user, 2026-12-05):** the zoning system is to
+  be replaced entirely by land painted on the ground and split into parcels: skeleton strips for
+  houses, a box split for industry, shops and city blocks, one validity rule (a building
+  rectangle must fit), built parcels that never move, and larger buildings taking joined plots.
+  Decided the same day: the nine land uses stay, a block is cut once by its majority land use,
+  lots go from cells to metres, paint is inert under a road, and parks and "keep empty" are
+  paint values that zone nothing.
+  The contract, the evidence from a research prototype and the inventory of what today's zoning
+  does are in [`parcels.md`](parcels.md) (accepted by the user 2026-12-05, `PARCEL-01` done).
+  `PARCEL-02` built the foundation in `simulation/parcels/` (2026-12-05, for review): exact
+  integer geometry, two independent checks, 299 real test blocks with the prototype's recorded
+  results. `PARCEL-03` built the building rectangle and the box split on it (2026-12-05, for
+  review): every test block gives the research prototype's parcels, free and with built
+  parcels. `PARCEL-04` built the strips (2026-12-06, for review): every test block gives the
+  prototype's house parcels, free and with built parcels; its check on the release platforms is
+  open. `PARCEL-05` built the joined plots (2026-12-06, for review): a larger building takes a
+  piece higher up the box split's tree or two to three neighbouring house parcels, picked by a
+  stable hash; the prototype's sites are reproduced on every test block. The kernel's cost
+  was then measured and cleaned with every result kept (2026-12-06, for review;
+  [`parcels.md` section 13.5](parcels.md#135-as-built-the-kernels-cost)): a strips cut makes
+  0.38 times the allocations and takes 92.5 us at the median for 113.0 (160.8 for 190.7 with
+  a third of the parcels built), a box cut 0.67 times and 3 to 4 % less; the time is in the
+  exact tests and the skeleton and grows with the square of a block's outline vertices. An
+  exact early answer in the segment test then took 10 % more off a box cut at the mean, 12 to
+  14 % on the largest test block and 1.5 % off a strips cut, every result kept. The
+  game calls none of it; both zoning workflows stay
+  live and [`zoning.md`](zoning.md) stays their contract until `PARCEL-12`.
+  `PARCEL-06` round B1 (2026-12-05, for review): how the game makes blocks from its roads is
+  designed in [`parcels.md` section 3](parcels.md#3-from-roads-to-blocks). Round B2 (2026-12-05,
+  for review): the pure function is built and tested (`parcels::blocks`: closed blocks and
+  large land from the roadbed's outer chains; 630 blocks of the 30,000-resident benchmark city
+  with no defect). Round B3 (2026-12-06, for review): land that goes round a road is cut
+  through its holes, and the box split runs on every block of that city, of the test layouts
+  and of a town with bends with both checks clean (70 to 86 us a block on the city, 265 to
+  271 us on curved streets). Round B4 (2026-12-06, for review): the strips run on every block
+  too, with no fault and no panic (90 us a block on the city, 567 us on curved streets), and a
+  block store keeps the blocks between road edits and equals blocks made from nothing after
+  every edit of its tests. Round B4b (2026-12-06, for review): large land is read by place,
+  from the chains near each 512 m cell, so the store's work follows the edit there too (an
+  edit on a town's edge costs the same in a town four times as long); the city's 630 blocks
+  are unchanged, and on streets off the world's axes a vertex on a cell line moves by at most
+  1 mm. Round B5 (2026-12-06, for review): the performance contract is measured
+  ([`parcels.md` section 3.12](parcels.md#312-performance-contract)): the block work after a
+  road edit takes 0.28 ms (a street through a block) and 0.65 ms (a street out of the city's
+  edge) on one worker against a bar of 1 ms, the same within 2 % in half the city and in twice
+  the city; the adoption's bar and idle over a day stay open until something calls the store.
+  Round C1 (2026-12-06, for review): the user's two land rules are built: land round a street
+  side's end is covered by a quarter circle and a curb return no longer stands out past a short
+  street, and a part of large land takes the land across a world cell line that its own streets
+  reach (the city's west edge street has its full depth again). Round C2 (2026-12-06, for
+  review): the reach rule the user decided is built: a deep closed block under the box split is
+  cut only within 60.5 m of its streets (a 400 m block's deepest parcel goes from 171 m to
+  60.5 m); the benchmark city's blocks are small and keep every parcel. Round CL2 (2026-12-11,
+  branch `corner-land`, for review; the user's "option 2 + snap"): a street corner's land across
+  a world cell line stays with the corner's block (`PARCEL-37`), and the zoning drag snaps within
+  5 m to the feet of neighbouring parcels' corners beside the curb (`PARCEL-38`).
+  `PARCEL-11` round D11 (2026-12-06, for review): an authored site in a parcel, its street, its
+  ground, its yard and the drawing are designed on paper in
+  [`parcels.md` section 18](parcels.md#181-a-site-in-a-parcel). Round 11a (2026-12-06, for
+  review) built the site's pose in a parcel as a pure integer function with its saved form
+  (`parcels::place`); nothing calls it.
+  Round W1 (2026-12-06, for
+  review; [`parcels.md` 19.13](parcels.md#1913-as-built-round-w1)): the block store runs in the
+  game, unseen: a parcel book in the simulation core follows every road edit (a commit's job,
+  adopted with the cell lots; other edits in place), equals blocks from nothing after each and
+  after a load, costs an idle day nothing, and leaves every zoning product as it was. Round W2
+  (2026-12-06, for review; [`parcels.md` 19.14](parcels.md#1914-as-built-round-w2)): the book
+  keeps the free parcels of every painted block, cut again with each road edit, gesture and built
+  parcel, equal to cuts from nothing after each; blocks name the road each street edge runs
+  along. Paint in the game is not built, so the cache stays empty there.
+  Round T2 (2026-12-06, for review; [`parcels.md` 19.17](parcels.md#1917-as-built-round-t2)):
+  the paint can be drawn as a tint in the ground and the parcels as outlines on it, uploading only
+  the chunks that changed; the scene shows them from round X0.
+  Round T2b (2026-12-06, for review): the outlines' heights are read off the core, from the
+  published surface on the background pool (the core held 0.02 to 0.03 ms a changed chunk,
+  within the ground mask's budget), and a terrain edit lays again only the chunks it touches.
+  `PARCEL-07` part 1 (2026-12-06, for review; [`parcels.md` section 5.2](parcels.md#52-as-built-the-need-and-the-profiles-from-assets-parcel-07-part-1)):
+  each building asset's plot need is its cell lot in millimetres (the user: shipped assets as they
+  are, tight needs with `PARCEL-12`), the profiles are computed from the assets without being put
+  in force, and a price list shows that on the profiles in force a shipped house fits 69 to 81 %
+  of the house parcels and a factory about 11 %. Residential medium on the houses' cut, row houses
+  by joining, is confirmed (the user, 2026-12-06). Nothing in the game reads it.
+  `PARCEL-09` part 1 (2026-12-06, for review): the paint is built in Rust with tests only
+  (`parcels::paint`): the 2 m ground raster, the brush held by roads with its dead band, block
+  fill and the stroke along a road side, gesture undo with preview equal to commit, and the
+  two-land-use rule; built parcels of one method stand clean in blocks cut by the other
+  ([`parcels.md` section 2](parcels.md#as-built-parcel-09-part-1)). Not wired, not saved.
+  The wiring plan (round W0, 2026-12-06) is [`parcels.md` section 19](parcels.md#19-wiring-plan).
+  `PARCEL-09` round T1 (2026-12-06, for review; [`parcels.md` 19.15](parcels.md#1915-as-built-round-t1)):
+  the paint tool runs in the game, started from the debug console (`paint`): brush, block fill and
+  the stroke along a road side through the bridge, each gesture one step of the shared undo; not
+  drawn, not saved and not in the palette yet. Round X0 (2026-12-06, for review;
+  [`parcels.md` 19.18](parcels.md#1918-as-built-round-x0)): the paint tool is in the Zoning
+  palette ("Paint land") and the paint and its parcels are drawn while it runs; not saved, and
+  nothing grows on parcels yet. Round X1 (2026-12-07, for review;
+  [`parcels.md` 19.27](parcels.md#1927-as-built-round-x1)): the parcels the paint would zone show
+  once the pointer rests, equal to the commit's; a refused undo says why; the paint tool says why
+  a free parcel stays empty. Waiting for the user's play. Round Z0 (2026-12-07, for review;
+  [`parcels.md` section 20](parcels.md#20-zoning-by-frontage)): zoning by frontage designed to
+  replace the paint's gestures, the user's decisions of the same day; nothing built. Round F1
+  (2026-12-07, for review; [`parcels.md` 20.14](parcels.md#2014-as-built-round-f1)): the lines,
+  their matching and the cut per stretch built and tested, called by nothing; zoned whole it is
+  today's cut on every test and game block; two guarantees not met with built parcels and on one
+  survey block, options for the user. Round F1b (2026-12-07, for review): a 5 mm take-out seam
+  from a stated bound, built parcels held whole by the roots and the copies, the hole cut kept
+  off them; kernel faults 0 on every sweep; 9 shared pairs and 4 blocks given whole with built
+  parcels left. Round F1c (2026-12-07, for review): no shared area and no fault on any sweep; no
+  free parcel on curb its cut does not zone on any game block; 2 test blocks given whole and 79
+  survey edges left. Round F1d (2026-12-08, for review): a cut says why it gave no parcels;
+  failed cuts 2,402 to 102 (land the rounding broke, mended); the seam strips and the drop's
+  chord no longer give land past the reach; the town's 24.9 m was the measure; one 22.6 m seam
+  strip on the benchmark city and 3 survey edges left, the overshoot bound not met.
+  Round F2 (2026-12-07, for review;
+  [`parcels.md` 20.15](parcels.md#2015-as-built-round-f2)): the parcel book cuts every block by
+  frontage lines (line steps with undo, a zoned-land raster derived from the parcels, save format
+  136, the agent tools' `zone`); the paint's gestures are refused until round F3 builds the drag.
+  Round F3 (2026-12-07, for review; [`parcels.md` 20.16](parcels.md#2016-as-built-round-f3)): the
+  player zones by the drag in the game: Street (a drag along a street side, snapped ends, the
+  parcels previewed live off the core; a click recolours within a cut) and Block, one undo step a
+  gesture; the five Godot paint tests rewritten for it. Round F4 (2026-12-08, for review;
+  [`parcels.md` 20.17](parcels.md#2017-as-built-round-f4)): the tool's face: a hover that draws
+  what a press takes, zoned frontage drawn along the curb (keep empty too), the snap's mark, the
+  eleven values without park and every word from Rust. Round F5 (2026-12-08, for review;
+  [`parcels.md` 20.18](parcels.md#2018-as-built-round-f5)): zoning by frontage is the parcel
+  system's one tool: the paint's brush, fill, stroke, session, values and park removed (2,521
+  lines), nothing the game computes moved; undo and redo of every gesture tested among road edits
+  (a road edit's undo ends the redo history: proposed `UI-18`). Round V1 (2026-12-08, for review;
+  [`parcels.md` 20.19](parcels.md#2019-as-built-round-v1)): the tool's look from pictures: zoned
+  parcels filled exactly (the 2 m texel tint gone), frontage, stretch and hover as bands on the
+  land's side, fills lighter at night; a picture page holds every choice beside its options.
+  Round V2 (2026-12-08, for review; [`parcels.md` 20.21](parcels.md#2021-as-built-round-v2)):
+  softer, quieter lines after the user's test drive: feathered bands, long soft dashes, the marks
+  dimmed at night, the drag's stretch and the hover as halos in the road selection's language.
+  Round F6 (2026-12-08, for review; [`parcels.md` 20.20](parcels.md#2020-as-built-round-f6)): a stretch with no parcel says
+  why at the release, in the drag's status and in the hover; no failed cut on the game's sets
+  without built parcels (102 to 33 over all sweeps) and the 22.6 m seam strip gone; the drag goes
+  round a road end on large land.
+  Round F7 (2026-12-08, for review; [`parcels.md` 20.22](parcels.md#2022-as-built-round-f7)): the
+  Block click fills only the unzoned run of curb at the pointer, round the corners up to zoned
+  frontage, never rewriting it (an empty block still whole); Ctrl with the Street control clicks
+  as Block.
+  Round F8 (2026-12-08, for review; [`parcels.md` 20.23](parcels.md#2023-as-built-round-f8)): the
+  Block hover (and Ctrl with Street) shows the parcels a click gives before any click, quieter
+  than standing zoning; one cut per changed lines and value, kept by the press.
+  `PARCEL-08` round G1a (2026-12-06, for review; [`parcels.md` 19.16](parcels.md#1916-the-audit-of-parcel_id-round-g1a)):
+  a building's land is a `LandId`, and every reader of `parcel_id` says what it means; nothing the
+  game does changed (a populated day and a loaded save hash the same).
+  `PARCEL-08` round G1b (2026-12-06, for review; [`parcels.md` 19.19](parcels.md#1919-as-built-round-g1b)):
+  buildings are placed on parcels and removed through the allocator, and every other building is
+  taken land for the parcels; tested only, growth places none until G2.
+  `PARCEL-08` round G1c (2026-12-06, for review; [`parcels.md` 19.20](parcels.md#1920-as-built-round-g1c)):
+  the block's unread frontage labels removed (the store's counts are round B5's again), parcels
+  and lots shown to take every kind on the same slopes, and a field, area or undo tells the parcel
+  book only the buildings it touches.
+  `PARCEL-08` round G2 (2026-12-06, for review; [`parcels.md` 19.21](parcels.md#1921-as-built-round-g2)):
+  growth reads parcels: buildings grow on painted land of every land use beside the cell lots,
+  a queued spawn reads its land again at its minute, and a city with buildings on painted land
+  cannot be saved until the parcel save (S1) lands; with nothing painted growth is unchanged.
+  `PARCEL-08` round S1 (2026-12-06, for review; [`parcels.md` 19.22](parcels.md#1922-as-built-round-s1)):
+  save format 135 saves the paint and the built parcels; a game with buildings on painted land
+  saves, loads and continues as the running one, and the save guard is gone; older saves are
+  refused.
+  `PARCEL-08` round G3 (2026-12-07, for review; [`parcels.md` 19.24](parcels.md#1924-as-built-round-g3)):
+  a building on a parcel lives as one on a lot: a changed pack's missing asset is cleared after
+  the load instead of refusing it, a repaint starts the grace, levels change in place, every
+  removal leaves nothing behind; the agent tools paint and build on an exact parcel. `PARCEL-08`
+  done, for review (corner assets stay refused).
+  `PARCEL-35` round NP2 (2026-12-11, for review; [`parcels.md` 19.29](parcels.md#1929-as-built-round-np2)):
+  a block whose joined-plot pick is refused offers the next plot of its order, and a generated
+  plot's pick is tested with the placement's own fit; on the user's town block 15491 offers both
+  factories again and ten days grow 44 buildings where 37 grew.
+  `PARCEL-10` round R1 (2026-12-07, for review; [`parcels.md` 19.25](parcels.md#1925-as-built-round-r1)):
+  a road edit takes the buildings on the built parcels it covers, the hover counting them, and its
+  undo gives them back whole; buildings on parcels follow their road through splits, merges and
+  removals; no road edit writes paint. Round R1b (2026-12-07, for review): a take pays no
+  whole-city entrance rebuild per building, a batch's undo gives back what all its strokes took,
+  every tool draws the built parcels a demolition takes, each kind of road edit is tested, and
+  the K22 commit breakdown is level with the control.
+  Round L1 (2026-12-07; [`parcels.md` 19.26](parcels.md#1926-landing-level-timing-of-the-branch-round-l1)):
+  the level-L timing of the whole branch against `39e078622`, nothing painted, is level with the
+  control on every compared row; its 30k `PERF-07` misses (minute-1 hourly work, `PERF-38`) and
+  the contract's two work-scaling failures are the control's too; a painted day needs a new fixture.
+  `PARCEL-11` round T3 (2026-12-06, for review; [`parcels.md` 19.23](parcels.md#1923-as-built-round-t3)):
+  painted land, keep-empty land and parks take the generator's open planting instead of its
+  stands, and a building on a parcel gets its hedges and yard planting as on a lot; where
+  nothing is painted the vegetation and the yards are unchanged.
+  `PARCEL-13` round D13 (2026-12-08, for review; [`parcels.md` section 21](parcels.md#21-generated-plots-parcel-13)):
+  generated plots designed on paper: a house's drive, place, walk and border made on its parcel by
+  fixed integer steps, the building's contract cut to doors, loading doors, capacities and
+  economy, and eight build rounds with houses playable after the third; nothing built.
+  Round P13a (2026-12-08, for review; [`parcels.md` 21.10](parcels.md#2110-as-built-round-p13a)):
+  the house recipe built as pure code, nothing wired; the recipe rectangles hold a house on more
+  house parcels than the authored lots do (86.9 % against 67.2 % on the test blocks, 99.2 %
+  against 81.0 % in the city).
+  Round P13b (2026-12-08, for review; [`parcels.md` 21.11](parcels.md#2111-as-built-round-p13b)):
+  every reader of a building's site now reads one accessor, ready for a generated site; the game
+  is unchanged to the bit.
+  Round P13e1 (2026-12-08, for review; [`parcels.md` 21.13](parcels.md#2113-as-built-round-p13e1)):
+  the shop recipe built as pure code, nothing wired: a parking court in front of the shop and a
+  dock lane to a loading door; every shop of the pack fits its parcels about as often as its
+  authored lot or more.
+  Round P13g1 (2026-12-08, for review; [`parcels.md` 21.14](parcels.md#2114-as-built-round-p13g1)):
+  the industry recipe built as pure code, nothing wired: the shop recipe's court in front and a
+  generated truck yard beside a side loading door that the lot proof's straight way can prove;
+  the recipe rectangles are 17 % and 28 % larger than the factories' authored lots.
+  `PARCEL-07` round P7b (2026-12-08, for review; [`parcels.md` 5.3](parcels.md#53-as-built-the-houses-rectangle-of-18-by-22-m-parcel-07-round-p7b)):
+  house land is cut for an 18 x 22 m house (was 14 x 18 m), the user's choice from round P13a's
+  numbers: every street parcel now holds a house, in the city 20,652 of 20,652.
+  Round P13c (2026-12-08, for review; [`parcels.md` 21.12](parcels.md#2112-as-built-round-p13c)):
+  houses grown on painted house land stand on generated plots (centred, a drive with one place a
+  household, a walk, no hedge yet); save format 137; cell lots and explicit sites unchanged.
+  Round P13d (2026-12-08, for review; [`parcels.md` 21.15](parcels.md#2115-as-built-round-p13d)):
+  those houses stand in a low hedge on their parcel's border, open at the drive and the walk, one
+  hedge on a line two houses share whatever the order of building and removal; no save change.
+  Round P13e2 (2026-12-08, for review; [`parcels.md` 21.16](parcels.md#2116-as-built-round-p13e2)):
+  shops grown on painted shop land stand on generated plots (a parking court in front, a dock lane
+  to the pharmacy's and the grocery's loading bay, the low hedge on the border; no border since
+  round BG2, decided by the user on 2026-12-12: commercial plots have no hedge or fence, and a
+  loaded save's shop hedges go at the load); one table names
+  each land use's recipe; save format 137 kept; houses, cell lots and explicit sites unchanged.
+  Round P13s (2026-12-08, for review; [`parcels.md` 21.18](parcels.md#2118-as-built-round-p13s)):
+  each street side's houses stand at one line, 6, 8 or 10 m from the street, further back on a
+  slope; a front door joins its walk to the drive on steep land; every house has a paved court;
+  kept in the drive side's byte (format 137, older saves read as 6 m with the walk).
+  Round P13g2 (2026-12-09, for review; [`parcels.md` 21.17](parcels.md#2117-as-built-round-p13g2)):
+  factories grown on painted industrial land stand on generated plots (a workers' court in front,
+  a truck lane and turning yard to the side loading door, the low hedge on the border); save
+  format 137 kept; houses, shops, cell lots and explicit sites unchanged.
+  Round P13f (2026-12-09, for review; [`parcels.md` 21.19](parcels.md#2119-as-built-round-p13f)):
+  a building's manifest states its loading doors (`loading_door`) and one entrance a dwelling; a
+  draft takes them from the model's facts and writes no site; `metrum-asset plot` shows an asset's
+  generated plot on sample parcels; every manifest of today reads as before.
+  Round P13t (2026-12-09, for review; [`parcels.md` 21.20](parcels.md#2120-as-built-round-p13t)):
+  on a climbing street a shop's or a factory's cars share the truck's gate and its plot stands
+  further back; every one now reaches its authored lot's grade along the street (16 to 31 %);
+  kept in the building's byte (format 137); level land unchanged.
+  Round P13r1 (2026-12-09, for review; [`parcels.md` 21.4a](parcels.md#214a-the-row-house-recipe-residential-medium)
+  and [21.21](parcels.md#2121-as-built-round-p13r1)): the row-house recipe designed and built as
+  pure code, not wired: a court of places in front of one end of the row with one gate, a front
+  path to every dwelling's door; both row houses stand on joined plots of house land about as
+  often as their authored lots.
+  Round P13h (2026-12-09, for review; [`parcels.md` 21.22](parcels.md#2122-as-built-round-p13h)):
+  the asset editor's Site task shows, for a building that grows on parcels, what it is, its doors
+  with their checks and its plot on five sample parcels; the authored site's tools show only for
+  assets that still carry a site, which can drop it in one undoable edit.
+  Round P13r2 (2026-12-09, for review; [`parcels.md` 21.23](parcels.md#2123-as-built-round-p13r2)):
+  row houses grown on painted row-house land stand on generated plots (the court at one end, the
+  front path, the low hedge), so every spawning kind now does; residents walk to the main door;
+  on a hillside the court stands further back (27 and 28 % along); save format 137 kept.
+  Round P13k (2026-12-09, for review; [`parcels.md` 21.24](parcels.md#2124-as-built-round-p13k)):
+  the border hedge has no hole at a short collinear edge or after an asset reload, follows a road
+  that comes to or goes from a side line, keeps what the player cut, and closes the gap an
+  authored neighbour's hedge left when that hedge goes; no save change.
+  Round P13m (2026-12-09, for review; [`parcels.md` 21.25](parcels.md#2125-as-built-round-p13m)):
+  every back, side or staff door a manifest states (`service_door`, from the model's facts) gets a
+  paved path round the building to its court, drive or front path on a generated plot, none
+  through the model's own walls or fences; one-door assets unchanged; a pack copy with every door
+  for the user to import.
+  Round P13n (2026-12-09, for review; [`parcels.md` 21.26](parcels.md#2126-as-built-round-p13n)):
+  a factory stands in one connected asphalt yard, paved in front, round both sides and 4.5 m
+  behind, every door on asphalt; plots 2 to 4 m larger, slope limits 16 and 12 % along.
+  Round P13o (2026-12-09, for review; [`parcels.md` 21.27](parcels.md#2127-as-built-round-p13o)):
+  the border hedge turns a street corner (a short diagonal across the curb return, or a square
+  corner at a tight one) and closes at a joined plot's seam corner; no save change.
+  Round P13p (2026-12-09, for review; [`parcels.md` 21.28](parcels.md#2128-as-built-round-p13p)):
+  a generated plot's paving is one connected area reaching the street with no grass strip under
+  2 m between paved pieces; the pharmacy's and the grocery's 0.6 m between truck lane and court
+  is paved, nothing else moved.
+  Round P13q (2026-12-09, for review; [`parcels.md` 21.29](parcels.md#2129-as-built-round-p13q)):
+  a generated plot's paving is one material, the sidewalk's asphalt (its walks and paths were
+  concrete); edges, sizes and the save unchanged.
+  Round P13u (2026-12-09, for review; [`parcels.md` 21.30](parcels.md#2130-as-built-round-p13u)): a generated plot stands along one
+  street, never on the chord of a frontage run round a corner; every drive, aisle, lane and walk
+  ends within 1.25 m of the street edge or the plot is refused; a tilted plot of an older save is
+  cleared the day after loading.
+  Round P13v (2026-12-09, for review; [`parcels.md` 21.31](parcels.md#2131-as-built-round-p13v)): an
+  industrial plot's border is a steel fence planned from the registered fence family, gates at
+  its truck lane and aisles; render rows only, not yet drawn.
+  Round P13w (2026-12-09, for review; [`parcels.md` 21.32](parcels.md#2132-as-built-round-p13w)): the
+  fence drawn (tiers by projected size, the chain link visible at every distance, shadows a veil);
+  houses and shops keep the hedge, row houses lay no border; the Kuopio pack copy 0.3.3 carries the
+  fence.
+  Round S1 (2026-12-09 night, for review; [`parcels.md` 20.24](parcels.md#2024-review-the-splits-oddities-of-2026-12-09)):
+  four of the review's fixes built: rows' rears meet (no slivers between rows), a cut of more
+  than two pieces never gives its axis up (parcel 20 cut to the grain), a band beyond the reach
+  thinner than a building is the root's land, and needles under a metre leave large land's
+  outline; fixes G, B and C wait for rounds S2 and S3.
+  Round S2 (2026-12-09 night, for review; [`parcels.md` 20.24](parcels.md#2024-review-the-splits-oddities-of-2026-12-09)):
+  fix G built: a box-split piece whose rectangle runs off its streets is cut square to its
+  longest street edge (the town's slanted sides 18 to 12, the benchmark city's 7 to 1); fix B
+  traced and measured, not landed (it leaves corner wedges in no parcel); fix C waits for S3.
+  Round S3 (2026-12-10 night, for review; [`parcels.md` 20.27](parcels.md#2027-as-built-round-s3)):
+  fix C built: a box-split cut that leaves a piece more than 5 % behind its own frontage's
+  reach is refused unless no other cut passes (the town's parcels behind their reach 8 to 3,
+  the benchmark city's 905 / 586 / 886 to 163 / 165 / 170, oversized parcels fewer); the box
+  cut costs 1.5 to 1.6 times as long on the town with bends (2.2 to 2.5 before an exact bound
+  that skips most of test 7's overlays), still over the 10 % bar; round S3b measured why (the
+  bound itself, not the rule's extra candidates); a form of two bounds without fragments was
+  tried and cost more, so the bar stays not met. Landed on `parcel` 2026-12-10 by the user's
+  decision with that cost; the cut's cost is tracked as `PARCEL-29`.
+  `PARCEL-28` rounds P28 and P28b (2026-12-10, to land by the user's decision; [`parcels.md` 20.29](parcels.md#2029-as-built-round-p28)):
+  a shop or a factory growing on one free parcel takes a lot of the profile's size cut off one
+  end when the cut passes its tests and the kernel's trial, leaving the rest free for the next
+  landing; released lots join again; on round S3's cut the benchmark city's shops 9,318 to
+  11,492; the lot function allocates nothing once its scratch has grown; no save change; a
+  whole-parcel landing that reshapes another free parcel of its region is `PARCEL-30`.
+  Round B (2026-12-10, for review; [`parcels.md` 20.30](parcels.md#2030-as-built-rounds-b-and-b2)):
+  fix B as recommended (a road's tight turn parts its street side, so the corner is cut as any
+  street corner) built and measured: the town's 658 m2 of zoned land in a parcel, no whole-zoned
+  set worse; not landed, as it brings to light a corner hedge that does not close and a building
+  lost through a street's removal and undo, outside the parcel system (`PARCEL-23` stays open).
+  Round B2 part 1 (2026-12-10, `PARCEL-31` done; [`parcels.md` 19.25](parcels.md#1925-as-built-round-r1)):
+  three defects of `parcel` shown and fixed without the rule: a street's removal keeps the
+  buildings on built parcels it takes on its undo record (the undo gives back building, parcel,
+  yard and household); a road edit's undo lays the yards it gives back on the restored roads; a
+  removed neighbour's hedge past a house's rear corner lays that house's border again.
+  Round B2 part 2 (2026-12-10, for review, not landable; [`parcels.md` 20.30](parcels.md#2030-as-built-rounds-b-and-b2)):
+  fix B (a tight turn parts the street side) built on part 1 with the suite whole and the
+  corner hedge closed across its step; it misses its bar on the town (an L of 5,100 m2 round
+  the industrial block's hole, oversized 3 to 4: the box split's cut re-seeded by the block's new
+  key, not the corner) and leaves the city's remnant of exactly `W` (+1,425 m2); a determinism
+  defect of large land's side keys found on the way, `PARCEL-32`.
+  Round B3 (2026-12-10, for review, not landable; [`parcels.md` 20.30](parcels.md#2030-as-built-rounds-b-and-b2)):
+  the box split's further places tried after a frontage shortfall cut the L, but leave a
+  2,733 m2 L round the hole (the root's foot), drop the city's factories in force 3.3 % and
+  expose a trip query assertion in a road edit test; the remnant of exactly `W` is `PARCEL-33`.
+  Round B4 (2026-12-11, for review; [`parcels.md` 20.30](parcels.md#2030-as-built-rounds-b-and-b2)):
+  by the user's decision the tight turn's rule alone (round B3's dropped; the town's L and the
+  remnant of exactly `W` accepted), `parcel` merged, the suite whole; the one clause of its bar
+  it misses (the benchmark city's sum of behind, oversized and slanted sides 2,801 -> 2,804)
+  accepted by the user's decision of 2026-12-11, and the rule landed (`PARCEL-23` done).
+  Round P13x (2026-12-10, for review; [`parcels.md` 21.33](parcels.md#2133-as-built-round-p13x)):
+  a house's back yard takes none, one or two yard props (20, 55 and 25 in 100, the user's
+  numbers), a grill shelter, a playhouse, a swing or a trampoline, placed by exact integer rules
+  from the saved plot, drawn through the fences' layer, never simulated or saved; the planting
+  keeps clear of them; the contract `[prop.yard]`, `metrum-asset yard-draft`, the Kuopio pack
+  copy 0.3.4 with the four props.
+  Round P13y (2026-12-10, for review; [`parcels.md` 21.34](parcels.md#2134-as-built-round-p13y)):
+  the back yard's garden by its own hash (a large tree sometimes, apple trees, a currant row),
+  clear of the props by exact integer rules; the large tree planted as a yard-form tree and saved
+  in the yard's planting record; apple and currant planted when their forms exist (`VEG-41`).
+  `VEG-41` round V41a (2026-12-10, for review; [`terrain.md`](terrain.md#garden-and-yard-plants-veg-41)):
+  the game's side of the garden plants' richer contract, built on a synthetic family: a
+  converter that refuses a breach with its clause, each member's tiers merged into one mesh picked
+  per plant in the shader, the forest's wind and cloud shadow, a detail distance and range per
+  variant in the stream layer; no real member yet, so the game is unchanged.
+  Round V41c (2026-12-11, for review; [`parcels.md` 21.35](parcels.md#2135-as-built-round-v41c)):
+  the real members imported, the red currants `punaherukka` and `punaherukka_nuori` and the
+  apple trees `omenapuu_vanha`, `omenapuu_kalteva` and `omenapuu_nuori`, in fixed slots; the
+  house gardens plant them by their shares, a row along a street edge 2,000 mm in, clear of its
+  hedge; today's garden plans unmoved; the leaves green in daylight (the garden shaders' view-
+  dependent terms follow the crown, a rendered colour check per member).
+  Round V41b (2026-12-11, for review; [`terrain.md`](terrain.md#garden-and-yard-plants-veg-41)):
+  the apple trees drawn past the fine tier to their 2 px distance from the same records, and a
+  middle mesh of the two last tiers between the second switch and the reach; the forest unchanged.
+  `PARCEL-42` round UN1 (2026-12-12, measured and designed, for the user's pick;
+  [`parcels.md` 20.33](parcels.md#2033-design-one-rule-for-the-land-a-building-takes-parcel-42)):
+  one rule for the land a building takes of free zoned land; factories hold 1.9 times their need
+  because industry parcels are cut smaller than any factory and joined whole; recommended: the
+  industry grain sized for the largest factory, then `PARCEL-28`'s lot for every class and for
+  joined plots; four questions for the user; nothing of the game's rules changed. Round UN2
+  (2026-12-12, branch `grain-un2`, for review): the user's answers kept; the industry grain
+  8,000 m2, sized for the largest factory; factories land on lots of one parcel and give the
+  rest back (21 for 17 on the three grown towns, 1 join for 13, excess along the street 13 %).
+  Round UN3 (2026-12-12, branch `lot-un3`, for review; stopped at `PARCEL-43`): every class
+  lands on a lot of one free parcel where one fits (houses on the widest strips and at corners),
+  a corner's lot at the corner, the strips' region rule amended so a freed lot is a parcel again;
+  land in no parcel after a release 0 on every set.
+  Rounds YD2 and YD3 (2026-12-12, for review;
+  [`parcels.md` 21.36](parcels.md#2136-design-round-yd1)): a shop's or factory's yard paves its
+  land to the lot lines where the ground beside the pad is smooth; a line with a hedge keeps a
+  2 m strip of ground, a fence stands on the paving's edge; sloped land is as before.
 - **Constructive roadbed (`ROAD-68`, done 2026-10-30, on `main`; `ROAD-68-H`, the last gate, done
   on branch `road68-H` 2026-10-29/30, rounds 6-7, its misses carried or accepted by the user's decisions, question 66 (a) on 2026-10-30; on `road` since 2026-10-30)**: the legacy road-surface
   compiler (about 145k lines) is retired. Its rendered baseline missed 16.7 ms on every sampled
@@ -1717,9 +2097,9 @@ reopening requires a current reproduction, not an assumption that the old geomet
 - Release builds in one codegen unit, `CODE-39` (2026-12-05, branch `codegen-1205`, for review; [record](simulation.md#release-codegen-units-code-39)): `codegen-units = 1` in `[profile.release]`, so unrelated or test-only code no longer moves a hot loop's inlining (`TERRAIN-90`'s test-only commit: graded `GL0` +13.3% at 16 units, level at one); runtime level or 1-4% faster, products bitwise equal; release builds after an edit take about 4x longer (the timing binary 15.4 instead of 3.8 min), debug and test builds unchanged.
 - Trip arrivals as events, `PERF-40` (2026-12-03, branch `perf-40`, for review; [record](economy.md#trip-arrivals-perf-40)): shopper, freight, visit and arrival checks run when the agent's step ends its leg instead of polling every one to eight minutes, so a trip costs two to three check events at any city size (35k a 30k day, about 1.1 million before); trips settle up to eight minutes sooner and `SIM-02` was recorded again; the 30k city's worst frames remain the commercial planning slot's (`PERF-38`).
 - Benchmark cities keyed by the recorded behaviour, `PERF-41` (2026-12-03, branch `perf-41`, for review; [record](simulation.md#timing-levels-and-the-session-runner-perf-19)): the economy snapshot key also hashes the recorded `SIM-02` days, so recording them gives a change its own cities; the timing runner asks each binary for its key, prepares a shared key on the control first and refuses a branch generation under it; every snapshot names its generating binary; the contract notes the CCH counts' run-to-run spread instead of calling them deterministic.
-- Facing streets split their land in every paint order, `ZONE-27`, with the stock's LOD0 bounds on (`SAVE-19`) and `PARK-44` (2026-12-03, branch `zone-27`, for review; [rule](zoning.md#paint-a-present-road-generates-pins-nothing-zone-27), [city change](simulation.md#the-city-change-of-zone-27-and-the-stocks-lod0-bounds)): paint pins a retained strip only where no present road generates it, so each side of a band keeps its rows to the middle and painting never changes unpainted cells; the benchmark cities moved once (10k 3,346 to 3,619 buildings, employment 49 % to 78 %), `SIM-02` and the envelope recorded again, the K22 30k continuation passes on the bounded stock; a truck pulling into its dock whose plan a road edit dropped now ends in its bay (`PARK-44`); the edit paths time level, the frame rows read the larger city; filed `PARK-45`, `ZONE-30` and `PERF-42`.
+- Facing streets split their land in every paint order, `ZONE-27`, with the stock's LOD0 bounds on (`SAVE-19`) and `PARK-44` (2026-12-03, branch `zone-27`, for review; [rule](archive/zoning_cells_2026-12-17.md#paint-a-present-road-generates-pins-nothing-zone-27), [city change](simulation.md#the-city-change-of-zone-27-and-the-stocks-lod0-bounds)): paint pins a retained strip only where no present road generates it, so each side of a band keeps its rows to the middle and painting never changes unpainted cells; the benchmark cities moved once (10k 3,346 to 3,619 buildings, employment 49 % to 78 %), `SIM-02` and the envelope recorded again, the K22 30k continuation passes on the bounded stock; a truck pulling into its dock whose plan a road edit dropped now ends in its bay (`PARK-44`); the edit paths time level, the frame rows read the larger city; filed `PARK-45`, `ZONE-30` and `PERF-42`.
 - House upgrades one a game minute, `PERF-38` round 2 (2026-12-03, branch `perf-38-r2`, accepted by the user; [record](simulation.md#perf-38-round-2-house-upgrades-one-a-game-minute-2026-12-03)): the `level changes` queue applies one change a minute at the minute's slot 8 from minute 4 (more than 56 an hour carry into the next hour) instead of an hour's batch in one slot, and repairs the entrance cache and zone index for the changed building alone; the 30k city's level-change frames read at most 7.9 ms at 32x (16.9 before) and 5.9 ms at 1x (14.0); `SIM-02` recorded again (upgrades land a minute apart); the 1x p99.9 rise (4.21 to 4.88 ms) accepted, the `PERF-17` exception unchanged, the yards' and parking publication's retention a later round.
-- Road edits leave the zoning cells a load generates, `ZONE-29` and `ZONE-28` (2026-12-03, branch `zone-29`, rounds A and B, for review; [record](zoning.md#inherited-paint-generates-again-zone-28-zone-29)): a road edit's lot plan generated its region while the paint it releases stood erased, then handed the paint back, so the cells that paint pins kept their unpainted generation and could take lots a load's generation does not (a save after a road split grew other buildings than the running game). The plan now holds the released cells for frame pinning, regenerates only around cells whose paint does not stay in place, and no longer lets a pending dirty envelope's stale cells displace candidates. Cost: a land-taking edit's lot plan 9-20 ms dearer (round A: 21-27), flat with the city; the commit locality benchmark runs every section again (`TOOLS-58`).
+- Road edits leave the zoning cells a load generates, `ZONE-29` and `ZONE-28` (2026-12-03, branch `zone-29`, rounds A and B, for review; [record](archive/zoning_cells_2026-12-17.md#inherited-paint-generates-again-zone-28-zone-29)): a road edit's lot plan generated its region while the paint it releases stood erased, then handed the paint back, so the cells that paint pins kept their unpainted generation and could take lots a load's generation does not (a save after a road split grew other buildings than the running game). The plan now holds the released cells for frame pinning, regenerates only around cells whose paint does not stay in place, and no longer lets a pending dirty envelope's stale cells displace candidates. Cost: a land-taking edit's lot plan 9-20 ms dearer (round A: 21-27), flat with the city; the commit locality benchmark runs every section again (`TOOLS-58`).
 - A load keeps a vehicle waiting at its mouth to join its lane without a hold, `SAVE-19` (2026-12-03, branch `save-19`, for review; [record](simulation.md#save-bytes-road-68-k16)): the load sent such trucks into their destinations, so the K22 30k city on the bounded stock parted after a load; with the fix its continuation holds. The stock's LOD0 bounds stay off until the user turns them on.
 - The straight-path pin `car_routes = "direct"` removed, `PARK-43` (2026-12-03, branch `park-43`, for review; [record](traffic.md#drive-line-routes-park-24-as-built)): its key, the placed lot's and the editor's straight-only branches and the export round trip are gone, every car place routed along the drive lines when its straight path fails; a manifest still naming the key is refused as an unknown field.
 - Commercial planning on free lots, `PERF-38` round 3 (2026-12-03, branch `perf-38-r3`, for review; [record](simulation.md#perf-38-round-3-commercial-planning-on-free-lots-and-the-first-setup-after-loading)): free lots' proposed doors and freight access are kept between hourly plans under the site-row revisions, and loading warms them and the site feasibility cache; no outcome change. On the 30k city the commercial planning slot falls from 5.6-6.0 to 1.8-2.0 ms and the first setup after a load from 9.5 to 2.1 ms; the minute-4 house upgrades remain (round 2).
@@ -1761,7 +2141,7 @@ reopening requires a current reproduction, not an assumption that the old geomet
 - Ground meets the road edge, `TERRAIN-79` round E (2026-11-29, branch `terrain-79`, for review): the terrain hidden under a road beside its edge continues the visible ground through the edge, so on level or rising ground the drawn ground meets a street's edge within 0.35 cm at any angle (up to 8.8 cm below before, a wave along skewed streets); falling ground keeps about half its sag. Round G (branch `terrain-79-g`, for review) brings the tile bakes within the user's limits for this rule (`GL0` +7.9 %, other levels at most +3.5 %, products bitwise round E's); the coarse levels' rise over the road top is accepted (the user, analysis F). Round H's rendered proof: plan pinholes 0 on dev and the branch (`TERRAIN-36` fixed: the reference test shares the root world), GPU level on the 30k city and +0.4-0.6 % on Kuopio (two small flags, for review), the skirt's band along a skewed street gone within 64 m and nothing changed beyond. Not landed ([record](terrain.md#gameplay-terrain-shaping)).
 - Route cost without steepness, `TRAFFIC-46` round S1 (2026-11-29, branch `traffic-46`, for review): an edge's route cost is its length over its speed limit (walking: over walking pace); the 1 + (5 x slope)^2 penalty above 10 % is gone, since nothing moves slower on a slope. Save format 134; older saves load with their costs recomputed and their workplace quotes dropped. The flat test cities route as before ([record](traffic.md#route-cost-traffic-46)).
 - Buildings follow their street, `TERRAIN-75` rounds Y1 and Y2 (2026-11-29, branch `terrain-75`, for review): with the terrain brush's Roads follow on, a house whose street follows the ground is no longer kept, and at release each building on a moved road is re-seated by the placement height rule, house and paved yard as one level piece, with its hedges, paving, parked cars and kerbs on the new ground; undo and redo in the stroke's group; a building with no allowed height keeps it; with Roads follow off the label reads "Building and paved yard kept". No new saved state; no per-frame cost ([record](terrain.md#gameplay-terrain-shaping)).
-- `SAVE-13` round SV (2026-11-29, branch `save-13`, for review): a save after a "Roads follow" stroke no longer moves the street's lots or deletes buildings on side-by-side lots at load: the stroke re-expresses each attached parcel's frontage fraction on the road's new profile (undo and redo exact), and older saves re-space the overlapping lots instead of quarantining them; format unchanged ([zoning.md](zoning.md#profile-moves-keep-the-attachment-exact-save-13)).
+- `SAVE-13` round SV (2026-11-29, branch `save-13`, for review): a save after a "Roads follow" stroke no longer moves the street's lots or deletes buildings on side-by-side lots at load: the stroke re-expresses each attached parcel's frontage fraction on the road's new profile (undo and redo exact), and older saves re-space the overlapping lots instead of quarantining them; format unchanged ([zoning.md](archive/zoning_cells_2026-12-17.md#profile-moves-keep-the-attachment-exact-save-13)).
 - Realistic grass, `VEG-38` round G2 (2026-11-28, branch `grass`, for review): the prototype's A+B+C is the grass, no switch: the ground draws a turf near the camera and a meadow nap to 260-420 m, the blades take the ground's colour and light (cloud shadow included), stand evenly (no clumps, no drop-out) and are cards of thin procedural blades; grain's tints retuned so a field is not more orange; lots keep meadow until `VEG-39` ([record](terrain.md#round-g2-veg-38)).
 - Paving edges, `RENDER-83` round K1 (2026-11-28, branch `kerbs`, for review): Rust plans a kerb (asphalt) or a flush stone row (concrete) inside every site surface's outline where it meets bare ground, open at other paving, roads and sidewalks (cut at the roadbed's outer seam at any sidewalk width), walls, Driveways and the entrance walk, with mitred corners and tapered free ends, laid on the graded ground in pieces and published by 512 m chunk through the bay markings' store (now shared, `lot_rows`); an optional `edge` field per surface. Round K2 (2026-11-29, for review; `RENDER-83` done): drawn in the road kerb's granite (one shared shader include), one batch a 512 m chunk to 300 m, following a held terrain stroke off the pads; Site > Surfaces `Edge` (Auto, Kerb, Flush, None) with Rust's rows in the preview; the parking pack's modelled kerbs removed; a site change replans only the lots it can move; level F level ([paving edges](asset_editor.md#paving-edges-render-83)). Fix (2026-11-29, for review): no kerb draws inside out any more (mirrored instance rows made right-handed), and its normals follow tapers and slopes ([fix record](asset_editor.md#fix-record-2026-11-29)).
 - Gameplay terrain shaping, the owner's `feat/terrain-shaping` (2026-11-22/24, ported to dev 2026-11-28, branch `terrain-shaping`, for review): Y opens a terrain brush in play with five modes (Raise, Lower, Flatten, Smooth, Ramp) that shapes the ground each frame and paints its reach, cut and fill and protected ground. Only road beds, building pads and work areas are protected; yards and lots can be reshaped, and Flatten on a yard holds the building's floor height. **Roads follow** frees road beds and moves the roads under a stroke with the ground at release, within the grade rule, or undoes the stroke. Each stroke is one undo step with redo, restored from a local terrain rectangle. Grass stands on the graded ground of cuts and fills (`VEG-37`). Fix round TB1 (2026-11-28, for review; `TERRAIN-67`, `TERRAIN-68`): Flatten, Smooth and Ramp level a flat interior with a soft rim (decision D1); release, undo and redo rebuild no entrance; hover never waits for the core and a stroke frame waits once; Roads follow keeps bridges, tunnels and the nodes they meet protected. Landing round TL (2026-11-28, for review): rebased onto dev with the walkways merge; walkways follow with Roads follow and are held to the same 1:3 limit ("A road or path would be steeper than 1:3"); gate, determinism, saves and level L timing recorded. Yards round TB2 (2026-11-28, branch `terrain-74`, for review; `TERRAIN-74` in progress): a stroke reserves only the pad and the street surfaces themselves, so a small lot's yard can be levelled; hedges, parked cars and paving stand on the new ground after release, undo and redo, and the drawn pad keeps its height mid-stroke. Round TB3 (2026-11-28, same branch, for review): the yard, its hedges and plants, its parked cars and bay paint follow the live ground every frame of a held stroke while the pad holds (a live-change texture and a pad bit in the graded texels; one branch on a global without a stroke) ([controls and edit rules](terrain.md#gameplay-terrain-shaping)); TB4 (branch `terrain-74-fix`, for review): TB3's 30k 1x +3% was the compiler's inlining in the graded per-frame queries, not added work; two `#[inline]` attributes bring it level with dev
@@ -1769,11 +2149,11 @@ reopening requires a current reproduction, not an assumption that the old geomet
 - Side-edge warnings in the asset editor, `TOOLS-50` round E1 (2026-11-27, branch `tools-50`, for review): the lot check warns of an ordinary asset's freight Driveway whose kerb cut is within 5 m of a lot side (refused on a corner lot there, `ZONE-23`) and notes one whose road connection is within 13 m (right turns only there, `PARK-37`); neither blocks export, car Driveways and corner assets get none ([asset editor](asset_editor.md#corner-assets-zone-15))
 - `PARK-37` crossing a truck length from a junction (2026-11-27, branch `park-37`, for review): lots, docks and freight gates are two-sided from 8 m (one truck length) from a lane end instead of 15 m, so on short blocks trucks turn left into and out of yards (in the user's town 13 of 17 freight gates instead of 9; the grocery's supply round trip 1,060 m to 325 m); a drive-through dock's exit takes the rule at the exit. A simulation change: in the 30k city the newly two-sided car lots add 39 leaving give-ups a day, trip failures and wait cycles 0; timing level F: 1× level, 32× mean +1.5 % on the same city (+4.1 % on its own), for the owner ([as built](entrance_and_exit.md#lanes-to-cross-park-32-as-built), item 1).
 - Corner lots and corner assets, `ZONE-15` rounds C1 to C3 (2026-11-26/27, branch `zone-15-c3`, for review): a lot whose side column fronts a second road on the same cell grid is a corner lot; an asset declaring `corner_side` grows only there, its door and Driveways on either street, set in the asset editor (Corner lot, Street, a hatched preview of the corner); saves 132 record the side street ([zoning](zoning.md), [asset editor](asset_editor.md#corner-assets-zone-15))
-- Released lots, `ZONE-22` round P3 (2026-11-27, branch `zone-22`, for review): a demolished building's cell lot needs no repainting; the bulldoze, the demand's clearance and an expired compatibility return it to free paint and the lot service cuts it with the free cells beside it (a kiosk between two free cells becomes one 3-wide lot), empty lots elsewhere stay; road edits' demolitions unchanged; the bulldoze's undo takes the new cut away and restores the lot, refused once a building stands there; old saves load as saved ([zoning](zoning.md#released-lots-zone-22), [allocator](building_allocator.md#removal-lifecycle))
-- Freight gates at junctions, `ZONE-23` round T2 (2026-11-27, branch `zone-23`, for review): an asset is refused for a lot where a freight Driveway's kerb cut would reach into a junction (the rule corner assets already had), so no factory is built without its loading bay; the lot takes another asset or stays free; a cut touching a mouth stays clear (1 mm float slack); car Driveways stay with `ZONE-19` ([zoning](zoning.md#freight-gates-at-junctions-zone-23))
-- Building plots, `ZONE-21` round P2 (2026-11-27, branch `zone-21`, for review): a building keeps exactly its asset's declared plot; an asset placed on a larger cell lot stands on its plot, flush to the end without free paint beside it, the lot is trimmed to the plot and the freed front cells take new lots at the next lot service (no kiosk across a cell line, no reserved cells); old saves load as saved ([zoning](zoning.md#building-plots-zone-21), [allocator](building_allocator.md#legality-checks))
-- Lots cut per frontage run, `ZONE-20` rounds P1 and P1b (2026-11-27, branch `zone-20`, for review): a free frontage run is cut whole whichever 512 m chunk asks (no more one-cell gaps at chunk lines), for the most front cells with the fewest lots (6 + 5 factories on 11 cells), the leftover in the middle or beside a building at the far end; lots never move, old saves load as saved; growth on a road side prefers the free lot beside a building; the run search's cost attributed and its avoidable part removed (lots unchanged) ([zoning](zoning.md#frontage-runs-zone-20), [allocator](building_allocator.md#growth-policy-and-lifecycle-responsibilities))
-- Block corners, `ZONE-16` round Z16 (2026-11-26, branch `zone-16`, for review): every block corner at a junction has its cell again (a cell's road test leaves out a triangle of the sidewalk's 2 m corner radius at each corner, which holds the junction's rounding); a building's walls stand on no road (a flush design is refused on a corner lot, and a road that meets a building's walls takes its lot), buildings may still touch each other and the street mid-block; a corner lot's hedge on its street side stands 0.75 m inside, as the front row; corner buildings stay `ZONE-15`; round Z16P (branch `zone-16-perf`) brings the populated cell preparation back to +3 % of `dev` (the city's workload) with bitwise equal products ([zoning](zoning.md#non-overlap-and-coexistence)).
+- Released lots, `ZONE-22` round P3 (2026-11-27, branch `zone-22`, for review): a demolished building's cell lot needs no repainting; the bulldoze, the demand's clearance and an expired compatibility return it to free paint and the lot service cuts it with the free cells beside it (a kiosk between two free cells becomes one 3-wide lot), empty lots elsewhere stay; road edits' demolitions unchanged; the bulldoze's undo takes the new cut away and restores the lot, refused once a building stands there; old saves load as saved ([zoning](archive/zoning_cells_2026-12-17.md#released-lots-zone-22), [allocator](building_allocator.md#removal-lifecycle))
+- Freight gates at junctions, `ZONE-23` round T2 (2026-11-27, branch `zone-23`, for review): an asset is refused for a lot where a freight Driveway's kerb cut would reach into a junction (the rule corner assets already had), so no factory is built without its loading bay; the lot takes another asset or stays free; a cut touching a mouth stays clear (1 mm float slack); car Driveways stay with `ZONE-19` ([zoning](archive/zoning_cells_2026-12-17.md#freight-gates-at-junctions-zone-23))
+- Building plots, `ZONE-21` round P2 (2026-11-27, branch `zone-21`, for review): a building keeps exactly its asset's declared plot; an asset placed on a larger cell lot stands on its plot, flush to the end without free paint beside it, the lot is trimmed to the plot and the freed front cells take new lots at the next lot service (no kiosk across a cell line, no reserved cells); old saves load as saved ([zoning](archive/zoning_cells_2026-12-17.md#building-plots-zone-21), [allocator](building_allocator.md#legality-checks))
+- Lots cut per frontage run, `ZONE-20` rounds P1 and P1b (2026-11-27, branch `zone-20`, for review): a free frontage run is cut whole whichever 512 m chunk asks (no more one-cell gaps at chunk lines), for the most front cells with the fewest lots (6 + 5 factories on 11 cells), the leftover in the middle or beside a building at the far end; lots never move, old saves load as saved; growth on a road side prefers the free lot beside a building; the run search's cost attributed and its avoidable part removed (lots unchanged) ([zoning](archive/zoning_cells_2026-12-17.md#frontage-runs-zone-20), [allocator](building_allocator.md#growth-policy-and-lifecycle-responsibilities))
+- Block corners, `ZONE-16` round Z16 (2026-11-26, branch `zone-16`, for review): every block corner at a junction has its cell again (a cell's road test leaves out a triangle of the sidewalk's 2 m corner radius at each corner, which holds the junction's rounding); a building's walls stand on no road (a flush design is refused on a corner lot, and a road that meets a building's walls takes its lot), buildings may still touch each other and the street mid-block; a corner lot's hedge on its street side stands 0.75 m inside, as the front row; corner buildings stay `ZONE-15`; round Z16P (branch `zone-16-perf`) brings the populated cell preparation back to +3 % of `dev` (the city's workload) with bitwise equal products ([zoning](archive/zoning_cells_2026-12-17.md#non-overlap-and-coexistence)).
 - Refused files and restoring bundled packs, `UI-16` and `TOOLS-17` round T17-3b (2026-11-26, branch `tools-17d`, for review): the Load and New Game lists grey out a save or world the game would refuse (before the aligned grid, a newer or too old format, a damaged file) with a short reason, decided in Rust by the loaders' own header read, and never pick it ([save browser](ui.md)); Options > Mods marks a bundled pack the player changed and offers `Restore…`, which moves their copy to the system Trash and installs the game's version through the start-up's own step ([rules](asset_editor.md#bundled-packs-and-worlds-after-an-update-tools-17)).
 - Bundled pack versions, release notes and the update smoke case, `TOOLS-17` round T17-3a (2026-11-26, branch `tools-17c`, for review): a changed bundled pack must raise its `version`, held by the manifest freshness test against the committed `godot/bootstrap/pack_versions.txt` (`TOOLS-47`, [rule](asset_editor.md#bundled-packs-and-worlds-after-an-update-tools-17)); the release notes' save line follows the formats the loader accepts and `release.md` states the loading rules the code has (`TOOLS-46`, [versions](release.md#versions)); the release smoke test checks the install receipt and an update over an older profile, exercised locally only (`TOOLS-49`, [smoke test](release.md#smoke-test)).
 - Bundled packs and worlds after an update, `TOOLS-17` rounds T17-1 and T17-2 (2026-11-26, branch `tools-17b`, for review): each start brings a changed bundled pack or world to a profile holding the game's untouched older copy, from a compiled-in bundle manifest and the install receipt `user://bundled.toml`; a copy the player changed stays theirs and stops updating (one `events` line; delete it to get the game's version). Copies go through a hidden sibling and a rename, so an interrupted copy is redone; a profile from before the receipt sends a differing bundled pack to the system Trash once. A start with nothing to do hashes, copies and writes nothing. `SUPERSEDED_WORLDS` is gone into the Rust legacy table ([rules](asset_editor.md#bundled-packs-and-worlds-after-an-update-tools-17)).
@@ -1871,7 +2251,7 @@ reopening requires a current reproduction, not an assumption that the old geomet
 - `ROAD-118` round JS2 (2026-11-17, branch `roadtools-js2`, for review): an empty joint (a straight joint of one road, nothing authored there) beside a junction that does not fit dissolves, its two roads joined into one, so the dump's attempts 1 to 5 build; occupied joints keep their place and the refusal names it; buildings and paint follow, undo restores bit for bit ([roads.md](roads.md#empty-joints-dissolve-round-js2)).
 - `ROAD-118` round JS3 (2026-11-17, branch `roadtools-js3`, for review): a stub too short for its junction goes, its road end merged into the junction, unless a house fronts it; a stroke end within 8.5 m of a junction, bend or guarded road end on its road joins it (a T becomes a crossroads); crossings too close stay refused, naming the place ([roads.md](roads.md#stubs-go-and-stroke-ends-join-round-js3)).
 - `ROAD-124` (2026-11-17, branch `road-124`, for review): a node the player never placed and its tool leaves without a road (a removed pocket's transition, the junction a ring replaces, a removed ring's node without an arm) is retired, a hole as a merged node is: out of the node grid and saved without a row (save format 122), so no stroke end snaps to it, live or loaded (the ring's junction came back into the node grid on a load before). A dissolved joint and a removed stub's road end already saved as aliases; a player's bulldozed road end stays saved and snapped to. Format 121 loads as before ([simulation.md](simulation.md#ids-are-saved-state-save-11)).
-- `ROAD-125` (2026-11-17, branch `road-125`, for review): a road grid alignment record the refresh writes is one the load accepts: the refresh keeps or takes a curb frame only by the load's own curb rule, so a road prepended to a slanted line (JS2's attempt 5, whose game did not save) takes its own phase where the line's would not load; a frame key a hair off an axis is valid as `GridFrame::new` builds it; a dissolved joint's connection lanes go with it. Save format unchanged ([zoning.md](zoning.md#persistent-straight-road-alignment-checkpoint)).
+- `ROAD-125` (2026-11-17, branch `road-125`, for review): a road grid alignment record the refresh writes is one the load accepts: the refresh keeps or takes a curb frame only by the load's own curb rule, so a road prepended to a slanted line (JS2's attempt 5, whose game did not save) takes its own phase where the line's would not load; a frame key a hair off an axis is valid as `GridFrame::new` builds it; a dissolved joint's connection lanes go with it. Save format unchanged ([zoning.md](archive/zoning_cells_2026-12-17.md#persistent-straight-road-alignment-checkpoint)).
 - `ROAD-118` round JS4a (2026-11-17, branch `roadtools-js4a`, for review): a stroke end whose cap touches another ground road joins it instead of building on top: onto a road's side it runs on along its own direction to the centreline and makes a T (the second dump's 14 overlapping ends; the 9-degree one is refused as `roads_overlap`), onto a bend's or junction's piece or a road end's cap it joins that node; the Roads snap no longer matters; an end on a road joins a node within its piece ([roads.md](roads.md#roads-that-touch-join-round-js4a)).
 - `ROAD-118` round JS5c (2026-11-18, branch `roadtools-js5c`, for review): road ends make way along their own line: two road ends whose lines meet ahead of both make a corner there, both roads straight, the old road grown along its line; a stroke passing a road end's cap makes a T the same way; guarded ends keep JS5a's arc. A road edit's undo restores the zoning curb frames, and a grown road keeps its frames ([`roads.md`](roads.md#road-ends-make-way-along-their-own-line-round-js5c), [`zoning.md`](zoning.md)).
 - `ROAD-118` round JS5d (2026-11-18, branch `roadtools-js5d`, for review): roads alongside are refused: a stroke whose side runs on top of a road with no end involved (alongside within the footprints, or crossing under 25 degrees) is refused as `roads_overlap` naming the road, the preview outlining the overlapped stretch; an end just past an oblique crossing ends at the crossing on its own line instead of moving to its square foot; the preview outlines a passed road end's T ([roads.md](roads.md#roads-alongside-are-refused-round-js5d)).
@@ -1898,8 +2278,8 @@ reopening requires a current reproduction, not an assumption that the old geomet
 - `PERF-25` part (b) (2026-11-16, branch `perf-25b`, not merged, for review): a site's parking publication edits only the lists that can change and bounds each door's walking searches, and a site edit's parked cars are re-posed in parallel; every list and pose bit-identical. 30k 1x worst frames 8.35 → 7.24/6.64 ms, 32x unpreempted frames over 8 ms 8/6 → 1/1; the 6 ms target still misses on two spawn frames a day ([frame budget](simulation.md#frame-budget-perf-07)).
 - `PERF-25` (2026-11-16, branch `perf-25`, measurement only, row open, for review): the 30k worst frames at minute 4 of the hour are not a spawn batch. One demand spawn starts there, and almost all of its 2.3-3.9 ms is the parking site publication of its lot (1.6-3.2 ms), which the removal frames at the same minute share; a cheaper publication is the next step ([frame budget](simulation.md#frame-budget-perf-07)).
 - `SAVE-04` (2026-11-15, branch `save-04`, for review): bulldozing a road with cars on it no longer breaks saving. A car left with no lane within 30 m kept the removed road's edge, so every later save failed with "missing edge map"; the edit now drops it (node and position kept, as a load leaves them), the street handoff skips a removed road, and the save error names the agent row and edge ([traffic.md](traffic.md#recovery-park-02)).
-- `SAVE-05` (2026-11-15, branch `save-05`, for review): bulldozing a piece of a road with a turn pocket no longer leaves a save that fails to load ("invalid or duplicate road grid alignment"). The removal now changes the road graph before it refreshes the zoning grid alignments, as every other road edit does, so the pocket piece left behind keeps a record of the road it now belongs to. Debug builds and tests refuse to write a save whose alignments the load would reject ([zoning.md](zoning.md#persistent-straight-road-alignment-checkpoint)).
-- `PERF-26` (2026-11-15, branch `perf-26`, for review): the 30k fixture city loads in 2.3 s instead of 8.7 s. The load check of saved roads against reserved cells now runs per road piece in parallel, the `ROAD-66` method, instead of one cell query per road triangle, and gives the same answer ([zoning.md](zoning.md#loaded-reservations-and-boundary-precision)).
+- `SAVE-05` (2026-11-15, branch `save-05`, for review): bulldozing a piece of a road with a turn pocket no longer leaves a save that fails to load ("invalid or duplicate road grid alignment"). The removal now changes the road graph before it refreshes the zoning grid alignments, as every other road edit does, so the pocket piece left behind keeps a record of the road it now belongs to. Debug builds and tests refuse to write a save whose alignments the load would reject ([zoning.md](archive/zoning_cells_2026-12-17.md#persistent-straight-road-alignment-checkpoint)).
+- `PERF-26` (2026-11-15, branch `perf-26`, for review): the 30k fixture city loads in 2.3 s instead of 8.7 s. The load check of saved roads against reserved cells now runs per road piece in parallel, the `ROAD-66` method, instead of one cell query per road triangle, and gives the same answer ([zoning.md](archive/zoning_cells_2026-12-17.md#loaded-reservations-and-boundary-precision)).
 - `TRAFFIC-17` (2026-11-15, landed on `dev`, parameters as built, the 30k 1x worst frame on its own fixture city accepted as an exception): cars route around measured queues. A second car metric in the routing hierarchy adds each edge direction's smoothed lane delay to its free-flow cost; a quarter-hourly SIM-02 pure job recustomizes it, and only car routes read it (trip paths, replans, parking legs, the gridlock detour), so no economy quote reprices. Save format 119; format-118 saves still load, on free flow until the first adoption ([traffic.md](traffic.md#congestion-aware-car-routing-traffic-17)).
 - `TOOLS-26` (2026-11-15, branch `tools-26`, for review; macOS re-confirmation pending): a touched but unchanged import source (`touch`, a checkout that only rewrites files) no longer stays "stale" for ever. A source newer than its `.import` counts as stale only when its content differs from the md5 Godot recorded at its last import; the touched sources are hashed in one batch, and `keep` sources are never stale ([check](debug.md#import-cache-check)).
 - `TOOLS-25` (2026-11-15, on `dev`, confirmed on macOS): `./run.sh` no longer dies before Godot starts on macOS's `/bin/bash` 3.2: the import cache check leaked one process-substitution descriptor per asset until bash overran its own table; it now reads each `.import` with builtins and stats the sources in one batch ([check](debug.md#import-cache-check)).
@@ -1950,9 +2330,9 @@ reopening requires a current reproduction, not an assumption that the old geomet
 - `ROAD-62` round R7a (branch `port-r7a-ring`, 2026-11-06, landed on `dev` 2026-11-06): the roundabout's ring on the graph, without a tool yet: ring edges hold their circle, a plan builds a ring on empty ground or in place of a junction with 1 m tangent leads at its nodes, each ring node lays out as an ordinary junction, a stroke joins a ring from outside and splits it on the circle, every ring lane may leave at every arm, and the ring's sidewalk is on the outer side only. Save format 117 ([Roundabouts](roads.md#roundabouts-road-62)).
 - `ROAD-107` round S1 (branch `port-s1-sidewalks`, 2026-11-05, landed on `dev` 2026-11-06): a road can have its sidewalk on one side only, in the model: the edge stores which sides have one, the roadbed draws a sidewalk on those sides and the shoulder on the others, walkers get lanes only on the sidewalk side, a one-sided arm has no zebra, and a building on the shoulder side is reached by car only. Save format 116. Every road built before has both or none and is unchanged. See [`roads.md`](roads.md#one-sided-sidewalks-road-107).
 - `ROAD-107` round S2 (branch `port-s2-sidewalk-ui`, 2026-11-05, landed on `dev` 2026-11-06): the player can draw one-sided roads: the road builder has "Left sidewalk" and "Right sidewalk" checkboxes, its warning names the side whose buildings are reached by car only, Road Properties matches a road's sides and adds or removes one in place with undo, and a replayed attempt keeps the side.
-- `ROAD-109` round M4b (branch `port-park-m4b`, 2026-11-06, lands with `PARK-02`): a building stands on a side of a road that has a sidewalk. A side without one makes no cells and takes no parcel, zoned or placed building; a sidewalk under a door cannot be removed by an edit, a type change or an undo; M4's car-only door code is gone ([zoning](zoning.md#8-road-no-build-flag)).
+- `ROAD-109` round M4b (branch `port-park-m4b`, 2026-11-06, lands with `PARK-02`): a building stands on a side of a road that has a sidewalk. A side without one makes no cells and takes no parcel, zoned or placed building; a sidewalk under a door cannot be removed by an edit, a type change or an undo; M4's car-only door code is gone ([zoning](zoning.md#road-no-build-flag)).
 - `ROAD-95` round R5d3 (branch `port-r5d3-buildings` off `port-r5d1-zoning`, 2026-11-05, landed on `dev` 2026-11-05): buildings on a pocket road front their own curb. On the side a pocket widens a building used to stand its paving across the sidewalk and its pad 0.12 m low at road level, and on the side it keeps no house grew; now both curbs build as on a plain road, and adding, resizing, removing or undoing a pocket keeps the houses beside it on their curb. Also fixed a debug-build panic loading the user's save (`TERRAIN-19`, a `dev` terrain query bug, not pocket related). See [`roads.md`](roads.md#the-pocket-edit-round-r5a2).
-- `ROAD-95` round R5d1 (branch `port-r5d1-zoning` off `port-r5-pockets`, 2026-11-05, landed on `dev` 2026-11-05): zoning cells around turn pockets, after the user's report that zoning broke when they made pockets. A pocket road's cells now look like a plain road's: both of its curbs carry cells from the true kerb, the side a pocket does not widen keeps its cells straight through the hidden transition, the grid along the road and on the cross roads keeps its phase through every pocket edit, and removing a pocket or undoing gives the original cells back. Only the cells under the widened road and its taper are lost. Saves with pockets made before this round fail to load. See [`zoning.md`](zoning.md#turn-pocket-pieces--road-95-round-r5d1).
+- `ROAD-95` round R5d1 (branch `port-r5d1-zoning` off `port-r5-pockets`, 2026-11-05, landed on `dev` 2026-11-05): zoning cells around turn pockets, after the user's report that zoning broke when they made pockets. A pocket road's cells now look like a plain road's: both of its curbs carry cells from the true kerb, the side a pocket does not widen keeps its cells straight through the hidden transition, the grid along the road and on the cross roads keeps its phase through every pocket edit, and removing a pocket or undoing gives the original cells back. Only the cells under the widened road and its taper are lost. Saves with pockets made before this round fail to load. See [`zoning.md`](archive/zoning_cells_2026-12-17.md#turn-pocket-pieces--road-95-round-r5d1).
 - `ROAD-106` (branch `port-r5-pockets`, 2026-11-05, landed on `dev` 2026-11-05): the 2-Lane Road (50 km/h) has its dashed centre line (40 km/h or less stays unmarked); the centre line is solid white on undivided roads with several lanes one way and beside a left turn pocket.
 - `ROAD-105` (branch `port-r5-pockets`, 2026-11-05, landed on `dev` 2026-11-05): the Cul-De-Sac tool, a placeholder that did nothing, removed from the Roads bar, key C and the Rust API.
 - `ROAD-95` round R5d2 (branch `port-r5-pockets`, 2026-11-05, landed on `dev` 2026-11-05): a road can again be joined to the far end of a road with a turn pocket; the stroke check no longer mistook another pocket's transition, with one arm in the stroke's excerpt, for a split one. The Junction window's row highlight no longer flickers as the cursor crosses a row's controls. Pocket lanes of 40 m and longer carry a second arrow set where they begin. The Junction window's pocket length can be stepped with its arrows again, or typed.
@@ -2408,7 +2788,7 @@ reopening requires a current reproduction, not an assumption that the old geomet
   Terrain keeps per-512 m height revisions from exactly changed samples, replacing the global
   generations that re-uploaded every visible cell chunk. While the overlay is shown, the sim tick
   regenerates edited warm chunks before publishing the edit. Chunk state polling returns four
-  values per chunk. See [`zoning.md`](zoning.md#road-commit-cell-overlay-latency--2026-09-30).
+  values per chunk. See [`zoning.md`](archive/zoning_cells_2026-12-17.md#road-commit-cell-overlay-latency--2026-09-30).
 - `RENDER-14`: car render interpolation moved from GDScript to Rust (`smooth_car_render_data`,
   `nodes/sim/render/car_visual.rs`). Behaviour is unchanged: same rates, 80 m snap, height-owner snap
   and busy-support fallback. `agents.gd` now only uploads buffers. Main-thread cost for lane cars fell

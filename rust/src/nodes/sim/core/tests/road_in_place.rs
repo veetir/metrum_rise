@@ -13,6 +13,8 @@ use super::*;
 use crate::simulation::network::graph::{RoadMedian, SidewalkSides};
 use crate::simulation::network::lanes::LaneType;
 use crate::simulation::network::road_types::RoadAttributes;
+use crate::simulation::buildings::allocator::LandId;
+use godot::prelude::Vector2;
 
 // Four roads (round R8f's vegetation repro, on flat ground): a through road, a side road from
 // it, a later road ending 10 m short of the side road, and a fourth from the through road. The
@@ -463,93 +465,6 @@ fn lane_edits_are_refused_with_a_reason() {
     assert_eq!(edit_lanes(&mut core, west, 1, 0), "");
 }
 
-// `ROAD-80` (3), `ZONE-10`: a widening takes a parcel fronting the road and the paint of cells
-// beside it that its pieces newly cover, as a stroke does; water beside it, or a curve too tight
-// for its new width, refuses it with nothing changed.
-#[test]
-fn a_widening_takes_parcels_and_cells_and_keeps_clear_of_water_and_tight_curves() {
-    use crate::simulation::zoning::cells::{CellBounds, CellSelectionShape};
-    use glam::DVec2;
-    // A parcel east of the side road.
-    let (mut core, _, side, _) = t_junction_with_side(test_core(), 1, 1);
-    let residential = core
-        .zoning
-        .profiles
-        .default_runtime_id_for_zone_type(ZoneType::Residential)
-        .unwrap();
-    let parcel = core
-        .zoning
-        .place_or_rezone_default_parcel_at(12.0, 60.0, residential, &core.region_graph)
-        .expect("a parcel fronting the side road")
-        .raw();
-    assert_eq!(edit_lanes(&mut core, side, 3, 3), "");
-    assert!(core.zoning.parcel_by_raw_id(parcel).is_none(), "the widening takes the parcel");
-
-    // Painted cells east of the side road.
-    let (mut core, _, side, _) = t_junction_with_side(test_core(), 1, 1);
-    core.zoning.generate_cells(
-        &core.region_graph,
-        CellBounds {
-            min: DVec2::splat(-100.0),
-            max: DVec2::splat(100.0),
-        },
-        |_| false,
-    );
-    let selection = core
-        .zoning
-        .cells
-        .select(CellSelectionShape::Cell, &[DVec2::new(9.0, 60.0)]);
-    assert!(!selection.cells.is_empty());
-    core.zoning.paint_cells(&selection, 1, |_| false).unwrap();
-    assert_eq!(edit_lanes(&mut core, side, 3, 3), "");
-    let erased = core.undo_stack.back().and_then(|record| record.cells.as_ref());
-    assert!(
-        erased.is_some_and(|cells| cells.erased() == [(selection.cells[0], 1)]),
-        "the widening erases the covered cell's paint into its undo record"
-    );
-
-    // A pond 7-12 m east of the side road's centreline, 40-60 m up it.
-    let mut core = test_core();
-    core.heightmap = TerrainSystem::with_chunking(257, 257, 1.0, 129, 0.0);
-    core.transit_network = TransitNetwork::new_with_surface_chunk_span(64.0);
-    let mut water = WaterSystem::with_chunking(257, 257, 1.0, 129);
-    let mut depth = vec![0.0; 257 * 257];
-    for z in 168..=188 {
-        for x in 135..=140 {
-            depth[x + z * 257] = 2.0;
-        }
-    }
-    water.replace_baseline_depth_from_dense(&depth).unwrap();
-    core.watermap = water;
-    let (mut core, _, side, _) = t_junction_with_side(core, 1, 1);
-    assert_eq!(edit_lanes(&mut core, side, 3, 3), "water_requires_bridge");
-    assert_eq!(
-        edit_lanes(&mut core, side, 1, 0),
-        "",
-        "narrowing keeps clear of it"
-    );
-
-    // A quarter circle of 16 m radius: legal at 1+1, too tight at 4+4.
-    let mut core = test_core();
-    core.treasury.balance = 1.0e7;
-    let arc: Vec<Vector3> = (0..=16)
-        .map(|step| {
-            let angle = std::f32::consts::FRAC_PI_2 * step as f32 / 16.0;
-            Vector3::new(16.0 * angle.cos(), 0.0, 16.0 * angle.sin())
-        })
-        .collect();
-    assert!(core.add_road_internal(arc, 1, 1).committed);
-    core.precompute_road_mesh_data();
-    let curve = (0..core.region_graph.edge_count())
-        .find(|&edge| !core.region_graph.edge(edge).deleted)
-        .unwrap();
-    assert_eq!(
-        edit_lanes(&mut core, curve, 4, 4),
-        "cross_section_too_wide_for_curve"
-    );
-    assert_eq!(edit_lanes(&mut core, curve, 2, 1), "");
-}
-
 // `ROAD-80` (5) after `ROAD-97`: a lane edit beside an older bridge publishes the chunks a full
 // emission draws; its undo too.
 #[test]
@@ -589,18 +504,29 @@ fn a_lane_edit_survives_a_save_file() {
     assert_eq!(products(&mut loaded), products(&mut core));
 }
 
-// A one-cell house on a default residential parcel fronting `edge` near `(x, z)`, with the zone
-// index, sites and entrance cache current, as the `editing` tests build one. Returns the
-// building's index and its parcel's id.
+// A one-household house on a built parcel fronting `edge` at `(x, z)` (`PARCEL-12` round
+// p12-P1-5): one station's Street stroke of the low residential land use on the side holding the
+// point and the house on the free parcel holding it, built, with sites and entrances current
+// (`street_scene::built_house_at`). Returns the building's index and its built parcel's id. Its
+// cell lot's body went with its last test (round p12-P1-LO).
 pub(super) fn house_fronting(
     core: &mut SimCore,
     edge: usize,
     (x, z): (f32, f32),
 ) -> (usize, u64) {
+    let asset = register_one_household_house(core, "parcel_house", true);
+    crate::nodes::sim::core::street_scene::built_house_at(core, &asset, edge, Vector2::new(x, z))
+}
+
+// The one-cell, one-household test house as `test:{name}`, registered once; with `boxed` a 6 m x
+// 8 m structure box behind its door, without which no recipe makes its plot (rounds p12-P1-2 and
+// p12-P1-3).
+fn register_one_household_house(core: &mut SimCore, name: &str, boxed: bool) -> String {
     use crate::assets::AssetManifest;
-    if core.allocator.registry.get("test:house").is_none() {
-        let manifest: AssetManifest = serde_json::from_value(serde_json::json!({
-            "asset_id": "house", "display_name": "House",
+    let id = format!("test:{name}");
+    if core.allocator.registry.get(&id).is_none() {
+        let mut manifest: AssetManifest = serde_json::from_value(serde_json::json!({
+            "asset_id": name, "display_name": "House",
             "building": {
                 "placement_mode": "zoned_private", "zone_type": "residential", "density": "low",
                 "lot_width_cells": 1, "lot_depth_cells": 1,
@@ -611,47 +537,12 @@ pub(super) fn house_fronting(
         }))
         .unwrap();
         manifest.validate().unwrap();
-        core.allocator
-            .registry
-            .register("test", manifest, String::new());
+        if boxed {
+            manifest.mesh_parts[0].imported_bounds = Some([[-3.0, 0.0, -7.5], [3.0, 6.0, 0.5]]);
+        }
+        core.allocator.registry.register("test", manifest, String::new());
     }
-    let profile = core
-        .zoning
-        .profiles
-        .default_runtime_id_for_zone_type(ZoneType::Residential)
-        .unwrap();
-    let id = core
-        .zoning
-        .place_or_rezone_default_parcel_at(x, z, profile, &core.region_graph)
-        .unwrap();
-    let parcel = core.zoning.parcel_by_raw_id(id.raw()).unwrap();
-    assert_eq!(parcel.edge_idx(), edge, "the parcel fronts the intended road");
-    let center = parcel.front_center() + parcel.normal() * (core.config.zone_cell_m * 0.5);
-    let mut building = crate::simulation::buildings::allocator::indexed_test_building(
-        "test:house".to_owned(),
-        ZoneType::Residential,
-        0,
-    );
-    building.center_x = center.x;
-    building.center_y = center.y;
-    building.width_cells = 1;
-    building.depth_cells = 1;
-    building.edge_idx = edge;
-    building.parcel_id = id.raw();
-    building.zone_profile_runtime_id = profile;
-    building.frontage_t = parcel.frontage_center_t();
-    building.facing_dir = -parcel.normal();
-    building.side = parcel.side();
-    building.side_offset = core.region_graph.edge(edge).width * 0.5 + crate::config::SIDEWALK_WIDTH;
-    let index = core.allocator.buildings.len();
-    core.allocator.buildings.push(building);
-    assert!(core.zoning.occupy_parcel(id.raw(), index));
-    core.allocator
-        .rebuild_building_site_clients(core.config.zone_cell_m);
-    core.allocator.rebuild_zone_index();
-    core.allocator
-        .rebuild_entrance_cache(&core.region_graph, &core.transit_network.lane_system);
-    (index, id.raw())
+    id
 }
 
 // The side road's lanes of `kind`.
@@ -880,14 +771,24 @@ fn a_sidewalk_under_a_door_is_refused_and_one_without_is_free() {
 // would take the sidewalk back is refused while the door stands, and goes through after it.
 #[test]
 fn undo_keeps_a_sidewalk_a_door_has_come_to() {
+    use crate::nodes::sim::core::street_scene::{free_parcel_at, place_on_free_parcel};
     let (mut core, _, side, _) = t_junction_with_side(test_core(), 1, 1);
+    // In play's order (`PARCEL-12` round p12-P1-LO; `PARCEL-58`): the Street stroke first (the
+    // probe's), then the sidewalk edits, then the house on the free parcel through the
+    // allocator, which writes no undo record. The sidewalk edit is the newest record.
     let (probe, _) = house_fronting(&mut core, side, (12.0, 60.0));
+    let asset = core.allocator.buildings[probe].asset_id.clone();
     let (door, other) = door_side_and_other(&core, probe);
     assert!(core.bulldoze_building(probe));
     core.run_building_allocator_maintenance_internal();
     assert_eq!(edit(&mut core, side, (1, 1, None), RoadAttributes::new(50, other, true)), "");
     assert_eq!(edit(&mut core, side, (1, 1, None), RoadAttributes::DEFAULT), "");
-    let (house, _) = house_fronting(&mut core, side, (12.0, 72.0));
+    // the frame's publication of the edits, as play has it before growth places
+    core.adopt_book_and_seal_take();
+    core.finalize_network_render_products();
+    let key = free_parcel_at(&mut core, Vector2::new(12.0, 60.0)).expect("the stroke's free parcel");
+    let house = place_on_free_parcel(&mut core, &asset, key).expect("the house on its parcel");
+    assert_eq!(door_side_and_other(&core, house).0, door, "the house's door is on the probe's side");
     let depth = core.undo_stack.len();
     assert!(!core.undo_action_internal(), "the door keeps its sidewalk");
     assert_eq!(core.undo_stack.len(), depth, "the record stays");
@@ -899,50 +800,6 @@ fn undo_keeps_a_sidewalk_a_door_has_come_to() {
     assert!(core.undo_action_internal());
     assert_eq!(core.region_graph.edge(side).sidewalk_sides(), other);
     assert_ne!(other, door);
-}
-
-// `ROAD-109`: a lost sidewalk takes the empty lots and the cells of its side with it in the same
-// change, leaves the other side's alone and touches no other road's; undo restores the lot.
-#[test]
-fn a_lost_sidewalks_lots_and_cells_go_with_it_and_undo_restores_them() {
-    use crate::simulation::zoning::cells::CellBounds;
-    use glam::DVec2;
-    let (mut core, _, side, _) = t_junction_with_side(test_core(), 1, 1);
-    let profile = core
-        .zoning
-        .profiles
-        .default_runtime_id_for_zone_type(ZoneType::Residential)
-        .unwrap();
-    let lot = |core: &mut SimCore, x: f32| {
-        core.zoning
-            .place_or_rezone_default_parcel_at(x, 60.0, profile, &core.region_graph)
-            .unwrap()
-            .raw()
-    };
-    let (east, west) = (lot(&mut core, 15.0), lot(&mut core, -15.0));
-    let east_side = core.zoning.parcel_by_raw_id(east).unwrap().side();
-    let kept = if east_side > 0 { SidewalkSides::LEFT } else { SidewalkSides::RIGHT };
-    let bounds = CellBounds {
-        min: DVec2::new(-200.0, -200.0),
-        max: DVec2::new(200.0, 200.0),
-    };
-    let cells = |core: &mut SimCore| {
-        core.zoning.generate_cells(&core.region_graph, bounds, |_| false);
-        // On the T's side road, past both lots, and along the main road.
-        [(15.0, 85.0), (-15.0, 85.0), (60.0, 15.0), (-60.0, 15.0), (60.0, -15.0)]
-            .map(|(x, z)| core.zoning.cells.pick(DVec2::new(x, z)).is_some())
-    };
-    let before = cells(&mut core);
-    assert_eq!(before, [true; 5]);
-
-    assert_eq!(edit(&mut core, side, (1, 1, None), RoadAttributes::new(50, kept, true)), "");
-    assert!(core.zoning.parcel_by_raw_id(east).is_some(), "the kept side's lot stays");
-    assert!(core.zoning.parcel_by_raw_id(west).is_none(), "the lost side's lot goes");
-    assert_eq!(cells(&mut core), [true, false, true, true, true]);
-
-    assert!(core.undo_action_internal());
-    assert!(core.zoning.parcel_by_raw_id(west).is_some(), "undo brings the lot back");
-    assert_eq!(cells(&mut core), before);
 }
 
 // `ROAD-101` (C): a speed change in place recomputes the road's routing cost, and the routing
@@ -1014,14 +871,14 @@ fn zoning_off_in_place_removes_the_roads_parcels_and_buildings() {
     assert_eq!(verdict.cost_delta, 0.0, "zoning costs nothing");
     assert_eq!(edit(&mut core, side, (1, 1, None), off), "");
     assert!(core.region_graph.edge(side).no_building_spawn);
-    assert!(core.zoning.parcel_by_raw_id(side_parcel).is_none());
+    core.adopt_book_and_seal_take();
+    assert!(core.parcels.built().get(side_parcel).is_none(), "its built parcel released");
     assert_eq!(core.allocator.buildings.len(), 1);
-    assert_eq!(core.allocator.buildings[0].parcel_id, west_parcel);
+    assert_eq!(core.allocator.buildings[0].parcel_id, LandId::built(west_parcel));
+    assert!(core.parcels.built().get(west_parcel).is_some());
     assert_eq!(
-        core.zoning
-            .parcel_by_raw_id(west_parcel)
-            .unwrap()
-            .occupied_building(),
+        (core.allocator.building_handles)
+            .resolve(core.allocator.parcel_buildings[&west_parcel]),
         Some(0)
     );
     assert_eq!(
@@ -1033,8 +890,10 @@ fn zoning_off_in_place_removes_the_roads_parcels_and_buildings() {
 
     assert!(core.undo_action_internal());
     assert!(!core.region_graph.edge(side).no_building_spawn);
-    let restored = core.zoning.parcel_by_raw_id(side_parcel).expect("the parcel is back");
-    assert_eq!(restored.occupied_building(), None, "its building stays demolished");
+    let point = Vector2::new(12.0, 60.0);
+    let restored = crate::nodes::sim::core::street_scene::free_parcel_at(&mut core, point);
+    assert!(restored.is_some(), "the parcel is back, free");
+    assert!(core.parcels.built().get(side_parcel).is_none(), "its building stays demolished");
     assert_eq!(core.allocator.buildings.len(), 1);
 
     // Zoning back on (from the checkbox's state) demolishes nothing.
@@ -1049,63 +908,68 @@ fn zoning_off_in_place_removes_the_roads_parcels_and_buildings() {
     assert!(!core.region_graph.edge(west).no_building_spawn);
 }
 
+// A hand-made built parcel of the parcel book (`PARCEL-10`, as round W2's tests make them), the
+// square of side `size` metres from `x0` to `x1` and `z0` up, with no building: what a road edit
+// takes is judged on the book's built parcels alone.
+pub(super) fn add_built_square(core: &mut SimCore, (x0, x1): (f32, f32), z0: f32, size: f32) -> u64 {
+    use crate::simulation::parcels::book::BuiltRecord;
+    use crate::simulation::parcels::land_use::LandUse;
+    let mm = |m: f32| (f64::from(m) * 1000.0).round() as i64;
+    let (x0, x1) = (x0.min(x1), x0.max(x1));
+    // counter-clockwise from the smallest vertex
+    let polygon = vec![
+        [mm(x0), mm(z0)],
+        [mm(x1), mm(z0)],
+        [mm(x1), mm(z0 + size)],
+        [mm(x0), mm(z0 + size)],
+    ];
+    core.adopt_parcel_book();
+    core.parcels.add_built(BuiltRecord {
+        polygon,
+        land_use: LandUse::ResidentialLow,
+        build_generation: 0,
+    })
+}
+
+// The built parcels Road Properties' verdict says the cross-section `attributes` of `edge` takes.
+fn taken(core: &mut SimCore, edge: usize, attributes: RoadAttributes) -> Vec<u64> {
+    core.preview_edge_cross_section_internal(edge as i32, 1, 1, None, Default::default(), attributes)
+        .expect("the edit is allowed")
+        .take
+        .built
+}
+
 // `ROAD-101` (A.4), `ZONE-10`: adding sidewalks widens the roadbed though not the carriageway: a
-// parcel inside the 1.5 m sidewalk band, clear of the 0.75 m shoulder, is taken by the sidewalk's
-// pieces; removing them is a narrowing and takes nothing.
+// built parcel inside the 1.5 m sidewalk band, clear of the 0.75 m shoulder, is taken by the
+// sidewalk's pieces; removing them is a narrowing and takes nothing.
 #[test]
 fn sidewalks_added_next_to_a_parcel_take_it() {
-    use crate::simulation::zoning::ParcelGeometry;
     let (mut core, _, side, _) = t_junction_with_side(test_core(), 1, 1);
     let shoulders = RoadAttributes::new(50, SidewalkSides::NONE, true);
     assert_eq!(edit(&mut core, side, (1, 1, None), shoulders), "");
+    // The shoulders' pieces published: the edit's replaced pieces are the published ones.
+    core.finalize_network_render_products();
     // A 4 m parcel from 4.6 m east of the side road's centreline: past its 4.25 m shoulder edge,
-    // inside its 5.0 m sidewalk edge. Attached to the side road, as a frontage lot.
+    // inside its 5.0 m sidewalk edge.
     let (x0, z0, size) = (4.6, 58.0, 4.0);
-    let at = |dx: f32, dz: f32| godot::prelude::Vector2::new(x0 + dx, z0 + dz);
-    let profile = core
-        .zoning
-        .profiles
-        .default_runtime_id_for_zone_type(ZoneType::Residential)
-        .unwrap();
-    let parcel = core.zoning.parcels.insert_new(
-        ParcelGeometry {
-            edge_idx: side,
-            side: 1,
-            frontage_center_t: 0.6,
-            frontage_m: size,
-            depth_m: size,
-            front_center: at(0.0, size * 0.5),
-            center: at(size * 0.5, size * 0.5),
-            tangent: godot::prelude::Vector2::new(0.0, 1.0),
-            normal: godot::prelude::Vector2::new(1.0, 0.0),
-            corners: [at(0.0, 0.0), at(0.0, size), at(size, size), at(size, 0.0)],
-            aabb_min: at(0.0, 0.0),
-            aabb_max: at(size, size),
-            corner_roads: Default::default(),
-        },
-        profile,
-    );
+    let parcel = add_built_square(&mut core, (x0, x0 + size), z0, size);
+    assert_eq!(taken(&mut core, side, RoadAttributes::DEFAULT), [parcel], "the sidewalks take it");
     assert_eq!(
         edit(&mut core, side, (1, 1, None), RoadAttributes::DEFAULT),
         ""
     );
-    assert!(core.zoning.parcel_by_raw_id(parcel.raw()).is_none(), "the sidewalks take it");
-    let parcels = core.zoning.parcels.parcels().len();
-    assert_eq!(
-        edit(&mut core, side, (1, 1, None), RoadAttributes::new(70, SidewalkSides::NONE, true)),
-        ""
-    );
-    assert_eq!(core.zoning.parcels.parcels().len(), parcels, "a narrowing takes nothing");
+    let narrowing = RoadAttributes::new(70, SidewalkSides::NONE, true);
+    assert!(taken(&mut core, side, narrowing).is_empty(), "a narrowing takes nothing");
+    assert_eq!(edit(&mut core, side, (1, 1, None), narrowing), "");
 }
 
 // `ROAD-107`, `ZONE-10`: a sidewalk added on a road's shoulder side leaves the roadbed's larger
-// side alone but still widens that side, so its pieces take a parcel inside it, both for the
-// second sidewalk and for moving the one sidewalk over. The land is judged on the pieces, not on
-// the stroke's corridor reached to both sides: a sidewalk added opposite the parcel takes
+// side alone but still widens that side, so its pieces take a built parcel inside it, both for
+// the second sidewalk and for moving the one sidewalk over. The land is judged on the pieces, not
+// on the stroke's corridor reached to both sides: a sidewalk added opposite the parcel takes
 // nothing. Taking the sidewalk off is a narrowing and takes nothing.
 #[test]
 fn a_sidewalk_added_on_the_shoulder_side_takes_the_parcels_beside_it() {
-    use crate::simulation::zoning::ParcelGeometry;
     let (mut core, _, side, _) = t_junction_with_side(test_core(), 1, 1);
     // The side road runs along +z: its right (positive lateral) side is east or west.
     let lanes = &core.transit_network.lane_system;
@@ -1118,56 +982,29 @@ fn a_sidewalk_added_on_the_shoulder_side_takes_the_parcels_beside_it() {
     assert_eq!(edit(&mut core, side, (1, 1, None), shoulders), "");
     // A 4 m parcel past the right shoulder edge (4.25 m), inside a right sidewalk's edge (5.0 m).
     let (x0, z0, size) = (right_x * 4.6, 58.0, 4.0);
-    let at = |dx: f32, dz: f32| godot::prelude::Vector2::new(x0 + right_x * dx, z0 + dz);
-    let profile = core
-        .zoning
-        .profiles
-        .default_runtime_id_for_zone_type(ZoneType::Residential)
-        .unwrap();
-    let corners = [at(0.0, 0.0), at(0.0, size), at(size, size), at(size, 0.0)];
-    let (min_x, max_x) = (x0.min(x0 + right_x * size), x0.max(x0 + right_x * size));
-    let insert = |core: &mut SimCore| {
-        core.zoning.parcels.insert_new(
-            ParcelGeometry {
-                edge_idx: side,
-                side: -1,
-                frontage_center_t: 0.6,
-                frontage_m: size,
-                depth_m: size,
-                front_center: at(0.0, size * 0.5),
-                center: at(size * 0.5, size * 0.5),
-                tangent: godot::prelude::Vector2::new(0.0, 1.0),
-                normal: godot::prelude::Vector2::new(right_x, 0.0),
-                corners,
-                aabb_min: godot::prelude::Vector2::new(min_x, z0),
-                aabb_max: godot::prelude::Vector2::new(max_x, z0 + size),
-                corner_roads: Default::default(),
-            },
-            profile,
-        )
-        .raw()
-    };
-    let parcel = insert(&mut core);
+    let parcel = add_built_square(&mut core, (x0, x0 + right_x * size), z0, size);
     let sides = |sides| RoadAttributes::new(50, sides, true);
+    assert!(
+        taken(&mut core, side, sides(SidewalkSides::LEFT)).is_empty(),
+        "the far side takes nothing"
+    );
     assert_eq!(
         edit(&mut core, side, (1, 1, None), sides(SidewalkSides::LEFT)),
         "",
         "a sidewalk opposite the parcel"
     );
-    assert!(core.zoning.parcel_by_raw_id(parcel).is_some(), "the far side takes nothing");
     // From the left sidewalk, whose side is already the larger one, both a second sidewalk and
     // the one moved over widen the parcel's side.
-    let mut parcel = Some(parcel);
     for gained in [SidewalkSides::BOTH, SidewalkSides::RIGHT] {
-        let id = parcel.take().unwrap_or_else(|| insert(&mut core));
+        assert_eq!(taken(&mut core, side, sides(gained)), [parcel], "{gained:?} takes the parcel");
         assert_eq!(edit(&mut core, side, (1, 1, None), sides(gained)), "", "{gained:?}");
-        assert!(core.zoning.parcel_by_raw_id(id).is_none(), "{gained:?} takes the parcel");
         assert!(core.undo_action_internal(), "{gained:?}");
         assert_eq!(
             core.region_graph.edge(side).sidewalk_sides(),
             SidewalkSides::LEFT
         );
     }
+    assert!(taken(&mut core, side, sides(SidewalkSides::NONE)).is_empty(), "a narrowing");
     assert_eq!(edit(&mut core, side, (1, 1, None), sides(SidewalkSides::NONE)), "");
 }
 

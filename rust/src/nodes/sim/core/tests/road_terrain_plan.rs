@@ -212,44 +212,6 @@ fn complete_readiness_rechecks_water_inputs_and_pending_dependencies() {
     assert!(core.undo_stack.is_empty());
 }
 
-// A parcel in a ready plan's corridor keeps the plan ready (`ZONE-09`): the player's commit
-// takes it (decision D1). A caller that adds the road unstaged, which takes no land, is still
-// refused by the parcel, with the graph unchanged.
-#[test]
-fn new_parcel_keeps_a_ready_plan_and_the_stroke_takes_it() {
-    let mut core = test_core();
-    core.heightmap = TerrainSystem::with_chunking(257, 257, 1.0, 129, 0.0);
-    core.transit_network = TransitNetwork::new_with_surface_chunk_span(64.0);
-    commit_ready(
-        &mut core,
-        vec![Vector3::new(-60.0, 0.0, 0.0), Vector3::new(60.0, 0.0, 0.0)],
-    );
-    let points = vec![Vector3::new(0.0, 0.0, -48.0), Vector3::ZERO];
-    let plan = prepare_with_lanes(&mut core, points.clone(), 1, 1);
-    assert_eq!(plan.status(&core), "ready");
-    let profile = core
-        .zoning
-        .profiles
-        .default_runtime_id_for_zone_type(ZoneType::Residential)
-        .unwrap();
-    let parcel = core
-        .zoning
-        .place_or_rezone_default_parcel_at(0.0, -20.0, profile, &core.region_graph)
-        .unwrap();
-    assert_eq!(plan.status(&core), "ready");
-    let before = core.region_graph.edge_count();
-    assert!(
-        !core
-            .add_road_internal_with_snap_and_validation(points.clone(), 1, 1, true, Some(&plan))
-            .committed
-    );
-    assert_eq!(core.region_graph.edge_count(), before);
-    assert!(core.zoning.parcel_by_raw_id(parcel.raw()).is_some());
-    assert_eq!(commit_stroke(&mut core, &points), "");
-    assert!(core.region_graph.edge_count() > before);
-    assert!(core.zoning.parcel_by_raw_id(parcel.raw()).is_none());
-}
-
 // Commits one stroke through the player's path and returns its rejection reason, empty when
 // the stroke was committed.
 fn commit_stroke(core: &mut SimCore, points: &[Vector3]) -> String {
@@ -512,47 +474,6 @@ fn a_field_in_a_junction_corner_refuses_the_road() {
             .overlaps_road_corridor(&side, corridor_m)
     );
     assert_reservation_refuses(&mut core, &side, "field_overlap");
-}
-
-// Painted cells keep a ready plan ready (`ZONE-09`): the commit erases the paint of the cells its
-// pieces cover, and undo paints them again.
-#[test]
-fn painted_cells_keep_a_ready_road_plan_and_the_stroke_erases_them() {
-    use crate::simulation::zoning::cells::{CellBounds, CellSelectionShape};
-    use glam::DVec2;
-    let mut core = test_core();
-    core.benchmark_mode = false;
-    commit_ready(
-        &mut core,
-        vec![Vector3::new(-60.0, 0.0, 0.0), Vector3::new(60.0, 0.0, 0.0)],
-    );
-    let points = vec![Vector3::new(0.0, 0.0, -48.0), Vector3::ZERO];
-    let plan = prepare_with_lanes(&mut core, points.clone(), 1, 1);
-    assert_eq!(plan.status(&core), "ready");
-    core.zoning.generate_cells(
-        &core.region_graph,
-        CellBounds {
-            min: DVec2::splat(-100.0),
-            max: DVec2::splat(100.0),
-        },
-        |_| false,
-    );
-    let point = DVec2::new(0.0, -25.0);
-    let selection = core.zoning.cells.select(CellSelectionShape::Cell, &[point]);
-    assert!(!selection.cells.is_empty());
-    let painted = core.zoning.paint_cells(&selection, 1, |_| false).unwrap().paint;
-    assert_eq!(plan.status(&core), "ready");
-    assert_eq!(commit_stroke(&mut core, &points), "");
-    for &(key, _) in &painted.previous {
-        assert!(
-            core.zoning.cells.profile(key).is_none_or(|profile| profile == 0),
-            "{key:?} is erased"
-        );
-    }
-    assert!(core.undo_action_internal());
-    for &(key, _) in &painted.previous {
-        assert_eq!(core.zoning.cells.profile(key), Some(1), "{key:?} is painted again");
-    }
 }
 
 #[test]
@@ -1689,6 +1610,11 @@ fn replay_kuopio_accepted_strokes_in_one_world(
 // at the camera and the header time the current save holds, so a re-record of the same city
 // writes the same bytes (`ROAD-68-K16`). An interim reference until the user's new save replaces
 // it; either save is then pinned by the steps roads.md lists under question 38.
+//
+// With `KUOPIO_RESAVE` set, nothing is replayed: the reference itself is loaded and saved again
+// as the game saves, for a save format step that only adds tables (`docs/simulation.md`, format
+// 135): the step's new tables are put into the reference first, then this writes it as the new
+// build writes that city.
 #[test]
 #[ignore = "manual fixture recorder: rewrites benchmarks/fixtures/kuopio-terrain/kuopio-terrain-map.sqlite"]
 fn record_kuopio_reference_save() {
@@ -1718,16 +1644,20 @@ fn record_kuopio_reference_save() {
             .ok()
     };
     drop(connection);
-    let mut replayed = replay_kuopio_accepted_strokes_in_one_world(|_, _| {});
-    // Saved once and loaded, so the load builds the lanes and their connections the replay's bulk
-    // commits defer, then saved as the game saves.
-    let path = temp_save_path("kuopio_reference");
-    replayed
-        .save_game_settled_at(path.to_str().unwrap(), None, saved_at_unix)
-        .unwrap();
     let mut core = test_core();
-    core.load_game_internal(path.to_str().unwrap()).unwrap();
-    let _ = std::fs::remove_file(&path);
+    if std::env::var_os("KUOPIO_RESAVE").is_some() {
+        core.load_game_internal(KUOPIO_REFERENCE_SAVE).unwrap();
+    } else {
+        let mut replayed = replay_kuopio_accepted_strokes_in_one_world(|_, _| {});
+        // Saved once and loaded, so the load builds the lanes and their connections the
+        // replay's bulk commits defer, then saved as the game saves.
+        let path = temp_save_path("kuopio_reference");
+        replayed
+            .save_game_settled_at(path.to_str().unwrap(), None, saved_at_unix)
+            .unwrap();
+        core.load_game_internal(path.to_str().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&path);
+    }
     core.precompute_road_mesh_data();
     core.save_game_settled_at(KUOPIO_REFERENCE_SAVE, camera, saved_at_unix)
         .unwrap();
@@ -1858,7 +1788,6 @@ fn orthogonal_zoning_block_at_angle(angle: f64) {
     core.heightmap = TerrainSystem::from_world_config(&core.config);
     core.watermap = WaterSystem::from_world_config(&core.config);
     core.transit_network = TransitNetwork::new_for_world(&core.config);
-    core.zoning = ZoningSystem::new(&core.config);
     core.pollution = PollutionSystem::new(&core.config);
     core.noise = NoiseSystem::new(&core.config);
     for segment in [
@@ -1896,74 +1825,54 @@ fn orthogonal_zoning_block_at_angle(angle: f64) {
     let path = temp_save_path("orthogonal_road_frames");
     core.save_game_internal(path.to_str().unwrap(), None)
         .unwrap();
-    let before: Vec<_> = core
-        .zoning
-        .cells
-        .saved_road_alignments()
-        .into_iter()
-        .filter(|(id, _)| !core.region_graph.edge(*id).deleted)
-        .map(|(_, alignment)| serde_json::to_value(alignment).unwrap())
-        .collect();
-    let original = assert_orthogonal_block_cells(&mut core, angle);
+    let original = assert_orthogonal_block(&mut core, angle);
     core.load_game_internal(path.to_str().unwrap()).unwrap();
     std::fs::remove_file(path).unwrap();
-    let after: Vec<_> = core
-        .zoning
-        .cells
-        .saved_road_alignments()
-        .into_iter()
-        .map(|(_, alignment)| serde_json::to_value(alignment).unwrap())
-        .collect();
-    assert_eq!(after, before, "road choices survive compacted edge ids");
-    assert!(core.prepare_cell_chunk_internal((0, -1)));
-    assert!(core.prepare_cell_chunk_internal((-1, 0)));
     assert_eq!(
-        assert_orthogonal_block_cells(&mut core, angle),
+        assert_orthogonal_block(&mut core, angle),
         original,
-        "cold reload and different viewport order retain exact geometry"
+        "cold reload retains the block's exact outline"
     );
 }
 
-fn assert_orthogonal_block_cells(
+// The parcel book's reading of the old cell check (`PARCEL-12` round p12-P1-5; the block's
+// outline, `docs/parcels.md` section 3): the four roads close one block, and its whole interior,
+// its four corners included (`ZONE-16`), lies inside that one block's outline. Returns the block.
+fn assert_orthogonal_block(
     core: &mut SimCore,
     angle: f64,
-) -> Vec<(crate::simulation::zoning::cells::GridFrame, i32, i32)> {
+) -> crate::simulation::parcels::blocks::RoadBlock {
+    use crate::simulation::parcels::blocks::BlockLand;
+    use crate::simulation::parcels::geom::{Place, point_in_polygon};
     let u = glam::DVec2::new(angle.cos(), angle.sin());
     let v = u.perp();
-    let preview = core.preview_cell_selection_internal(
-        crate::simulation::zoning::cells::CellSelectionShape::Brush { radius_m: 600.0 },
-        &[glam::DVec2::ZERO],
-    );
-    assert!(!preview.selection.cells.is_empty());
-    let mut frame = None;
-    let mut missing = Vec::new();
-    let mut mismatched = Vec::new();
-    // The block's whole interior, its four corner cells included (`ZONE-16`).
+    core.adopt_book_and_seal_take();
+    core.finalize_network_render_products();
+    core.adopt_book_and_seal_take();
+    let mm = |p: glam::DVec2| [(p.x * 1000.0).round() as i64, (p.y * 1000.0).round() as i64];
+    let (key, block) = (core.parcels.block_at(mm(glam::DVec2::ZERO)))
+        .map(|(key, block)| (key, block.clone()))
+        .expect("a block at the centre");
+    assert_eq!(block.land, BlockLand::Closed, "block angle {angle}");
+    let mut outside = Vec::new();
+    let mut elsewhere = Vec::new();
     for x in 0..12 {
         for y in 0..29 {
-            let point = u * (-90.0 + x as f64 * 10.0) + v * (-140.0 + y as f64 * 10.0);
-            let Some(cell) = core.zoning.cells.pick(point) else {
-                missing.push((x, y));
-                continue;
-            };
-            if *frame.get_or_insert(cell.grid) != cell.grid {
-                mismatched.push((x, y, cell.grid));
+            let point = mm(u * (-90.0 + x as f64 * 10.0) + v * (-140.0 + y as f64 * 10.0));
+            let local = [point[0] - block.origin[0], point[1] - block.origin[1]];
+            if point_in_polygon(&block.input.outline, local) != Place::Inside {
+                outside.push((x, y));
+            }
+            if core.parcels.block_at(point).map(|(k, _)| k) != Some(key) {
+                elsewhere.push((x, y));
             }
         }
     }
     assert!(
-        missing.is_empty() && mismatched.is_empty(),
-        "block angle {angle}: missing={missing:?}, different grids={mismatched:?}, frames={:?}",
-        core.zoning.cells.saved_frames().collect::<Vec<_>>()
+        outside.is_empty() && elsewhere.is_empty(),
+        "block angle {angle}: outside={outside:?}, in another block={elsewhere:?}"
     );
-    let mut cells: Vec<_> = preview
-        .selection
-        .cells
-        .into_iter()
-        .map(|key| (core.zoning.cells.frame(key.grid).unwrap(), key.x, key.y))
-        .collect();
-    cells.sort_unstable();
-    cells
+    block
 }
 
 #[test]

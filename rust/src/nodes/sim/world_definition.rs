@@ -29,7 +29,6 @@ use crate::simulation::world_definition::{
     AuthoredLakeFill, AuthoredOpenWaterFill, LoadedWorldDefinition, WorldDefinitionView,
     load_world_definition_from_sqlite, save_world_definition_to_sqlite,
 };
-use crate::simulation::zoning::ZoningSystem;
 use godot::prelude::Vector2;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -246,7 +245,7 @@ impl SimCore {
         expected_kind: WorldWaterFillKind,
     ) -> Result<(), String> {
         // A commit's deferred lots first: this edit reads or writes them (`ROAD-68-G` part 7).
-        self.adopt_pending_cell_lots();
+        self.adopt_book_and_seal_take();
         let Some(preview) = self.world_lake_fill_preview else {
             return Err("no world water fill preview is active".to_owned());
         };
@@ -588,9 +587,6 @@ impl SimCore {
             config.terrain_base_elevation_m
         );
 
-        // A commit's deferred lots belong to the world the reset replaces. Dropped here, past
-        // every refusal: a refused load or create leaves the running world with its plan.
-        self.pending_cell_lots = None;
         self.time = TimeSystem::new();
         self.weather = WeatherState::default();
         self.world_epoch = self.world_epoch.wrapping_add(1);
@@ -605,7 +601,12 @@ impl SimCore {
         self.region_graph = crate::simulation::network::graph::RegionGraph::new();
         self.parking = Default::default();
         self.transit_network = TransitNetwork::new_for_world(&self.config);
-        self.zoning = ZoningSystem::new(&self.config);
+        // The new world's parcel book; the replaced one drops a running job with it.
+        self.parcels = crate::simulation::parcels::book::ParcelBook::from_roads(
+            crate::simulation::parcels::blocks::WorldFrame::of_world(&self.config),
+            &self.region_graph,
+            &self.transit_network.roadbed,
+        );
         self.pollution = PollutionSystem::new(&self.config);
         self.noise = NoiseSystem::new(&self.config);
         self.desirability = DesirabilitySystem::new(&self.config);
@@ -645,6 +646,7 @@ impl SimCore {
     pub(crate) fn clear_world_transient_state(&mut self) {
         self.undo_stack.clear();
         self.terrain_redo.clear();
+        self.redo_ended = false;
         self.world_lake_fills.clear();
         self.world_open_water_fills.clear();
         self.world_lake_fill_preview = None;

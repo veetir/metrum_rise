@@ -30,14 +30,36 @@ mod land_cover_jobs;
 // Texels on each side of the square a tree's stand closure averages over; see
 // get_vegetation_stand_cover.
 const STAND_RADIUS_TEXELS: usize = 2;
+mod painted_land;
 mod placement;
 mod tree_clearance;
 mod world;
-mod yard_planting;
-pub(crate) mod yard_preview;
+mod yard_border;
+mod yard_props;
 #[cfg(test)]
-pub(crate) use hedge_runs::hedge_runs;
+pub(crate) use yard_props::{inside_quad, plants_on_props, yard_plan_of};
+#[cfg(test)]
+pub(crate) use yard_border::hedge_module_clear;
+#[cfg(test)]
+pub(crate) use yard_border::with_bare_hedged;
+pub(crate) use yard_border::{border_of_plot, follow_frontage};
+mod yard_planting;
+#[cfg(test)]
+pub(crate) use yard_planting::{garden_plan, wild_in_gardens, wild_trees_in, with_gardens_off};
+pub(crate) mod yard_preview;
+pub(crate) use painted_land::bump_painted_patches;
+
+/// Whether `plant` is a hedge module (low, medium or tall), for the border's tests.
+#[cfg(test)]
+pub(crate) fn is_hedge(plant: &Plant) -> bool {
+    brush::hedge_index(plant.species, plant.variant).is_some()
+}
 pub(crate) use placement::publish_yards;
+/// The point planting of a brush preset, for the scenario tests (`VEG-41` round V41b).
+#[cfg(test)]
+pub(crate) fn add_plant_at(core: &mut SimCore, pos: Vector2, option: i64) -> bool {
+    add_at(core, pos, option)
+}
 use placement::{
     AddRefusal, PointAdd, add_at, add_pick_at, hedge_end_at, line_at, paint_at, plan_add_pick,
     stamp_limit,
@@ -171,6 +193,8 @@ impl SimulationNode {
             return VarDictionary::new();
         }
         let mut core = self.lock_core();
+        // The generator reads the paint: the book adopted first (`docs/parcels.md` 18.4).
+        core.adopt_book_and_seal_take();
         core.prepare_site_queries();
         let margin = STAND_RADIUS_TEXELS as f32 * land_cover::TEXEL_M;
         land_cover::Coverage::build(&*core, origin - Vector2::splat(margin), span + 2.0 * margin)
@@ -262,6 +286,8 @@ impl SimulationNode {
             return PackedFloat32Array::new();
         }
         let mut core = self.lock_core();
+        // The generator reads the paint: the book adopted first (`docs/parcels.md` 18.4).
+        core.adopt_book_and_seal_take();
         core.prepare_site_queries();
         PackedFloat32Array::from(
             decorative_tree_patch(&*core, origin, span, include_understory).as_slice(),
@@ -428,7 +454,9 @@ impl SimulationNode {
         pick: i64,
         size_step: i64,
     ) -> Variant {
-        let Some(core) = Self::try_lock_shared_core(&self.core) else {
+        // While a road commit's job holds the paint the generator cannot read it: busy.
+        let Some(core) = Self::try_lock_shared_core(&self.core).filter(|c| !c.parcels.in_job())
+        else {
             return false.to_variant();
         };
         let request = match PointAdd::for_pick(&core, pos, option) {
@@ -861,7 +889,14 @@ impl PatchLayout {
 // readers; the vegetation queries Godot asks ready only its site part (`ALLOC-05`).
 fn prepare_sites(core: &mut SimCore) {
     core.allocator
-        .prepare_building_site_query_index(core.zoning.config.zone_cell_m);
+        .prepare_building_site_query_index(core.config.zone_cell_m);
+}
+
+// What an edit of the vegetation readies first: the parcel book adopted, since the generator
+// reads the paint (`docs/parcels.md` section 18.4, the book's rule of access), then the sites.
+fn prepare_edit(core: &mut SimCore) {
+    core.adopt_book_and_seal_take();
+    prepare_sites(core);
 }
 
 fn grid(core: &impl VegetationWorld, layer: VegetationLayer) -> (f32, u32) {
@@ -1023,7 +1058,7 @@ pub(crate) fn remove_at(core: &mut SimCore, pos: Vector2, radius: f32, stroke: i
     if !valid_disc(core, pos, radius) {
         return 0;
     }
-    prepare_sites(core);
+    prepare_edit(core);
     let layout = PatchLayout::new(core);
     let mut removed = 0;
     let mut undo = VegetationEditUndo::for_stroke(stroke);
@@ -1276,7 +1311,7 @@ fn rock_seat(height: &impl Fn(f32, f32) -> f32, x: f32, z: f32, yaw: f32, scale:
 // enough to hide their base (a 0.25 m sink buried them whole).
 fn plant_sink(species: u8, variant: u8) -> f32 {
     match brush::PlantClass::of(species, variant) {
-        brush::PlantClass::Landscape => 0.05,
+        brush::PlantClass::Landscape | brush::PlantClass::Garden => 0.05,
         brush::PlantClass::Ground => 0.03,
         brush::PlantClass::Tree | brush::PlantClass::Rock => 0.25,
     }
@@ -1317,7 +1352,12 @@ fn generated_candidate(
     let biome = biome_map.class_at(x, z);
     let land_cover = biome_map.land_cover();
     use crate::simulation::biome::{Biome, LandCover};
-    let in_stand = land_cover == LandCover::StandField && generator.in_stand(x, z);
+    // The one rule of painted land (`docs/parcels.md` section 18.4): where the parcel paint is not
+    // none the generator reads "not in a stand", so a yard, green land and a park take the open
+    // planting. The paint is read only inside a stand: at most one raster read a candidate.
+    let in_stand = land_cover == LandCover::StandField
+        && generator.in_stand(x, z)
+        && !core.painted(x, z);
     let forest = site::forested(land_cover, biome, in_stand);
     let mut profile = generator.stand_profile(biome, land_cover, forest);
     let rock = !canopy && hash(cx, cz, salt.wrapping_add(5)).is_multiple_of(8);
@@ -1499,7 +1539,11 @@ fn check_site(
                 refusal = AddRefusal::Water;
                 return None;
             }
-            if road.is_some() || (yard && core.blocks_yard_plant(p)) || core.field_covers(p) {
+            if road.is_some()
+                || (yard && core.blocks_yard_plant(p))
+                || core.field_covers(p)
+                || core.yard_prop_covers(p)
+            {
                 refusal = AddRefusal::BuiltSurface;
                 return None;
             }
@@ -1723,6 +1767,8 @@ fn floor_base_range(lo: f32, hi: f32, tile: usize, size: usize) -> (usize, usize
     (first, last)
 }
 
+#[cfg(test)]
+mod paint_record;
 #[cfg(test)]
 mod snapshot_tests;
 #[cfg(test)]

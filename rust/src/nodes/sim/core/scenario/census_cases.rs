@@ -15,7 +15,11 @@ use crate::simulation::economy::hiring::{
 
 // A town busy with homes, businesses and freight on the road.
 pub(super) fn busy_town() -> GrowthScenario {
-    let mut scenario = GrowthScenario::starter_town();
+    busy(GrowthScenario::starter_town())
+}
+
+// `scenario` run until it is busy with homes, businesses and freight on the road.
+fn busy(mut scenario: GrowthScenario) -> GrowthScenario {
     scenario.run_days(8);
     let in_transit = |core: &SimCore| {
         core.logistics
@@ -174,7 +178,6 @@ fn the_input_copy_follows_building_and_household_removals() {
     let remove_building = |core: &mut SimCore, index: usize| {
         assert!(core.allocator.remove_building_for_bulldoze(
             index,
-            &mut core.zoning,
             &mut core.agents,
             &mut core.households,
             &mut core.logistics,

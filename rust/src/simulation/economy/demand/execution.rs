@@ -12,6 +12,7 @@
 //! epoch, which closes, restoring the books, before any despawn swap-removes a building. No
 //! census runs outside the census window and its publication.
 
+use crate::simulation::zoning::ZoningProfileRegistry;
 use super::actions::DemandSpawnAction;
 use super::snapshot::{DailyDemandSnapshot, SweepInputs, connected_road_border_count};
 use super::spawn_need::{OutputAbsorptionContext, candidate_economy_profile};
@@ -28,7 +29,7 @@ use crate::simulation::economy::logistics::{
 };
 use crate::simulation::network::lanes::LaneSystem;
 use crate::simulation::network::{TransitNetwork, graph::RegionGraph};
-use crate::simulation::zoning::{ZoneType, ZoningSystem};
+use crate::simulation::zoning::{ZoneType};
 use std::sync::Arc;
 
 mod level_change;
@@ -222,7 +223,8 @@ impl DemandSystem {
         &mut self,
         allocator: &BuildingAllocator,
         households: &mut HouseholdSystem,
-        zoning: &ZoningSystem,
+        profiles: &ZoningProfileRegistry,
+        parcels: Option<&crate::simulation::parcels::book::ParcelBook>,
         graph: &RegionGraph,
         network: &TransitNetwork,
         logistics: &mut ShipmentSystem,
@@ -248,7 +250,8 @@ impl DemandSystem {
             return false;
         }
         self.lend_construction_epoch(
-            allocator, households, zoning, graph, network, logistics, policy, treasury, now,
+            allocator, households, profiles, parcels, graph, network, logistics, policy, treasury,
+            now,
         );
         true
     }
@@ -259,7 +262,8 @@ impl DemandSystem {
         &mut self,
         allocator: &BuildingAllocator,
         households: &mut HouseholdSystem,
-        zoning: &ZoningSystem,
+        profiles: &ZoningProfileRegistry,
+        parcels: Option<&crate::simulation::parcels::book::ParcelBook>,
         graph: &RegionGraph,
         network: &TransitNetwork,
         logistics: &mut ShipmentSystem,
@@ -318,7 +322,8 @@ impl DemandSystem {
             &mut execution.book,
             &mut execution.reservations,
             allocator,
-            zoning,
+            profiles,
+            parcels,
             network,
             graph,
             logistics,
@@ -427,7 +432,7 @@ impl DemandSystem {
         action: &DemandSpawnAction,
         permit: SpawnPermit,
         allocator: &BuildingAllocator,
-        zoning: &ZoningSystem,
+        parcels: Option<&crate::simulation::parcels::book::ParcelBook>,
         graph: &RegionGraph,
         network: &TransitNetwork,
     ) -> Result<(), StartRefusal> {
@@ -454,7 +459,7 @@ impl DemandSystem {
         let entrance = allocator.demand_site_entrance(
             action.parcel_id,
             &action.asset_id,
-            zoning,
+            parcels,
             graph,
             &network.lane_system,
         );
@@ -479,6 +484,7 @@ impl DemandSystem {
 
     /// Test driver: proves the planning slot's permits for `queue`, in queue order, on the
     /// census `households` publishes, with the workforce counted now, and closes the epoch.
+    /// `parcels` is the land book `SimCore` passes (`None` for a town on zoning lots).
     #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn permits_for_test(
@@ -486,7 +492,8 @@ impl DemandSystem {
         queue: &[(ZoneType, &DemandSpawnAction)],
         allocator: &BuildingAllocator,
         households: &mut HouseholdSystem,
-        zoning: &ZoningSystem,
+        profiles: &ZoningProfileRegistry,
+        parcels: Option<&crate::simulation::parcels::book::ParcelBook>,
         graph: &RegionGraph,
         network: &TransitNetwork,
         logistics: &mut ShipmentSystem,
@@ -495,7 +502,8 @@ impl DemandSystem {
         now: u64,
     ) -> Vec<Option<ConstructionPermit>> {
         let permits = self.open_permits_for_test(
-            queue, allocator, households, zoning, graph, network, logistics, policy, treasury, now,
+            queue, allocator, households, profiles, parcels, graph, network, logistics, policy,
+            treasury, now,
         );
         self.close_construction_epoch(households, allocator, graph);
         permits
@@ -509,7 +517,8 @@ impl DemandSystem {
         queue: &[(ZoneType, &DemandSpawnAction)],
         allocator: &BuildingAllocator,
         households: &mut HouseholdSystem,
-        zoning: &ZoningSystem,
+        profiles: &ZoningProfileRegistry,
+        parcels: Option<&crate::simulation::parcels::book::ParcelBook>,
         graph: &RegionGraph,
         network: &TransitNetwork,
         logistics: &mut ShipmentSystem,
@@ -519,7 +528,7 @@ impl DemandSystem {
     ) -> Vec<Option<ConstructionPermit>> {
         self.set_queued_construction_with_entrances(
             allocator,
-            zoning,
+            parcels,
             now,
             queue.iter().enumerate().map(|(index, &(zone, action))| {
                 (index as u64, now + 1 + index as u64, zone, action)
@@ -528,7 +537,7 @@ impl DemandSystem {
                 allocator.demand_site_entrance(
                     action.parcel_id,
                     &action.asset_id,
-                    zoning,
+                    parcels,
                     graph,
                     &network.lane_system,
                 )
@@ -543,7 +552,8 @@ impl DemandSystem {
         );
         // Fixtures build their census with `JobFunding::refresh` at a minute of their own.
         self.lend_construction_epoch(
-            allocator, households, zoning, graph, network, logistics, policy, treasury, now,
+            allocator, households, profiles, parcels, graph, network, logistics, policy, treasury,
+            now,
         );
         queue
             .iter()
@@ -563,14 +573,12 @@ impl DemandSystem {
     #[cfg(test)]
     pub(crate) fn project_proof_for_test(
         &self,
-        parcel: u64,
-        zoning: &ZoningSystem,
+        parcel: crate::simulation::buildings::allocator::LandId,
     ) -> Option<super::supply::ProjectProof> {
         let execution = &self.construction_execution;
         execution.reservations.project_proof_for_test(
             &execution.book,
             parcel,
-            zoning,
             &self.runtime_catalog,
             &self.runtime_tuning,
         )

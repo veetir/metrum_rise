@@ -3,8 +3,8 @@
 //! Structural and semantic asset manifest validation.
 
 use super::{
-    Anchor, AnchorStreet, AnchorType, AssetManifest, BuildingData, LodEntry, MeshPart, PlacementMode,
-    SiteSurface, ZoneClass,
+    Anchor, AnchorType, AssetManifest, BuildingData, LodEntry, MAIN_ENTRANCE, MeshPart,
+    PlacementMode, SiteSurface, ZoneClass,
 };
 use crate::assets::{ManifestError, is_valid_asset_id};
 
@@ -108,12 +108,6 @@ impl AssetManifest {
                 validate_building_frontage_forward(&self.asset_id, frontage_forward)?;
             }
             let frontage_forward = self.building_frontage_forward();
-            if b.effective_min_zone_width_cells() == 0 || b.effective_min_zone_depth_cells() == 0 {
-                return Err(ManifestError::Validation(format!(
-                    "asset_id '{}': min_zone_width_cells and min_zone_depth_cells must be > 0",
-                    self.asset_id
-                )));
-            }
             match b.placement_mode {
                 PlacementMode::ZonedPrivate => {
                     if b.extractor.is_some() || b.field.is_some() {
@@ -172,12 +166,6 @@ impl AssetManifest {
                     }
                 }
                 PlacementMode::Explicit => {
-                    if b.corner_side.is_some() {
-                        return Err(ManifestError::Validation(format!(
-                            "asset_id '{}': corner_side is for zoned_private buildings only",
-                            self.asset_id
-                        )));
-                    }
                     if b.zone_type.is_some() || b.density.is_some() {
                         return Err(ManifestError::Validation(format!(
                             "asset_id '{}': explicit buildings must not declare zone_type or density",
@@ -236,17 +224,13 @@ impl AssetManifest {
             let mut main_entrance_count = 0usize;
             for anchor in &self.anchors {
                 validate_building_anchor_position(&self.asset_id, b, anchor)?;
-                validate_anchor_street(&self.asset_id, b, anchor)?;
                 match anchor.anchor_type {
-                    AnchorType::Entrance if anchor.name == "main" => {
+                    AnchorType::Entrance if anchor.name == MAIN_ENTRANCE => {
                         main_entrance_count += 1;
                     }
-                    AnchorType::Entrance => {
-                        return Err(ManifestError::Validation(format!(
-                            "asset_id '{}': additional entrance anchor '{}' is not allowed on building assets; use type = \"driveway\", \"parking\", or \"loading_bay\" for site access points",
-                            self.asset_id, anchor.name
-                        )));
-                    }
+                    AnchorType::Entrance => validate_dwelling_entrance(self, b, anchor)?,
+                    AnchorType::LoadingDoor => validate_loading_door(&self.asset_id, anchor)?,
+                    AnchorType::ServiceDoor => validate_service_door(self, anchor)?,
                     AnchorType::Driveway => {
                         validate_positive_anchor_field(
                             &self.asset_id,
@@ -327,9 +311,132 @@ impl AssetManifest {
                 self.asset_id
             )));
         }
+        if let Some(line) = self.prop_line() {
+            line.validate(&self.asset_id)?;
+        }
+        if let Some(prop) = &self.prop
+            && let Some(yard) = &prop.yard
+        {
+            if prop.line.is_some() {
+                return Err(ManifestError::Validation(format!(
+                    "asset_id '{}': a prop is a line piece or a yard prop, not both",
+                    self.asset_id
+                )));
+            }
+            yard.validate(&self.asset_id, prop.bounding_size_m)?;
+        }
 
         Ok(())
     }
+}
+
+// An entrance other than the main one (`PARCEL-13` round P13f): one a dwelling, on a building of
+// several dwellings, named, its name unique among the entrances, and no more entrances than
+// households, the main one among them. The main entrance stays the one `entrance` named `main`,
+// so `main_entrance_anchor` answers as before for every asset. O(anchors).
+fn validate_dwelling_entrance(
+    manifest: &AssetManifest,
+    building: &BuildingData,
+    anchor: &Anchor,
+) -> Result<(), ManifestError> {
+    let fail = |message: String| {
+        Err(ManifestError::Validation(format!(
+            "asset_id '{}': entrance anchor '{}' {message}",
+            manifest.asset_id, anchor.name
+        )))
+    };
+    let households = building.effective_household_capacity();
+    if households < 2 {
+        return fail(format!(
+            "is not allowed: a building states one entrance, named \"{MAIN_ENTRANCE}\", unless it holds several dwellings (one entrance a dwelling); use type = \"driveway\", \"parking\", \"loading_bay\" or \"loading_door\" for other access points"
+        ));
+    }
+    if anchor.name.trim().is_empty() {
+        return fail("needs a name: each dwelling's entrance is named".into());
+    }
+    let named = (manifest.entrances()).filter(|a| a.name.trim() == anchor.name.trim()).count();
+    if named > 1 {
+        return fail(format!("is named by {named} entrances; give each its own name"));
+    }
+    let entrances = manifest.entrances().count();
+    if entrances > households as usize {
+        return fail(format!(
+            "is one of {entrances} entrances on a building of {households} households: at most one a dwelling"
+        ));
+    }
+    if anchor.width_m.is_some() || anchor.length_m.is_some() || anchor.vehicle_class.is_some() {
+        return fail("has a width, length or vehicle_class, which a dwelling's entrance does not carry".into());
+    }
+    Ok(())
+}
+
+/// The narrowest loading door: the freight class's body (`parking/validation.rs` `CLASS_TABLE`),
+/// whose tail stands at the door.
+pub(crate) fn min_loading_door_width_m() -> f32 {
+    crate::simulation::parking::validation::ProofClass::Freight.proof().body_width
+}
+
+// A loading door (`PARCEL-13` round P13f): a horizontal forward out of its wall, a width a truck's
+// tail fits ([`min_loading_door_width_m`]), class `freight` or none, and nothing of a bay (its
+// length, routes, exit and stand belong to the dock the recipe makes; `validate_anchor_route`
+// refuses the routes, exit and stand). On the wall within `DOOR_WALL_TOLERANCE_M` needs the
+// model's bounds: the asset tool's check and the draft's acceptance test it. O(1).
+fn validate_loading_door(asset_id: &str, anchor: &Anchor) -> Result<(), ManifestError> {
+    let fail = |message: String| {
+        Err(ManifestError::Validation(format!(
+            "asset_id '{asset_id}': loading_door anchor '{}' {message}",
+            anchor.name
+        )))
+    };
+    let least = min_loading_door_width_m();
+    match anchor.width_m {
+        Some(width) if width.is_finite() && width >= least => {}
+        width => {
+            return fail(format!(
+                "has width_m {width:?}: a loading door needs a width of at least {least} m, the freight body's"
+            ));
+        }
+    }
+    if anchor.forward[1].abs() > ANCHOR_FORWARD_UNIT_EPS {
+        return fail("must face horizontally out of its wall".into());
+    }
+    if anchor.length_m.is_some() {
+        return fail("has a length_m: a loading door is a door; the recipe makes its dock".into());
+    }
+    if (anchor.vehicle_class.as_deref()).is_some_and(|class| class.trim() != "freight") {
+        return fail("has a vehicle_class other than freight".into());
+    }
+    Ok(())
+}
+
+// A service door (`PARCEL-13` round P13m): a walked door of the ground storey other than an
+// entrance, named (unique among the service doors), facing horizontally out of its wall, with
+// nothing but its point and facing (no width, length, class or street; `validate_anchor_route`
+// refuses the routes, exit and stand). On the wall within `DOOR_WALL_TOLERANCE_M` needs the
+// model's bounds: the asset tool's check and the draft's acceptance test it. O(anchors).
+fn validate_service_door(manifest: &AssetManifest, anchor: &Anchor) -> Result<(), ManifestError> {
+    let fail = |message: String| {
+        Err(ManifestError::Validation(format!(
+            "asset_id '{}': service_door anchor '{}' {message}",
+            manifest.asset_id, anchor.name
+        )))
+    };
+    if anchor.name.trim().is_empty() {
+        return fail("needs a name: each service door is named".into());
+    }
+    let named = (manifest.anchors.iter())
+        .filter(|a| a.anchor_type == AnchorType::ServiceDoor && a.name.trim() == anchor.name.trim())
+        .count();
+    if named > 1 {
+        return fail(format!("is named by {named} service doors; give each its own name"));
+    }
+    if anchor.forward[1].abs() > ANCHOR_FORWARD_UNIT_EPS {
+        return fail("must face horizontally out of its wall".into());
+    }
+    if anchor.width_m.is_some() || anchor.length_m.is_some() || anchor.vehicle_class.is_some() {
+        return fail("has a width, length or vehicle_class, which a service door does not carry".into());
+    }
+    Ok(())
 }
 
 fn validate_positive_anchor_field(
@@ -620,9 +727,7 @@ fn validate_building_site_anchor_footprint(
     Ok(())
 }
 
-// A Driveway lies on the lot edge of the street it serves, pointing into the lot: the frontage
-// edge, or on a corner asset the side street's edge (`ZONE-15`). A side-street Driveway needs
-// the frontage declared, since without it the first Driveway's direction would set the front.
+// A Driveway lies on the lot's frontage edge, pointing into the lot.
 fn validate_building_driveway_frontage_edge(
     manifest: &AssetManifest,
     building: &BuildingData,
@@ -639,8 +744,7 @@ fn validate_building_driveway_frontage_edge(
             asset_id, frontage_forward
         )));
     };
-    let Some(street) = manifest.lot_edge_street(anchor.position, ANCHOR_FRONTAGE_EDGE_EPS_M)
-    else {
+    if !manifest.on_front_edge(anchor.position, ANCHOR_FRONTAGE_EDGE_EPS_M) {
         let edge_distance = if edge_axis_x {
             half_lot_width
         } else {
@@ -653,54 +757,17 @@ fn validate_building_driveway_frontage_edge(
             if edge_axis_x { "x" } else { "z" },
             outward_sign * edge_distance
         )));
-    };
-    if street == AnchorStreet::Side && building.frontage_forward.is_none() {
-        return Err(ManifestError::Validation(format!(
-            "asset_id '{}': driveway anchor '{}' on the side street needs the building's frontage_forward",
-            asset_id, anchor.name
-        )));
     }
-    let edge = match street {
-        AnchorStreet::Front => "frontage edge",
-        AnchorStreet::Side => "side street edge",
-    };
     let [forward_x, _, forward_z] = anchor.forward;
     let horizontal_len = (forward_x * forward_x + forward_z * forward_z).sqrt();
-    let inward_dot = manifest.street_edge(street).map_or(0.0, |(outward, _)| {
+    let inward_dot = manifest.front_edge().map_or(0.0, |(outward, _)| {
         -(forward_x * outward[0] + forward_z * outward[1]) / horizontal_len
     });
     if horizontal_len <= ANCHOR_FORWARD_UNIT_EPS || inward_dot < 1.0 - ANCHOR_FORWARD_UNIT_EPS {
         return Err(ManifestError::Validation(format!(
-            "asset_id '{}': driveway anchor '{}' must point inward from the {edge}",
+            "asset_id '{}': driveway anchor '{}' must point inward from the frontage edge",
             asset_id, anchor.name
         )));
-    }
-    Ok(())
-}
-
-// `street` belongs to a corner asset's main entrance (`ZONE-15`): a Driveway's street is the lot
-// edge it lies on, and an ordinary asset has no side street.
-fn validate_anchor_street(
-    asset_id: &str,
-    building: &BuildingData,
-    anchor: &Anchor,
-) -> Result<(), ManifestError> {
-    let Some(street) = anchor.street else {
-        return Ok(());
-    };
-    let fail = |message: &str| {
-        Err(ManifestError::Validation(format!(
-            "asset_id '{asset_id}': anchor '{}' {message}",
-            anchor.name
-        )))
-    };
-    if anchor.anchor_type != AnchorType::Entrance {
-        return fail(
-            "has a street, which only the main entrance carries: a Driveway's street is the lot edge it lies on",
-        );
-    }
-    if street == AnchorStreet::Side && building.corner_side.is_none() {
-        return fail("opens onto the side street, which needs the building's corner_side");
     }
     Ok(())
 }
@@ -737,7 +804,7 @@ fn validate_building_site_surface(
     // Each vertex's distance behind the front line: the nearest must lie on it, the farthest
     // at least `SETBACK_MIN_RUN_M` behind it.
     let (nearest, farthest) = manifest
-        .street_edge(AnchorStreet::Front)
+        .front_edge()
         .map(|(n, d)| {
             surface.vertices.iter().fold((f32::MAX, f32::MIN), |(near, far), v| {
                 let behind = d - (n[0] * v[0] + n[1] * v[1]);

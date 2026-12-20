@@ -95,29 +95,33 @@ pub(crate) struct RoadToolBridge {
 }
 
 // The standing preview: its typed outcome, which every decision on it reads, the number it was
-// handed out with and the lots it outlines (`ROAD-112` round R2-10: the frame's display reads
-// these, typed), and its dictionary (`road_tool_preview`: tests, probes, the metrics and the
-// graded renderer, which reads its graded keys; a click returns it; a refused commit's display
-// replaces it). The bridge reads the dictionary once, for the lots.
+// handed out with and the built parcels it highlights (`ROAD-112` round R2-10: the frame's
+// display reads these, typed), and its dictionary (`road_tool_preview`: tests, probes, the
+// metrics and the graded renderer, which reads its graded keys; a click returns it; a refused
+// commit's display replaces it). The bridge reads the dictionary once, for the built parcels.
 struct StandingPreview {
     outcome: PreviewOutcome,
     dictionary: VarDictionary,
     // `sequence` (0 until handed out).
     sequence: i64,
-    // `demolish_lots`, four corners a lot (`ZONE-09`); empty without.
-    lots: PackedVector3Array,
+    // `demolish_parcels` and `demolish_parcel_lines`: the built parcels it takes as a triangle
+    // list and their outlines as line pairs (`PARCEL-10`); empty without.
+    parcels: [PackedVector3Array; 2],
 }
 
 impl StandingPreview {
     fn new(outcome: PreviewOutcome, dictionary: VarDictionary) -> Self {
-        let lots = (dictionary.get("demolish_lots"))
-            .and_then(|lots| lots.try_to::<PackedVector3Array>().ok())
-            .unwrap_or_default();
+        let points = |key: &str| {
+            (dictionary.get(key))
+                .and_then(|points| points.try_to::<PackedVector3Array>().ok())
+                .unwrap_or_default()
+        };
+        let parcels = [points("demolish_parcels"), points("demolish_parcel_lines")];
         Self {
             outcome,
             dictionary,
             sequence: 0,
-            lots,
+            parcels,
         }
     }
 }
@@ -149,8 +153,8 @@ impl PreviewKey {
 #[godot_api(secondary)]
 impl SimulationNode {
     /// The road tool's pointer moved: a camera ray (`ROAD-112`; a click's, which can arrive before
-    /// the frame's tick, and tests). Shift frees the cursor of the angle lock, guide lines, the
-    /// zoning grid and the length step; Ctrl breaks the joint of a freeform handle being dragged.
+    /// the frame's tick, and tests). Shift frees the cursor of the angle lock, guide lines and
+    /// the length step; Ctrl breaks the joint of a freeform handle being dragged.
     /// Returns the resolved cursor, or `null` while no pointer has met a surface. Reads the
     /// published view only; allocates nothing once the session's buffers have grown.
     #[func]
@@ -258,14 +262,14 @@ impl SimulationNode {
     }
 
     /// Turns one road tool option on or off by code (round R2-2, F19): 0 network snap, 1 guide
-    /// lines, 2 the zoning grid, 3 continuous, 4 straight grade (U3: the grade line between the
-    /// ends' heights even with both handles on their supports). False for an unknown code.
+    /// lines, 3 continuous, 4 straight grade (U3: the grade line between the ends' heights even
+    /// with both handles on their supports); 2, the zoning grid until `PARCEL-12` round Z1b, is
+    /// unknown now. False for an unknown code.
     #[func]
     pub fn road_tool_set_flag(&mut self, code: i64, enabled: bool) -> bool {
         let option = match code {
             0 => RoadToolOption::NetworkSnap(enabled),
             1 => RoadToolOption::GuideLines(enabled),
-            2 => RoadToolOption::ZoningGrid(enabled),
             3 => RoadToolOption::Continuous(enabled),
             4 => RoadToolOption::StraightGrade(enabled),
             _ => return false,
@@ -336,8 +340,7 @@ impl SimulationNode {
     /// grass, 3 kerbed paving), `median_width` (metres, 0 without), `parking` (bit 0 the left
     /// kerb, bit 1 the right), `speed_kmh`, `sidewalks` (0 none, 1 left, 2 right, 3 both),
     /// `zoning`, `street_lights`, the snapping options `network_snap`, `guide_lines`,
-    /// `zoning_grid`, `angle_step_deg` and `length_step_m` (0 for off), `continuous` and
-    /// `straight_grade`.
+    /// `angle_step_deg` and `length_step_m` (0 for off), `continuous` and `straight_grade`.
     #[func]
     pub fn road_tool_intent(&self) -> VarDictionary {
         let session = &self.road_tool_session.session;
@@ -359,7 +362,6 @@ impl SimulationNode {
             "street_lights": spec.attributes.street_lights,
             "network_snap": snap.network,
             "guide_lines": snap.guides,
-            "zoning_grid": snap.grid,
             "angle_step_deg": snap.angle_step_deg.unwrap_or(0.0),
             "length_step_m": snap.length_step_m.unwrap_or(0.0),
             "continuous": session.continuous(),
@@ -373,7 +375,7 @@ impl SimulationNode {
     /// acknowledgement, 3 a freeform draft's edit phase), `placed` (points down), `mode` (0
     /// straight, 1 simple curve, 2 complex curve, 3 freeform), `continuous`, `cursor` and
     /// `cursor_valid`, `snap` (what took the cursor: `free`, `node`, `edge`, `guide`,
-    /// `guide_corner`, `grid`, `angle`, `angle_edge`, `angle_guide`, `angle_grid`, `border`,
+    /// `guide_corner`, `angle`, `angle_edge`, `angle_guide`, `border`,
     /// `self`), `points` (the stroke of this pose, empty without one), `refusal` (why the draft
     /// has no stroke: `too_short`, `fold_back`, `full_turn`, `no_biarc`, `road_tight_curve`, else
     /// ""), `hud` (`length_m`, `bearing_deg`, `start_angle_deg` and `end_angle_deg` (-1 for
@@ -1013,12 +1015,9 @@ fn snap_key(kind: SnapKind) -> &'static str {
         SnapKind::Edge => "edge",
         SnapKind::Guide => "guide",
         SnapKind::GuideCorner => "guide_corner",
-        SnapKind::Grid => "grid",
         SnapKind::Angle => "angle",
         SnapKind::AngleEdge => "angle_edge",
         SnapKind::AngleGuide => "angle_guide",
-        SnapKind::AngleGrid => "angle_grid",
-        SnapKind::GridEdge => "grid_edge",
         SnapKind::Border => "border",
         SnapKind::SelfPoint => "self",
     }

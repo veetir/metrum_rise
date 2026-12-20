@@ -53,14 +53,27 @@ varying flat float draw_fade;
 #include "res://scripts/shaders/floor_fade.gdshaderinc"
 #include "res://scripts/shaders/terrain_brush.gdshaderinc"
 #include "res://scripts/shaders/vegetation_brush.gdshaderinc"
-#include "res://scripts/shaders/zoning_ground.gdshaderinc"
-// The plant's foot, where it reads the zoning overlay: one colour a plant, as grass takes its root's.
-varying vec3 floor_root;
 #include "res://scripts/shaders/vegetation_wind.gdshaderinc"
 // An upright floor plant's height in its model's metres, set per draw (understory_floor.gd
 // _finish): above 0 it bends in the wind as the grass does (floor_wind_bend); rocks, mats and
 // the floating lilies keep 0 and hold still.
 instance uniform float floor_sway_height_m = 0.0;
+#endif
+// A fence piece's tier only (window_materials.gd `create`'s `tier_band_m`, `PARCEL-13` round
+// P13w): the fence layer writes a chunk's pieces to every tier's batch, and each tier keeps the
+// pieces whose own distance from the main camera lies in its band, `[x, y)`, as the parked cars'
+// tiers do (`RENDER-69`).
+#ifdef WINDOW_TIER_BAND
+uniform vec2 tier_band_m = vec2(0.0, 1.0e30);
+#endif
+// The chain link's far coverage only (window_materials.gd `create`'s `screen_door`, `PARCEL-13`
+// round P13w, from the manifest's `[prop.line.cutout]`): `x` the tile's coverage at mip 0, `y` the
+// texels one diamond spans. The threshold is the agents' screen-space dither.
+#ifdef WINDOW_SCREEN_DOOR
+uniform vec2 cutout_facts = vec2(0.18, 32.0);
+#ifndef AGENT_DRAW_FADE
+#include "res://scripts/shaders/agent_draw_fade.gdshaderinc"
+#endif
 #endif
 // Distant hedge runs only (window_materials.gd `create`'s `follows_ground`, `TERRAIN-74`).
 #ifdef WINDOW_FOLLOWS_GROUND
@@ -100,7 +113,14 @@ void vertex() {
 	if (!floor_fade_keeps(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz)) {
 		VERTEX = vec3(0.0);
 	}
-	floor_root = MODEL_MATRIX[3].xyz;
+#endif
+#ifdef WINDOW_TIER_BAND
+	// Another tier's piece (the main camera's distance, so the shadow passes keep the tier the
+	// main view draws): every triangle collapses to the origin and rasterizes nothing.
+	float tier_eye = distance(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
+	if (tier_eye < tier_band_m.x || tier_eye >= tier_band_m.y) {
+		VERTEX = vec3(0.0);
+	}
 #endif
 #ifdef AGENT_DRAW_FADE
 	draw_fade = agent_draw_fade(MODEL_MATRIX, MAIN_CAM_INV_VIEW_MATRIX, draw_fade_m);
@@ -164,6 +184,22 @@ void fragment() {
 #ifdef WINDOW_CUTOUT
 	ALPHA_SCISSOR_THRESHOLD = alpha_scissor;
 #endif
+#ifdef WINDOW_SCREEN_DOOR
+	// The chain link at every distance (`PARCEL-13` round P13w). Mip filtering averages a wire's
+	// alpha with the holes round it, so beyond about 25 m the alpha test cut it all away. Where a
+	// pixel spans more than a texel (`rho`, texels a pixel, in this pass's own pixels: the main
+	// view's or a shadow map's), the pixel is kept where its filtered alpha exceeds a stable
+	// screen-space threshold: the kept share is the mean alpha, the tile's coverage, at every mip.
+	// Once a diamond spans under a pixel the threshold meets the tile's coverage itself, a steady
+	// screen-door veil that no longer follows the texture under a moving camera. Nearer, the
+	// alpha test as authored.
+	vec2 cutout_texels = UV * vec2(textureSize(texture_albedo, 0));
+	float rho = max(length(dFdx(cutout_texels)), length(dFdy(cutout_texels)));
+	if (rho > 1.0) {
+		float level = rho >= cutout_facts.y ? cutout_facts.x : base.a;
+		ALPHA = agent_draw_dropped(level, FRAGCOORD.xy) ? 0.0 : 1.0;
+	}
+#endif
 #ifdef WINDOW_HASH
 	ALPHA_HASH_SCALE = 1.0;
 #endif
@@ -176,9 +212,6 @@ void fragment() {
 			NORMAL_MAP, NORMAL_MAP_DEPTH, INV_VIEW_MATRIX, CAMERA_POSITION_WORLD);
 	}
 #ifdef WINDOW_FLOOR_FADE
-	if (zoning_mask_enabled) {
-		apply_zoning_ground(floor_root, CAMERA_POSITION_WORLD, ALBEDO, EMISSION);
-	}
 	if (vegetation_brush_enabled) {
 		apply_vegetation_brush((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xz, ALBEDO, EMISSION);
 	}

@@ -637,7 +637,7 @@ impl SimCore {
         let Some(mut stroke) = self.game_terrain_stroke.take() else {
             return 0;
         };
-        self.adopt_pending_cell_lots();
+        self.adopt_book_and_seal_take();
         let status = stroke.sweep(self, pos, elapsed);
         self.game_terrain_stroke = Some(stroke);
         status
@@ -731,6 +731,9 @@ impl SimCore {
         if self.record_game_terrain_stroke(Box::new(heights)) {
             self.finish_game_terrain_dependents(bounds);
         }
+        // The yards over the changed ground (round YD2, marked by the payload bounds' base
+        // record), or over the ground a refused stroke's undo restored.
+        self.publish_pending_yards();
         true
     }
 
@@ -820,31 +823,18 @@ impl SimCore {
         if edges.is_empty() {
             return Ok(edges);
         }
-        // The parcels on the moved roads keep their plan place: their fractions of the roads'
-        // new 3D lengths are re-expressed, so a load rebuilds them where they stand (`SAVE-13`).
-        // The undo restores them after its graph checkpoint, the redo re-expresses them again.
-        let parcels = self
-            .zoning
-            .parcels_on_moved_profiles(&self.region_graph, edges.iter().copied());
-        let previous = self.set_parcel_geometries(&parcels);
         self.push_undo_snapshot(crate::nodes::sim::core::SimulationSnapshot {
             roadbed: None,
             graded: None,
             terrain: None,
             water: None,
             trans_graph: Some(checkpoint),
-            zoning: None,
-            cells: None,
-            alignments: None,
-            runtime: (!previous.is_empty()).then_some(
-                crate::nodes::sim::core::SimulationRuntimeSnapshot::ParcelGeometries(previous),
-            ),
+            runtime: None,
             group: 0,
             charged: 0.0,
+            taken: Default::default(),
         });
         self.schedule_cch_rebuild_of_live_graph();
-        self.zoning
-            .mark_cell_lots_for_roads(&self.region_graph, edges.iter().copied());
         self.transit_network
             .mark_surface_dirty_from_sets(&edges, &nodes);
         self.mark_local_network_render_dirty();
@@ -868,6 +858,11 @@ impl SimCore {
     // group (`reseat_support_heights`); one with no allowed height keeps its own and the stroke
     // stands (D3). Their old heights go on the stroke's undo group. O(buildings fronting the
     // moved roads × one support solve) through the 512 m chunks, independent of the city.
+    // Then the ramps of every site near the moved roads' pieces resolve again (`TERRAIN-92`), a
+    // house that kept its height among them: its street moved under its ramps. The same step as
+    // the roadbed publication's (`resolve_site_ramps_near` over the pieces it will take), so
+    // that publication finds them fresh; O(sites within the ramp reach of the moved pieces ×
+    // one ramp resolve) through the 64 m site cells, following the roads the release moved.
     fn reseat_buildings_on_followed_roads(&mut self, edges: &HashSet<usize>) {
         if edges.is_empty() {
             return;
@@ -876,24 +871,33 @@ impl SimCore {
         let candidates =
             self.allocator
                 .buildings_fronting("re-seat", &self.region_graph, edges, edges, cell_m);
-        if candidates.is_empty() {
-            return;
-        }
-        let environment = crate::simulation::buildings::allocator::BuildingSiteEnvironment {
-            road_surface: &self.transit_network.roadbed,
-            terrain: &self.heightmap,
+        let old = if candidates.is_empty() {
+            Vec::new()
+        } else {
+            let environment = crate::simulation::buildings::allocator::BuildingSiteEnvironment {
+                road_surface: &self.transit_network.roadbed,
+                terrain: &self.heightmap,
+                parcels: None,
+            };
+            self.allocator.reseat_support_heights(
+                &candidates,
+                cell_m,
+                &self.region_graph,
+                environment,
+            )
         };
-        let old = self.allocator.reseat_support_heights(
-            &candidates,
-            cell_m,
-            &self.region_graph,
-            environment,
+        let roadbed = &self.transit_network.roadbed;
+        let ramps = self.allocator.resolve_site_ramps_near(
+            roadbed.pending_terrain_piece_bounds().iter().copied(),
+            roadbed,
         );
-        if old.is_empty() {
+        if old.is_empty() && ramps == 0 {
             return;
         }
         self.publish_pending_building_site_changes();
-        self.push_building_support_undo(old);
+        if !old.is_empty() {
+            self.push_building_support_undo(old);
+        }
     }
 
     // The buildings' old support heights as one undo record, by stable handle: the simulation
@@ -913,14 +917,12 @@ impl SimCore {
             terrain: None,
             water: None,
             trans_graph: None,
-            zoning: None,
-            cells: None,
-            alignments: None,
             runtime: Some(
                 crate::nodes::sim::core::SimulationRuntimeSnapshot::BuildingSupports(supports),
             ),
             group: 0,
             charged: 0.0,
+            taken: Default::default(),
         });
     }
 
@@ -942,25 +944,6 @@ impl SimCore {
         self.allocator
             .set_support_heights(&heights, self.config.zone_cell_m);
         self.publish_pending_building_site_changes();
-    }
-
-    // Gives the parcels of `rows` their geometry there and moves their buildings with them
-    // (`SAVE-13`); returns the geometries they had. O(rows).
-    pub(in crate::nodes::sim) fn set_parcel_geometries(
-        &mut self,
-        rows: &[(
-            crate::simulation::zoning::ParcelId,
-            crate::simulation::zoning::ParcelGeometry,
-        )],
-    ) -> Vec<(
-        crate::simulation::zoning::ParcelId,
-        crate::simulation::zoning::ParcelGeometry,
-    )> {
-        let previous = self.zoning.set_parcel_geometries(rows);
-        let ids: Vec<_> = rows.iter().map(|&(id, _)| id).collect();
-        self.allocator
-            .follow_parcel_geometries(&ids, &self.region_graph, &self.zoning);
-        previous
     }
 
     /// Restores the rectangle captured by gameplay terrain history.
@@ -995,9 +978,7 @@ impl SimCore {
         // The editor re-grades the whole RegionGraph with sync_to_terrain. Gameplay keeps the
         // source under road beds unless "Roads follow" moved the roads locally at release, and
         // that move placed their doors itself (`place_doors_on_lifted_lanes`). Entrances read
-        // no terrain, so the stroke rebuilds none: only the cell lots it marked dirty refresh,
-        // O(the stroke's lot regions), independent of the city (`TERRAIN-67`).
-        self.prepare_cell_lots_internal();
+        // no terrain, so the stroke rebuilds none (`TERRAIN-67`).
         // The authored water follows the changed ground in place (`TERRAIN-37`/`38`).
         let water_before = self.watermap.baseline_depth_snapshot();
         self.refresh_authored_water_after_terrain_change();

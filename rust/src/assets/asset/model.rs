@@ -198,8 +198,9 @@ pub struct Anchor {
     /// How a truck stands in a loading bay (`PARK-23`). Absent: `nose_in`.
     #[serde(default)]
     pub stand: Option<BayStand>,
-    /// The street a corner asset's main entrance opens onto (`ZONE-15`). Absent: the front
-    /// street. Only the main entrance carries it; a Driveway's street is the lot edge it lies on.
+    /// A retired key (`PARCEL-12` round ZA1b): the street a corner asset's main entrance opened
+    /// onto (`ZONE-15`). Still parsed, so packs written before its removal keep loading, and
+    /// read by nothing: every anchor serves the front street.
     #[serde(default)]
     pub street: Option<AnchorStreet>,
 }
@@ -209,16 +210,10 @@ impl Anchor {
     pub fn backs_in(&self) -> bool {
         self.stand == Some(BayStand::TailIn)
     }
-
-    /// Whether this anchor names the side street (`ZONE-15`): a corner asset's main entrance
-    /// with `street = "side"`.
-    pub fn on_side_street(&self) -> bool {
-        self.street == Some(AnchorStreet::Side)
-    }
 }
 
-/// One of a corner lot's two streets (`ZONE-15`): the front street a building faces, or the side
-/// street along its lot side (`corner_side`).
+/// The values of an anchor's retired `street` key (`ZONE-15`, retired by `PARCEL-12` round
+/// ZA1b): the front street a building faces, or a corner lot's side street.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AnchorStreet {
@@ -226,16 +221,6 @@ pub enum AnchorStreet {
     Front,
     /// The side street of a corner asset.
     Side,
-}
-
-impl AnchorStreet {
-    /// The manifest's key for this street, `"front"` or `"side"`.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Front => "front",
-            Self::Side => "side",
-        }
-    }
 }
 
 /// How a truck stands in a loading bay (`PARK-23`). Either way it travels the same proven way in
@@ -262,6 +247,17 @@ pub enum AnchorType {
     Parking,
     /// Freight or service vehicle stop position inside a building lot.
     LoadingBay,
+    /// A door a truck is loaded at (`PARCEL-13` round P13f, `docs/parcels.md` section 21.5): at
+    /// ground level on the building's wall, `forward` out of the wall, `width_m` its clear width.
+    /// The building's own, read by a generated plot's recipe, which makes the dock in front of
+    /// it; no lot stop of its own (an authored site keeps its `loading_bay`).
+    LoadingDoor,
+    /// A walked door of the ground storey other than an entrance (`PARCEL-13` round P13m,
+    /// `docs/parcels.md` section 21.5): a house's back or side door, a shop's staff door, a row
+    /// house's door to its garden; the model's facts' `service` doors. At ground level on the
+    /// building's wall, `forward` out of the wall, named. A generated plot's recipe paves a path
+    /// to it; walkers keep the main entrance, so it has no way of its own.
+    ServiceDoor,
 }
 
 /// Material for an authored building yard surface.
@@ -330,6 +326,11 @@ impl SiteSurfaceEdge {
     }
 }
 
+// The material of every paved piece of a generated plot (`docs/parcels.md` section 21.2): the
+// asphalt the sidewalks are drawn in (`WorldMaterials.site_asphalt_material`), for now the one
+// default; an authored site keeps the materials its manifest states.
+const GENERATED_PAVING: SiteSurfaceMaterial = SiteSurfaceMaterial::Asphalt;
+
 impl SiteSurface {
     /// The surface's edge: the authored one, else a kerb for asphalt and a flush row for
     /// concrete (`RENDER-83`, decision D1).
@@ -338,6 +339,31 @@ impl SiteSurface {
             SiteSurfaceMaterial::Asphalt => SiteSurfaceEdge::Kerb,
             SiteSurfaceMaterial::Concrete => SiteSurfaceEdge::Flush,
         })
+    }
+
+    /// A surface made by code rather than read from a manifest: a generated plot's paving
+    /// (`docs/parcels.md` section 21.3). Every piece is laid in [`GENERATED_PAVING`], so a yard
+    /// is one material that meets the sidewalk without a change of look; `class` is the
+    /// recipe's kind of piece and picks only the edge, the default of that material (a kerb
+    /// round a drive or court, a flush row round a walk or path). O(1).
+    pub(crate) fn generated(
+        class: SiteSurfaceMaterial,
+        name: &str,
+        vertices: Vec<[f32; 2]>,
+        setback: bool,
+    ) -> SiteSurface {
+        let edge = match class {
+            SiteSurfaceMaterial::Asphalt => SiteSurfaceEdge::Kerb,
+            SiteSurfaceMaterial::Concrete => SiteSurfaceEdge::Flush,
+        };
+        SiteSurface {
+            material: GENERATED_PAVING,
+            name: name.to_owned(),
+            _retired_y_m: IgnoredAny,
+            vertices,
+            edge: Some(edge),
+            setback,
+        }
     }
 }
 
@@ -379,6 +405,14 @@ pub struct PropData {
     pub snap_mode: SnapMode,
     /// How the prop interacts with terrain geometry.
     pub terrain_behavior: TerrainBehavior,
+    /// The prop's place in a line (`[prop.line]`, `PARCEL-13` round P13v): a fence's bay, post
+    /// or gate. Absent for a free-standing prop.
+    #[serde(default)]
+    pub line: Option<super::line::PropLine>,
+    /// The prop's place in a house's back yard (`[prop.yard]`, `PARCEL-13` round P13x): a grill
+    /// shelter, a playhouse, a swing, a trampoline. Absent for every other prop.
+    #[serde(default)]
+    pub yard: Option<super::yard_prop::PropYard>,
 }
 
 // ── Top-level AssetManifest ───────────────────────────────────────────────────

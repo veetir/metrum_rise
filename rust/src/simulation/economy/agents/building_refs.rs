@@ -633,6 +633,11 @@ impl AgentSystem {
             household_targets.insert(household_id, target_home);
         }
 
+        // A trip is planned only on the routing hierarchy of the graph it walks (`TRAFFIC-47`):
+        // a road edit's take removes buildings after the edit changed the graph and before its
+        // routing rebuild is installed (`cch_current` is false), so those occupants leave at the
+        // street with no route and the agent tick plans their trips after the adoption. O(1).
+        let routing = transit_network.cch_current();
         // Most business removals only need trips home. Resolve a border exit once,
         // and only if a physically displaced occupant has no surviving home.
         let mut border_plan = None;
@@ -660,23 +665,27 @@ impl AgentSystem {
 
             if self.agents.current_building[agent_idx] == building_id {
                 if home_after_removal < allocator.buildings.len() {
-                    if let Some(plan) = plan_building_origin_trip(
-                        building_id,
-                        home_after_removal,
-                        ACTIVITY_HOME,
-                        // A displaced resident walks; its persistent car remains at its bay.
-                        // Freight/immigration keep the legacy carrier path until round 2b.
-                        self.agents.has_car[agent_idx] && self.agents.parking_trip[agent_idx].vehicle.is_none(),
-                        allocator,
-                        transit_network,
-                        graph,
-                        &self.pathfind_count,
-                    ) && self.start_building_origin_plan_on_network(
-                        agent_idx,
-                        plan,
-                        transit_network,
-                        graph,
-                    ) {
+                    if routing
+                        && let Some(plan) = plan_building_origin_trip(
+                            building_id,
+                            home_after_removal,
+                            ACTIVITY_HOME,
+                            // A displaced resident walks; its persistent car remains at its bay.
+                            // Freight/immigration keep the legacy carrier path until round 2b.
+                            self.agents.has_car[agent_idx]
+                                && self.agents.parking_trip[agent_idx].vehicle.is_none(),
+                            allocator,
+                            transit_network,
+                            graph,
+                            &self.pathfind_count,
+                        )
+                        && self.start_building_origin_plan_on_network(
+                            agent_idx,
+                            plan,
+                            transit_network,
+                            graph,
+                        )
+                    {
                         continue;
                     }
                     self.place_agent_at_building_street_handoff(
@@ -688,24 +697,23 @@ impl AgentSystem {
                         transit_network,
                         graph,
                     );
-                } else if let Some(plan) = self.agents.parking_trip[agent_idx]
-                    .vehicle
-                    .is_none()
-                    .then(|| {
-                        // A resident with a persistent car leaves it at its bay here too: the
-                        // shared exit plan drives, and a rehousing on the way ends it at a door.
-                        border_plan
-                            .get_or_insert_with(|| {
-                                self.best_border_exit_plan_from_building(
-                                    building_id,
-                                    allocator,
-                                    transit_network,
-                                    graph,
-                                )
-                            })
-                            .clone()
-                    })
-                    .flatten()
+                } else if let Some(plan) = (routing
+                    && self.agents.parking_trip[agent_idx].vehicle.is_none())
+                .then(|| {
+                    // A resident with a persistent car leaves it at its bay here too: the
+                    // shared exit plan drives, and a rehousing on the way ends it at a door.
+                    border_plan
+                        .get_or_insert_with(|| {
+                            self.best_border_exit_plan_from_building(
+                                building_id,
+                                allocator,
+                                transit_network,
+                                graph,
+                            )
+                        })
+                        .clone()
+                })
+                .flatten()
                 {
                     if !self.start_building_origin_plan_on_network(
                         agent_idx,
@@ -1024,6 +1032,7 @@ impl AgentSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::simulation::buildings::allocator::LandId;
     use crate::assets::AssetManifest;
     use crate::assets::asset::{
         Anchor, AnchorType, BuildingData, MeshPart, PlacementMode, ZoneClass,
@@ -1143,7 +1152,7 @@ mod tests {
             width_cells: 1,
             depth_cells: 1,
             zone_profile_runtime_id: 0,
-            parcel_id: 0,
+            parcel_id: LandId::NONE,
             applicant_seed: 0,
             zone_type: ZoneType::Residential,
             facing_dir: Vector2::new(0.0, -1.0),
@@ -1152,7 +1161,7 @@ mod tests {
             front_gap_m: [0.0; 3],
             is_deserted: false,
             budget_distress: false,
-            side_road: None,
+            plot_choice: None,
             edge_idx,
             side: 1,
             cell_x: 0,

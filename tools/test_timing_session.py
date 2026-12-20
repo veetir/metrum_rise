@@ -438,6 +438,8 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(ts.snapshot_name("populated_city", 30000, None), "populated_city_30000.sqlite")
         self.assertEqual(ts.snapshot_name("populated_city", 30000, "0123456789abcdef0123"),
                          "populated_city_30000_0123456789abcdef.sqlite")
+        self.assertEqual(ts.snapshot_name("populated_city", 30000, "0123456789abcdef0123", "cells"),
+                         "populated_city_cells_30000_0123456789abcdef.sqlite")
 
     def test_meta_and_sweep(self):
         with tempfile.TemporaryDirectory() as directory:

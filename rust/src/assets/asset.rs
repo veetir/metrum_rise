@@ -9,35 +9,43 @@
 mod appearance;
 mod building;
 mod character;
+mod doors;
+pub(crate) mod line;
 pub(crate) mod geometry;
 mod model;
 pub(crate) mod passage;
+mod plot_need;
 pub(crate) mod validation;
 mod vehicle;
 pub(crate) mod walls;
 mod yard_hedge;
 mod yard_planting;
+pub(crate) mod yard_prop;
 
 pub use appearance::{BuildingAppearance, ColourScheme, MaterialOverride, SpawnAppearance};
 pub use building::{
     BuildingData, BuildingExtractorData, BuildingFieldData, CornerSide, PlacementMode, ZoneClass,
 };
 pub use character::{ArchetypeFamily, CharacterData, SkinVariant};
+pub use line::{GateHand, LineCutout, LineFamily, LineGate, LineRole, PropLine, family_issues, family_of};
+pub use doors::{DOOR_WALL_TOLERANCE_M, LoadingDoor, MAIN_ENTRANCE, wall_distance};
 pub use model::{
     Anchor, AnchorStreet, AnchorType, AssetClass, AssetManifest, BayStand, LodEntry, MeshPart, PASSAGE_EAVES_MARGIN_M,
     Passage, PropData, SiteSurface, SiteSurfaceEdge, SiteSurfaceMaterial, SnapMode, TerrainBehavior,
 };
+pub use plot_need::{PlotNeed, ZONE_CELL_MM};
 pub use vehicle::{
     BodyClass, DoorRow, DoorSide, LampColour, LampGroup, LampPosition, MAX_PAINTS, MAX_WHEELS,
     Side, VEHICLE_TIERS, VehicleClass, VehicleData, VehicleDoor, VehicleFamily, VehicleLamp,
     VehiclePaint, VehicleVariant, VehicleWheel,
 };
 pub use yard_hedge::{
-    FRONT_INSET_M, LotEdge, YardHedge, YardHedgeKind, YardHedgeRow, YardLot, plan_yard_hedge,
+    FRONT_INSET_M, LotEdge, YardHedge, YardHedgeKind, YardHedgeRow, YardLot, cut_row, cut_row_least, plan_yard_hedge,
     structure_footprint,
 };
 pub(crate) use yard_hedge::plan_rectangle;
 pub use yard_planting::{YardPlantKind, YardPlanting};
+pub use yard_prop::{PropYard, YARD_PROP_MAX_M, YardKind};
 
 #[cfg(test)]
 mod tests;

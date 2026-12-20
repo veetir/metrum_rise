@@ -279,10 +279,7 @@ impl Slabs {
         world: &impl VegetationWorld,
         origin: Vector2,
         span: f32,
-        parcels: &[[Vector2; 4]],
     ) -> Self {
-        let width = span as usize / 8;
-        let lots = cut::buckets(origin, width, parcels);
         let map = world.biome_map();
         let mut mesh = Self::default();
         let exposure = |p: Vector2| map.exposure_at(p.x, p.y);
@@ -322,9 +319,9 @@ impl Slabs {
                     }
                     let base = mesh.positions.len() as i32;
                     let mut open = [true; 81];
-                    let local = lots.get(j as usize * width + i as usize);
                     let free = |p: Vector2, scratch: &mut QueryScratch| {
-                        !local.is_some_and(|lots| lots.iter().any(|&lot| cut::contains(lot, p)))
+                        // Painted parcel land (`docs/parcels.md` 18.4) keeps its ground.
+                        !world.painted(p.x, p.y)
                             && available(world, surface, scratch, p)
                     };
                     // A one-sample halo gives identical normals on both sides of every tile.
@@ -394,6 +391,9 @@ impl Slabs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::simulation::parcels::blocks::WorldFrame;
+    use crate::simulation::parcels::book::ParcelBook;
+    use crate::simulation::parcels::land_use::LandUse;
 
     #[test]
     fn bedrock_yields_to_engineered_ground() {
@@ -426,7 +426,7 @@ mod tests {
         };
         core.biome_map = fresh(&core);
         let compare = |core: &mut SimCore| {
-            let build = |core: &SimCore| Slabs::build(core, Vector2::splat(-32.0), 64.0, &[]);
+            let build = |core: &SimCore| Slabs::build(core, Vector2::splat(-32.0), 64.0);
             let local = build(core);
             let saved = core.biome_map.clone();
             core.biome_map = fresh(core);
@@ -496,7 +496,7 @@ mod tests {
         core.paint_biome_internal(Vector2::ZERO, 70.0, Biome::RockyForest as u8, 9)
             .unwrap();
         assert!(core.end_biome_stroke_internal());
-        let build = |core: &SimCore| Slabs::build(core, Vector2::splat(-32.0), 64.0, &[]);
+        let build = |core: &SimCore| Slabs::build(core, Vector2::splat(-32.0), 64.0);
         let before = build(&core);
         assert!(!before.near.is_empty());
         save(&mut core, "before");
@@ -522,7 +522,7 @@ mod tests {
             crate::simulation::biome::BiomeMap::from_world_config(&core.config),
         );
         prepare_sites(&mut core);
-        let build = |core: &SimCore| Slabs::build(core, Vector2::ZERO, 32.0, &[]);
+        let build = |core: &SimCore| Slabs::build(core, Vector2::ZERO, 32.0);
         let before = build(&core);
         let map = core.biome_map.clone();
         let (w, h) = map.grid_dimensions();
@@ -567,18 +567,32 @@ mod tests {
             let nearer = eye + dir;
             assert_eq!(pick(&core, eye, dir, Some(nearer)), Some(nearer));
         }
-        let lot = [[
-            Vector2::new(8.0, 8.0),
-            Vector2::new(24.0, 8.0),
-            Vector2::new(24.0, 24.0),
-            Vector2::new(8.0, 24.0),
-        ]];
-        let vacant = Slabs::build(&core, Vector2::ZERO, 32.0, &lot);
+        // A painted lot over [8, 24) keeps its ground: no rock there.
+        core.parcels = ParcelBook::new(WorldFrame::of_world(&core.config));
+        let raster = core.parcels.raster_mut_for_test();
+        let (a, b) = (
+            super::painted_land::texel_of(raster, 8.0, 8.0),
+            super::painted_land::texel_of(raster, 23.9, 23.9),
+        );
+        for j in a[1]..=b[1] {
+            for i in a[0]..=b[0] {
+                raster.set([i, j], Some(LandUse::ResidentialLow)).unwrap();
+            }
+        }
+        let vacant = Slabs::build(&core, Vector2::ZERO, 32.0);
         assert!(vacant.near.len() < exposed.near.len());
         assert!(vacant.near.iter().chain(&vacant.far).all(|&i| {
             let p = vacant.positions[i as usize];
-            !(8.0..=24.0).contains(&p.x) || !(8.0..=24.0).contains(&p.z)
+            // The paint is half-open: the metre sample at 24 lies outside the lot.
+            !(8.0..24.0).contains(&p.x) || !(8.0..24.0).contains(&p.z)
         }));
+        // Unpaint: the hand-written texels have no frontage lines, which the road commit checks.
+        let raster = core.parcels.raster_mut_for_test();
+        for j in a[1]..=b[1] {
+            for i in a[0]..=b[0] {
+                raster.set([i, j], None).unwrap();
+            }
+        }
         super::super::tests::commit_vegetation_test_road(
             &mut core,
             [

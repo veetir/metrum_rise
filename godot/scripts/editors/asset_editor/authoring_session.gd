@@ -76,7 +76,7 @@ func set_field(key: String, value: Variant) -> void:
 			if not tag.strip_edges().is_empty():
 				tags.append(tag.strip_edges())
 		value = tags
-	elif key in ["asset_set", "economy_profile", "corner_side"] and str(value).is_empty():
+	elif key in ["asset_set", "economy_profile"] and str(value).is_empty():
 		value = null
 	document.set_parameter(key, value, "Edit " + key)
 
@@ -126,7 +126,7 @@ func _document_changed() -> void:
 		control.set_block_signals(false)
 		if key not in ["asset_id", "display_name", "tags"]:
 			view.rows[key].visible = descriptor.get("fields", []).has(key)
-	for key in ["footprint", "gameplay"]:
+	for key in ["gameplay"]:
 		var group: Dictionary = view.advanced_groups[key]
 		var applicable := false
 		for child in group["body"].get_children():
@@ -149,6 +149,8 @@ func _document_changed() -> void:
 		thumbnails.load_image(thumbnail_source)
 	if not _capturing:
 		_adapter.render(state)
+	# After rendering, so the parts' bounds are the loaded meshes'.
+	_editor._parcel_page.refresh(state)
 	_preview_yard_hedge()
 	colours.refresh(state)
 	selection_changed()
@@ -172,10 +174,6 @@ func _update_choices(key: String, control: OptionButton, value: Variant) -> void
 			choices.append({"id": hedge, "label": hedge.capitalize()})
 		if selected.is_empty():
 			selected = "none"
-	elif key == "corner_side":
-		# `ZONE-15`: no key is an ordinary asset; Rust validates the hand and its anchors.
-		for choice in [["", "No"], ["right", "Side street on the right"], ["left", "Side street on the left"]]:
-			choices.append({"id": choice[0], "label": choice[1]})
 	elif key == "economy_profile":
 		choices.append({"id": "", "label": "Unassigned"})
 		for profile: Dictionary in descriptor.get("profiles", []):
@@ -252,6 +250,7 @@ func selection_changed() -> void:
 	view.update_context_actions()
 	if view.part_properties == null:
 		return
+	_editor._parcel_page.selection_changed()
 	view.part_properties.visible = _editor._has_selected_mesh_part()
 	view.anchor_properties.visible = _editor._selected_site_anchor_index >= 0
 	view.surface_properties.visible = _editor._selected_site_surface_index >= 0
@@ -297,7 +296,8 @@ func create_asset(selection: Dictionary) -> void:
 		"pack_id": pack["pack_id"], "pack_name": pack.get("display_name", pack["pack_id"]), "pack_author": pack.get("author", ""),
 		"lot_width_cells": 2, "lot_depth_cells": 2, "mesh_parts": [], "anchors": [], "site_surfaces": [], "tags": []}, true)
 	document.reset({"params": data, "sources": [], "origin": {}}, false)
-	_editor._view.show_task("model")
+	# A building a parcel recipe lays out opens on its parcel page, at the top of Site.
+	_editor._view.show_task("site" if _editor._parcel_page.page.get("form") == "generated" else "model")
 	if not str(selection.get("model", "")).is_empty():
 		_editor._on_glb_file_selected(selection["model"])
 

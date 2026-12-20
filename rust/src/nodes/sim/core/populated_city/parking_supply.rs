@@ -7,6 +7,7 @@ use super::super::state::SimCore;
 use super::{CROSS_SPACING_M, ROW_BLOCKS_PER_LOT, zoned_city};
 use crate::simulation::network::graph::{RoadParking, SidewalkSides};
 use crate::simulation::parking::PlaceSource;
+use crate::simulation::buildings::allocator::LandId;
 
 // The paving edges' census and locality (`RENDER-83`), which read the prepared city as the bay
 // paint's census here does.
@@ -117,6 +118,8 @@ fn a_removed_and_a_new_lot_leave_every_list_a_rebuild_gives() {
 #[test]
 fn a_construction_site_and_its_completion_leave_every_list_a_rebuild_gives() {
     use crate::simulation::economy::demand::DemandSpawnAction;
+    // It spawns again on the free parcel its bulldoze released: the parcels' city (`PARCEL-12`
+    // round p12-P1-6).
     let mut core = zoned_city(2.0 * CROSS_SPACING_M);
     let lot_bearing = |core: &super::SimCore, i: usize| {
         let building = &core.allocator.buildings[i];
@@ -139,17 +142,14 @@ fn a_construction_site_and_its_completion_leave_every_list_a_rebuild_gives() {
     let building = &core.allocator.buildings[built];
     let zone = building.zone_type;
     let asset_id = building.asset_id.clone();
-    let front = core
-        .zoning
-        .parcel_by_raw_id(building.parcel_id)
-        .and_then(|parcel| parcel.cell_lot())
-        .expect("a cell lot")
-        .origin();
+    let centre = godot::prelude::Vector2::new(building.center_x, building.center_y);
     assert!(core.bulldoze_building(built));
-    // The bulldoze released the lot and its lot service cut the cells again (`ZONE-22`): the
-    // spawn takes the lot now on them.
+    // The bulldoze released its built parcel and the next adoption cut the block again: the
+    // spawn takes the free parcel now under its centre.
+    let key = crate::nodes::sim::core::street_scene::free_parcel_at(&mut core, centre)
+        .expect("a free parcel where the building stood");
     let action = DemandSpawnAction {
-        parcel_id: core.zoning.cells.lot(front).expect("a generated cell"),
+        parcel_id: LandId::free(key),
         asset_id,
     };
     let sites = core.allocator.buildings.len();
@@ -158,7 +158,9 @@ fn a_construction_site_and_its_completion_leave_every_list_a_rebuild_gives() {
         zone,
         &action,
         None,
-        &mut core.zoning,
+        Some(&mut core.parcels),
+        core.config.zone_cell_m,
+        &core.zone_profiles,
         &core.region_graph,
         &core.transit_network.lane_system,
         &core.transit_network.roadbed,
@@ -188,6 +190,7 @@ fn a_construction_site_and_its_completion_leave_every_list_a_rebuild_gives() {
 #[test]
 fn the_fixtures_car_bays_and_rejections_keep_their_recorded_digest() {
     use crate::simulation::core::stable_hash64;
+    // The parcels' city (`PARCEL-47`): its generated plots publish no rejected parking anchor.
     let core = zoned_city(2.0 * CROSS_SPACING_M);
     let text_hash = |hash: u64, text: &str| {
         text.bytes().fold(stable_hash64(hash ^ text.len() as u64), |h, b| stable_hash64(h ^ u64::from(b)))
@@ -224,7 +227,9 @@ fn the_fixtures_car_bays_and_rejections_keep_their_recorded_digest() {
     // `ZONE-27`: each street of a band keeps its rows to the middle, so the city's lots, and their
     // bays, moved; the reasons and the editor's digests held. The stock's LOD0 bounds
     // (`SAVE-19`) moved nothing here (the same digest with and without them).
-    let recorded = [0x1865_a15b_a2f8_6b13, 0x0, 0xbbdb_c881_8bba_e73d];
+    // `PARCEL-47`: the test stands on the parcels' city; the three values of the cells' city
+    // before it, for the record: [0x1865_a15b_a2f8_6b13, 0x0, 0xbbdb_c881_8bba_e73d].
+    let recorded = [0xa390_9daf_7e91_45d9, 0x0, 0xbbdb_c881_8bba_e73d];
     assert_eq!(digest, recorded, "{digest:016x?}");
 }
 
@@ -288,7 +293,7 @@ impl SimCore {
     pub(crate) fn junction_kerb_cuts(&self) -> [usize; 3] {
         use crate::assets::AnchorType;
         use crate::simulation::buildings::allocator::{BuildingAllocator, building_local_xz_basis};
-        use crate::simulation::parking::{driveway_street, kerb_cut_clear_of_junctions};
+        use crate::simulation::parking::kerb_cut_clear_of_junctions;
         use godot::prelude::Vector2;
         let mut counts = [0; 3];
         for building in &self.allocator.buildings {
@@ -305,10 +310,9 @@ impl SimCore {
                 if anchor.anchor_type != AnchorType::Driveway {
                     continue;
                 }
-                let street = driveway_street(&asset.manifest, anchor);
-                let Some(edge) = building
-                    .street_road(street)
-                    .and_then(|(edge, _)| self.region_graph.get_edge(edge))
+                let Some(edge) = self
+                    .region_graph
+                    .get_edge(building.edge_idx)
                     .filter(|edge| !edge.deleted)
                 else {
                     continue;
@@ -339,6 +343,7 @@ fn count_junction_kerb_cuts_on_the_cached_city() {
     println!(
         "JUNCTION_KERB_CUTS buildings={} lots={} driveways={driveways} in_junction={in_junction} buildings_with_one={buildings}",
         city.core.allocator.buildings.len(),
-        city.core.zoning.parcels().len()
+        // The buildings' land: the built parcels.
+        city.core.parcels.built().len()
     );
 }

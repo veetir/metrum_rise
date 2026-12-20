@@ -21,6 +21,8 @@ pub(crate) const NEIGHBOUR_REACH_M: f32 = CAP_M as f32;
 /// The zoning check's reach: a lot's whole interior stands for every design that may build on
 /// it, so it reads only the pads that touch it (within the 5 cm contact tolerance), the rule's
 /// zero-distance case, as `TERRAIN-82` keeps the zoning check off the road rule.
+// Tests' entry since `PARCEL-12` round Z1a: goes with its tests.
+#[cfg(test)]
 pub(crate) const NEIGHBOUR_TOUCH_M: f32 = 0.05;
 // A site's outline is read when its cone at the distance of its indexed box (never farther than
 // its pad) comes within this of narrowing the band: the band a site is skipped from cannot be
@@ -142,8 +144,8 @@ mod tests {
         super::super::BuildingSiteClient {
             walls: None,
             front_dir: Default::default(),
-            corner_side: None,
             ramps: Default::default(),
+            yard: Default::default(),
             planting_world: Vec::new(),
             footprint_world: footprint,
             lot_footprint_world: lot,

@@ -533,6 +533,51 @@ border keeps walking and its household forms inside the home.
 Since `SAVE-14` (2026-11-30) no older format loads: the "loads as" notes above, and the tests named
 for an older format, are history ([release.md](release.md#versions)).
 
+Save format 135 (`PARCEL-08` round S1, 2026-12-06, branch `parcel-s1`) adds the parcel system's
+five tables (`parcel_paint_chunks`, `parcel_built`, `parcel_blocks`, `parcel_state`,
+`parcel_supply_owners`; [`parcels.md` 19.6](parcels.md#196-the-save)) and writes the land id
+columns (`buildings.parcel_id`, `pending_demand_spawns.parcel_id`, `demand_hour_plan.parcel_id`)
+and `buildings.applicant_seed` as their bits, so a free parcel key (top bit set) fits them. A city
+with no paint writes the rows of format 134 in every old table; `parcel_state` holds one row
+`(1, 0, 0)` and the other new tables none. No older save loads. The Kuopio reference save is
+re-saved at format 135 without a replay: the five new tables and the `parcel_state` row are put
+into the format-134 file, `record_kuopio_reference_save` with `KUOPIO_RESAVE` set loads it and
+saves it as the game saves (its camera and header time), and a second run writes the same bytes;
+against the format-134 file only `save_meta` differs. `placements.json` is re-pinned with
+`tools/road_terrain_replay.py --pin-reference`. The replay itself no longer reproduces the pinned
+city (its `network_edges`, `network_nodes` and `network_edge_geometry` differ), so a step that
+changes a table's rows needs the replay's drift understood first. The benchmark and economy
+cities are re-keyed by the format and made again by the timing runner's prepare.
+
+Save format 136 (`PARCEL-09` round F2, 2026-12-07, branch `parcel-f2`) saves the parcel system's
+frontage lines in place of its paint: `parcel_lines(line_id, value, points)` and
+`parcel_state.next_line_id`; `parcel_paint_chunks` is gone ([`parcels.md` 20.2 and
+20.15](parcels.md#2015-as-built-round-f2)). No older save loads. The Kuopio reference save is
+re-saved at format 136 as at 135: the new table and column put into the format-135 file, then
+`record_kuopio_reference_save` with `KUOPIO_RESAVE`; a second run writes the same bytes; against
+the format-135 file only `save_meta` and `parcel_state` differ.
+
+Save format 137 (`PARCEL-13` round P13c, 2026-12-08, branch `parcel-13c`) adds one byte to each
+built parcel's rectangle in `parcel_built.site`: the drive side of the house standing on its
+generated plot, or `0xFF` for an authored site ([`parcels.md` 21.12](parcels.md#2112-as-built-round-p13c)),
+and one byte to each building of the census input copy (`census_inputs`), the same drive side.
+No older save loads. The Kuopio reference save (no buildings) is re-saved at format 137 as at 136:
+its `save_meta` set to 137, then `record_kuopio_reference_save` with `KUOPIO_RESAVE`; a second run
+writes the same bytes; against the format-136 file only `save_meta` differs; `placements.json`
+re-pinned with `tools/road_terrain_replay.py --pin-reference`.
+
+Save format 138 (`PARCEL-12` round Z3a, 2026-12-17) removes the old zoning's ten tables, which no
+city of the parcel system writes a row to: `zoning_parcels`, `zoning_cell_frames`, `zoning_cells`,
+`zoning_cell_lots`, `zoning_cell_curve_sources`, `zoning_cell_road_alignments`,
+`zoning_cell_lot_queue`, `zoning_cell_lot_catalog`, `cell_lot_side_roads` and
+`building_side_roads` ([`parcels.md` 22](parcels.md#22-removing-the-old-zoning-parcel-12)), and a
+parking place's `side_street` key. Saves of format 137 and older are refused. A building whose
+saved `parcel_id` lies in the old zoning lots' range (non-zero, below bit 62) is refused by name.
+The Kuopio reference save is re-saved at format 138 as at 137: the ten tables dropped from the
+format-137 file and its `save_meta` set to 138, then `record_kuopio_reference_save` with
+`KUOPIO_RESAVE`; against the format-137 file only `save_meta` and the dropped tables differ;
+`placements.json` re-pinned.
+
 ## Scheduler
 
 Every system registers a declaration. The dispatcher runs declarations in one fixed order per
@@ -911,7 +956,8 @@ Rate caps such as the daily departure limit accrue per slot through the existing
 moves onto the timing wheel.
 
 **Implemented in `SIM-02-H`:** dirty cell-lot regions (`zoning/system/cell_lots/dirty.rs`,
-`nodes/sim/zoning.rs`).
+`nodes/sim/zoning.rs`). Retired with the zoning cells (`PARCEL-12`); its two save tables went
+with format 138. The notes below are history.
 
 - A region is one 512 m chunk, marked as today. Each slot the `cell lots` queue regenerates
   the generated cells and lots of at most one region, oldest first, and none while a road edit
@@ -1648,7 +1694,7 @@ work: `simulation/economy/{demand,households,logistics,hiring,customers,fiscal}`
 the edit paths `nodes/sim/{editing,undo,road_tool,road_pockets,roundabouts,zoning}`,
 `nodes/sim/core/{road_*,graded_*}`, `simulation/network/roadbed` and the guide kernel `simulation/network/guide` (these add the K22 rows), and
 `simulation/save` (compare `load_s`; a `SAVE_VERSION` bump re-keys every snapshot, since `TOOLS-35`). Per-frame
-paths are F: `nodes/sim/core/{frame,thread,snapshot,parking,lot_adoption,turnstile,trips,budget}`,
+paths are F: `nodes/sim/core/{frame,thread,snapshot,parking,book_adoption,turnstile,trips,budget}`,
 `nodes/sim/render`, `simulation/economy/agents`, `simulation/network`, `simulation/pathing`,
 `simulation/parking`, `simulation/core/{time,scheduler}`, `simulation/buildings`,
 `thread_pools.rs`, `debug`, `lib.rs`, Cargo and toolchain files. Any other source path fails
@@ -1752,6 +1798,12 @@ lock commands wrapped around the prepare and timed phases, and the named CPU set
 ./run.sh --timing --artifacts "$ARTIFACTS" --rerun p07-3-br   # time one noisy row again
 ./run.sh --timing --artifacts "$ARTIFACTS" --rerun k22-1-ctl,contract-1-ctl   # L's skipped control rows
 ```
+
+The benchmark city is the parcels' city only; the land switch (`--control-land`,
+`--branch-land`, `METRUM_PERF_LAND`) is gone (`PARCEL-12` round Z1f). The land's name,
+`parcels`, stays in the snapshots' key and names (`populated_city_<land>_<tier>_<key>.sqlite`)
+and in the reports, as older control binaries report it
+([`parcels.md` 22.3](parcels.md#223-fixtures)).
 
 The session directory keeps today's layout: `p07-<n>-<side>/` with `perf07-<tier>-<speed>x.log`,
 `prepare-<tier>.log` and `report.json` (as `sim02_gate.py`'s), `bench-*`, `k22-*` and `contract-*`
@@ -1938,6 +1990,11 @@ new timing baseline; the step from the Kenney city is recorded here as a bridge,
 regression, and an absolute limit it misses becomes a `PERF` row, not a block. Relative
 tolerances apply from now on with the Kuopio city as the control.
 
+*Since `PARCEL-12` round F2 the city is zoned on parcels (each band by Street strokes, rows
+spaced by the land use's depth; [`parcels.md` 22.3](parcels.md#223-fixtures)); the cells' city
+and its land switch are gone (round Z1f), so the layout below is the old cells' city's, kept as
+a record.*
+
 **Layout.** Row streets bound bands of land zoned with the player's brush, each band as deep as
 its stock's deepest lot, in eleven-band repeats: three medium-density residential bands
 (rowhouses) and one low-density band (houses), six cells deep (70 m between centre lines); five
@@ -2038,7 +2095,7 @@ Session: `$ARTIFACTS/timing-L` (`summary.txt`, `p07-*`, `k22-*`, `contract-*`).
 ### The city change of `ZONE-27` and the stock's LOD0 bounds
 
 The benchmark cities moved once more on 2026-12-03 (branch `zone-27`, for review; the user's
-decisions of that morning): the zoning fix of [`ZONE-27`](zoning.md#paint-a-present-road-generates-pins-nothing-zone-27)
+decisions of that morning): the zoning fix of [`ZONE-27`](archive/zoning_cells_2026-12-17.md#paint-a-present-road-generates-pins-nothing-zone-27)
 lets each street of a band keep its rows to the middle (TP3's fixture painted each band's
 southern strip first, so the northern street had lost rows to the southern street's grid, at
 block corners too), and the stock's parts carry their LOD0 bounds from
@@ -2394,6 +2451,14 @@ households, employed and deliveries; baseline 30k keeps its households, and its 
 30k: employment 48.49% (48.49%), net income a resident 0.956 (0.958), bankruptcies 0.066 (0.073)
 and deliveries 328.3 (328.4) a 1k buildings a day, out of stock 27.0% (27.1%); the other runs'
 means are unchanged but fiscal stress 30k's net income in the sixth digit.
+
+### The city built by parcels (`PARCEL-12` round T)
+
+From 2026-12-15 on branch `parcel` the benchmark city is zoned by parcels; the land switch is
+gone (`PARCEL-12` round Z1f). Both cities were timed on one binary in one session (round T); the rows, the `PERF-07` reading of the new city (met at 1x, the `PERF-38` miss at 32x)
+and its three open defects (the load, `PARCEL-51`; a road commit, `PARCEL-52`; the contract that
+waits for the load) are in
+[`parcels.md` 22, round T](parcels.md#22-removing-the-old-zoning-parcel-12).
 
 ## GPU compute
 

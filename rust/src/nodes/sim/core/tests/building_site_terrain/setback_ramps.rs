@@ -32,6 +32,23 @@ pub(super) fn register_setback_kinds(core: &mut SimCore) -> Vec<String> {
     register_entries(core, hillside_setback_entries())
 }
 
+// [`register_setback_kinds`] with each version made an explicit asset (`make_explicit`,
+// `PARCEL-12` round EX): a building on a parcel takes a generated plot, so the tests of a
+// version's own authored setback, drive, walk and yard place it through the explicit tool,
+// which keeps its site.
+pub(super) fn register_explicit_setback_kinds(core: &mut SimCore) -> Vec<String> {
+    let entries = hillside_setback_entries().map(|entries| {
+        entries
+            .into_iter()
+            .map(|(pack, mut manifest, dir)| {
+                crate::nodes::sim::core::street_scene::make_explicit(&mut manifest);
+                (pack, manifest, dir)
+            })
+            .collect()
+    });
+    register_entries(core, entries)
+}
+
 // What a built site's setback drive or walk measures, sampled every `STEP_M` from 0.5 m out on
 // the sidewalk to 2.5 m into the yard along its centreline and both edges (5 cm inside).
 #[derive(Debug, Default, serde::Serialize)]
@@ -270,9 +287,10 @@ fn place_and_measure(
     side: f32,
 ) -> Result<(f32, Vec<Profile>, usize, f32), String> {
     let mut core = hillside_street(climb, across);
-    register_setback_kinds(&mut core);
+    register_explicit_setback_kinds(&mut core);
     let tiles: Vec<TileKey> = tiles_about([-60.0, -70.0, 60.0, 70.0]);
     let before = walls(&mut core, &tiles);
+    // the setback versions' authored drives and walks: the explicit copies keep them
     let idx = place_kind(&mut core, asset, side)?;
     let (_, dropped, _, _) = measure_site(&mut core, idx);
     assert!(!dropped, "{asset}: the 1:2 rule dropped a ruling");

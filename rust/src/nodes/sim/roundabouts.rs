@@ -152,7 +152,7 @@ impl SimCore {
     /// cost is charged outside `benchmark_mode`.
     pub(crate) fn place_roundabout_internal(&mut self, request: RoundaboutRequest) -> bool {
         // A commit's deferred lots first: this edit reads or writes them (`ROAD-68-G` part 7).
-        self.adopt_pending_cell_lots();
+        self.adopt_book_and_seal_take();
         // The take reads the explicit sites through the site index, as a stroke's commit does.
         self.allocator
             .prepare_building_site_query_index(self.config.zone_cell_m);
@@ -188,15 +188,10 @@ impl SimCore {
             .chain(applied.ring.iter().copied())
             .chain(applied.arms.iter().copied())
             .collect();
-        // The frontage moves with the cut: the arms' lots and their neighbours' mouths, the
-        // region whose paint the take releases (`ZONE-14`).
-        let regeneration = self
-            .zoning
-            .mark_cell_lots_for_roads(&self.region_graph, affected.iter().copied());
         // The land under the ring and its island, before the trimmed arms' dependents move (no
         // building is left on the land a cut drops) and before the lanes rebuild (`ZONE-10`).
-        let erased = self.take_land_for_edit(take, Some(&regeneration));
-        let erased_paint = erased.is_some();
+        let crate::nodes::sim::editing::TakenLand { buildings: taken } =
+            self.take_land_for_edit(take);
         let dependents = self.migrate_trimmed_arms(&trims);
         self.transit_network
             .mark_surface_dirty_for_nodes(&self.region_graph, &nodes);
@@ -214,7 +209,8 @@ impl SimCore {
         });
         // A ring built on a border retires its node: the border's freight settles (`SAVE-06`).
         self.settle_freight_of_unreachable_borders();
-        self.push_pocket_undo(checkpoint, dependents, erased);
+        self.push_pocket_undo(checkpoint, dependents);
+        self.keep_taken_buildings(taken);
         // The record keeps the charge, which undo refunds (U5).
         if verdict.cost > 0.0 {
             self.charge_undoable_build_cost(verdict.cost);
@@ -224,9 +220,6 @@ impl SimCore {
         self.transit_network.flow_fields.mark_all_dirty();
         self.mark_local_network_render_dirty();
         self.terrain_dirty = true;
-        if erased_paint {
-            self.plan_lots_after_erase();
-        }
         true
     }
 
@@ -239,7 +232,7 @@ impl SimCore {
         &mut self,
         request: RoundaboutRequest,
     ) -> Result<RoundaboutVerdict, RoadRejection> {
-        self.adopt_pending_cell_lots();
+        self.adopt_book_and_seal_take();
         self.road_edit_site()
             .try_roundabout_edit(request)
             .map(|tried| tried.verdict)
@@ -311,14 +304,11 @@ impl SimCore {
             &mut changed,
         );
         debug_assert!(changed.is_subset(&edges));
-        let regeneration = self
-            .zoning
-            .mark_cell_lots_for_roads(&self.region_graph, edges.iter().copied());
-        // The zoned land the arms' new ends newly cover (`ZONE-10`), before the lanes rebuild,
-        // and the paint of the region the removal regenerates (`ZONE-14`).
-        let erased = self.take_land_for_edit(take, Some(&regeneration));
-        let erased_paint = erased.is_some();
-        self.push_network_undo_delta(checkpoint, None, erased);
+        // The zoned land the arms' new ends newly cover (`ZONE-10`), before the lanes rebuild.
+        let crate::nodes::sim::editing::TakenLand { buildings: taken } =
+            self.take_land_for_edit(take);
+        self.push_network_undo_delta(checkpoint);
+        self.keep_taken_buildings(taken);
         self.transit_network
             .mark_surface_dirty_from_sets(&edges, &nodes);
         let bare = ring_nodes
@@ -347,7 +337,7 @@ impl SimCore {
             [],
             self.config.zone_cell_m,
         );
-        self.remove_buildings_of_removed_roads(fronting.as_deref());
+        self.remove_buildings_of_removed_roads(fronting.as_deref(), true);
         // Deferred like a commit's (D7, `ROAD-68-G`); the road tool's view shares its graph
         // copy (`ROAD-68-E`).
         let routing_graph = self.schedule_cch_rebuild_of_live_graph();
@@ -355,9 +345,6 @@ impl SimCore {
         self.transit_network.flow_fields.mark_all_dirty();
         self.mark_local_network_render_dirty();
         self.terrain_dirty = true;
-        if erased_paint {
-            self.plan_lots_after_erase();
-        }
         true
     }
 
@@ -385,7 +372,7 @@ impl SimCore {
     // Moves the buildings and occupancy of the trimmed arms by what the cuts took off them,
     // journaled. `O(the arms' buildings + occupancy cells)`.
     fn migrate_trimmed_arms(&mut self, trims: &[ArmTrim]) -> PocketDependentsUndo {
-        migrate_arm_trims(&self.region_graph, trims, &self.zoning, &mut self.allocator)
+        migrate_arm_trims(&self.region_graph, trims, self.config.zone_cell_m, &mut self.allocator)
     }
 }
 

@@ -219,7 +219,7 @@ Shipped design:
 - Without a building pack the zones stay empty, so the game says so: the zoning palette greys a
   profile no enabled pack has a building for, with a tooltip saying why, and the New Game dialog
   shows one line pointing to Options > Mods when no profile has one. Both answers come from Rust,
-  by the allocator's own spawn filter ([zoning API](zoning.md#4-public-runtime-api)).
+  by the allocator's own spawn filter ([zoning API](archive/zoning_cells_2026-12-17.md#4-public-runtime-api)).
 
 ```text
 user://mods/
@@ -702,8 +702,7 @@ stores and edits that entrance in the same anchor list as the optional site-layo
 - `vehicle_class` on a driveway or a bay (`car`, `freight`, `service`; the Vehicle class field of
   Access points). Cars use every driveway; trucks only `freight` driveways of at least 4 m
 - All building anchor positions must remain inside the authored lot footprint. `driveway` anchors
-  must lie on the frontage edge, or on a corner asset's side street edge
-  ([corner assets](#corner-assets-zone-15)); the editor lets them slide along their street's edge
+  must lie on the frontage edge; the editor lets them slide along it
   and derives their inward direction from that edge. For `driveway`, `parking`, and `loading_bay`, the
   whole authored footprint/rectangle must remain inside the lot; the anchor handle alone being
   inside is not enough. Driveway footprint length is derived by the editor from `width_m` in v1.
@@ -917,6 +916,23 @@ each panel only lists and sends input.
   facing -X, where the hand-placed bay stood at `[16, 0, -1.6]` (the 0.1 m field step had rounded
   the door's centre).
 
+### The parcel page (`PARCEL-13` round P13h)
+
+For a building that grows on parcels the editor's work is to say what it is, mark its doors and
+see its plot ([`parcels.md` 21.6 and 21.22](parcels.md#2122-as-built-round-p13h)). The page sits in
+the Site task below the authored site's tools. Rust (`assets/authoring/parcel_page.rs`) decides
+who lays out the site: a spawned building whose land use has a parcel recipe and which states no
+site of its own is in the new form, and the editor hides the authored site's tools for it (the
+Site sections, the yard preview and the Create menu's site entries); a player-placed asset, a
+spawned asset of a land use without a recipe and one that still carries an authored site keep
+them unchanged. The page shows the land use, density, level, households or economy profile and
+the front; the doors (main entrance, one entrance a dwelling, loading doors) with their checks in
+words, edited on the model with the placement gesture and anchor dragging, and by the page's
+commands (Make main entrance, Put on its wall, the fields, Doors from the model's facts); and the
+recipe's plot on the five sample parcels of `metrum-asset plot`, drawn on the model, through one
+call made once a document edit. An asset that still carries an authored site is offered "Drop the
+authored site", one undoable edit. A new house, shop or factory opens on the page.
+
 ### Asset command-line tool (`TOOLS-52`)
 
 Added 2026-12-01 so agents author assets with the editor's own rules instead of editing
@@ -1013,32 +1029,11 @@ document that does not export now names the export's reason.
 
 ### Corner assets (`ZONE-15`)
 
-A corner asset is built for a street corner: it fronts its street and a side street along one lot
-side ([zoning](zoning.md), "Corner lots and corner assets"). Every rule is in Rust; the panels list
-and send commands, one undo step each.
+The editor no longer authors a corner asset (`PARCEL-12`, round ZA3): buildings stand on generated
+parcels, so it neither shows nor writes a corner lot, the entrance's street or a minimum lot size
+(`corner_side`, `street`, `min_zone_*_cells`). An old manifest that declares them still loads; the
+editor opens it without them and its export does not write them.
 
-- **Corner lot** (Site → Footprint & frontage): No (the default, no key), "Side street on the
-  right" or "Side street on the left": `corner_side`, the lot side on the side street seen from the
-  front street facing the building (right is asset +X for a +Z frontage). Zoned assets only. It
-  survives Set frontage from view (the hand is relative to the frontage), which puts every
-  Driveway back on the front street, as before. A left-hand design is a
-  separate asset: the game never mirrors one.
-- **Street** (Site → Access points, `asset_editor/street_panel.gd`; command `street`,
-  `assets/authoring/corner.rs`): for the main entrance and Driveways of a corner asset, Front street
-  or Side street. The entrance writes `street = "side"` or drops the key (front); its door is then
-  reached from that street. A Driveway's street is the lot edge it lies on: choosing the other street
-  moves it onto that edge at the same distance from the lot's street corner, clamped as a drag is,
-  and turns it to point into the lot. Dragging keeps a Driveway on its own street's edge
-  (`AssetAuthoringPolicy.place_driveway`: a Driveway facing in from the side edge serves the side
-  street). The side street is refused without a corner lot ("Only a corner lot has a side street:
-  choose Corner lot under Site → Footprint & frontage first"). The row also shows for an anchor left
-  on the side street after the corner lot was cleared, so it can be put back on the front.
-- **Lot check**: with a corner lot the assumed side street lies beyond the side edge as the street
-  does beyond the frontage; the two stop at each other's edge line (the junction square is no
-  support). A Driveway whose kerb cut comes within 5.0 m of the lot's street corner along either
-  edge (`JUNCTION_STRETCH_M`: the sidewalk's 2.0 m corner rounding and the 3.0 m crosswalk of a
-  right-angle crossing) is rejected with the placed proof's words; the placed game reads the real
-  junction mouths.
 - **Side-edge warnings** (`TOOLS-50`, ordinary assets): a lot whose side meets a junction (a
   corner lot from `ZONE-16`, or a lot facing a T's mouth) has the street's junction mouth
   `JUNCTION_STRETCH_M` beyond that side edge, and the lanes end there. The lot check measures
@@ -1063,27 +1058,6 @@ and send commands, one undo step each.
   its street corner and gets no side-edge entries. The editor assumes the narrowest roads'
   right-angle crossing, as for the corner rule; the placed game reads the real mouths. Rust lays
   the entries (`side_edge_notes`, `parking/validation/editor.rs`); GDScript only lists them.
-- **Preview**: the side street outlined (dashed) and labelled, and hatched in orange the sidewalk's
-  corner rounding inside the lot at its street corner and the junction stretch along both street
-  edges. Rust lays the outlines and every hatch line (`corner` in the lot check's payload,
-  `editor.rs`); the preview only draws them.
-- **Validation**: a Driveway on the side edge or `street = "side"` without `corner_side`, `street` on
-  another anchor, and a side Driveway without `frontage_forward` are manifest errors shown under
-  Validate & export.
-- **Files**: `corner_side` and `street` are written only when authored, and come back in the load
-  JSON only when present, so an unchanged ordinary asset opens and publishes byte identical
-  (`round_trip_keeps_a_corner_assets_hand_and_door_street`). A pack using them does not load in an
-  older game (`deny_unknown_fields`).
-- Not done: a footprint check against the sidewalk rounding from a model draft ledger's plan
-  outline. The game tests a corner asset's walls less the 2 m corner cut, so a design whose real
-  walls fill that corner (no chamfer or round) is not caught in the editor.
-
-The trial asset (2026-11-27, on a copy of the Kuopio pack): `building.commercial.grocery_store_1_corner`,
-from `grocery_store_1`'s model and textures unchanged (whose chamfer is at its front right):
-`corner_side = "right"`, the main entrance on the side street (4.5 m from the side line), a 4 m car
-Driveway on the side edge at z 11.5 (the aisle) with the paving run out to that line, and the
-freight gate and loading bay on the front street. The lot check accepts all 17 spots. `grocery_store_1`
-stays an ordinary asset (saves hold it).
 
 ### Building Site Surfaces
 
@@ -1363,6 +1337,54 @@ Branch `kerb-fixes`, for review: two faults the user found in play, and a third 
   every lot, before and after; and the lighting test's four frames, before and after) under
   `$ARTIFACTS/stills`.
 
+### Lot fences (`PARCEL-13`)
+
+The steel fence round an industrial plot's border (`docs/parcels.md` 21.3 step 8,
+[21.31](parcels.md#2131-as-built-round-p13v) the plan and rows, [21.32](parcels.md#2132-as-built-round-p13w)
+the drawing). It is drawn as the paving edges are: Rust publishes rows of 16 floats by 512 m
+chunk under a revision (`SimulationNode.get_lot_fences`: the pose, then the piece's code and its
+variant), and the stream node draws them through a fourth parked-style layer
+(`nodes/sim/render/stream/layers/parked/fences.rs`, `ParkedLayer::lot_fences`).
+
+- Pieces: the registered fence family's (`AssetRegistry::fence_family`), listed for the renderer
+  by `SimulationNode.get_lot_fence_catalogue` (code 0 the post, 1 the bay, 2 the half bay, 3 on
+  the gates by opening, right first; each piece's `[[lods]]` files, its tiers' starts, its
+  variants and its `[prop.line.cutout]` facts). No family registered: no pieces, no node, no
+  call a frame.
+- Bridge: `lot_fences.gd`, made by `parked_cars.gd` at a pack load (the vehicle catalogue's
+  revision moves with every registry replaced) only while a family is registered. It loads every
+  tier through the building meshes' loader (`building_meshes.gd`), mipmaps the maps (a model's
+  textures read from a pack's files come without a mip chain), takes each variant's albedo beside
+  the asset (`<material>_albedo_<variant>.png`), builds every surface through
+  `WindowMaterials.create` (the cloud shadow, rain, street lamps) with its tier's band and, on a
+  cutout surface, the chain link's facts, registers each mesh by RID
+  (`StreamNode.register_lot_fence_mesh`) and asks for changed chunks once a frame
+  (`StreamNode.apply_lot_fences`).
+- Tiers: a chunk's rows grouped by piece and variant are written to every tier's bucket of their
+  piece; each tier's material keeps the pieces whose own distance from the main camera lies in its
+  band (`WINDOW_TIER_BAND`), as the parked cars' tiers do (`RENDER-69`). A tier starts where the
+  piece's thinnest member covers 8, 4 and 2 pixels on a 1080-line, 60 degree view: the post (66
+  mm) at 7.7, 15.4 and 30.9 m, the bays and gates (the bay's 42.4 mm frame) at 5.0, 9.9 and
+  19.8 m. The near tiers draw by 128 m cell, the last by 256 m cell to 500 m; no batch is drawn
+  beyond 681 m.
+- The chain link (`WINDOW_SCREEN_DOOR` in `building_windows.gdshader`, only where a manifest's
+  cutout facts ask for it): the authored alpha test while a pixel spans a texel or less; beyond,
+  a pixel is kept where its mip-filtered alpha exceeds the agents' screen-space dither
+  (`agent_draw_fade.gdshaderinc`), so the kept share is the tile's coverage at every mip; once a
+  diamond spans under a pixel (`rho` at least `cell_m x texels_per_m`), the tile's coverage itself
+  against the dither, a steady veil. Every other cutout material is built as before.
+- Shadows: cast; the posts plainly, the chain link by the same rule in the shadow pass's own
+  pixels, a veil of the tile's coverage.
+- Yard props (round P13x, [21.33](parcels.md#2133-as-built-round-p13x)): a prop asset with a
+  `[prop.yard]` block (`footprint` in plan metres, `front` when one side faces the house,
+  `variants`, `[prop.yard.cutout]` for a net; under 4 m along every axis) stands in a house's
+  back yard. Drafted from a model's facts by `metrum-asset yard-draft <pack> <model folder>
+  [--front]`, checked by `metrum-asset check` (an invalid block refused with its message, the
+  footprint inside the plan, `LOD0` within `bounding_size_m`). The catalogue lists the props
+  after the fence's pieces from code 16 (the registry's yard props by id); the same layer
+  and bridge draw them, their tiers starting where the prop's greatest extent covers 512 and 256
+  pixels and ending where it covers 2. A pack's share archive carries each colour's albedo.
+
 ### Yard Hedges
 
 A building asset may line its yard with a clipped hedge (`VEG-15`):
@@ -1382,7 +1404,7 @@ lot geometry alone, so the preview and a spawned building lay the same rows:
 - Side and back rows run on the lot line, where an adjoining lot's hedge stands too; the front row
   stands `0.75 m` inside the lot, clear of the sidewalk. In the game a side or back that borders a
   road too (a corner lot's street side) stands inset the same, and the corner between two such
-  rows stays open ([`ZONE-16`](zoning.md#non-overlap-and-coexistence)); the editor's lot has no
+  rows stays open ([`ZONE-16`](archive/zoning_cells_2026-12-17.md#non-overlap-and-coexistence)); the editor's lot has no
   roads.
 - A row is cut where it would pass within `0.6 m` of a yard surface (driveway, walkway) or of a
   building's walls, and the front row is also cut `0.8 m` either side of the main entrance. Pieces
@@ -1467,6 +1489,13 @@ area, each with a scan of the few dozen plants that area already planted, once p
 
 Plants keep off the walls as hedges do (above): with a `footprint`, inside the parts' boxes only
 its solids and the 3 m strip round its outer ring (`BUILD-06` F3).
+
+A house on a generated plot reads no planting area of its asset: its back yard takes a garden
+planned from its saved plot (a large tree sometimes, apple trees, a row of currant bushes;
+`PARCEL-13` round P13y, [`parcels.md` 21.34](parcels.md#2134-as-built-round-p13y); the apple trees
+and the currants as the imported garden members since round V41c, `VEG-41`), planted
+through the same record per yard, so it goes with its building, an undo plants it again and a
+save keeps it in `yard_planting_plants`.
 
 **Preview** also replaces planting washes with the trees, shrubs and flowers the shared Rust
 planting kernel accepts, keeping the same area order, spacing, wall/paving clearance (the walls
@@ -2609,7 +2638,7 @@ V1 inspector and viewport contract:
   live 3D preview of the selected GLB/GLTF/FBX file before it is accepted into the asset. The
   preview loader uses the same import path as the final building preview so the picker cannot show
   a materially different model from the exported asset.
-- Building mode inspector edits shared asset fields (`asset_id`, `display_name`, `thumbnail`, `asset_set`, `tags`, optional attribution), building fields (`placement_mode`, conditional `zone_type` and `density`, `service_class`, `economy_profile`, `lot_width_cells`, `lot_depth_cells`, `frontage_forward`, `min_zone_width_cells`, `min_zone_depth_cells`, `household_capacity`, `worker_capacity` (explicit buildings without a profile only), `flat_size_m2`, extractor resource metadata, field resource metadata), mesh part files/transforms, optional material paths, the required `entrance/main` anchor, and optional `driveway`/`parking`/`loading_bay` site anchors.
+- Building mode inspector edits shared asset fields (`asset_id`, `display_name`, `thumbnail`, `asset_set`, `tags`, optional attribution), building fields (`placement_mode`, conditional `zone_type` and `density`, `service_class`, `economy_profile`, `lot_width_cells`, `lot_depth_cells`, `frontage_forward`, `household_capacity`, `worker_capacity` (explicit buildings without a profile only), `flat_size_m2`, extractor resource metadata, field resource metadata), mesh part files/transforms, optional material paths, the required `entrance/main` anchor, and optional `driveway`/`parking`/`loading_bay` site anchors.
 - Normal viewport selection is **All objects**, independent of the current inspector section.
   Click a visible mesh, anchor or yard directly; no toolbar/task change is required first.
   A plain click opens Model, Site / Access points or Site / Surfaces respectively, expanding a
@@ -3031,18 +3060,18 @@ Optional fields:
   a lot axis), `width_m`, `length_m` (depth from the mouth), `clear_height_m` (all positive) and
   `through` (default false). The passage opens the part's wall rectangle for each vehicle class
   whose clear height it meets ([freight yards](traffic.md#stage-a1-docks-park-19-as-built))
-- `corner_side`: `right` or `left`, zoned-private only: a corner asset, which grows only on a corner
-  lot of exactly its size with a road on that side ([corner assets](#corner-assets-zone-15)).
-  `[[anchors]] street = "front" | "side"` names the main entrance's street (default front); no other
-  anchor takes it, and `side` needs `corner_side`
+- `corner_side` (`right` or `left`) and `[[anchors]] street` (`front` or `side`): retired keys of
+  the old zoning's corner assets (`PARCEL-12`). Both are still parsed, so an older manifest loads;
+  an anchor's `street` is read by nothing, and an asset that declares `corner_side` is kept out
+  of growth on parcels
 - `service_class`: enum, one of `none`, `police`, `fire`, `healthcare`, `education`, `power`, `water`, `waste`, `transit`, `parks`, `government`; default `none`. Non-`none` service classes are valid only for `placement_mode = "explicit"` in baseline `v1`.
 - `economy_profile`: reference to an authored economy profile. Utility service assets require a resolved utility profile; the starter mappings are `power -> power_plant_basic`, `water -> water_plant_basic`, and `waste -> wastewater_treatment_basic` (`waste` is the asset-side service class for sewage treatment). Ordinary zoned commercial service assets such as barbers and pharmacies select reusable commercial profiles such as `personal_service_small` or `health_essentials_small`; they do not set `service_class` or define barber/pharmacy-specific economy fields.
 - The incoming small Machinery factory uses `placement_mode = "zoned_private"`, `zone_type = "industrial"`, `density = "low"`, `level = 1`, and `economy_profile = "machinery_factory_basic"`. Leave `service_class`, field and extractor metadata unset. Choose lot dimensions that fit the mesh; provide the usual `entrance/main` and freight-capable road access/site anchors. The profile supplies four jobs and consumes 12 Steel, 4 Metals and 2 Machinery per day to produce 42 Machinery (40 net). No factory-specific script or new asset schema is needed. Steel/Metals/Machinery imports work before upstream assets exist; see [`economy.md`](economy.md#machinery-upkeep-econ-09).
 - `[building.extractor]`: optional explicit extraction contract with `resource` and `area_mode = "player_polygon"`.
 - `[building.field]`: optional explicit agricultural field contract with `resource` and `area_mode = "player_polygon"`; the economy profile must be a `field_producer` that outputs the same resource, and its authored daily output is interpreted per 10,000 m2 of committed field area.
 - Field/extractor economy profiles use `worker_capacity_area_m2` for staffing independently of hectare-based output. It defaults to 10,000 m2; the grain farm uses one worker per 100,000 m2. The economy editor exposes this as “Area for Worker Capacity (m²)”.
-- `min_zone_width_cells`: integer, default `lot_width_cells`
-- `min_zone_depth_cells`: integer, default `lot_depth_cells`
+- `min_zone_width_cells`, `min_zone_depth_cells`: retired keys of the old zoning (`PARCEL-12`),
+  still parsed so an older manifest loads and read by nothing
 - `household_capacity`: integer, `>= 0`. Defines the number of distinct household slots (families). Required for residential. Explicit field-producing farms always provide exactly one slot; the editor displays this as a fixed value.
 - `worker_capacity`: integer, `>= 0`, optional for every kind (`TOOLS-38`, checked 2026-11-21). The asset's own number never sets a building's workers in the simulation:
   - A building with an `economy_profile` takes its workers from the profile

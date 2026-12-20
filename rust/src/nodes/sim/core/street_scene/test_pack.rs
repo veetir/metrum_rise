@@ -53,6 +53,38 @@ const FROZEN: [(&str, &str); 16] = frozen!(
     "building.power.power_plant_1",
 );
 
+// The test pack `kuopio-doors` (`PARCEL-13` round P13f): the frozen pack's nine models with
+// facts, drafted in the building's manifest contract of generated plots
+// (`assets/authoring/model_draft/doors_pack.rs`). Not frozen and in no city.
+#[cfg(test)]
+macro_rules! doors {
+    ($($id:literal),* $(,)?) => {
+        [$(($id, include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../godot/tests/mods/kuopio-doors/assets/",
+            $id,
+            "/asset.toml"
+        )))),*]
+    };
+}
+
+/// The doors pack's id.
+#[cfg(test)]
+pub(crate) const DOORS_PACK: &str = "kuopio-doors";
+
+#[cfg(test)]
+const DOORS: [(&str, &str); 9] = doors!(
+    "building.commercial.barber_1",
+    "building.commercial.grocery_store_1",
+    "building.commercial.kiosk_1",
+    "building.commercial.pharmacy_1",
+    "building.industrial.food_processing_factory_1",
+    "building.industrial.machinery_factory_1",
+    "building.residential.house_1",
+    "building.residential.house_1_level_2",
+    "building.residential.rowhouse_1",
+);
+
 macro_rules! bundled {
     ($(($pack:literal, $id:literal)),* $(,)?) => {
         [$(($pack, $id, include_str!(concat!(
@@ -206,6 +238,41 @@ pub(crate) fn hillside_setback_entries() -> Result<Vec<Entry>, String> {
     let mut entries = mirrored_entries(SETBACK_VERSIONS, true)?;
     entries.extend(test_pack_entries(&HILLSIDE_SETBACK_KINDS, true)?);
     Ok(entries)
+}
+
+/// The doors pack's assets (`kuopio-doors`, round P13f), validated, each part given the LOD0
+/// bounds of the frozen asset of the same id (the same model, `lod0_bounds.txt`).
+#[cfg(test)]
+pub(crate) fn doors_entries() -> Result<Vec<Entry>, String> {
+    let bounds = bounds()?;
+    DOORS
+        .iter()
+        .map(|(asset, text)| {
+            let mut manifest = AssetManifest::from_str(text).map_err(|e| format!("{asset}: {e:?}"))?;
+            let frozen = format!("{TEST_PACK}:{asset}");
+            for part in &mut manifest.mesh_parts {
+                let b = (bounds.get(&(frozen.as_str(), part.name.as_str())))
+                    .ok_or_else(|| format!("{asset}: no bounds for part {}", part.name))?;
+                part.imported_bounds = Some(*b);
+            }
+            Ok((DOORS_PACK.to_owned(), manifest, String::new()))
+        })
+        .collect()
+}
+
+/// The Kuopio pack's second row house (0.3.1, `kuopio:building.residential.rowhouse_2`), which
+/// the frozen pack does not hold: its manifest as the pack ships it (`rowhouse_2.toml`, a copy)
+/// with its part's LOD0 bounds read from its model, so the row-house recipe's tests in the game
+/// (`PARCEL-13` round P13r2) grow both row houses of the pack. One entrance for four dwellings
+/// (the old form).
+#[cfg(test)]
+pub(crate) fn kuopio_rowhouse_2() -> Entry {
+    let mut manifest: AssetManifest =
+        toml::from_str(include_str!("rowhouse_2.toml")).expect("the row house's manifest");
+    manifest.validate().expect("a valid manifest");
+    // `rivitalo_brick_gable_lod0.glb`'s accessor bounds (one node, no transform)
+    manifest.mesh_parts[0].imported_bounds = Some([[-15.69, 0.0, -7.72], [15.69, 8.8475, 7.72]]);
+    ("kuopio".to_owned(), manifest, String::new())
 }
 
 /// The frozen asset `asset` (unqualified), its parts' bounds set.

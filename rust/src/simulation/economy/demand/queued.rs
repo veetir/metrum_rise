@@ -7,11 +7,12 @@ use super::snapshot::DailyDemandSnapshot;
 use super::spawn_need::candidate_economy_profile;
 use super::system::DemandSystem;
 use crate::simulation::buildings::allocator::{
-    BuildingAllocator, BuildingEntrance, construction_duration_hours,
+    BuildingAllocator, BuildingEntrance, LandId, construction_duration_hours, free_land_available,
 };
+use crate::simulation::parcels::book::ParcelBook;
 use crate::simulation::economy::definitions::RuntimeEconomyCatalog;
 use crate::simulation::economy::households::applicant_places_and_members;
-use crate::simulation::zoning::{ParcelId, ZoneType, ZoningSystem};
+use crate::simulation::zoning::ZoneType;
 
 /// A queued parcel's promised capacity and actual operational completion tick.
 #[derive(Clone)]
@@ -20,7 +21,7 @@ pub(super) struct QueuedConstruction {
     pub(super) active: bool,
     /// Id of the queue entry this project is: the earliest for its parcel.
     pub(super) spawn_id: u64,
-    pub(super) parcel_id: u64,
+    pub(super) parcel_id: LandId,
     pub(super) completion_hour: u64,
     pub(super) household_slots: u32,
     /// Seed of a home's applicant stream: its parcel id, the seed its proposal was counted
@@ -56,7 +57,7 @@ impl DemandSystem {
     pub(crate) fn set_queued_construction_with_entrances<'a>(
         &mut self,
         allocator: &BuildingAllocator,
-        zoning: &ZoningSystem,
+        parcels: Option<&ParcelBook>,
         now: u64,
         queued: impl IntoIterator<Item = (u64, u64, ZoneType, &'a DemandSpawnAction)>,
         site_entrance: impl Fn(&DemandSpawnAction) -> Option<BuildingEntrance>,
@@ -68,11 +69,9 @@ impl DemandSystem {
             // Even a stale action consumes an execution slot before placement rejects it.
             let due = due.max(next_due);
             next_due = due.saturating_add(1);
-            if !zoning
-                .parcels
-                .get(ParcelId::from_raw(action.parcel_id))
-                .is_some_and(|parcel| parcel.is_available())
-            {
+            // A lot that went, or free land of the parcel system the book no longer holds
+            // (round G2), is skipped as a stale entry; its placement refuses it at its minute.
+            if !free_land_available(action.parcel_id, parcels) {
                 continue;
             }
             let Some(authored) = allocator
@@ -88,7 +87,7 @@ impl DemandSystem {
                 0
             };
             let flat_size_m2 = allocator.registry.flat_size_m2(&action.asset_id);
-            let home_seed = action.parcel_id as usize;
+            let home_seed = action.parcel_id.raw() as usize;
             let (places, household_members) =
                 applicant_places_and_members(flat_size_m2, home_seed, 0..household_slots);
             self.queued_construction.push(QueuedConstruction {
@@ -137,7 +136,11 @@ impl DemandSystem {
 
     /// The active project queue entry `spawn_id` is for `parcel`: none for a later duplicate
     /// of a queued parcel or an entry already consumed. O(log Q).
-    pub(super) fn queued_project(&self, spawn_id: u64, parcel: u64) -> Option<&QueuedConstruction> {
+    pub(super) fn queued_project(
+        &self,
+        spawn_id: u64,
+        parcel: LandId,
+    ) -> Option<&QueuedConstruction> {
         self.queued_construction
             .binary_search_by_key(&parcel, |project| project.parcel_id)
             .ok()
@@ -147,7 +150,11 @@ impl DemandSystem {
 
     /// Retires queue entry `spawn_id` for `parcel` and returns its recipe without moving owner
     /// identities: `None` when it was no active project (a later duplicate, or consumed).
-    pub(super) fn retire_queued_construction(&mut self, spawn_id: u64, parcel: u64) -> Option<u16> {
+    pub(super) fn retire_queued_construction(
+        &mut self,
+        spawn_id: u64,
+        parcel: LandId,
+    ) -> Option<u16> {
         let index = self
             .queued_construction
             .binary_search_by_key(&parcel, |project| project.parcel_id)
@@ -162,7 +169,7 @@ impl DemandSystem {
     pub(crate) fn queued_home_estimate_for_test(
         &self,
         spawn_id: u64,
-        parcel: u64,
+        parcel: LandId,
     ) -> Option<(usize, u32, u32)> {
         self.queued_project(spawn_id, parcel)
             .filter(|project| project.household_slots > 0)
@@ -188,28 +195,6 @@ impl DemandSystem {
             &self.runtime_tuning,
             action,
         )
-    }
-
-    /// Numeric reservation fixtures do not need road geometry; runtime queues always supply doors.
-    /// Entries take their queue positions as spawn ids.
-    #[cfg(test)]
-    pub(crate) fn set_queued_construction<'a>(
-        &mut self,
-        allocator: &BuildingAllocator,
-        zoning: &ZoningSystem,
-        now: u64,
-        queued: impl IntoIterator<Item = (u64, ZoneType, &'a DemandSpawnAction)>,
-    ) {
-        self.set_queued_construction_with_entrances(
-            allocator,
-            zoning,
-            now,
-            queued
-                .into_iter()
-                .enumerate()
-                .map(|(id, (due, zone, action))| (id as u64, due, zone, action)),
-            |_| None,
-        );
     }
 }
 

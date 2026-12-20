@@ -38,7 +38,7 @@ impl SimCore {
         camera: Option<SavedCameraState>,
         saved_at_unix: i64,
     ) -> Result<(), String> {
-        self.adopt_pending_cell_lots();
+        self.adopt_book_and_seal_take();
         self.precompute_road_mesh_data();
         self.publish_road_tool_view();
         self.publish_pending_building_site_changes();
@@ -67,6 +67,15 @@ impl SimCore {
         camera: Option<SavedCameraState>,
         saved_at_unix: i64,
     ) -> Result<(), String> {
+        // The parcel book is saved state (`docs/parcels.md` section 19.6): a road commit's job
+        // must have given it back, and the removals the allocator noted must have released their
+        // built parcels; `save_game_settled` adopts both first. A gesture in progress is no
+        // state: its preview is not in the raster until it commits.
+        if self.parcels.in_job() || !self.allocator.released_parcels.is_empty() {
+            return Err(
+                "the parcel book is not adopted: a save adopts it first (save_game_settled)".into(),
+            );
+        }
         debug_assert!(
             !self.transit_network.cch_result_pending(),
             "a save during a routing hold installs the rebuild first (save_game_settled)"
@@ -96,7 +105,7 @@ impl SimCore {
                 resource_deposits: &self.resource_deposits,
                 biome_map: &self.biome_map,
                 graph: &self.region_graph,
-                zoning: &self.zoning,
+                parcels: &self.parcels,
                 pollution: &self.pollution,
                 noise: &self.noise,
                 demand: &self.demand,
@@ -181,9 +190,6 @@ impl SimCore {
     }
 
     fn apply_loaded_simulation(&mut self, loaded: LoadedSimulation, events: TimingWheel<SimEvent>) {
-        // A commit's deferred lots belong to the city the load replaces. Dropped here, past
-        // every refusal: a refused load leaves the running city with its plan.
-        self.pending_cell_lots = None;
         self.config = loaded.config;
         self.vegetation = VegetationGenerator::resolve(loaded.vegetation, &self.config);
         self.vegetation_edits = loaded.vegetation_edits;
@@ -200,7 +206,12 @@ impl SimCore {
         self.region_graph = loaded.graph;
         self.parking = loaded.parking;
         self.transit_network = loaded.transit_network;
-        self.zoning = loaded.zoning;
+        self.zone_profiles = loaded.zone_profiles;
+        // The parcel book of the loaded world, its block store made from nothing on the loaded
+        // roads with the saved paint and built parcels in it (`docs/parcels.md` section 19.3);
+        // the replaced book drops a running job with it. Its free parcels are cut below, once
+        // the buildings' land is told.
+        self.parcels = loaded.parcels;
         self.pollution = loaded.pollution;
         self.noise = loaded.noise;
         self.desirability = loaded.desirability;
@@ -211,14 +222,15 @@ impl SimCore {
         // The loaded allocator holds the live asset registry and its restored indices.
         self.allocator = loaded.allocator;
         self.allocator.now_slot = self.time.absolute_slot();
-        // A live catalog with the saved lot sizes keeps the saved lots (`SIM-02-H`).
-        let lot_sizes = self
-            .allocator
-            .cell_lot_sizes(&self.zoning, self.demand.runtime_catalog());
-        self.zoning.restore_cell_lot_assets(lot_sizes);
         // Transforms and entrances were restored before agent lane references.
         self.allocator
-            .rebuild_building_site_clients(self.zoning.config.zone_cell_m);
+            .rebuild_building_site_clients(self.config.zone_cell_m);
+        // Every building's land told to the loaded book (taken land; none is cut while no block
+        // is), then every painted block cut once, before anything reads the free parcels
+        // (`docs/parcels.md` section 19.3, "a load"): an explicit rebuild, not the next
+        // adoption's.
+        (self.allocator).tell_book(&mut self.parcels, self.config.zone_cell_m);
+        self.parcels.cut_loaded();
         self.households = loaded.households;
         self.logistics = loaded.logistics;
         self.logistics.hour_ticks = loaded.scheduler.logistics_hour_ticks;
@@ -274,9 +286,16 @@ impl SimCore {
         // before the reset below rebuilds the graded query index from the sites.
         self.allocator
             .resolve_all_site_ramps(&self.transit_network.roadbed);
+        // So are the shops' and factories' yards (round YD2), on the ground of those ramps,
+        // the loaded roads and terrain, read through the gather reference (the query index is
+        // rebuilt below, from the sites with their yards).
+        self.resolve_all_yards();
         self.terrain_dirty = true;
         self.water_dirty = true;
         self.mark_network_render_dirty();
+        // The reset's every-yard mark is the load's own, resolved above.
+        self.allocator.yards_all_pending = false;
+        self.held_yard_marks.clear();
         // Loading advances the render-facing road generation after the persisted
         // surface was rebuilt. Stamp a matching mesh generation before water payload workers
         // consume the refreshed snapshot.
@@ -292,13 +311,14 @@ impl SimCore {
             &self.transit_network,
             &self.region_graph,
         );
-        // Saves leave generated cells out; generate them now rather than in the first lot
-        // regions served (`SIM-02-K`).
-        self.warm_loaded_cells();
-        // So are the flow fields and the movement scratch the first frame would build.
+        // The flow fields and the movement scratch the first frame would build.
         self.prepare_loaded_pathing();
-        // And what the first planning slot would prepare on the live books (`SIM-02-K`).
+        // And what the first planning slot would prepare on the live books (`SIM-02-K`). The
+        // saved owner slots of free land are not synced here: the running game syncs them at its
+        // next planning preparation, not at the save (`supply/parcel_owners.rs`).
+        self.demand.hold_parcel_owners(true);
         self.warm_loaded_planning();
+        self.demand.hold_parcel_owners(false);
         // And the first agent tick's scrub and lane buckets.
         self.agents.parking_retries.reserve(self.agents.len());
         self.prepare_loaded_parking_routes();
@@ -317,6 +337,13 @@ impl SimCore {
         // And the stranded walkers' set and report, from their saved bits (`ROAD-74`).
         self.agents
             .rebuild_stranded_walkers(&self.transit_network, &self.region_graph);
+        // The fences of industrial plots are render data, not saved: every one planned again
+        // from the loaded plots at the next publication (`PARCEL-13` round P13v); a row house's
+        // hedge of a save made before goes (round P13w).
+        self.lot_fences.clear();
+        let edits = &self.vegetation_edits;
+        self.allocator
+            .queue_loaded_borders(|key| edits.yard_record(key)[0].is_some_and(|laid| !laid.is_empty()));
     }
 
     fn refresh_loaded_demand_state_and_log(&mut self) {

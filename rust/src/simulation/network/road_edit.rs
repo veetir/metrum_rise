@@ -9,9 +9,8 @@ use super::topology::{JointDissolve, StubRemoval};
 use super::{TransitNetwork, topology};
 use crate::simulation::buildings::allocator::BuildingAllocator;
 use crate::simulation::terrain::TerrainSystem;
-use crate::simulation::zoning::ZoningSystem;
 use godot::prelude::Vector3;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 mod bridge;
@@ -66,9 +65,6 @@ pub(crate) struct FinalizedRoadGeometry {
     pub(crate) profile_us: u128,
     /// Time spent rebuilding clips; zero when adopting a solved plan.
     pub(crate) clips_us: u128,
-    /// The dirty edges whose geometry, clips, endpoints or deletion changed, as an adopted
-    /// plan knows them; `None` when every dirty edge may have changed. Cell lots follow these.
-    pub(crate) changed_edges: Option<BTreeSet<usize>>,
     /// Nodes an adopted plan merged into another (a dissolved joint, `ROAD-118` round JS2):
     /// holes no road ends at any more, so the lane rebuild of the dirty edges does not reach
     /// them and the commit retires their connection lanes, as a load has none (`ROAD-125`).
@@ -366,7 +362,6 @@ impl TransitNetwork {
             affected_nodes,
             profile_us,
             clips_us,
-            changed_edges: None,
             merged_nodes: Vec::new(),
             stroke_edges: Vec::new(),
         }
@@ -380,7 +375,7 @@ impl TransitNetwork {
         &mut self,
         graph: &mut RegionGraph,
         plan: &RoadTopologyPlan,
-        zoning: &ZoningSystem,
+        zone_cell_m: f32,
         allocator: &mut BuildingAllocator,
     ) -> Option<FinalizedRoadGeometry> {
         let applied = plan.apply_to_graph(graph)?;
@@ -392,10 +387,10 @@ impl TransitNetwork {
                 graph,
                 edge_ids[split.edge_id],
                 edge_ids[split.new_edge_id],
-                (split.first_length_m / zoning.config.zone_cell_m).floor() as usize,
+                (split.first_length_m / zone_cell_m).floor() as usize,
                 split.first_length_m,
                 split.second_length_m,
-                zoning,
+                zone_cell_m,
                 allocator,
                 &mut self.road_edit_split_undo,
             );
@@ -413,7 +408,7 @@ impl TransitNetwork {
             topology::migrate_dissolve_dependents(
                 graph,
                 &dissolve,
-                zoning,
+                zone_cell_m,
                 allocator,
                 &mut self.road_edit_split_undo,
             );
@@ -430,24 +425,16 @@ impl TransitNetwork {
             topology::migrate_stub_dependents(
                 graph,
                 &stub,
-                zoning,
+                zone_cell_m,
                 allocator,
                 &mut self.road_edit_split_undo,
             );
         }
-        let changed_edges = plan
-            .edges
-            .iter()
-            .zip(edge_ids)
-            .filter(|(planned, _)| planned.geometry.is_some())
-            .map(|(_, &id)| id)
-            .collect();
         applied.mark_pieces(&mut self.roadbed);
         self.bulk_dirty_edges.clear();
         Some(FinalizedRoadGeometry {
             dirty_edges: applied.dirty_edges,
             affected_nodes: applied.affected_nodes,
-            changed_edges: Some(changed_edges),
             merged_nodes: applied.merged_nodes,
             stroke_edges: applied.stroke_edges,
             ..Default::default()

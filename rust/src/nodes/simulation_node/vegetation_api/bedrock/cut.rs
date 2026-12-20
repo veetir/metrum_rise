@@ -10,15 +10,6 @@ pub(in crate::nodes::simulation_node::vegetation_api) fn contains([a, b, _, d]: 
         .all(|axis| (0.0..=axis.length_squared()).contains(&(p - a).dot(axis)))
 }
 
-// Bucket the oriented lot rectangles once, outside the simulation lock.
-pub(in crate::nodes::simulation_node::vegetation_api) fn buckets(
-    origin: Vector2,
-    width: usize,
-    lots: &[[Vector2; 4]],
-) -> Vec<Vec<[Vector2; 4]>> {
-    padded_buckets(origin, width, lots, 0.0)
-}
-
 // Include the outside forest margin without changing the polygon used for care.
 pub(in crate::nodes::simulation_node::vegetation_api) fn padded_buckets(
     origin: Vector2,

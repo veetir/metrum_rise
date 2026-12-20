@@ -1689,6 +1689,307 @@ because a vegetation patch rebuilds whenever the terrain renderer commits a newe
 and normal map with lichen and moss in vertex colour. The generator still decides where rocks
 go. They and the yard plants now cast shadows; ground cover still does not.
 
+### Garden and yard plants (`VEG-41`)
+
+The yards' currant bushes and apple trees follow a richer model contract than the forest's: the
+models repository's `CLAUDE.md`, "Vegetation" (its commit `125ab88` is the one round V41a read).
+This section owns the game's side of it. Round V41a (2026-12-10) built the consumer on a
+synthetic family. Round V41c (2026-12-11) imported the first real members, the mature red
+currant `punaherukka` (models repository `4445895`) and the old apple tree `omenapuu_vanha`
+(`9e4e328`), then the young currant `punaherukka_nuori` (`80a5bbe`, sidecar `a7a6a62`) and the
+apple trees `omenapuu_kalteva` (`073ac18`, `5ef584c`) and `omenapuu_nuori` (`f38c38e`,
+`1d5e243`), and the house gardens of `PARCEL-13` plant them ([`parcels.md`
+21.35](parcels.md#2135-as-built-round-v41c)). The forest's models, shaders, impostors, ranges and
+products are unchanged (the product goldens pass unedited; the stream layer's command digest
+moved only by the mesh numbering: the bush buckets grew from 21 to 26, so the rocks', the
+impostor's and the hedge runs' mesh indices are higher, and with the bush count set back the
+scripted sequence gives the earlier digests).
+
+**Converter.** `tools/prepare_garden_models.py <models root> <member>...` checks each member's
+`export/` against the contract and refuses a breach with its clause: two material slots named
+`<asset>` (opaque) and `<asset>_cutout` (`MASK`, never `BLEND`, never `doubleSided`, the
+file's `alphaCutoff`), the attributes `POSITION`, `NORMAL`, `TEXCOORD_0`, `TEXCOORD_1`,
+`COLOR_0` and nothing more, the triangle ceilings (shrub 1,500, 400, 60; tree 4,000, 1,200, 250,
+24), three tiers for a shrub or four for a tree, one pivot at the stem's foot, every tier's
+bounds within the first's grown 10 %, every file's hash as its sidecar states. It writes each
+tier stripped of its images (`<member>_lod<n>.glb`), the family's maps once (albedo, normal and
+ORM for each slot, PNGs imported VRAM-compressed with mipmaps), the cutout albedo as an RGBA8 DDS
+with a mip chain made per cell, `credits.txt` and `garden.json` into
+`godot/assets/models/vegetation/garden/`. Per-cell mips: each texel of a level belongs to the cell
+whose rectangle holds its centre; colour is the alpha-weighted mean of the owner's texels below
+it, and alpha is corrected per cell (`bake_tree_impostors.correct_filtered`, then texel by texel
+on cells of at most 256 texels) until the cell's bilinear-filtered coverage at the cutoff equals
+its mip-0 coverage; texels no cell owns stay clear with flooded colour. On the fixture the
+coverage holds within 0.5 % down to 4 px cells and no colour crosses a cell. The same input gives
+the same bytes, whatever order the members are named in. **Fixed slots** (round V41c): a member's
+slot is its place in the converter's `FAMILIES`, the one statement of the order (`punaherukka`,
+`punaherukka_nuori`, `omenapuu_vanha`, `omenapuu_kalteva`, `omenapuu_nuori`; a new member is
+appended there, never reordered or dropped). `garden.json` lists every slot up to the last member
+imported; a member not imported yet holds its slot as `{"name", "family", "reserved": true}` with
+no files, and its import later fills that slot. So a member's bush variant is
+`GARDEN_FIRST_VARIANT` plus its slot whenever it arrives, and no stored pin or saved plant moves; a
+`garden.json` out of that order is refused. One member of a two-member family converts alone
+(the fixture's `testi_puu` before `testi_pensas`, the currant before its young form). `tools/garden_fixture.py` writes
+the synthetic family (`testi_pensas`, a 1.2 m shrub of three tiers, and `testi_puu`, a 5 m tree of
+four, each tier's cards a flat colour of their own) that `tools/test_prepare_garden_models.py`
+and the Godot test read from `godot/tests/fixtures/garden/`.
+
+**Catalogue.** Garden members are bush variants from 21 (`GARDEN_FIRST_VARIANT`), after the
+flowers, in `garden.json`'s slot order (since round V41c: 21 `punaherukka`, 22 `punaherukka_nuori`,
+23 `omenapuu_vanha`, 24 `omenapuu_kalteva`, 25 `omenapuu_nuori`; stored pins one more;
+`VARIANT_COUNTS[2]` 26): `TreeSpecies.GARDEN_MEMBERS`, `edits.rs` `GARDEN_MEMBERS`
+(with each member's clearance and spacing from its sidecar's `stem` and `crown`, and a reserved
+slot marked) and the bush variant count mirror it, and `garden_plant_test.gd` and `garden_members_mirror_garden_json`
+check they agree. Each member's tiers are merged into one mesh of two surfaces (opaque, cutout),
+each vertex carrying `(tier, takes over at, hands over at, 0)` in `CUSTOM0`; its three near
+slots are `[merged, last tier alone, middle]` (round V41b: a tree's middle mesh is its two last
+tiers as the merged mesh carries them, a shrub's is its merged mesh), and after the hedge runs
+each member has one far-tier slot (a tree's last tier once more as one tier past it; empty for a
+shrub). All are built at load from the same imported tiers. A tier takes over at `703.7 h / switch_px`
+metres (1080p, 75 degrees, `h` the member's height) and dissolves over `[d, 1.2 d]`; the last
+tier is drawn to `min(703.7 h / 2, 420) / 1.2` and dissolves to that distance times 1.2, which
+is the member's batch range (never past `BUSH_RANGE_M`, the fine tier's 420 m). For the 5 m
+fixture tree: 23.5, 70.4 and 293.2 m, gone at 420 m; for the 1.2 m shrub 5.6 and 16.9 m.
+
+**Members as imported** (round V41c, from the sidecars and the converted files, every file
+checked against its sidecar's hash, zero refusals; a second conversion, the members named in the
+other order, gave the same 29 files byte for byte; the last three, imported after the round's
+audit, the same: a second conversion gave the whole folder byte for byte, and they share their
+family's maps, whose cutout DDS gained the cells the new members use: `cluster_c` and
+`far_young` for the currants, `fruit_pale` for the apple trees):
+
+| Member (slot) | Height | Crown | Stems | Triangles a tier | Takes over at | Reach / last drawn | Merged mesh |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `punaherukka` (0, shrub) | 1.341 m | 1.416 x 1.501 m from 0.26 m | 14 of 0.0106 m, spread 0.106 m | 1,490 / 398 / 24 | 6.29, 18.87 m (150, 50 px) | 22.65 m / 420 m | 3,131 vertices, 1,912 triangles, about 187 kB |
+| `punaherukka_nuori` (1, shrub) | 1.176 m | 1.234 x 1.187 m from 0.28 m | 11 of 0.0081 m, spread 0.084 m | 820 / 352 / 20 | 5.52, 16.55 m (150, 50 px) | 19.86 m / 420 m | 1,930 vertices, 1,192 triangles, about 115 kB |
+| `omenapuu_vanha` (2, tree) | 4.312 m | 5.234 x 5.324 m from 1.18 m | 1 of 0.225 m, spread 0.226 m | 3,446 / 1,004 / 246 / 24 | 20.23, 60.68, 252.84 m (150, 50, 12 px) | 303.41 m / 420 m | 7,140 vertices, 4,720 triangles, about 428 kB |
+| `omenapuu_kalteva` (3, tree) | 4.002 m | 5.067 x 4.923 m from 1.05 m, its centre 1.75 m off the trunk (a 15 degree lean) | 1 of 0.214 m, spread 0.217 m | 3,192 / 1,152 / 234 / 24 | 18.77, 56.32, 234.68 m | 281.61 m / 420 m | 6,978 vertices, 4,602 triangles, about 418 kB |
+| `omenapuu_nuori` (4, tree) | 3.500 m | 3.754 x 3.736 m from 1.16 m | 1 of 0.130 m, spread 0.130 m | 3,460 / 992 / 246 / 24 | 16.42, 49.26, 205.24 m | 246.29 m / 420 m | 7,063 vertices, 4,722 triangles, about 424 kB |
+
+The last tier of each hands over at 350 m and is last drawn at 420 m in the fine tier; since
+round V41b an apple tree's far tier draws it on to its 2 px distance (1,517, 1,408 and 1,231 m
+for the old, leaning and young tree), and the currants get none (2 px at 471.8 and 413.8 m: the
+mature currant would gain 52 m of a 2 px plant). Both cut at 0.5. The
+currant's cutout atlas holds 14 cells (8 leaf, 6 fruit strigs, the far cell at [768, 256, 256,
+256], coverage 0.209, kept within 0.004 of it down to mip 6); the apple tree's 9 cutout cells
+(leaves, branch clusters, a sprout, fruit, two far cells `far_dome` and `far_top`) and its
+opaque `apple_red` cell (the apples on `LOD0`, 32 as geometry; 26 in cells on `LOD1`). Maps as
+imported, per family: the cutout albedo DDS 1024 RGBA8 with mips 5.33 MiB, cutout normal (BC5)
+1.33 MiB, cutout ORM 0.67 MiB; the opaque albedo, normal and ORM at 512 for the currant
+(0.67 MiB) and at 1024 for the apple tree (2.67 MiB): 8.0 MiB and 10.0 MiB, V41a's estimate.
+Imports (`TOOLS-15`): the GLBs as scenes and the PNGs as VRAM-compressed textures, each with its
+`.import` (both loaded with `load`); the DDS by Godot's DDS loader with its `.uid`, as the
+forest's foliage; `garden.json` read with `FileAccess` as `trees.json` is, a JSON resource the
+export packs as it stands. No script reads a raw `res://` file that is not exported.
+
+**The bright leaf grade** (round LG1, 2026-12-11; the user's choice from side-by-side stills of
+both looks). As first imported the garden leaves read two to four times darker than the game's
+other foliage in the same frame (leaf against reference, linear luminance: a currant row against
+the yard hedge beside it 0.52 in front light, 0.29 and 0.25 from 10 and 40 m; an apple crown
+against a forest birch 0.30 in front light, 0.22 against the sun). The models repository's
+brighter grade (its commits `a42a3ce`, `aface39`, `c8754db`) changes two things and nothing
+else: the cutout albedo's colour texels (alpha byte for byte equal, the fruit cells unchanged)
+and the crown occlusion in the cards' `COLOR_0` (grey 0.60 to 1.00 becomes 0.80 to 1.00 on the
+apple trees, 0.63 to 1.00 becomes 0.82 to 1.00 on the currant). As imported: both families'
+cutout albedo DDS, the fifteen GLBs of tiers `LOD0` to `LOD2` (`COLOR_0` alone differs;
+positions, normals, both UV sets and indices equal) and `garden.json` (the leaf cells'
+`mean_rgb` and the hashes) changed; the apple trees' `LOD3`, the opaque maps, the cutout normal and ORM and
+every `.import` file are byte for byte as before. No shader or constant changed. The same six
+cameras after: the currant row against the hedge 1.07 in front light, 0.55 and 0.44 from 10 and
+40 m; the apple crown against the birch 0.70 in front light, 0.48 against the sun. Known in the
+bright look: pale, low-saturation speckles on sunlit apple cards (1.7 to 4.7 % of the plant's
+pixels, most visible from above at 40 m), and the currant's far cell about 12 % darker than its
+near tiers (5 % before). The converter keeps the `uid=` line of a PNG's existing `.import` file,
+so a conversion over an imported family gives no texture a new uid
+(`test_a_conversion_again_keeps_each_texture_uid`).
+
+**Shaders.** `garden_plant_opaque.gdshader` and `garden_plant_cutout.gdshader` share
+`garden_plant.gdshaderinc`. Each plant picks its tier from its own distance to the main camera:
+a tier keeps the dither thresholds `[handed on, taken)` of the canopy's dissolve, and a vertex of
+a tier the plant draws no pixel of collapses to the plant's origin. The shadow pass and the
+opaque wood draw whole the tier holding threshold 0.5, so the wood stays on the opaque path. The
+lighting is `standard_light.gdshaderinc` (cloud shadow) with its backlight branch, which only an
+includer defining `STANDARD_LIGHT_BACKLIGHT` compiles (the garden include alone); the backlight
+is `vegetation_backlight` per texel. The view-dependent terms, the sky's reflection
+(`RADIANCE`'s alpha) and the sun's highlight (the include's `STANDARD_LIGHT_SPECULAR_SCALE` hook,
+which no other includer defines), both from the material's one `specular` (0.5), keep `smoothstep(0, 0.6, N.V)` times the crown occlusion
+(`COLOR_0`'s grey) squared: a card carries its crown's outward normal on both faces, so a face
+the camera sees can hold a normal turned from it or grazing it, where the engine's Fresnel made
+the dark leaves blue-grey (round V41c's audit, [`parcels.md`
+21.35](parcels.md#2135-as-built-round-v41c)); 0.6 is where Schlick's `(1 - N.V)^5` passes 1 %, and
+the squared grey stands for the sky an inner leaf does not see. Wind: the shared sway of `vegetation_wind.gdshaderinc`
+(`vegetation_wind_offset`, the same phase, gust and screen gate as the trees beside it) at the
+vertex's `COLOR_0.a`, plus a branch term of 0.06 m times `COLOR_0.a` at the sway's own frequency
+shifted by `TEXCOORD_1.x` turns, across the wind, and a flutter of 0.015 m times `TEXCOORD_1.y`
+at four times it along the normal; whole multiples of one frequency cannot beat against it.
+
+**Stream layer and product.** For a garden variant a near patch draws the merged mesh while any
+of its plants can be nearer than the member's reach (the last switch times 1.2: 351.9 m for the
+fixture tree, 20.3 m for the shrub) and the last tier alone beyond it: the canopy's per-patch
+detail choice with a distance per variant. The product keeps a box of the patch's garden plant
+origins (`garden_box`); the layer measures the camera against it on the camera-travel buckets
+as before, taking the nearer of the canopy's and the gardens' margins (bound unchanged:
+O(patches visited)). The reach comes as optional trailing lanes of the rules
+(`GardenRules`: first variant, a reach per member) and the range ends as optional trailing lanes
+of the product's catalogue; neither is sent while there are no members, so the forest's lanes
+and products are as before. Since round V41b the rules carry a pair per member (the reach, and
+where the middle mesh begins: the second to last switch times 1.2, 72.8, 67.6 and 59.1 m for the
+three apple trees, 0 for a shrub), and the layer picks the merged mesh while any plant of the
+patch can be nearer than that, the middle mesh from there to the reach and the far mesh past
+it, on the same margins (bound unchanged). The choice decides what is submitted, not what is
+drawn: between the middle distance and the reach every plant draws only its two last tiers,
+which the middle mesh holds as the merged one does.
+
+**Brush and occupancy.** A garden member is `PlantClass::Garden` (last among the classes, since a
+class's ordinal salts the generator's proposals): its spacing to its own class is half its crown's
+wider width, and its authored site clears its stems' disc (spread plus one stem radius) with the
+yard shrubs' relief of 1 m. A brush preset per imported member follows the existing presets:
+26 the red currant, 27 the old apple tree, 28 the young currant, 29 the leaning apple tree, 30
+the young apple tree (scale 0.90 to 1.10, accept 0.15 for a currant and 0.36 for an apple tree),
+not yet in the vegetation tool's menu (its options need their baked pictures). A reserved slot names no
+member (`garden_member` is `None` for it): nothing plants it, and its meshes have no surface, so
+it draws nothing and costs no draw.
+
+**Cost (counts, round V41a).** A near patch draws two draws per member present (one MultiMesh,
+two surfaces), the same again in the shadow pass where it casts. Every tier's vertices are
+submitted; only the drawn tier's (two inside a dissolve) reach the rasteriser. Startup per member
+at 56 bytes a vertex (position, octahedral normal and tangent, colour, two UVs, `CUSTOM0` as four
+floats) and 16-bit indices: the fixture shrub 488 vertices, 244 triangles, 28.8 kB merged; the
+fixture tree 1,464 vertices, 732 triangles, 86.4 kB; at the contract's ceilings, at about two
+vertices a triangle, a shrub about 231 kB and a tree about 646 kB. Maps per family as imported:
+the cutout albedo 1024 RGBA8 with mips 5.33 MiB, cutout normal (BC5) 1.33 MiB, cutout ORM (BC1)
+0.67 MiB; the opaque set 0.67 MiB at 512 (shrub family) or 2.67 MiB at 1024 (tree family):
+8.0 MiB for a currant family, 10.0 MiB for an apple family. A street of 40 yards, one tree and two
+shrubs each at the ceilings, every plant at the stated distance (120 instances, about 28 draws
+over 7 patches):
+
+| Camera | Trees submitted / drawn triangles | Shrubs (far mesh) | Tiers drawn |
+|---|---|---|---|
+| 30 m | 218,960 / 48,000 | 4,800 / 4,800 | tree LOD1, shrub last |
+| 100 m | 218,960 / 10,000 | 4,800 / 4,800 | tree LOD2, shrub last |
+| 300 m | 218,960 / 10,960 | 4,800 / 4,800 | tree LOD2 and LOD3 dissolving, shrub last |
+
+Against the same street's other yard plants: a hedge module is 1,776 vertices and 896 triangles
+in the near band, and 40 yards of props (about 50, every prop in its last tier,
+[`parcels.md` 21.33](parcels.md#2133-as-built-round-p13x)) about 8,400 triangles in about 16
+draws. The trees' submitted vertices (about 11,000 a tree within 352 m) are the cost to time:
+level F, the stream frame benchmark's vegetation rows on the benchmark city's forest views
+(level with the control) and a rendered row of a garden street once a real member ships. With
+the real members (round V41c) the same street: the apple trees 188,800 submitted, 40,160,
+9,840 and 10,800 triangles drawn at 30, 100 and 300 m; the currants, past their 22.65 m reach,
+1,920 at each; the same draws ([`parcels.md` 21.35](parcels.md#2135-as-built-round-v41c)).
+With round V41b's middle mesh and far tier, the same street (`garden_plant_test.gd`'s census:
+the game's products and catalogue, the layer's mesh choice and ranges; draws and submitted
+triangles from the engine's counters, equal to the computed ones; instances and drawn triangles
+computed):
+
+| Camera | Draws | Instances | Trees submitted / drawn | Currants submitted / drawn |
+|---|---|---|---|---|
+| 30 m | 28 | 120 | 188,800 / 40,160 (merged) | 1,920 / 1,920 |
+| 100 m | 28 | 120 | 10,800 / 9,840 (middle) | 1,920 / 1,920 |
+| 300 m | 28 | 120 | 10,800 / 10,800 (middle) | 1,920 / 1,920 |
+| 600 m | 14 | 40 | 960 / 960 (far tier) | none |
+| 1,200 m | 14 | 40 | 960 / 960 (far tier) | none |
+
+At 600 and 1,200 m the census keeps the 7 patches of the table; the game's coarse tier holds a
+street in one or two 512 m patches, two draws in each per tree member present. Past the fine
+tier before this round: nothing.
+
+**Round V41b (as built, 2026-12-11, for review).** A tree member's last tier drawn beyond the
+fine tier to its 2 px distance (`703.7 h / 2`, `h` the member's height at scale 1, about 1,760 m
+for the 5 m fixture tree): every product, fine or coarse, near band or not, that holds a garden
+tree's near batch emits beside it a batch of its own kind (`LOD_GARDEN_FAR`, level 4) on the same
+instance buffer, so the records are the same placements' (the yard planting record), with the
+same turn, scale and origin and no second copy. The layer draws it with the member's far-tier
+mesh in a slot kind with no detail choice. The far tier's `CUSTOM0` is `(n, 350, 2px / 1.2)` for
+a last tier `n - 1` of `(252.84, 350)`: over `[350, 420]` the last tier hands on the same dither
+thresholds the far tier takes, so each pixel of a plant is drawn once (the shader is unchanged),
+and the far tier dissolves out over `[2px / 1.2, 2px]`. The height at scale 1 is what every
+switch of the member already uses: a plant planted at scale 0.90 to 1.10 ends at 1.8 to 2.2 px,
+inside the dissolve's own blur. Ranges: every garden batch is now measured from the merged mesh's
+bounds through its instances (its shared bounds, as the canopy's are), and its range end grows by
+its reach (the farthest plant origin from those bounds' centre), so a plant at the patch's edge
+is not cut before its own distance; the far batch draws from `350 - reach` to
+`min(2px, canopy far) + reach`, never past what the coarse tier draws. A finding on the way:
+garden plants were emitted only in near-band products (as bushes and rocks), so a fine patch out
+of its near band (its centre past 290.5 m entering, 354.5 m leaving) dropped them before 420 m;
+garden plants are now emitted in every product, the other bushes and rocks as before. Edits ride
+the fine and coarse patches' existing dirty path (the vegetation owner's per-patch revision of
+the yard planting record): a building's removal and undo, a street's (through the yards the
+border relays) and a player's apple tree planted and cut mark the patches they touch, fine and
+coarse alike, and nothing wider. Cost (by counts): the product's emit is O(garden trees of the
+patch) (one bounds pass and one reach pass over the near batch's records, no allocation past the
+batch list); the layer's choice O(patches visited) as before; nothing new in a tick or a frame
+but the draws: two draws per coarse patch and tree member present, a last tier of 24 triangles a
+plant. Startup: the middle meshes (the two last tiers: 442, 434 and 424 vertices, 270, 258 and 270
+triangles; at 56 bytes a vertex and 16-bit indices about 26 kB a member, 77 kB for the three) and
+the far-tier meshes (the last tier, 46 vertices and 24 triangles, about 2.7 kB a member). A town of 1,000 houses with about 800 garden trees costs past the fine tier about 800
+instances and 19,200 triangles.
+
+**Tests.** `tools/test_prepare_garden_models.py` (conversion, determinism, fixed slots, per-cell
+mips, no leak, eleven breaches refused); `garden_plant_test.gd` (rendered: the mirrors, the
+merged and far meshes, the tier drawn alone at 12, 45, 150 and 365 m, two tiers at 25.8 and
+322 m, nothing at 430 m, the far mesh drawing what the merged one draws past the reach, the shared
+wind moving the plant; with `METRUM_GARDEN_STILLS` naming a folder it keeps the frames at 12,
+25.8, 322 and 365 m; since round V41c also each imported member: each tier drawn alone in its
+own band against that tier drawn by itself, at most 1 % of the plant's pixels differing (0 % on
+both members), the far mesh drawing the same past the reach, nothing at its range plus 10 m, and a
+reserved slot drawing nothing; and each member's colour at `LOD0` in the game's 11:00 daylight
+(`DayCycle`'s palette, the hemisphere sky) from the sun's side and against it: the mean of the
+plant's pixels green-dominant, its hue within 25 degrees of the leaf cells' `mean_rgb`, and the
+specular terms turning at most 0.10 of its pixels blue-grey beyond the same view drawn with the
+material's `specular` at zero (the defect: 0.22 to 0.52; the fix: 0.003 to 0.078; with the
+bright leaf grade 0.003 to 0.095, the hue at most 17.8 degrees off); the fixture
+family cannot take this check, its cards being flat red, green, blue and yellow by tier); Rust: `stream/layers/vegetation/garden_tests.rs` (lanes, each
+variant's own range and box, the far mesh past the reach and the merged within, as the camera
+travels) and `edits.rs` `garden_members_mirror_garden_json` (with the reserved slots and the
+pins). Round V41b: `garden_plant_test.gd` checks the four meshes' vertex counts, and for each
+apple tree its far tier drawn whole at 430 and 800 m (0 % of the pixels differ from the last tier
+drawn by itself), drawn at its 2 px distance less 10 m (1 to 3 pixels, inside its dissolve out),
+nothing at its 2 px distance plus 10 %; at 383.4 m, in the handover band, the near batch's far
+mesh and the far tier together equal to the last tier drawn whole (0 % differ, each drawing about
+half: 3,712 and 3,118 pixels for the old tree), and the middle mesh equal to the merged one at
+the middle of its band (0 % at 148.6, 138.0 and 120.7 m); then the census above. Rust:
+`garden_tests.rs` (the far tier's lanes from the near batch's records, its range, no detail
+choice, the middle mesh's band) and `scenario/garden_tier_cases.rs` on the painted town grown a
+day (the town with its garden plants cut keeps the branch point's products bit for bit, with the
+far lanes in the catalogue or not; with its gardens every earlier lane equal but the near garden
+batches' range end and bounds and the out-of-band products' garden lines, 37 new lines of far
+tiers and out-of-band garden batches; 1 and 8 workers and the town built twice equal; a house's
+removal and undo, a player's old apple tree planted and cut, a street's removal and undo, each
+changed product's owner patch revision moved). `vegetation_appearance_test.gd` leaves the garden variants to the garden plant test.
+
+**Timed (round TM1, 2026-12-11, level F, after rounds V41a, V41c and V41b landed).** The stream
+frame benchmark on the 30k benchmark city (its save, nothing painted, so its forest and yards
+and no garden), the default matrix, gamescope headless, throwaway profiles, one boot, the machine
+otherwise idle: `parcel` at `eb766bdbd`'s release library (SHA-256 `38e40b59bdfbbccb`) and
+scripts against `0dfa79e38`'s, before V41c and V41b (library `2fc411d5684dd98d`, its
+`godot/scripts`), one C B B C series a row (06:26 to 06:31 uninstrumented, 06:31 to 06:37 with
+`--detail`), no noise chased:
+
+```bash
+tools/stream_benchmark.py series --input-label 30k --out "$ARTIFACTS" --save <populated_city_30000.sqlite> \
+    --ctl-library <control .so> --ctl-scripts <control godot/scripts> --library <branch .so>
+tools/stream_benchmark.py series --input-label 30kd --detail ...   # the same, the renderers' shares
+tools/stream_benchmark.py compare "$ARTIFACTS" 30k
+```
+
+Frame time: every phase's p50 level (within its same-binary spread, `pan_out` +0.1 ms on a 0.1
+spread); the maxima `worse` in four phases by `compare`'s test (`turn_out` 0.5 s 34 and 29 against
+25 and 25 ms, `pan_out` 14 and 12 against 8 and 10, `far_zoom_out` 26 and 25 against 23 and 19,
+`night_turn_back` 19 against 18), `better` in one (`far_to_ground` 14 and 15 against 24 and 42),
+level elsewhere. The vegetation renderer's own ms a frame (`--detail`, C1 C2 against B1 B2):
+level in 19 of 23 phases (0.03 on pans and zooms, 0.15 to 0.16 on the 1 s turns, 0.21 to 0.23 on
+the far zoom-out); 0.03 against 0.04 on `still`, 0.05 against 0.06 on `jump`, and 0.19, 0.19
+against 0.24, 0.23 on the 0.5 s `turn_out` and 0.17, 0.20 against 0.22, 0.23 on its
+`turn_back` (`turn_repeat` the other way: 0.19, 0.26 against 0.18, 0.18). The forest is level
+with the control within a few hundredths of a millisecond; the fast turns' entering patches
+show the one measurable rise, about 0.04 ms a frame. The branch's first rows failed on the
+worktree's import (the new garden textures not imported: five script errors in
+`tree_species.gd` and `vegetation.gd`); an isolated `--import` fixed it and both series ran
+again whole. Still owed: a rendered garden street from 30 m to 1,200 m (no fixture: the
+benchmark city has no painted town, and no timed pose looks along a garden street).
+
 ### Each tree hands over to its reduced level on its own distance (2026-09-30)
 
 A patch used to swap every near tree between the full and the reduced level at once, when the
@@ -4786,11 +5087,9 @@ km.
   ground is the straight line from the pad's edge to the road's outer edge on every line along
   the lot's facing direction: `g = h_pad + v (h_road(u) - h_pad)`, `u` across between two
   rulings, `v` along the point's own line. Lawn and paving alike (the user's decision
-  2026-11-29). A corner asset (`ZONE-15`, `corner_side`) gets the same piece in its side-street
-  strip, its rulings towards the side street (round R2, the user's decision 4 of 2026-11-29): the
-  front strip's ramps first, then the side strip's, so where both held a point the front one
-  would win; the corner square between them stays graded ground in the cones of both ramps'
-  side lines, under the junction's rounded sidewalk where that reaches.
+  2026-11-29). Until `PARCEL-12` a corner asset (`ZONE-15`, `corner_side`) got the same piece in
+  its side-street strip; corner assets and their side street are gone, and a site has the front
+  strip's ramps only.
   - **Who owns it.** The allocator derives each site's ramps (`site/ramp.rs`, `resolve_ramps`): the
     pad's extent across where it reaches within 5 cm of the strip's inner line, a ruling at each
     end, at the pad's corners in the strip and at the road seams' ends between, each from the
@@ -4904,6 +5203,27 @@ km.
   segments over each ease and one between (within 3 mm of the profile at 15 % on a 2 m ease), so the lawn
   beside grades out of its edge and the walls see the edge's true height. `O(1)` more a ramp
   sample and 16 more seams an eased ramp; no straight ramp's arithmetic changes.
+  **The pad's front edge on a skewed street** (`TERRAIN-93`, 2026-12-15; option A, the user's
+  choice). `pad_edge` reads the pad's front edge on a line across as the largest depth of the
+  hull's sides there. A side along the facing is no front edge and counts by its end nearer the
+  street; such a side is now one whose ends lie within `BREAK_MERGE_M` (1 cm, the breakpoints'
+  own merge) across, where it was one with exactly equal coordinates. The corners are `f32`
+  world points, so off the axes a side's two corners differed by their rounding, the pad's
+  extreme across was the side's far corner, and a setback ramp's shoulder ruling, clamped to that
+  extent, left from the back of the pad: on the Kuopio yard fixture 82 and 80 pad lattice points
+  of two sites lay inside their own ramp and the bake read a pad sample 0.49 m low. After: 0 and
+  0. The rule is one for every ramp, so beside the defect's case, by a bitwise comparison of
+  every distinct ramp of the 108 site and setback tests: six strip ramps on streets along the
+  axes end at the pad's front corner where their end ruling left 1.55 m inside the pad (five
+  rulings become four; the same defect on a near-vertical side), six strip ramps on skewed
+  streets move one end by 5 cm, and two fixture houses whose drive runs flush with the pad's
+  side take another site form: their end ruling read 15 m long where it is 5.74 m, so the 12 %
+  cap is now read on the true ruling (about 18 % for the form with a separate walk, which no
+  longer fits). Every eased ramp on the axes is bitwise equal. Tests:
+  `a_setback_ramp_leaves_the_pads_front_edge_on_a_skewed_street` (14 facings, two centres) and
+  `kuopio_yards_bake_as_pads_with_the_partition_materials`, now on parcel setup. A standing
+  building keeps its pad height while its ramps resolve again at load, so such a drive can sit
+  over the cap in an older city: `TERRAIN-96`. `O(hull sides)`, unchanged.
 - **Neighbouring pads within 1:2 plus a 2 m wall** (`TERRAIN-83`, decided 2026-11-30, E2 to E4
   (a); the placement contract in [`earthworks.md`](earthworks.md#4-multiple-driveways-and-neighbor-sites-are-validation-inputs)).
   Beside the road rule, the same cone between two pads with an allowance: two pads of different
@@ -13179,6 +13499,10 @@ uses these subcommands, not per-round scripts:
 tools/stream_benchmark.py series --input-label 30k --out "$ARTIFACTS" --save <populated_city_30000.sqlite> \
     --ctl-library <control .so> --ctl-scripts <control godot/scripts> --library <branch .so> [--phases ...]
 tools/stream_benchmark.py compare "$ARTIFACTS" 30k kuopio        # the verdict table per input
+# One build with and without a pack (PARCEL-13 P13w): the rows' pack folders, every pack enabled,
+# and a nearer base pose (pitch, radians; orbit distance, metres) for what stands within 500 m:
+tools/stream_benchmark.py series --input-label fence --out "$ARTIFACTS" --save <save> --ctl-library <.so> \
+    --library <the same .so> --ctl-mods <packs without> --mods <packs with> --phases still --pitch -0.35 --distance 150
 # Settle-point digests (untimed: `run --digests` or `series --digests`), one run a side:
 tools/stream_benchmark.py digests "$ARTIFACTS/30k-ctl-dig.metrics.json" "$ARTIFACTS/30k-br-dig.metrics.json"
 tools/stream_benchmark.py stills capture --label s30-ctl1 --out "$ARTIFACTS/stills" --save <...> \
@@ -13930,6 +14254,13 @@ allocator's `site_at` does (the lowest-index site that answers) and the graded g
 now, where it scanned every copied site). Inside its window every answer equals the core's.
 Taking it costs `O(1)` for the shared parts plus the window's sites, index tiles, fields and
 edited cells: 0.058 ms p50, 0.26 ms max over every patch of the 30k city (release).
+
+**Painted land** (`PARCEL-11` round T3, [`parcels.md` 18.4](parcels.md#184-the-yard-and-land-in-no-parcel)).
+The generator reads "not in a stand" where the parcel paint is not none, so the snapshot also
+copies the paint chunks its window meets (`PaintRaster::window`; none, and no allocation, where
+nothing is painted), and a paint commit, undo or redo bumps the vegetation revision of the patches
+whose texels' paint came or went. While a road commit's job holds the paint, a snapshot taken on
+a pool worker is refused as on a busy core; elsewhere the book is adopted first.
 
 **Jobs** (`stream/prepare.rs`, `stream/cache.rs`, the streaming core's prepare queue and product
 cache). A request gets a serial; a newer request for the key, a cancel (the key left the wanted
@@ -24691,7 +25022,7 @@ Current deterministic rules:
   grass call `apply_zoning_ground()` from `zoning_ground.gdshaderinc` behind the global
   `zoning_mask_enabled` switch (no texture reads while zoning is hidden). Road materials do not,
   and reflection undersides and terrain debug views skip it. A new ground material that can hold
-  zone cells must call it too. See [ground mask rendering](zoning.md#ground-mask-rendering).
+  zone cells must call it too. See [ground mask rendering](archive/zoning_cells_2026-12-17.md#ground-mask-rendering).
 - `WATER-04` planar reflection buildings (2026-10-07): each building or scaffold batch gets one
   instance in the mirror world sharing its MultiMesh, materials and window schedules; no mesh,
   buffer or material is copied. It draws out to 1000 m from the mirrored camera (32 m margin),
@@ -25901,8 +26232,10 @@ than 1:3" (round TL, the walkways merge). Buildings follow their street (`TERRAI
 Roads follow on, the pad of a building whose front road follows (`edge_follows_ground`) is not
 reserved either, and at release each building fronting a moved road is re-seated by the
 placement height rule on the moved road and the new ground, its level pad (house and paved yard)
-as one piece; a building with no allowed height keeps its own and the stroke stands. With Roads
-follow off a building keeps the floor height it was placed at, and the label reads "Building and
+as one piece; a building with no allowed height keeps its own and the stroke stands. The release
+then resolves the ramps of every site near the moved roads' pieces, a kept house among them,
+through the road publication's own step, so none is stale before the next road publication
+(`TERRAIN-92`). With Roads follow off a building keeps the floor height it was placed at, and the label reads "Building and
 paved yard kept". The roads' undo record, the buildings' and the stroke's form one undo group,
 so Ctrl+Z restores all three exactly and Ctrl+Shift+Z moves the roads and buildings again.
 

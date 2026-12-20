@@ -80,13 +80,13 @@ fn commit_points_before_its_frame(
         RoadEditMetrics::default(),
     );
     assert!(outcome.committed, "{}", outcome.rejection);
-    core.adopt_pending_cell_lots();
+    core.adopt_book_and_seal_take();
     core.transit_network.settle_cch();
 }
 // Bays in the bundled small lot.
 const LOT_BAYS: usize = 12;
 
-pub(in crate::nodes::sim::core::tests) fn register_lot(core: &mut SimCore) -> String {
+pub(in crate::nodes::sim::core) fn register_lot(core: &mut SimCore) -> String {
     register_lot_toml(
         core,
         include_str!(concat!(
@@ -235,7 +235,7 @@ fn core_commit_walkway(core: &mut SimCore, a: (f32, f32), b: (f32, f32)) {
         RoadEditMetrics::default(),
     );
     assert!(outcome.committed, "{}", outcome.rejection);
-    core.adopt_pending_cell_lots();
+    core.adopt_book_and_seal_take();
     core.publish_deferred_parking_frontages();
 }
 
@@ -950,7 +950,7 @@ fn a_lot_on_either_side_of_a_one_way_road_has_car_access() {
         RoadEditMetrics::default(),
     );
     assert!(outcome.committed, "{}", outcome.rejection);
-    c.adopt_pending_cell_lots();
+    c.adopt_book_and_seal_take();
     c.transit_network.settle_cch();
     c.publish_deferred_parking_frontages();
     let id = register_lot(&mut c);

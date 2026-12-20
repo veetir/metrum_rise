@@ -29,7 +29,6 @@ use crate::simulation::network::lanes::{Lane, LaneType};
 use crate::simulation::network::render::NetworkMeshData;
 use crate::simulation::network::roadbed::{CURB_STEP_HEIGHT_M, SurfaceChunkKey};
 use crate::simulation::vegetation::edits::{CellEdit, VegetationCell};
-use crate::simulation::zoning::ZoningParcelRemovalUndo;
 use godot::prelude::{Vector2, Vector3};
 
 const AGENT_SURFACE_CLEARANCE_M: f32 = 0.02;
@@ -555,22 +554,15 @@ pub(crate) enum SimulationRuntimeSnapshot {
     VegetationEdit(VegetationEditUndo),
     /// Samples changed by one biome brush stroke (`VEG-41`).
     BiomeEdit(crate::nodes::sim::editing::BiomeEditUndo),
-    /// Previous designations and affected lots of one gesture; buildings are never snapshotted.
-    CellZoningEdit(crate::simulation::zoning::CellZoningEdit),
     /// The buildings and occupancy a turn pocket edit moved between its pair of edges
     /// (`ROAD-95`), restored after its graph checkpoint.
     RoadDependents(crate::simulation::network::pockets::PocketDependentsUndo),
-    /// The parcels a "Roads follow" move re-expressed on its roads' new profiles, with the
-    /// geometry each had (`SAVE-13`), restored after its graph checkpoint with their buildings.
-    ParcelGeometries(
-        Vec<(
-            crate::simulation::zoning::ParcelId,
-            crate::simulation::zoning::ParcelGeometry,
-        )>,
-    ),
     /// The old support heights of the buildings a "Roads follow" stroke re-seated
     /// (`TERRAIN-75`), by stable handle, restored between the stroke's terrain and its roads.
     BuildingSupports(Vec<(crate::nodes::sim::editing::BuildingHandle, f32)>),
+    /// One committed parcel paint gesture (`PARCEL-09` part 2): undo writes its values before
+    /// back and leaves it for redo, which writes its values after again.
+    ParcelPaint(crate::nodes::sim::paint::PaintStep),
 }
 
 /// Bounded inverse journal for one vegetation brush stroke.
@@ -650,8 +642,6 @@ impl VegetationEditUndo {
 
 /// Bounded inverse journal for one building deletion.
 pub(crate) struct BuildingRemovalUndo {
-    /// Cell-derived parcel released by this deletion, including paint-independent grace claims.
-    pub(crate) cell_lot: Option<crate::simulation::zoning::CellLotRemovalUndo>,
     /// Freight refunds and final utility payments posted by deletion, reversed on undo.
     pub(crate) treasury_refund: f64,
     /// Fiscal day of the journal; closed utility bills cannot be reopened by later undo.
@@ -671,6 +661,18 @@ pub(crate) struct BuildingRemovalUndo {
     pub(crate) extractor_sites: Vec<ExtractorSite>,
     pub(crate) field_sites: Vec<FieldSite>,
     pub(crate) dirty_bounds: Option<(f32, f32, f32, f32)>,
+    /// The built parcel of the parcel book the deletion released (`docs/parcels.md` section
+    /// 19.3), with its id, record and placing rectangle: undo puts it back under its id.
+    pub(crate) built_parcel: Option<(
+        u64,
+        crate::simulation::parcels::book::BuiltRecord,
+        Option<crate::simulation::parcels::place::SavedSite>,
+    )>,
+    /// The blocks whose release counts that built parcel's release advanced, when the removal
+    /// released it at once under roads its edit then changed (a road's take, `PARCEL-10`): the
+    /// undo takes those counts back. `None` for a bulldoze, whose release is taken back on the
+    /// blocks as they stand.
+    pub(crate) released_from: Option<Vec<u64>>,
 }
 
 /// A snapshot of simulation state for undo history.
@@ -686,14 +688,6 @@ pub(crate) struct SimulationSnapshot {
     pub(crate) roadbed: Option<crate::simulation::network::roadbed::RoadbedRestore>,
     /// The graded tiles the edit replaced; undo adopts those still current (`TERRAIN-07-E`).
     pub(crate) graded: Option<super::GradedUndo>,
-    /// Parcels removed by one road bulldoze.
-    pub(crate) zoning: Option<ZoningParcelRemovalUndo>,
-    /// The cell paint a road stroke erased under its pieces (`ZONE-09`); undo restores it.
-    pub(crate) cells: Option<crate::simulation::zoning::CellPaintUndo>,
-    /// The roads' curb frames as they stood before a road edit (`ROAD-118` round JS5c): undo puts
-    /// the restored roads' records back before refreshing them, so a road an edit grew and
-    /// rephased reads its old frames again. A persistent map: one `O(1)` shared clone.
-    pub(crate) alignments: Option<crate::simulation::zoning::RoadAlignmentRecords>,
     /// Building/economy runtime state.
     pub(crate) runtime: Option<SimulationRuntimeSnapshot>,
     /// The undo group (`ROAD-112` round F): one undo restores every record of the newest group,
@@ -703,6 +697,22 @@ pub(crate) struct SimulationSnapshot {
     /// The build cost the edit charged the treasury, which undo refunds (decision U5); zero when
     /// it charged nothing.
     pub(crate) charged: f64,
+    /// The buildings on built parcels a road edit took (`PARCEL-10`); empty for every other
+    /// record.
+    pub(crate) taken: TakenBuildings,
+}
+
+/// The buildings on built parcels a road edit took (`PARCEL-10`), each with its removal's
+/// journal, in the order removed: the residents, jobs, freight and built parcel a bulldoze's
+/// journal holds. Undo checks the newest against the city as it stands and restores them newest
+/// first, before the edit's graph, so the city before the edit comes back whole.
+#[derive(Default)]
+pub(crate) struct TakenBuildings {
+    /// The journals, in the order the buildings were removed.
+    pub(crate) journals: Vec<BuildingRemovalUndo>,
+    /// Whether the edit that took them may still change the buildings: the newest journal is
+    /// sealed when it has finished (`SimCore::seal_road_take`).
+    pub(crate) open: bool,
 }
 
 /// Pre-computed rendering data written by the sim thread and read by the render thread.
@@ -718,6 +728,8 @@ pub struct RenderSnapshot {
     pub(crate) lot_paint: crate::simulation::parking::PaintPublication,
     /// The paving edges of every lot (`RENDER-83`), with the vehicle world epoch below.
     pub(crate) lot_edges: crate::simulation::buildings::lot_rows::RowsPublication,
+    /// The fences of industrial plots (`PARCEL-13` round P13v), with the vehicle world epoch.
+    pub(crate) lot_fences: crate::simulation::buildings::lot_rows::RowsPublication,
     /// World identity of the coherent vehicle frame.
     pub(crate) vehicle_world_epoch: u64,
     /// What a drawn car's ground solve depends on besides its pose and the camera: the world,
@@ -834,10 +846,6 @@ pub struct RenderSnapshot {
     pub terrain_chunk_span_m: f32,
     /// Current terrain border top loop.
     pub terrain_border_loop: Arc<Vec<godot::prelude::Vector3>>,
-    /// Revision of zoning overlay-visible parcel geometry and zoning profiles.
-    pub zoning_overlay_revision: u64,
-    /// Revision of zoning occupancy that affects overlay parcel coloring.
-    pub zoning_overlay_occupancy_revision: u64,
     /// Revision of committed agricultural field visuals, read lock-free by the road tool's hover
     /// checks (`ROAD-55`).
     pub agriculture_field_revision: u64,
@@ -852,6 +860,7 @@ impl Default for RenderSnapshot {
             parked: Default::default(),
             lot_paint: Default::default(),
             lot_edges: Default::default(),
+            lot_fences: Default::default(),
             vehicle_world_epoch: 0,
             vehicle_ground_key: [0; 3],
             vehicle_catalogue_revision: 0,
@@ -903,8 +912,6 @@ impl Default for RenderSnapshot {
             biome_map: None,
             terrain_chunk_span_m: 0.0,
             terrain_border_loop: Arc::new(Vec::new()),
-            zoning_overlay_revision: 0,
-            zoning_overlay_occupancy_revision: 0,
             agriculture_field_revision: 0,
             queries: FrameQueries::default(),
             heightmap_height: 0,
@@ -1015,6 +1022,8 @@ impl SimCore {
         snapshot.lot_paint = self.parking.paint_publication();
         self.build_lot_edges();
         snapshot.lot_edges = self.lot_edges.publication();
+        self.build_lot_fences();
+        snapshot.lot_fences = self.lot_fences.publication();
         snapshot.vehicle_world_epoch = self.world_epoch;
         snapshot.vehicle_catalogue_revision = self.vehicle_catalogue.revision;
         self.vehicle_catalogue
@@ -1119,8 +1128,6 @@ impl SimCore {
         if border_dirty {
             snapshot.terrain_border_loop = Arc::new(self.heightmap.border_loop_positions());
         }
-        snapshot.zoning_overlay_revision = self.zoning.overlay_revision();
-        snapshot.zoning_overlay_occupancy_revision = self.zoning.overlay_occupancy_revision();
         snapshot.agriculture_field_revision = self.agriculture.visual_revision();
         snapshot
     }

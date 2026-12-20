@@ -2024,8 +2024,8 @@ fn an_authored_plant_takes_a_yards_lawn_but_not_its_walls_or_paving() {
     core.allocator.push_site_client(BuildingSiteClient {
         walls: Some(Box::new(SiteWalls::from_boxes([&house[..4]]))),
         front_dir: Default::default(),
-        corner_side: None,
         ramps: Default::default(),
+        yard: Default::default(),
         planting_world: Vec::new(),
         footprint_world: lot.clone(),
         lot_footprint_world: [lot[0], lot[1], lot[2], lot[3]],

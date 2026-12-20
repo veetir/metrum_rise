@@ -484,7 +484,7 @@ impl Action {
 impl SimCore {
     /// Applies the click as one road edit, or returns the same refusal as a hover on this graph.
     pub(crate) fn edit_zebra(&mut self, point: Vector3) -> Result<(), RoadRejection> {
-        self.adopt_pending_cell_lots();
+        self.adopt_book_and_seal_take();
         self.allocator
             .prepare_building_site_query_index(self.config.zone_cell_m);
         let (action, preview) = self
@@ -505,17 +505,13 @@ impl SimCore {
         let (mut edges, nodes) = action.scope(site.graph);
         let (changed, topology) = site.apply_zebra(action)?;
         edges.extend(changed);
-        let alignments = self.zoning.cells.road_alignment_records();
-        let regeneration = topology.as_ref().map(|_| {
-            self.zoning
-                .mark_cell_lots_for_roads(&self.region_graph, edges.iter().copied())
-        });
-        let erased = self.take_land_for_edit(take, Some(regeneration.as_deref().unwrap_or(&[])));
-        let erased_paint = erased.is_some();
+        let crate::nodes::sim::editing::TakenLand { buildings: taken } =
+            self.take_land_for_edit(take);
         let dependents = topology.map(|edit| {
-            migrate_pocket_dependents(&self.region_graph, &edit, &self.zoning, &mut self.allocator)
+            migrate_pocket_dependents(&self.region_graph, &edit, self.config.zone_cell_m, &mut self.allocator)
         });
-        self.push_zebra_undo(checkpoint, alignments, erased, dependents);
+        self.push_zebra_undo(checkpoint, dependents);
+        self.keep_taken_buildings(taken);
         self.transit_network
             .mark_surface_dirty_from_sets(&edges, &nodes);
         crate::thread_pools::install(|| {
@@ -523,17 +519,13 @@ impl SimCore {
             self.transit_network
                 .sync_new_lane_heights(&self.region_graph);
             let cache_current = self.entrance_cache_current();
-            let lots = self.prepare_cell_lots_internal();
-            self.repair_commit_entrances(&edges, cache_current, &lots, &[]);
+            self.repair_commit_entrances(&edges, cache_current, &[]);
             self.reconcile_parking_frontages(&edges.iter().copied().collect());
         });
         let graph = self.schedule_cch_rebuild_of_live_graph();
         self.road_tool_publisher.offer_graph(graph);
         self.transit_network.flow_fields.mark_all_dirty();
         self.mark_local_network_render_dirty();
-        if erased_paint {
-            self.plan_lots_after_erase();
-        }
         Ok(())
     }
 }

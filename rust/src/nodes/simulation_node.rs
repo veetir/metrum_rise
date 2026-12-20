@@ -96,19 +96,8 @@
 //! | | `get_service_building_placement_preview` | `service_building_tool.gd` |
 //! | | `place_service_building` | `service_building_tool.gd` |
 //! | **Zoning** | `get_zone_profiles` | `zoning_tool.gd`, `asset_editor.gd` |
-//! | | `get_zoning_parcel_preview` | `zoning_tool.gd` |
-//! | | `apply_zoning_parcel_at` | `zoning_tool.gd` |
-//! | | `get_zoning_parcel_drag_preview` | `zoning_tool.gd` |
-//! | | `get_zoning_parcel_drag_preview_packed` | `zoning_tool.gd` |
-//! | | `apply_zoning_parcel_drag` | `zoning_tool.gd` |
-//! | | `has_zoning_parcel_at` | `zoning_tool.gd` |
-//! | | `get_zoning_parcel_profile_runtime_id_at` | `zoning_tool.gd` |
-//! | | `get_zoning_parcel_rezone_drag_preview_packed` | `zoning_tool.gd` |
-//! | | `apply_zoning_parcel_rezone_drag` | `zoning_tool.gd` |
-//! | | `get_zoning_overlay_revision` | `zoning_overlay.gd` |
-//! | | `get_zoning_overlay_occupancy_revision` | `zoning_overlay.gd` |
-//! | | `get_zoning_parcels_overlay` | `zoning_overlay.gd` |
-//! | | `try_get_zoning_parcels_overlay_packed` | `zoning_overlay.gd` |
+//! | **Parcel paint** | `paint_begin`, `paint_move`, `paint_commit`, `paint_cancel` | `paint_tool.gd` |
+//! | | `paint_values` | `paint_controls.gd` |
 //! | **Agents** | `advance_agent_frame` | `agents.gd` (installs the frame a background job prepared, starts the next; `RENDER-47`) |
 //! | | `get_agent_draw_distances` | `agents.gd` (the fade bands of the agents' shaders) |
 //! | | `get_car_render_data` | `agents.gd` |
@@ -163,6 +152,8 @@ pub(crate) mod graded_tiles_api;
 mod gridlock_api;
 mod junction_debug_api;
 mod network_api;
+mod paint_api;
+mod parcel_draw_api;
 mod parking_api;
 mod road_hydration_api;
 mod system_api;
@@ -181,12 +172,7 @@ use async_terrain::{
     WaterPatchMeshAsyncState, WaterPatchPayload, WaterPatchPayloadAsyncState,
     WaterPatchPayloadRequest,
 };
-use variant_export::{
-    budget_ledger_entry_dict, prepare_zoning_site_queries, zoning_buildable_geometries, zoning_geometry_feasibility,
-    zoning_parcel_cell_dimensions, zoning_parcel_color, zoning_parcel_geometries_array,
-    zoning_parcel_geometries_packed_dict, zoning_parcel_geometry_dict,
-    zoning_parcel_surface_corners,
-};
+use variant_export::budget_ledger_entry_dict;
 
 const CHEAT_MONEY_GRANT_AMOUNT: f64 = 1_000_000.0;
 
@@ -210,13 +196,17 @@ pub struct SimulationNode {
     pub(crate) cmd_tx: std::sync::mpsc::Sender<SimCommand>,
     /// Receiver held here until `ready()` transfers it to the background thread.
     pub(crate) cmd_rx: Option<std::sync::mpsc::Receiver<SimCommand>>,
-    /// At most one queued cell-cache preparation; retained meshes wait without blocking Godot.
-    cell_chunk_job: cell_zoning_api::CellChunkJob,
     /// Identity of the latest placement whose single completion may be polled by the editor.
     pub(crate) road_commit_request_id: i64,
     /// One bounded completion receiver; replacing it abandons feedback, never the queued edit.
     pub(crate) road_commit_result:
         Option<std::sync::mpsc::Receiver<crate::nodes::sim::core::RoadCommitAck>>,
+    /// The answer to the last undo or redo queued, and whether it was a redo (round X1): read
+    /// once by `take_undo_answer`, replaced by the next one.
+    pub(crate) undo_answer: Option<(
+        std::sync::mpsc::Receiver<crate::nodes::sim::undo::UndoOutcome>,
+        bool,
+    )>,
     /// The road tool's published view (cursor picking, hover, terrain jobs) and its preview
     /// context, both read without locking SimCore (`ROAD-68-E`).
     pub(crate) road_tool: Arc<RoadToolShared>,
@@ -224,6 +214,9 @@ pub struct SimulationNode {
     /// it drives, the tool's intent (road type, lanes, median, parking, attributes, options; the
     /// one copy, round R2-6) and the preview the bridge ran for its stroke. Main thread only.
     pub(crate) road_tool_session: network_api::road_tool::RoadToolBridge,
+    /// The parcel paint tool's gesture and its preview's buffers (`PARCEL-09` part 2): a
+    /// gesture in progress, never in `SimCore`, a save or the undo stack. Main thread only.
+    paint: paint_api::PaintBridge,
     /// The roundabout tool's node markers' buffers (`ROAD-112` R2-8). Main thread only.
     node_markers: network_api::NodeMarkers,
     /// The player's road types (`ROAD-101`), read from `user://road_types.json` on first use:
@@ -583,11 +576,12 @@ impl INode3D for SimulationNode {
             sim_thread: None,
             cmd_tx,
             cmd_rx: Some(cmd_rx),
-            cell_chunk_job: Default::default(),
             road_commit_request_id: 0,
             road_commit_result: None,
+            undo_answer: None,
             road_tool,
             road_tool_session: Default::default(),
+            paint: Default::default(),
             node_markers: Default::default(),
             road_types: Mutex::new(None),
             water_patch_mesh_jobs,

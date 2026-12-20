@@ -411,27 +411,23 @@ fn a_road_removal_on_a_graded_curve_leaves_every_door_and_list_a_rebuild_gives()
 
 // A commit lifts the lanes it rebuilds before it derives the entrances along them
 // (`PARK-16`): the new street splits the cross street, so the lots on its halves re-derive
-// theirs. Both forms: the lot plan deferred to the next frame, and planned in the commit (a
-// batch's earlier strokes), whose entrances are derived before the commit's tail.
+// theirs, before the commit's tail.
 #[test]
 fn a_road_commit_on_a_graded_curve_derives_its_doors_on_lifted_lanes() {
-    for in_commit in [false, true] {
-        let mut c = graded_curve_with_lots(true);
-        let id = register_lot(&mut c);
-        // Where the cross street is gentle (`TERRAIN-82`): it climbs 12 % at z = 90.
-        for (x, z) in [(-22.0, 100.0), (22.0, 100.0), (-22.0, 142.5), (22.0, 142.5)] {
-            c.place_service_building_internal(&id, x, z).unwrap();
-        }
-        c.publish_pending_building_site_changes();
-        settle(&mut c);
-        assert_doors_on_the_roadbed(&mut c, "the lots");
-        c.cell_lot_hooks.in_commit = in_commit;
-        commit_before_its_frame(&mut c, (-80.0, 121.0), (80.0, 121.0), BOTH);
-        assert_entrances_derived(&c, &format!("the commit (in_commit {in_commit})"));
-        c.publish_deferred_parking_frontages();
-        assert_doors_on_the_roadbed(&mut c, "the commit's parking");
-        assert_frames_and_publication_move_no_door(&mut c, "the commit");
+    let mut c = graded_curve_with_lots(true);
+    let id = register_lot(&mut c);
+    // Where the cross street is gentle (`TERRAIN-82`): it climbs 12 % at z = 90.
+    for (x, z) in [(-22.0, 100.0), (22.0, 100.0), (-22.0, 142.5), (22.0, 142.5)] {
+        c.place_service_building_internal(&id, x, z).unwrap();
     }
+    c.publish_pending_building_site_changes();
+    settle(&mut c);
+    assert_doors_on_the_roadbed(&mut c, "the lots");
+    commit_before_its_frame(&mut c, (-80.0, 121.0), (80.0, 121.0), BOTH);
+    assert_entrances_derived(&c, "the commit");
+    c.publish_deferred_parking_frontages();
+    assert_doors_on_the_roadbed(&mut c, "the commit's parking");
+    assert_frames_and_publication_move_no_door(&mut c, "the commit");
 }
 
 // An in-place edit's publication lifts the lanes the edit rebuilt before it derives the
@@ -531,4 +527,42 @@ fn a_terrain_stroke_undo_on_a_graded_curve_publishes_doors_on_lifted_lanes() {
     c.finalize_network_render_products();
     assert_doors_on_the_roadbed(&mut c, "the undo");
     assert_frames_and_publication_move_no_door(&mut c, "the undo");
+}
+
+// `PARCEL-46`: a surface publication lifts the lanes its edit rebuilt as soon as its roadbed is
+// installed, also when it rebuilds no entrance (an undo's). Before, only the entrance rebuild
+// lifted them, after the terrain changes: a ramp those moved published the site changes waiting
+// with it, and their doors were listed on lanes at their build heights. The check sees that only
+// at a door beyond the 512 m such a publication rebuilds whose walk crosses a rebuilt lane, so
+// the order is read here on the lanes themselves.
+#[test]
+fn a_surface_publication_lifts_the_rebuilt_lanes_without_an_entrance_rebuild() {
+    let mut c = graded_curve_with_lots(true);
+    let edges: std::collections::HashSet<usize> = (0..c.region_graph.edge_count())
+        .filter(|&edge| !c.region_graph.edge(edge).deleted)
+        .collect();
+    let nodes: std::collections::HashSet<u32> = edges
+        .iter()
+        .flat_map(|&edge| {
+            let edge = c.region_graph.edge(edge);
+            [edge.start_node, edge.end_node]
+        })
+        .collect();
+    c.transit_network
+        .mark_surface_dirty_from_sets(&edges, &nodes);
+    c.rebuild_lanes_locally(&edges, &nodes);
+    assert!(
+        c.transit_network.lane_system.has_unsynced_lanes(),
+        "a local rebuild leaves its lanes at their build heights"
+    );
+    c.publish_network_surface(false, None);
+    assert!(!c.transit_network.lane_system.has_unsynced_lanes());
+    let network = &c.transit_network;
+    assert_eq!(
+        network
+            .lane_system
+            .lanes_off_surface(&c.region_graph, &network.roadbed),
+        0,
+        "lanes off the roadbed"
+    );
 }

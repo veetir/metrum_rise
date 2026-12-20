@@ -7,7 +7,7 @@
 
 use godot::prelude::Vector2;
 
-use crate::simulation::buildings::allocator::Building;
+use crate::simulation::buildings::allocator::{Building, LandId};
 use crate::simulation::core::handles::Handle;
 use crate::simulation::economy::electricity::{
     BuildingElectricityUsage, ElectricityBill, ElectricityUsage,
@@ -189,8 +189,7 @@ pub(super) fn put_building(out: &mut Writer, building: &Building, edge: &impl Fn
         budget_distress,
         edge_idx,
         side,
-        // The census reads no side street (`ZONE-15`); the copy's buildings have none.
-        side_road: _,
+        plot_choice,
         cell_x,
         cell_y,
         occupancy,
@@ -238,7 +237,7 @@ pub(super) fn put_building(out: &mut Writer, building: &Building, edge: &impl Fn
     for value in [*width_cells, *depth_cells, *zone_profile_runtime_id] {
         out.u16(value);
     }
-    out.u64(*parcel_id);
+    out.u64(parcel_id.raw());
     out.u64(*applicant_seed);
     out.u32(*build_generation);
     out.u8(*zone_type as u8);
@@ -253,6 +252,9 @@ pub(super) fn put_building(out: &mut Writer, building: &Building, edge: &impl Fn
         edge(*edge_idx)
     });
     out.u8(*side as u8);
+    // a generated plot's one byte (a drive side; 0 for a shop), which its site and door read:
+    // 0 none, else its byte + 1
+    out.u8(plot_choice.map_or(0, |choice| choice.byte() + 1));
     out.index(*cell_x);
     out.u16(*cell_y);
     out.u32(*occupancy);
@@ -324,7 +326,7 @@ pub(super) fn read_building(reader: &mut Reader<'_>) -> Result<Building, String>
     let [center_x, center_y, support_height_m] = [reader.f32()?, reader.f32()?, reader.f32()?];
     let [width_cells, depth_cells, zone_profile_runtime_id] =
         [reader.u16()?, reader.u16()?, reader.u16()?];
-    let parcel_id = reader.u64()?;
+    let parcel_id = LandId::from_raw(reader.u64()?);
     let applicant_seed = reader.u64()?;
     let build_generation = reader.u32()?;
     let zone_byte = reader.u8()?;
@@ -338,6 +340,13 @@ pub(super) fn read_building(reader: &mut Reader<'_>) -> Result<Building, String>
     let budget_distress = reader.bool()?;
     let edge_idx = reader.index()?;
     let side = reader.u8()? as i8;
+    let plot_choice = match reader.u8()? {
+        0 => None,
+        byte => Some(
+            crate::simulation::parcels::plot::PlotChoice::from_byte(byte - 1)
+                .ok_or("census input building has an unknown generated plot byte")?,
+        ),
+    };
     let cell_x = reader.index()?;
     let cell_y = reader.u16()?;
     let occupancy = reader.u32()?;
@@ -426,7 +435,7 @@ pub(super) fn read_building(reader: &mut Reader<'_>) -> Result<Building, String>
         budget_distress,
         edge_idx,
         side,
-        side_road: None,
+        plot_choice,
         cell_x,
         cell_y,
         occupancy,

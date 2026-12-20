@@ -247,7 +247,8 @@ hash_stdin() {
 godot_import_signature_records() {
     local roots=()
     local root
-    for root in assets bootstrap; do
+    # tests/fixtures: fixtures a rendered test loads as imported resources (the garden plants).
+    for root in assets bootstrap tests/fixtures; do
         if [ -d "$GODOT_DIR/$root" ]; then
             roots+=("$root")
         fi
@@ -634,9 +635,10 @@ godot_main_chain() {
         stream_benchmark_report_test \
         vegetation_edit_test vegetation_appearance_test vegetation_land_cover_test terrain_brush_tool_test \
         new_game_dialog_test user_data_bootstrap_test menu_back_button_test save_browser_refusal_test asset_menu_icon_test day_cycle_test weather_menu_test camera_save_load_test camera_motion_test wayland_input_test \
-        zoning_road_tool_test zoning_cells_tool_test zoning_stock_test debug_console_test \
+        zoning_stock_test debug_console_test \
+        paint_tool_test parcel_paint_palette_test parcel_paint_rest_test parcel_zoning_face_test \
         junction_debug_overlay_test road_rejection_report_test water_reflection_math_test \
-        street_lights_test graded_tile_renderer_test graded_page_publication_test road_render_publication_test parking_test \
+        street_lights_test graded_tile_renderer_test graded_page_publication_test road_render_publication_test parking_test lot_fence_test \
         terrain_payload_request_test terrain_budget_save_test terrain_memory_setting_test terrain_backdrop_handover_test terrain_preload_test loading_screen_test water_mesh_upgrade_return_test water_kept_mesh_test; do
         if [ "$script" = graded_tile_renderer_test ]; then
             run_graded_bridge_trace_test || return 1
@@ -654,20 +656,25 @@ godot_main_chain() {
     run_rust_fixture_generator record_stranded_walkers_fixture || return 1
     run_guarded_godot_test godot --headless --path "$asset_test_project" \
         --script res://tests/stranded_notice_test.gd || return 1
-    # The street with one house on its cell lot the road demolition test strokes (`ZONE-09`),
-    # written by Rust with the stroke beside it.
+    # The parcel town (houses on built parcels of a painted grid town) the road demolition test
+    # strokes (`ZONE-09`, `PARCEL-10`), written by Rust with its strokes and a parking lot's point.
     export METRUM_ROAD_DEMOLITION_FIXTURE="$asset_test_profile/road-demolition.sqlite"
     run_rust_fixture_generator record_road_demolition_fixture || return 1
     run_guarded_godot_test godot --headless --path "$asset_test_project" \
         --script res://tests/road_tool_demolition_test.gd || return 1
-    # The T junction with houses along its street the in-place edit demolition test edits
-    # (`ZONE-10`), written by Rust with the junction and the widened arm.
+    # The same parcel town: a refused undo's notice and the paint tool's reason line
+    # (`PARCEL-09` round X1).
+    run_guarded_godot_test godot --headless --path "$asset_test_project" \
+        --script res://tests/parcel_paint_notice_test.gd || return 1
+    # The T junction with houses on built parcels along its street the in-place edit demolition
+    # test edits (`ZONE-10`), written by Rust with the junction and the widened arm.
     export METRUM_ROAD_EDIT_DEMOLITION_FIXTURE="$asset_test_profile/road-edit-demolition.sqlite"
     run_rust_fixture_generator record_road_edit_demolition_fixture || return 1
     run_guarded_godot_test godot --headless --path "$asset_test_project" \
         --script res://tests/road_edit_demolition_test.gd || return 1
-    # The street with houses the placement demolition test places a parking lot, a field and an
-    # extraction area over (`ZONE-11`), written by Rust with the houses' front line and pointers.
+    # The street with houses on built parcels the placement demolition test places a parking lot,
+    # a field and an extraction area over (`ZONE-11`), written by Rust with the houses' front line
+    # and pointers.
     export METRUM_PLACEMENT_DEMOLITION_FIXTURE="$asset_test_profile/placement-demolition.sqlite"
     run_rust_fixture_generator record_placement_demolition_fixture || return 1
     run_guarded_godot_test godot --headless --path "$asset_test_project" \
@@ -679,7 +686,7 @@ godot_main_chain() {
     run_guarded_godot_test godot --headless --path "$asset_test_project" \
         --script res://tests/building_lod_test.gd \
         --log-file "$asset_test_profile/building_lod_test.log" -- --asset-editor || return 1
-    for script in asset_document_test asset_authoring_test asset_workspace_test asset_layout_test asset_selection_test asset_browser_test asset_editor_preview_test asset_passage_test asset_car_route_test asset_waypoint_test asset_site_tools_test asset_colour_schemes_test asset_pack_export_test pack_import_test pack_actions_test; do
+    for script in asset_document_test asset_authoring_test asset_workspace_test asset_layout_test asset_selection_test asset_browser_test asset_editor_preview_test asset_passage_test asset_car_route_test asset_waypoint_test asset_site_tools_test asset_parcel_page_test asset_colour_schemes_test asset_pack_export_test pack_import_test pack_actions_test; do
         run_godot_asset_test "$script" || return 1
     done
     # The model draft command end to end (`TOOLS-33`): a generated model drafted, written and
@@ -695,7 +702,8 @@ godot_main_chain() {
     # the terrain variants on tangent-less cell meshes, the graded cells' instance data under FSR 2
     # (TERRAIN-10), the menu's paced pipeline prewarm (RENDER-43), the gameplay brush's disc
     # globals (TERRAIN-67; its headless run above skips that probe), the lots' kerbs lit alike
-    # in every direction (RENDER-83) and the plot and paving lighting (RENDER-13) on Forward+,
+    # in every direction (RENDER-83), the fence's chain link at every distance (PARCEL-13 P13w)
+    # and the plot and paving lighting (RENDER-13) on Forward+,
     # which the compatibility backend does not draw. They all
     # stay in this chain, so only one gamescope runs at a time.
     for script in terrain_overlay_shader_test terrain_relief_light_test terrain_backdrop_shader_test graded_cells_shader_test debug_visual_modes_test graded_page_growth_test; do
@@ -704,9 +712,9 @@ godot_main_chain() {
             --rendering-method gl_compatibility --audio-driver Dummy --resolution 128x128 \
             --script "res://tests/${script}.gd" || return 1
     done
-    for script in vegetation_level_match_test vegetation_wind_gate_test terrain_tangent_test \
+    for script in vegetation_level_match_test vegetation_wind_gate_test garden_plant_test terrain_tangent_test \
         graded_tile_renderer_test graded_page_publication_test road_render_publication_test \
-        menu_pipeline_prewarm_test terrain_brush_tool_test lot_edge_lighting_test; do
+        menu_pipeline_prewarm_test terrain_brush_tool_test lot_edge_lighting_test lot_fence_coverage_test parcel_draw_test; do
         echo "Running rendered $script..."
         run_rendered_godot_test 640 480 --path "$asset_test_project" --audio-driver Dummy \
             --resolution 640x480 --script "res://tests/${script}.gd" || return 1
@@ -1037,7 +1045,7 @@ godot_import_report_changed_source() {
 godot_import_cache_needs_repair() {
     local root godot_import_recorded_md5
     local touched=()
-    for root in "$GODOT_DIR/assets" "$GODOT_DIR/bootstrap"; do
+    for root in "$GODOT_DIR/assets" "$GODOT_DIR/bootstrap" "$GODOT_DIR/tests/fixtures"; do
         if [ ! -d "$root" ]; then
             continue
         fi

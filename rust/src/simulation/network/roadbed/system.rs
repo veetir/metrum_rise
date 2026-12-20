@@ -290,6 +290,13 @@ impl RoadbedSystem {
         self.rebuilt.all = true;
     }
 
+    /// Owners rebuilt since the last [`Self::take_rebuilt_owners`], read without taking them:
+    /// for the publication's entrance repair, which runs before the road tool's view takes
+    /// them (`PARCEL-65`). O(1).
+    pub fn rebuilt_owners(&self) -> &RebuiltOwners {
+        &self.rebuilt
+    }
+
     /// Owners rebuilt since the last call; taking them clears the list.
     pub fn take_rebuilt_owners(&mut self) -> RebuiltOwners {
         std::mem::take(&mut self.rebuilt)
@@ -799,6 +806,13 @@ impl RoadbedSystem {
     /// them: the terrain's consumers (the graded query index) have not followed them yet. `O(1)`.
     pub fn terrain_changes_pending(&self) -> bool {
         !self.changed_bounds.is_empty()
+    }
+
+    /// The old and new pieces' bounds that [`Self::take_terrain_changes`] would take now, left
+    /// in place for it (`TERRAIN-92`: a "Roads follow" release resolves the ramps near them
+    /// before the next publication). `O(1)`.
+    pub fn pending_terrain_piece_bounds(&self) -> &[[f64; 4]] {
+        &self.changed_bounds
     }
 
     /// What differs for the terrain between `earlier` and this roadbed (`TERRAIN-12`, T60 (a)):

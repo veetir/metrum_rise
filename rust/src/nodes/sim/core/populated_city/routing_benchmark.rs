@@ -651,49 +651,6 @@ fn profile_control(command: &str) {
 }
 
 #[test]
-#[ignore = "release populated cell-generation attribution; fixed local envelope"]
-fn benchmark_populated_cell_preparation() {
-    use crate::simulation::zoning::cells::CellBounds;
-    use glam::DVec2;
-
-    let residents = std::env::var("METRUM_CCH_BENCH_RESIDENTS")
-        .map(|value| value.parse().unwrap())
-        .unwrap_or(10_000);
-    let repeats = std::env::var("METRUM_ECON_BENCH_REPEATS")
-        .map(|value| value.parse().unwrap())
-        .unwrap_or(44);
-    let mut city = PopulatedCity::build(residents);
-    // An interior point queues exactly the same 512 m neighborhood as a local removal.
-    let bounds = CellBounds {
-        min: DVec2::new(100.0, -400.0),
-        max: DVec2::new(120.0, -380.0),
-    };
-    city.core.zoning.mark_cell_lots_dirty(bounds);
-    black_box(city.core.prepare_cell_lots_internal());
-    let cells = city.core.zoning.cells.saved_cells();
-    let parcels = city.core.zoning.parcels.parcels().len();
-    let mut samples = Vec::with_capacity(repeats);
-    profile_control("enable");
-    for _ in 0..repeats {
-        city.core.zoning.mark_cell_lots_dirty(bounds);
-        let start = Instant::now();
-        let report = city.core.prepare_cell_lots_internal();
-        samples.push(start.elapsed().as_secs_f64() * 1000.0);
-        assert!(
-            report.created.is_empty() && report.retired.is_empty() && report.reattached.is_empty()
-        );
-    }
-    profile_control("disable");
-    assert_eq!(cells, city.core.zoning.cells.saved_cells());
-    assert_eq!(parcels, city.core.zoning.parcels.parcels().len());
-    eprintln!(
-        "CELL_PREPARATION_BENCH {}",
-        serde_json::json!({
-        "residents":residents,"samples_ms":samples,"unchanged_products":true})
-    );
-}
-
-#[test]
 #[ignore = "release populated funding attribution; fixture and frames excluded"]
 fn benchmark_populated_funding_preparation() {
     use crate::simulation::economy::definitions::{
@@ -940,7 +897,6 @@ fn benchmark_populated_work_counts() {
     let scale = |city: &PopulatedCity| {
         serde_json::json!({
         "buildings":city.core.allocator.buildings.len(),
-        "parcels":city.core.zoning.parcels().len(),
         "households":city.core.households.households.len()})
     };
     let initial = scale(&city);
@@ -1134,6 +1090,7 @@ fn benchmark_populated_commit_prepare() {
         eprintln!(
             "COMMIT_PREPARE {}",
             serde_json::json!({"residents": residents, "key": key,
+                "land": super::LAND_NAME,
                 "generation_s": prepared.generation.map(|value| value.as_secs_f64()),
                 "generator": prepared.generator})
         );
@@ -1382,22 +1339,6 @@ pub(super) fn profile_commits(
         let adopt = Instant::now();
         let first = core.step_frame(FRAME_DT_S);
         let first_frame_ms = adopt.elapsed().as_secs_f64() * 1e3;
-        // The sim thread hands the view of the adopted lots to the road tool, as here.
-        if let Some(publication) = core.take_adopted_road_tool_view() {
-            published.publish(publication);
-        }
-        // The commit's zoning products, to compare builds that must not change them: cell
-        // paint and lot claims, parcels in store order and the queued lot regions; and the
-        // generated cell cache, which a build may legitimately fill less.
-        let (claims, generated) = core.zoning.cells.digests();
-        let lots_digest = format!(
-            "{:016x}",
-            crate::debug::work::debug_hash(&(
-                claims,
-                core.zoning.parcels(),
-                core.zoning.saved_cell_lot_queue(),
-            ))
-        );
         let m = &core.last_road_edit_metrics;
         let stages = serde_json::json!({
             "plan_ms": m.road_plan_ms, "undo_ms": m.undo_ms, "topology_ms": m.topology_ms,
@@ -1412,7 +1353,6 @@ pub(super) fn profile_commits(
             "terrain_query_index_ms": core.terrain_query_index_update_us as f64 / 1000.0,
             "agent_invalidate_ms": m.agent_invalidate_ms,
             "lanes_and_reattach_ms": m.lanes_and_reattach_ms, "buildings_ms": m.buildings_ms,
-            "lots_spawn_ms": m.lots_spawn_ms,
             "routing_ms": m.routing_ms, "finalize_ms": m.finalize_ms, "mesh_ms": m.mesh_ms,
             "snapshot_ms": m.snapshot_ms,
             "core_work_ms": m.core_work_ms, "dirty_edges": m.dirty_edges,
@@ -1434,6 +1374,8 @@ pub(super) fn profile_commits(
         };
         let adoption_latency_ms = first_frame_ms + rest.elapsed().as_secs_f64() * 1e3;
         let after = core.step_frame(FRAME_DT_S);
+        // Test builds: the commit paused the parking audit; every door after its frames.
+        super::commit_locality::audit_after_commit(core);
         // `TERRAIN-07-E`: the kept tiles' job (the undo record's replaced tiles, baked off the
         // frame on the shared pool) against the commit's stages and the frames after it, in
         // milliseconds since the click.
@@ -1470,31 +1412,20 @@ pub(super) fn profile_commits(
         let roadbed_clone_ms =
             time(&mut || drop(black_box(core.transit_network.roadbed.clone())));
         let water_clone_ms = time(&mut || drop(black_box(core.watermap.clone())));
-        let zoning_snap_ms = time(&mut || {
-            drop(black_box(
-                core.zoning
-                    .cells
-                    .road_grid_snap(f64::from(core.config.zone_cell_m)),
-            ))
-        });
         let cch_build_ms = time(&mut || drop(black_box(CchGraph::build(&core.region_graph))));
         // The local publication left no lane off its surface: a full sync would move none.
         let lanes_off_surface = core
             .transit_network
             .lane_system
             .lanes_off_surface(&core.region_graph, &core.transit_network.roadbed);
-        let record = serde_json::json!({
+        let mut record = serde_json::json!({
             "residents": residents, "sample": sample, "commit_ms": commit_ms,
             "publish_ms": publish_ms, "click_to_ack_ms": click_to_ack_ms,
             "published_chunks": published_chunks, "stages": stages,
             "wait_ms": wait_ms, "preempted": wait_ms >= PREEMPTED_WAIT_MS,
             "preemption_threads": waits.len(),
             "held_frames": held_frames, "adoption_wait_ms": next.adoption_ms,
-            "lots_adopted": first.lots.adopted, "lots_frame_ms": first_frame_ms,
-            "lots_wait_ms": first.lots_wait_ms, "lots_install_ms": first.lots.install_ms,
-            "lots_publish_ms": first.lots.publish_ms,
-            "lots_plan_install_ms": first.lots.plan_install_ms,
-            "lots_reattach_ms": first.lots.reattach_ms, "lots_repair_ms": first.lots.repair_ms,
+            "lots_frame_ms": first_frame_ms,
             "next_tick": if next_tick_frame { "frame" } else { "once" },
             "adoption_latency_ms": adoption_latency_ms,
             "adoption_frame_pathing_ms": next.pathing_ms,
@@ -1507,51 +1438,26 @@ pub(super) fn profile_commits(
             "terrain_clone_ms": terrain_clone_ms, "graph_clone_ms": graph_clone_ms,
             "graph_drop_ms": graph_drop_ms,
             "roadbed_clone_ms": roadbed_clone_ms, "water_clone_ms": water_clone_ms,
-            "zoning_snap_ms": zoning_snap_ms, "cch_build_ms": cch_build_ms,
+            "cch_build_ms": cch_build_ms,
             "lanes_off_surface": lanes_off_surface,
-            "lots_digest": lots_digest, "generated_digest": format!("{generated:016x}"),
         });
+        // The parcel book's job and its adoption in that frame (`PARCEL-12` round D-LOC-1).
+        let book = first.book;
+        record["book_job_ms"] = book.job_ms.into();
+        record["book_adopt_ms"] = book.adopt_ms.into();
+        record["book_in_place_ms"] = book.in_place_ms.into();
         eprintln!("COMMIT_BREAKDOWN {record}");
         prepare_graded_sites(core);
         let graded = graded_tiles(residents, sample, core, &before_roadbed);
         sample_products.push(serde_json::json!({
             "sample": sample, "published_chunks": published_chunks,
             "road_vertices": road_vertices(core), "lanes_off_surface": lanes_off_surface,
-            "lots_digest": lots_digest, "generated_digest": format!("{generated:016x}"),
             "graded_digest": graded["digest"], "graded_tile_keys": graded["tile_keys"],
             "graded_changed_pieces": graded["changed_pieces"],
             "graded_changed_segments": graded["changed_segments"],
         }));
     }
     let samples_s = lap();
-    // After the timed commits: the road tool view's persistent cell copy (`ROAD-68` open
-    // question 32), its entries and estimated bytes (each persistent entry also holds a
-    // pointer and an `Arc` header, counted as 24 bytes), and the process's resident-set growth
-    // while one more copy is alive.
-    let resident = || {
-        std::fs::read_to_string("/proc/self/statm")
-            .ok()
-            .and_then(|statm| statm.split_whitespace().nth(1)?.parse::<usize>().ok())
-            .unwrap_or(0)
-            * 4096
-    };
-    let (entries, bytes) = core.zoning.cells.memory_estimate();
-    let empty_chunks = core.zoning.cells.empty_chunk_entries();
-    let before = resident();
-    let begin = Instant::now();
-    let copy = crate::simulation::zoning::cells::CellStore::copy_of(&core.zoning.cells);
-    let copy_ms = begin.elapsed().as_secs_f64() * 1e3;
-    let grown = resident().saturating_sub(before);
-    assert_eq!(copy.memory_estimate(), (entries, bytes));
-    drop(black_box(copy));
-    eprintln!(
-        "COMMIT_CELL_COPY {}",
-        serde_json::json!({"residents": residents, "entries": entries,
-            "empty_chunk_entries": empty_chunks, "payload_bytes": bytes,
-            "copy_estimate_bytes": bytes + 24 * entries, "copy_resident_growth_bytes": grown,
-            "copy_ms": copy_ms})
-    );
-    let cell_copy_s = lap();
     let removal = remove_site
         .then(|| graded_site_removal(residents, core))
         .flatten();
@@ -1560,18 +1466,13 @@ pub(super) fn profile_commits(
         "COMMIT_SETUP {}",
         serde_json::json!({"residents": residents, "frames_s": frames_s, "mesh_s": mesh_s,
             "graded_census_s": graded_census_s,
-            "graded_walls_s": graded_walls_s, "samples_s": samples_s, "cell_copy_s": cell_copy_s,
+            "graded_walls_s": graded_walls_s, "samples_s": samples_s,
             "site_removal_s": site_removal_s})
     );
-    // The cell store's entries are a product without its empty chunk entries, a cache of
-    // chunks generated without a cell that follows where the city came from: the built city
-    // keeps one in every chunk its lot passes generated, the loaded one only near its roads
-    // (`ROAD-68-K24`; `ROAD-68-K22` saw 24 / 29 fewer entries in loaded 10k / 30k cities).
     serde_json::json!({
         "residents": residents, "buildings": header["buildings"],
         "households": header["households"], "agents": header["agents"],
         "nodes": header["nodes"], "edges": header["edges"], "lanes": header["lanes"],
-        "cell_entries": entries - empty_chunks,
         "road_vertices": initial_road_vertices, "census": census_counts, "walls": walls,
         "samples": sample_products,
         "site_removal_digest": removal.as_ref().map(|record| record["digest"].clone()),

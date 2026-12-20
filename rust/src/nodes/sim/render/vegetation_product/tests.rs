@@ -5,6 +5,7 @@
 
 use super::godot_math::{hash_int, hash_vector2};
 use super::*;
+use crate::simulation::vegetation::edits::GARDEN_FIRST_VARIANT;
 
 // `hash_golden.txt`: Godot 4.7.2's `hash()` of `Vector2` (`v <x bits> <y bits> <hash>`: both
 // zeros, extremes, a subnormal, random world positions and quarter-metre grid points) and of
@@ -203,7 +204,7 @@ fn unmarked_placements_keep_the_original_rows_and_tint() {
         12.5, 0.25, -7.0, 0.8, 0.8, 9.0, -2.0, 0.25, 9.0, 1.2, 0.8, 0.0,
     ];
     let mut placed = Vec::new();
-    place(&inputs(&records, true), &mut placed);
+    place(&inputs(&records, true), usize::MAX, &mut placed);
     // Below the knee, the original formula and recorded seed-picked row still match bitwise.
     assert_eq!(placed.len(), 2);
     assert_eq!(placed[0].variant, 1);
@@ -292,7 +293,7 @@ fn canopy_products_share_calibrated_proportions_at_every_distance() {
         }
     }
     let mut placed = Vec::new();
-    place(&inputs(&placements, true), &mut placed);
+    place(&inputs(&placements, true), usize::MAX, &mut placed);
     let mut capped_count = 0;
     let mut generated_variants = [0; CANOPY_SPECIES];
     for (p, record) in placed
@@ -367,7 +368,7 @@ fn fixed_look_uses_the_stored_scale_and_yaw_independently_of_position() {
         1.2, scale, packed,
     ];
     let mut placed = Vec::new();
-    place(&inputs(&records, true), &mut placed);
+    place(&inputs(&records, true), usize::MAX, &mut placed);
     assert_eq!(placed.len(), 3);
     let [ghost, planted, other_pick] = placed.as_slice() else {
         unreachable!()
@@ -416,7 +417,7 @@ fn hedge_modules_pick_their_kind_models_by_position() {
         }
     }
     let mut placed = Vec::new();
-    place(&inputs(&records, true), &mut placed);
+    place(&inputs(&records, true), GARDEN_FIRST_VARIANT as usize, &mut placed);
     assert_eq!(placed.len(), records.len() / PLACEMENT_STRIDE);
     let mut seen = [[false; HEDGE_MODELS as usize]; HEDGE_VARIANTS];
     for (record, p) in records.chunks(PLACEMENT_STRIDE).zip(&placed) {
@@ -441,7 +442,7 @@ fn hedge_modules_pick_their_kind_models_by_position() {
     let mut moved = inputs(&reversed, true);
     moved.origin = [64.0, 0.0];
     let mut again = Vec::new();
-    place(&moved, &mut again);
+    place(&moved, GARDEN_FIRST_VARIANT as usize, &mut again);
     for (p, q) in placed.iter().zip(again.iter().rev()) {
         assert_eq!(p.variant, q.variant);
     }

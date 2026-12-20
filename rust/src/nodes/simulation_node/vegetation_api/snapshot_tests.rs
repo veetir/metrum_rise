@@ -112,8 +112,8 @@ fn populated() -> SimCore {
     core.allocator.push_site_client(BuildingSiteClient {
         walls: Some(Box::new(SiteWalls::from_boxes([&house[..4]]))),
         front_dir: Default::default(),
-        corner_side: None,
         ramps: Default::default(),
+        yard: Default::default(),
         // A planting area reaching past the footprint, which the snapshot must still copy.
         planting_world: vec![square(98.0, 118.0)],
         footprint_world: lot.clone(),

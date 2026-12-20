@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 ## Plotted placements over zoned land (`ZONE-11`, round RZ11b, PLAN-RZ 11.6 test 6): on a street
-## lined with houses (`METRUM_PLACEMENT_DEMOLITION_FIXTURE`, written by the Rust recorder
-## `record_placement_demolition_fixture`, with the houses' front line and the pointers in
-## `<fixture>.json`), the service tool's hover over the houses outlines the lots the parking lot
-## takes with the bulldoze highlight and names the buildings in its price label, and the click
-## demolishes them; with the core held by the simulation thread the hover answers at once and the
-## tool keeps its last preview. The field editor's drag over a placed lot shows the refusal in its
-## hint; its drag over houses outlines their lots and names them, and the release takes them. The
+## lined with houses on built parcels (`METRUM_PLACEMENT_DEMOLITION_FIXTURE`, written by the Rust
+## recorder `record_placement_demolition_fixture`, with the houses' front line and the pointers in
+## `<fixture>.json`; on parcels since `PARCEL-12` round DF), the service tool's hover over the
+## houses names the buildings in its price label and outlines their parcels as Rust triangulated
+## them, and the click demolishes them; with the core held by the simulation thread the hover
+## answers at once and the tool keeps its last preview. The field editor's drag over a placed lot
+## shows the refusal in its hint; its drag over houses names them, and the release takes them. The
 ## industry tool's extraction area closed over houses does the same. Each part loads the fixture
 ## afresh. A top-down orthographic camera is moved so the pointer's ray meets the point a step
 ## needs, so the tools resolve the pointer as they do in the game.
@@ -59,7 +59,7 @@ func _run() -> void:
 	var scene := Node3D.new()
 	root.add_child(scene)
 	await _test_service(scene)
-	_test_field(scene)
+	await _test_field(scene)
 	await _test_extraction_area(scene)
 	_finish(scene)
 
@@ -82,7 +82,7 @@ func _load(scene: Node3D) -> void:
 	scene.add_child(simulation)
 	var warnings := simulation.load_asset_packs(TestPacks.mods_root(), PackedStringArray(["kuopio-test", "parking"]))
 	_expect(warnings.is_empty(), "the packs load: " + warnings)
-	_expect(simulation.load_game(_fixture), "the street fixture must load")
+	_expect(simulation.load_game(_fixture), "the fixture must load")
 	simulation.set_simulation_speed(0.0)
 	var terrain := TerrainStub.new()
 	terrain.name = "Terrain"
@@ -107,6 +107,26 @@ func _point_at(target: Vector2) -> void:
 	if hit == null:
 		return
 	_camera.position += Vector3(target.x - hit.x, 0.0, target.y - hit.z)
+
+# Asks `ask` again on later frames while it answers pending, as the tools do while the
+# simulation thread holds the core; its last answer after TIMEOUT_MS.
+func _settled(ask: Callable) -> Dictionary:
+	var deadline := Time.get_ticks_msec() + TIMEOUT_MS
+	var answer: Dictionary = ask.call()
+	while bool(answer.get("pending", false)) and Time.get_ticks_msec() < deadline:
+		await process_frame
+		answer = ask.call()
+	_expect(not bool(answer.get("pending", false)), "the simulation answers within %d ms: %s" % [TIMEOUT_MS, answer])
+	return answer
+
+# Drives a tool's frame update (its processing is off) on later frames until `settled` holds, as
+# its own frames would while the simulation thread holds the core.
+func _drive(update: Callable, settled: Callable, what: String) -> void:
+	var deadline := Time.get_ticks_msec() + TIMEOUT_MS
+	while not settled.call() and Time.get_ticks_msec() < deadline:
+		await process_frame
+		update.call()
+	_expect(settled.call(), "%s within %d ms" % [what, TIMEOUT_MS])
 
 func _buildings() -> int:
 	return int(simulation.get_road_benchmark_state()["buildings"])
@@ -138,13 +158,16 @@ func _test_service(scene: Node3D) -> void:
 	var count: int = tool._preview_cache_demolish_count
 	_expect(tool._preview_cache_placeable, "the lot over the houses is valid: '%s'" % tool._preview_cache_error)
 	_expect(count > 0 and count == int(_spec["lot_demolishes"]), "the hover names the houses the Rust hover took: %d" % count)
-	_expect(tool._demolish_mesh.visible and tool._demolish_mesh.mesh != null, "the taken lots are outlined")
 	_expect(tool._price_label.text.contains("demolishes %d building" % count), "the price label names the demolition: '%s'" % tool._price_label.text)
-	var payload: Dictionary = simulation.get_service_building_placement_preview(asset, pointer.x, pointer.y)
-	var lots: PackedVector3Array = payload.get("demolish_lots", PackedVector3Array())
-	_expect(lots.size() == 4 * count, "four corners per taken lot: %d" % lots.size())
-	for corner in lots:
-		_expect(Vector2(corner.x - pointer.x, corner.z - pointer.y).length() < 40.0, "the outline lies at the lot: %s" % corner)
+	var payload: Dictionary = await _settled(func() -> Dictionary: return simulation.get_service_building_placement_preview(asset, pointer.x, pointer.y))
+	var fill: PackedVector3Array = payload.get("demolish_parcels", PackedVector3Array())
+	_expect(fill.size() >= 3 * int(_spec["lot_parcels"]) and fill.size() % 3 == 0, "the parcels as a triangle list: %d" % fill.size())
+	var mesh: Mesh = tool._demolish_mesh.mesh
+	_expect(tool._demolish_mesh.visible and mesh != null, "the taken parcels are outlined")
+	if mesh != null:
+		var drawn: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		# The fill surface is Rust's triangles of the parcels, as handed.
+		_expect(drawn == fill, "the drawn parcel triangles are Rust's: %d" % drawn.size())
 
 	# The simulation thread holds the core: the hover answers at once and the tool keeps its
 	# last preview, the core still held after both.
@@ -155,7 +178,7 @@ func _test_service(scene: Node3D) -> void:
 	var held: Dictionary = simulation.get_service_building_placement_preview(asset, pointer.x + 5.0, pointer.y)
 	_expect(bool(held.get("pending", false)), "the hover answers pending while the core is held: %s" % held)
 	tool._update_preview()
-	_expect(tool._demolish_mesh.visible and tool._price_label.text == label, "the tool keeps its last preview while the core is held")
+	_expect(tool._price_label.text == label, "the tool keeps its last preview while the core is held")
 	_expect(bool(simulation.get_bulldoze_target_at(pointer.x, pointer.y).get("busy", false)), "the hovers left the core held")
 	# A waiting call ends the hold.
 	simulation.get_bulldoze_target_at(pointer.x, pointer.y, true)
@@ -203,20 +226,24 @@ func _test_field(scene: Node3D) -> void:
 	_expect(tool.active and tool._handles.size() == 4, "Edit Field opens the field")
 	tool._dragged = 2
 
-	# Over the parking lot: its refusal, no outline.
+	# Over the parking lot: its refusal, no outline. A check the held core left pending is asked
+	# again on the tool's next frame.
+	var settle := func() -> void: tool._process(0.0)
+	var checked := func() -> bool: return not tool._check_pending
 	_point_at(Vector2(99.0, front_z - 1.0))
 	tool._update_drag(true)
+	await _drive(settle, checked, "the field check over the parking lot answers")
 	_expect(not tool._valid and tool._hint.text.contains("field overlaps a placed building's lot"), "the hint names the plotted lot: '%s'" % tool._hint.text)
 	_expect(not tool._demolish_mesh.visible, "a refused drag outlines nothing")
 
 	# Over the houses: their lots outlined and named.
 	_point_at(Vector2(60.0, front_z - 1.0))
 	tool._update_drag(true)
-	var validation: Dictionary = simulation.validate_field_polygon(int(placed["building_id"]), tool._preview)
+	await _drive(settle, checked, "the field check over the houses answers")
+	var validation: Dictionary = await _settled(func() -> Dictionary: return simulation.validate_field_polygon(int(placed["building_id"]), tool._preview))
 	var count := int(validation.get("demolish_count", 0))
 	_expect(tool._valid and count > 0, "the drag over the houses is valid and takes them: %s" % validation)
 	_expect(tool._hint.text.contains("demolishes %d building" % count), "the hint names the demolition: '%s'" % tool._hint.text)
-	_expect(tool._demolish_mesh.visible and tool._demolish_mesh.mesh != null, "the taken lots are outlined")
 	var before := _buildings()
 	var release := InputEventMouseButton.new()
 	release.button_index = MOUSE_BUTTON_LEFT
@@ -248,18 +275,14 @@ func _test_extraction_area(scene: Node3D) -> void:
 	tool._polygon_points.assign(area)
 	# The pointer on the first point: the close click's preview, the polygon as drawn.
 	_point_at(area[0])
+	# The label shows once a quote answered: a pending one keeps it as it was (hidden), and the
+	# tool's next frame asks again.
 	tool._update_polygon_mesh()
-	# A paused frame may hold the core: ask until the quote answers.
-	var quote: Dictionary = {"pending": true}
-	var deadline := Time.get_ticks_msec() + TIMEOUT_MS
-	while bool(quote.get("pending", false)) and Time.get_ticks_msec() < deadline:
-		quote = simulation.get_industry_area_quote(int(placed["building_id"]), PackedVector2Array(area))
-		if bool(quote.get("pending", false)):
-			await process_frame
+	await _drive(Callable(tool, "_update_polygon_mesh"), func() -> bool: return tool._price_label.visible, "the area quote answers")
+	var quote: Dictionary = await _settled(func() -> Dictionary: return simulation.get_industry_area_quote(int(placed["building_id"]), PackedVector2Array(area)))
 	var count := int(quote.get("demolish_count", 0))
 	_expect(bool(quote.get("ok", false)) and count > 0, "the area over the houses is valid and takes them: %s" % quote)
 	_expect(tool._price_label.visible and tool._price_label.text.contains("demolishes %d building" % count), "the quote label names the demolition: '%s'" % tool._price_label.text)
-	_expect(tool._area_demolish_mesh.visible and tool._area_demolish_mesh.mesh != null, "the taken lots are outlined")
 	var before := _buildings()
 	tool._commit_polygon()
 	_expect(tool._mode == tool.Mode.PLACE_BUILDING, "the close commits the area")

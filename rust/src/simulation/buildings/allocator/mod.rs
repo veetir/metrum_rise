@@ -12,10 +12,12 @@ mod entrance;
 mod geometry;
 mod index;
 mod lifecycle;
+mod parcel_land;
 mod placement;
 mod production_changes;
 mod reseat;
 mod site;
+pub(crate) mod site_source;
 pub(crate) mod walk_ways;
 pub(crate) mod yard;
 
@@ -32,12 +34,29 @@ pub(crate) use entrance::{
     tested_crossing,
 };
 pub(crate) use index::SavedVacancyOrder;
+pub use parcel_land::{LandId, LandKind};
+pub(crate) use parcel_land::placed_need;
+#[allow(unused_imports)]
+pub(crate) use placement::{
+    ParcelSlot, ParcelSlotRejection, free_land_available, free_land_plot, generated_plot_stands,
+    parcel_need,
+};
 #[cfg(test)]
-pub(crate) use lifecycle::DemandBuildingActionExecution;
+pub(crate) use placement::parcel_slot_tests;
+#[cfg(test)]
+pub(crate) use placement::{
+    T_STEM, check_generated_plot, driveways_of, junction_scene, junction_tally, street_line_of,
+};
+// Growth's scan counts, for round UN2's record on the user's towns (`PARCEL-42`).
+#[cfg(test)]
+pub(crate) use placement::ScanCounts;
+#[cfg(test)]
+pub(crate) use placement::{DOORS_ROW, ROW_2, ROWS, check_row, row_entries};
 pub(crate) use lifecycle::{
-    BuildingRemovalKind, BuildingRemovalRequest, DissolveRow, FrontageRow, VacatedLot,
+    BuildingRemovalKind, BuildingRemovalRequest, DissolveRow, FrontageRow,
 };
 pub(crate) use placement::BuildingSiteEnvironment;
+pub(crate) use placement::FitNumbers;
 pub(crate) use placement::{ExplicitPlacementKind, ExplicitServicePlacementPreview};
 pub(crate) use placement::ExplicitSiteSnapshot;
 pub(crate) use placement::SpawnProfileAssetCandidates;
@@ -45,6 +64,7 @@ pub(crate) use placement::construction_duration_hours;
 pub(crate) use placement::BUILDING_SITE_ROAD_SAMPLE_INSET_M;
 #[cfg(test)]
 pub(crate) use site::SiteRoads;
+pub(crate) use site::paving;
 pub(crate) use site::BuildingSiteSurfaceClient;
 #[cfg(test)]
 pub(crate) use site::{RampView, SiteRamp, SiteRamps, resolve_ramps, resolve_ramps_unruled};
@@ -54,8 +74,10 @@ pub(crate) use site::setback_ramp_cap;
 #[cfg(test)]
 pub(crate) use site::BuildingSiteClient as TestSiteClient;
 pub(crate) use site::edging;
+pub(crate) use site_source::{LotRect, Site, SiteSource};
 pub(crate) use site::{SETBACK_SHOULDER_M, SetbackLayout, required_flat_support_footprint_local, setback_layout};
 
+use crate::simulation::zoning::ZoningProfileRegistry;
 use crate::assets::{AssetEntry, AssetRegistry, ZoneClass};
 use crate::debug_log;
 use crate::simulation::agriculture::FieldClearanceIndex;
@@ -68,7 +90,7 @@ use crate::simulation::economy::households::physical_worker_capacity_for_profile
 use crate::simulation::network::graph::RegionGraph;
 use crate::simulation::network::types::VehicleFrontageAccess;
 use crate::simulation::work_area::profile_kind_uses_explicit_work_area;
-use crate::simulation::zoning::{ZoneType, ZoningSystem};
+use crate::simulation::zoning::{ZoneType};
 use godot::prelude::Vector2;
 use std::collections::{HashMap, VecDeque};
 
@@ -167,7 +189,9 @@ pub(crate) enum ExplicitServicePlacementRejection {
 }
 
 /// The applicant seeds of buildings placed outside the demand queue (`SIM-02-I`): this bit
-/// and the city counter. Parcel ids, the seeds of demand-placed buildings, stay below it.
+/// and the city counter. Parcel ids, the seeds of demand-placed buildings, stay below it. It is
+/// also [`LandId::BUILT_BIT`]: a seed taken from a built parcel's land id would collide, one
+/// from a free parcel key would not (`docs/parcels.md` 19.16).
 pub(crate) const CITY_APPLICANT_SEEDS: u64 = 1 << 62;
 
 /// Slots a construction site's completion trails its whole construction hours (`PERF-25`): half
@@ -195,8 +219,10 @@ pub struct Building {
     pub depth_cells: u16,
     /// Authoritative runtime zoning-profile id captured when this building was placed.
     pub zone_profile_runtime_id: u16,
-    /// Stable authored parcel id claimed by this private zoned building; `0` means no parcel.
-    pub parcel_id: u64,
+    /// The building's land ([`LandId`], `docs/parcels.md` section 19.5): the zoning lot this
+    /// private zoned building claimed, or [`LandId::NONE`] for one placed by the player. Saved
+    /// as its raw value.
+    pub parcel_id: LandId,
     /// Seed of the applicant stream offered this building's household places (`SIM-02-I`):
     /// the parcel id of the queued spawn that placed it, the seed its proposal and queue entry
     /// were counted with (`DEM-03`), or the city counter's next value
@@ -238,10 +264,13 @@ pub struct Building {
     pub edge_idx: usize,
     /// Road side: `1` = left, `-1` = right.
     pub side: i8,
-    /// A corner asset's side street (`ZONE-15`): the road its lot records on the asset's
-    /// `corner_side`, copied at placement and on lot reattachment; `None` for every other
-    /// building. Removing it removes the building, as removing [`Self::edge_idx`] does. Saved.
-    pub side_road: Option<crate::simulation::zoning::SideRoad>,
+    /// The one byte a building standing on a generated plot keeps of its layout (`PARCEL-13`
+    /// rounds P13c, P13e2 and P13s, `docs/parcels.md` sections 21.12, 21.16 and 21.18): a
+    /// house's plot form (its drive side, walk's form and front gap), 0 for a shop. Set at
+    /// placement on a parcel of a land use with a recipe, kept while it stands and read back from
+    /// the save's built parcel; the building's site is then its asset's generated site for this
+    /// choice. `None` for every other building, whose site is its asset's own.
+    pub plot_choice: Option<crate::simulation::parcels::plot::PlotChoice>,
     /// Column index (along the road) of the building's leading cell.
     pub cell_x: usize,
     /// Depth offset of the building's leading cell (0 = frontage row).
@@ -590,6 +619,25 @@ pub struct BuildingAllocator {
     pub buildings: Vec<Building>,
     /// Stable handles of the dense buildings; saved with the store.
     pub(crate) building_handles: HandleTable<Building>,
+    /// The building standing on each built parcel of the parcel book, by the book's id
+    /// (`docs/parcels.md` section 19.5): how a land id finds its building. Derived; written by
+    /// `place_on_parcel` and the removal's release (round G1b).
+    pub(crate) parcel_buildings: std::collections::BTreeMap<u64, Handle<Building>>,
+    /// The land of each built parcel a building stands on, by the book's id: the book's polygon
+    /// in world millimetres (`docs/parcels.md` 21.36, round YD2), which a shop's or factory's
+    /// yard is cut from. Derived, never saved; written beside [`Self::parcel_buildings`] by
+    /// the same lifecycle helpers ([`Self::index_built_land`], the removal's release), so the
+    /// two hold the same ids. Keyed by built id, so a swap-remove renumbers nothing in it.
+    pub(crate) parcel_lands: std::collections::BTreeMap<u64, std::sync::Arc<[[i64; 2]]>>,
+    /// The parcel book's outbox (round G1b): buildings whose land may have changed (placed,
+    /// moved, removed), told to the book at its next adoption (`Self::tell_book`).
+    pub(crate) land_noted: Vec<Handle<Building>>,
+    /// The parcel book's outbox: built parcels whose buildings were removed, released at the
+    /// book's next adoption.
+    pub(crate) released_parcels: Vec<u64>,
+    /// Set when the store is cleared (a new world): the next telling reads every building's
+    /// land again and clears the owners no building holds (`Self::tell_book`).
+    pub(crate) land_reset: bool,
     /// Set to `true` when the building list changes, signalling renderers to refresh.
     pub dirty: bool,
     /// Per-edge frontage occupancy tracker.
@@ -703,9 +751,16 @@ pub struct BuildingAllocator {
     /// Whether every site's ramps resolve at the next publication: a road change met the site
     /// clients while they were being rebuilt.
     pub(crate) ramps_all_pending: bool,
-    /// Separate explicit-site exclusion edits; ordinary parcel buildings do not block cells.
-    /// Keeping envelopes separate avoids treating untouched land between sites as edited.
-    pub(crate) cell_site_dirty_bounds: Vec<(f32, f32, f32, f32)>,
+    /// Stable owners whose yards (`docs/parcels.md` 21.36, round YD2: a shop's or factory's
+    /// paving on the level land beside its pad) resolve at the next site publication: their
+    /// sites changed (copied from `ramp_pending`) or the ground over their land may have moved.
+    pub(crate) yard_pending: Vec<Handle<Building>>,
+    /// Whether every site's yard resolves at the next site publication.
+    pub(crate) yards_all_pending: bool,
+    /// Boxes (world metres) of the lands placed, released or changed in level since the last
+    /// site publication (round YD3, [`Self::note_land_for_yards`]): the yards whose land shares
+    /// a line with one resolve at that publication, as the core marks them.
+    pub(crate) yard_land_marks: Vec<[f64; 4]>,
     // Geometry-only feasibility, independent of demand and dropped on allocator snapshots.
     site_feasibility: placement::SiteFeasibilityCache,
     // Admission's border arrival sweeps, kept per routing revision; derived, never saved.
@@ -718,6 +773,15 @@ pub struct BuildingAllocator {
     // sites) was rebuilt for a hover since the index was last marked stale
     // ([`Self::prepare_site_query_chunks`], `ZONE-11`); derived, never saved.
     site_chunks_current: bool,
+    // Inside a road edit's removal span (`PARCEL-67`, [`Self::begin_removal_span`]): a reader
+    // that finds the zone index stale repairs it without the admission order, which the span's
+    // end recomputes once; derived, never saved.
+    defer_admission_order: bool,
+    // Test builds: the whole entrance cache rebuilds, the entrances derived by a list and the
+    // zone index rebuilds, for the counters of a road edit's take (`PARCEL-10`); the whole
+    // attachment passes (`SimCore::rebuild_building_entrances_internal`, `PARCEL-65`).
+    #[cfg(test)]
+    pub(crate) work_for_test: [u64; 4],
     /// Registry of all loaded pack assets.
     pub registry: AssetRegistry,
 }
@@ -776,24 +840,9 @@ impl LevelChangeLog {
 }
 
 impl Building {
-    /// The road `(edge, side)` an anchor on `street` reaches (`ZONE-15`): the front road, or a
-    /// corner building's recorded side street; `None` for a side street it does not record. O(1).
-    pub(crate) fn street_road(&self, street: crate::assets::AnchorStreet) -> Option<(usize, i8)> {
-        match street {
-            crate::assets::AnchorStreet::Front => Some((self.edge_idx, self.side)),
-            crate::assets::AnchorStreet::Side => {
-                self.side_road.map(|road| (road.edge_idx(), road.side()))
-            }
-        }
-    }
-
-    /// Whether this building fronts one of `edges`, by its front road or, for a corner
-    /// building, its side street (`ZONE-15`). O(1).
+    /// Whether this building fronts one of `edges` by its front road. O(1).
     pub(crate) fn fronts_any(&self, edges: &std::collections::HashSet<usize>) -> bool {
         edges.contains(&self.edge_idx)
-            || self
-                .side_road
-                .is_some_and(|road| edges.contains(&road.edge_idx()))
     }
 
     /// Stable key selecting this instance's authored colour scheme.
@@ -805,10 +854,10 @@ impl Building {
     /// one the player demolished. Explicit sites hold no parcel, so they fall back to their
     /// placed centre, which is fixed at placement and round-trips through saves.
     pub fn appearance_key(&self) -> u64 {
-        if self.parcel_id != 0 {
+        if !self.parcel_id.is_none() {
             return placement::stable_parcel_selection_hash(
                 self.zone_profile_runtime_id,
-                self.parcel_id,
+                self.parcel_id.raw(),
                 self.build_generation,
                 "appearance",
             );
@@ -830,7 +879,7 @@ impl Building {
     fn level_change_key(&self) -> u64 {
         placement::stable_parcel_selection_hash(
             self.zone_profile_runtime_id,
-            self.parcel_id,
+            self.parcel_id.raw(),
             self.build_generation,
             "level_change",
         )
@@ -1066,15 +1115,25 @@ impl Default for BuildingAllocator {
 
 impl BuildingAllocator {
     /// The field reservations for writing: copied first while the road tool's view still
-    /// shares them (`O(fields)`, once per publication), in place otherwise.
-    pub(crate) fn field_clearance_mut(&mut self) -> &mut FieldClearanceIndex {
-        std::sync::Arc::make_mut(&mut self.field_clearance)
+    /// shares them (`O(fields)`, once per publication), in place otherwise. The parcel book
+    /// reads fields as taken land: the writer notes the building of every polygon it writes
+    /// (`parcel_land::AreaWrites`), told at the book's next adoption.
+    pub(crate) fn field_clearance_mut(&mut self) -> parcel_land::AreaWrites<'_> {
+        parcel_land::AreaWrites::new(
+            std::sync::Arc::make_mut(&mut self.field_clearance),
+            &self.building_handles,
+            &mut self.land_noted,
+        )
     }
 
     /// The extraction-area polygons for writing, copied first while shared, as
     /// [`Self::field_clearance_mut`].
-    pub(crate) fn extraction_clearance_mut(&mut self) -> &mut FieldClearanceIndex {
-        std::sync::Arc::make_mut(&mut self.extraction_clearance)
+    pub(crate) fn extraction_clearance_mut(&mut self) -> parcel_land::AreaWrites<'_> {
+        parcel_land::AreaWrites::new(
+            std::sync::Arc::make_mut(&mut self.extraction_clearance),
+            &self.building_handles,
+            &mut self.land_noted,
+        )
     }
 
     // A swap removal's field and extraction-area update: drops the removed building's polygon
@@ -1113,6 +1172,11 @@ impl BuildingAllocator {
         Self {
             buildings: Vec::new(),
             building_handles: HandleTable::default(),
+            parcel_buildings: std::collections::BTreeMap::new(),
+            parcel_lands: std::collections::BTreeMap::new(),
+            land_noted: Vec::new(),
+            released_parcels: Vec::new(),
+            land_reset: false,
             dirty: false,
             edge_occupancy: HashMap::new(),
             zone_index: [const { Vec::new() }; 3],
@@ -1160,12 +1224,17 @@ impl BuildingAllocator {
             parking_site_changes: Vec::new(),
             ramp_pending: Vec::new(),
             ramps_all_pending: false,
-            cell_site_dirty_bounds: Vec::new(),
+            yard_pending: Vec::new(),
+            yards_all_pending: false,
+            yard_land_marks: Vec::new(),
             site_feasibility: Default::default(),
             border_arrival: Default::default(),
             index_scratch: Default::default(),
             kept_index: Default::default(),
             site_chunks_current: false,
+            defer_admission_order: false,
+            #[cfg(test)]
+            work_for_test: [0; 4],
             registry: AssetRegistry::new(),
         }
     }
@@ -1178,7 +1247,8 @@ impl BuildingAllocator {
     pub fn maintain(
         &mut self,
         elapsed_days: u8,
-        zoning: &mut ZoningSystem,
+        zone_cell_m: f32,
+        profiles: &ZoningProfileRegistry,
         agents: &mut crate::simulation::economy::agents::AgentSystem,
         households: &mut crate::simulation::economy::households::HouseholdSystem,
         logistics: &mut crate::simulation::economy::logistics::ShipmentSystem,
@@ -1189,7 +1259,7 @@ impl BuildingAllocator {
         // 1. Stale building cleanup.
         self.cleanup_stale_buildings(
             elapsed_days,
-            zoning,
+            profiles,
             agents,
             households,
             logistics,
@@ -1198,7 +1268,7 @@ impl BuildingAllocator {
             &network.lane_system,
         );
 
-        self.repair_derived_caches(zoning, network, graph);
+        self.repair_derived_caches(zone_cell_m, network, graph);
         self.dirty = false;
     }
 
@@ -1207,18 +1277,18 @@ impl BuildingAllocator {
     /// removed one.
     pub(crate) fn finish_phase_removals(
         &mut self,
-        zoning: &ZoningSystem,
+        zone_cell_m: f32,
         network: &mut crate::simulation::network::TransitNetwork,
         graph: &mut RegionGraph,
     ) {
         self.bump_building_ref_revision();
         self.entrances_dirty = true;
-        self.repair_derived_caches(zoning, network, graph);
+        self.repair_derived_caches(zone_cell_m, network, graph);
     }
 
     fn repair_derived_caches(
         &mut self,
-        zoning: &ZoningSystem,
+        zone_cell_m: f32,
         network: &mut crate::simulation::network::TransitNetwork,
         graph: &mut RegionGraph,
     ) {
@@ -1228,7 +1298,7 @@ impl BuildingAllocator {
             self.rebuild_entrance_cache(graph, &network.lane_system);
         }
         if self.building_sites.len() != self.buildings.len() {
-            self.rebuild_building_site_clients(zoning.config.zone_cell_m);
+            self.rebuild_building_site_clients(zone_cell_m);
         }
 
         if self.dirty_index {
@@ -1292,7 +1362,6 @@ impl BuildingAllocator {
     /// does, claiming each accepted family's home, without launching carriers: each decision
     /// joins `admitted` as `(home, size, composition, border)` for the admission queue, which
     /// creates the carriers over the hour (`SIM-02-J`). Returns how many were admitted.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn decide_demand_household_admission(
         &mut self,
         households_to_admit_today: u32,
@@ -1396,6 +1465,11 @@ impl BuildingAllocator {
         self.site_feasibility = placement::SiteFeasibilityCache::default();
         self.buildings.clear();
         self.building_handles.clear();
+        self.parcel_buildings.clear();
+        self.parcel_lands.clear();
+        self.land_noted.clear();
+        self.released_parcels.clear();
+        self.land_reset = true;
         self.field_clearance_mut().clear();
         self.extraction_clearance_mut().clear();
         self.pending_production_site_removals.clear();
@@ -1429,7 +1503,9 @@ impl BuildingAllocator {
         self.parking_site_changes.clear();
         self.ramp_pending.clear();
         self.ramps_all_pending = false;
-        self.cell_site_dirty_bounds.clear();
+        self.yard_pending.clear();
+        self.yards_all_pending = false;
+        self.yard_land_marks.clear();
         self.dirty = false;
         self.dirty_index = false;
         self.kept_index = Default::default();
@@ -1598,7 +1674,19 @@ impl BuildingAllocator {
         asset_id: &str,
         catalog: &RuntimeEconomyCatalog,
     ) -> Option<u32> {
-        if let Some(profile_id) = self.registry.economy_profile(asset_id) {
+        Self::worker_capacity_of(self.registry.get(asset_id), catalog)
+    }
+
+    /// [`Self::worker_capacity_for_asset_with_catalog`] of a registry entry (`None`: an asset not
+    /// registered, which has no workers): its economy profile's worker capacity in `catalog`,
+    /// `None` for a profile that does not resolve; else the manifest's own count, 0 without one.
+    /// What the shop recipe's places read at registration (`AssetPlots::read`). O(1).
+    pub(crate) fn worker_capacity_of(
+        entry: Option<&crate::assets::AssetEntry>,
+        catalog: &RuntimeEconomyCatalog,
+    ) -> Option<u32> {
+        let building = entry.and_then(|entry| entry.manifest.building.as_ref());
+        if let Some(profile_id) = building.and_then(|b| b.economy_profile.as_deref()) {
             if let Some(profile) = catalog.profile_for_id(profile_id)
                 && profile.runtime_supported
             {
@@ -1606,7 +1694,7 @@ impl BuildingAllocator {
             }
             return None;
         }
-        Some(self.registry.worker_capacity(asset_id))
+        Some(building.and_then(|b| b.worker_capacity).unwrap_or(0))
     }
 
     /// Returns physical worker slots for a placed building, including its committed work area.

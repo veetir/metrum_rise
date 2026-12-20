@@ -367,25 +367,17 @@ pub(crate) struct PatchLandCover {
     floor: Vec<u8>,
     grass: Vec<u8>,
     slabs: bedrock::Slabs,
-    parcels: Vec<[Vector2; 4]>,
 }
 
 impl PatchLandCover {
     /// Takes patch `key`'s inputs and revisions. `None` outside the world, or while the roadbed
     /// or the site index is being rebuilt (the renderer then queries on its own). `O(1)` plus
-    /// the window's sites, parcels, index tiles, fields and edited cells.
+    /// the window's sites, index tiles, fields and edited cells.
     pub(crate) fn take(core: &mut SimCore, key: Vector2i) -> Option<Self> {
         let layout = super::PatchLayout::new(core);
         let origin = layout.origin(key)?;
         let inputs = super::world::VegetationPatchInputs::take(core, origin, layout.span)?;
-        let mut parcels = Vec::new();
-        core.zoning
-            .parcels
-            .visit_in_bounds(origin, origin + Vector2::splat(layout.span), |lot| {
-                parcels.push(lot.corners())
-            });
         Some(Self {
-            parcels,
             inputs: Some(inputs),
             origin,
             span: layout.span,
@@ -416,9 +408,8 @@ impl PatchLandCover {
             self.floor = coverage.floor_bytes(inputs.biome_map());
             self.grass = grass::bake(&inputs, self.origin, self.span);
             self.slabs = crate::thread_pools::install(|| {
-                bedrock::Slabs::build(&inputs, self.origin, self.span, &self.parcels)
+                bedrock::Slabs::build(&inputs, self.origin, self.span)
             });
-            self.parcels = Vec::new();
             self.coverage = Some(coverage);
         }
     }

@@ -21,13 +21,12 @@ fn lanes_u8(count: i32) -> u8 {
 }
 
 // What a refusal report says of a clicked stroke (`report_road_tool_rejection`): the reason, the
-// validation's numbers and the prepared points it locates them on, a corridor's overlapping
-// parcels (their count and the first's id) and the road tool's surface generation.
+// validation's numbers and the prepared points it locates them on and the road tool's surface
+// generation.
 pub(super) struct RejectionFacts<'a> {
     pub(super) reason: &'a str,
     pub(super) numbers: RoadPreviewValidation,
     pub(super) prepared: &'a [Vector3],
-    pub(super) overlapping_parcels: Option<(i64, i64)>,
     pub(super) surface_generation: i64,
 }
 
@@ -333,8 +332,6 @@ impl SimulationNode {
                 reason: &reason,
                 numbers: Self::road_preview_validation_from_dictionary(&validation),
                 prepared: &prepared,
-                overlapping_parcels: int("overlapping_parcel_count")
-                    .zip(int("first_overlapping_parcel_id")),
                 surface_generation: int("surface_generation").unwrap_or(0),
             },
             &points.to_vec(),
@@ -356,11 +353,8 @@ impl SimulationNode {
     ) -> i64 {
         use crate::nodes::sim::core::{RejectedBy, RoadAttempt, RoadRejection};
         let [fwd_lanes, bkw_lanes] = lanes;
-        let mut rejection =
+        let rejection =
             RoadRejection::from_validation(facts.reason, &facts.numbers, facts.prepared);
-        if let Some((count, first)) = facts.overlapping_parcels {
-            rejection = rejection.with_note(format!("{count} parcels, first {first}"));
-        }
         let spec = self.road_tool_spec();
         let attempt = rejection.report(
             RejectedBy::Tool,
@@ -449,7 +443,7 @@ impl SimulationNode {
             origin,
             graded_epoch,
             road_mesh_generation,
-            demolish_lots,
+            (demolish_parcels, demolish_parcel_lines),
         ) = {
             let mut context = self
                 .road_tool
@@ -489,10 +483,9 @@ impl SimulationNode {
                         .flat_map(|tile| [tile.x, tile.z]),
                 );
             }
-            let demolish_lots = preview
-                .pieces
-                .as_ref()
-                .map(|pieces| Self::demolish_lot_outlines(&context, &pieces.take))
+            // The built parcels it takes, as polygons (`PARCEL-10`, `docs/parcels.md` 18.5).
+            let demolish_parcels = (preview.pieces.as_ref())
+                .map(|pieces| view_parcel_highlight(&context, &pieces.take))
                 .unwrap_or_default();
             let roadbed = &context.view.roadbed;
             let (origin_x, origin_z) = roadbed.chunk_origin_m();
@@ -502,7 +495,7 @@ impl SimulationNode {
                 (origin_x, origin_z),
                 context.graded.epoch(),
                 context.view.road_mesh_surface_generation,
-                demolish_lots,
+                demolish_parcels,
             )
         };
         let prepared = preview.plan.prepared();
@@ -594,21 +587,13 @@ impl SimulationNode {
         );
         dict.set("has_pieces", preview.pieces.is_some());
         dict.set("changed_chunks", chunks);
-        // What the stroke takes (`ZONE-09`): the buildings it demolishes and the outlines of
-        // the lots it removes, four corners each.
+        // What the stroke takes (`ZONE-09`): the buildings it demolishes.
         dict.set("demolish_count", demolish_count);
-        dict.set("demolish_lots", demolish_lots);
+        // The built parcels the stroke takes (`PARCEL-10`): a triangle list of their fill and
+        // their outlines as line pairs, for `highlight_mesh.gd` `triangles`.
+        dict.set("demolish_parcels", demolish_parcels);
+        dict.set("demolish_parcel_lines", demolish_parcel_lines);
         dict
-    }
-
-    // The outlines of the lots a preview's take removes, on the view's graded ground
-    // ([`lot_outlines`]). A lot the land does not hold (published a frame apart from the cells)
-    // has none.
-    fn demolish_lot_outlines(
-        context: &crate::nodes::sim::core::RoadPreviewContext,
-        take: &crate::nodes::sim::core::RoadLandTake<u64>,
-    ) -> PackedVector3Array {
-        view_lot_outlines(context, take)
     }
 
     /// One frame of the road preview's graded terrain without a new pose (`TERRAIN-14`,
@@ -867,28 +852,13 @@ impl SimulationNode {
         }
     }
 
-    // Plotted reservations refuse the stroke; parcels are reported only, since the commit
-    // takes zoned land (`ZONE-09`, decision D8).
+    // Plotted reservations refuse the stroke (`ZONE-09`).
     fn apply_corridor_clearance(dict: &mut VarDictionary, clearance: &RoadCorridorClearance) {
         if let Some(reason) = Self::corridor_refusal(clearance) {
             dict.set("is_valid", false);
             dict.set("invalid_reason", reason);
         }
-        dict.set(
-            "zoning_revision",
-            i64::try_from(clearance.zoning_revision).unwrap_or(i64::MAX),
-        );
         dict.set("field_revision", clearance.field_revision as i64);
-        if let Some(first) = clearance.first_overlapping_parcel {
-            dict.set(
-                "overlapping_parcel_count",
-                clearance.overlapping_parcels as i64,
-            );
-            dict.set(
-                "first_overlapping_parcel_id",
-                i64::try_from(first).unwrap_or(i64::MAX),
-            );
-        }
     }
 
     // The reservation a stroke's corridor overlaps, as its refusal key.
@@ -1117,55 +1087,99 @@ impl SimulationNode {
     }
 }
 
-// The outlines of the lots a take removes (`ZONE-09`, `ZONE-10`), one packer for every verdict
-// that shows them: four corners per lot, front-left, front-right, rear-right, rear-left, on
-// `surface`'s graded ground a little above it, as the bulldoze highlight lies. `corners` finds
-// a lot by its id and a point inside it; a lot it does not find has none. O(lots * ground
-// queries).
-fn lot_outlines<B>(
+/// The highlight of a built parcel (`PARCEL-10`, `docs/parcels.md` section 18.5): its polygon
+/// (world millimetres, counter-clockwise, concave or not) triangulated in Rust by the roadbed's
+/// constrained triangulation of rings, each vertex at `height`, as a triangle list, and its
+/// outline as line pairs. Nothing for a polygon that does not triangulate. `O(v log v)` for its
+/// `v` vertices.
+pub(crate) fn parcel_highlight(
+    polygon: &[crate::simulation::parcels::types::Point],
+    mut height: impl FnMut(f64, f64) -> f64,
+    fill: &mut Vec<Vector3>,
+    lines: &mut Vec<Vector3>,
+) {
+    let ring: Vec<crate::simulation::network::roadbed::RoadVec3> = (polygon.iter())
+        .map(|p| {
+            let (x, z) = (p[0] as f64 / 1000.0, p[1] as f64 / 1000.0);
+            crate::simulation::network::roadbed::RoadVec3::new(x, height(x, z), z)
+        })
+        .collect();
+    let Some(triangles) =
+        crate::simulation::network::roadbed::triangulate_constrained_rings_xz(&[
+            ring.as_slice(),
+        ])
+    else {
+        return;
+    };
+    let at = |p: crate::simulation::network::roadbed::RoadVec3| {
+        Vector3::new(p.x as f32, p.y as f32, p.z as f32)
+    };
+    fill.extend(triangles.iter().flat_map(|triangle| triangle.map(at)));
+    for (i, &p) in ring.iter().enumerate() {
+        lines.push(at(p));
+        lines.push(at(ring[(i + 1) % ring.len()]));
+    }
+}
+
+/// [`parcel_highlight`] of every built parcel a take removes, on the road tool's context: the
+/// view's graded ground a little above it, as the bulldoze highlight lies, and the published land's
+/// built parcels. A built parcel the land does not hold (published a frame apart) has none.
+/// O(parcels * (v log v + ground queries)).
+pub(crate) fn view_parcel_highlight<B>(
+    context: &crate::nodes::sim::core::RoadPreviewContext,
+    take: &crate::nodes::sim::core::RoadLandTake<B>,
+) -> (PackedVector3Array, PackedVector3Array) {
+    if take.built.is_empty() {
+        return Default::default();
+    }
+    context.view.with_graded_surface(|surface, scratch| {
+        parcels_highlight(surface, scratch, take, |id, at| {
+            Some(context.land.built_parcel(id, at)?.polygon.clone())
+        })
+    })
+}
+
+/// [`parcel_highlight`] of every built parcel a take removes, on the live core before the take
+/// (round R1b: the verdicts of Road Properties, the Junction window and the placements): its
+/// graded ground a little above it and the book's built parcels. O(parcels * (v log v + ground
+/// queries)).
+pub(crate) fn core_parcel_highlight(
+    core: &SimCore,
+    take: &crate::nodes::sim::core::RoadLandTake,
+) -> (PackedVector3Array, PackedVector3Array) {
+    if take.built.is_empty() {
+        return Default::default();
+    }
+    core.with_graded_surface(|surface, scratch| {
+        parcels_highlight(surface, scratch, take, |id, _| {
+            Some(core.parcels.built().get(id)?.polygon.clone())
+        })
+    })
+}
+
+// The highlights of a take's built parcels, `polygon` finding one by its id and a point of it;
+// one it does not find has none.
+fn parcels_highlight<B>(
     surface: &crate::simulation::terrain::graded::GradedSurface<'_>,
     scratch: &mut crate::simulation::terrain::graded::QueryScratch,
     take: &crate::nodes::sim::core::RoadLandTake<B>,
-    corners: impl Fn(u64, glam::DVec2) -> Option<[Vector2; 4]>,
-) -> PackedVector3Array {
-    let mut outlines = PackedVector3Array::new();
-    for (&lot, &at) in take.lots.iter().zip(&take.lot_points) {
-        let Some(corners) = corners(lot, at) else {
+    polygon: impl Fn(u64, glam::DVec2) -> Option<Vec<crate::simulation::parcels::types::Point>>,
+) -> (PackedVector3Array, PackedVector3Array) {
+    let (mut fill, mut lines) = (Vec::new(), Vec::new());
+    for (&id, &at) in take.built.iter().zip(&take.built_points) {
+        let Some(polygon) = polygon(id, at) else {
             continue;
         };
-        for corner in corners {
-            let ground = surface.ground_height_at(f64::from(corner.x), f64::from(corner.y), scratch);
-            outlines.push(Vector3::new(
-                corner.x,
-                ground as f32 + crate::nodes::sim::editing::BULLDOZE_HIGHLIGHT_Y_OFFSET_M,
-                corner.y,
-            ));
-        }
+        let height = |x: f64, z: f64| {
+            surface.ground_height_at(x, z, scratch)
+                + f64::from(crate::nodes::sim::editing::BULLDOZE_HIGHLIGHT_Y_OFFSET_M)
+        };
+        parcel_highlight(&polygon, height, &mut fill, &mut lines);
     }
-    outlines
-}
-
-/// [`lot_outlines`] on the road tool's context: the view's graded ground and the published land's
-/// parcels. No core lock.
-pub(crate) fn view_lot_outlines<B>(
-    context: &crate::nodes::sim::core::RoadPreviewContext,
-    take: &crate::nodes::sim::core::RoadLandTake<B>,
-) -> PackedVector3Array {
-    context.view.with_graded_surface(|surface, scratch| {
-        lot_outlines(surface, scratch, take, |lot, at| context.land.lot_corners(lot, at))
-    })
-}
-
-/// [`lot_outlines`] on the live core, before the take: its graded ground and its parcels.
-pub(crate) fn core_lot_outlines(
-    core: &SimCore,
-    take: &crate::nodes::sim::core::RoadLandTake,
-) -> PackedVector3Array {
-    core.with_graded_surface(|surface, scratch| {
-        lot_outlines(surface, scratch, take, |lot, _| {
-            Some(core.zoning.parcel_by_raw_id(lot)?.corners())
-        })
-    })
+    (
+        PackedVector3Array::from(fill.as_slice()),
+        PackedVector3Array::from(lines.as_slice()),
+    )
 }
 
 impl SimulationNode {
@@ -1280,5 +1294,49 @@ impl SimulationNode {
             return Err(reason);
         }
         Ok(self.add_road_with_section(points, lanes, snap, stroke, pockets))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Bar R1-7, the mesh check: a concave (L-shaped) built parcel's highlight is its polygon.
+    // The triangles cover its area exactly, none reaches into the notch (where the fan
+    // `highlight_mesh.gd` drew from the first point covered it), and its outline is its ring.
+    #[test]
+    fn a_concave_built_parcel_is_highlighted_as_its_polygon() {
+        let metres = [(0, 0), (20, 0), (20, 10), (10, 10), (10, 20), (0, 20)];
+        let polygon: Vec<[i64; 2]> = (metres.iter())
+            .map(|&(x, z)| [x * 1000 + 100_000, z * 1000 - 40_000])
+            .collect();
+        let (mut fill, mut lines) = (Vec::new(), Vec::new());
+        parcel_highlight(&polygon, |x, z| 0.01 * x + 0.02 * z, &mut fill, &mut lines);
+        assert_eq!(fill.len() % 3, 0);
+        let area: f64 = (fill.chunks(3))
+            .map(|t| {
+                let (a, b, c) = (t[0], t[1], t[2]);
+                f64::from((b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z)).abs() / 2.0
+            })
+            .sum();
+        assert!((area - 300.0).abs() < 1e-3, "the triangles cover the L's 300 m2: {area}");
+        // the notch's centre, and the fan's would-be reach from the first vertex
+        let inside = |t: &[Vector3], (x, z): (f32, f32)| {
+            let d = |p: Vector3, q: Vector3| (q.x - p.x) * (z - p.z) - (q.z - p.z) * (x - p.x);
+            let (d1, d2, d3) = (d(t[0], t[1]), d(t[1], t[2]), d(t[2], t[0]));
+            (d1 > 0.0 && d2 > 0.0 && d3 > 0.0) || (d1 < 0.0 && d2 < 0.0 && d3 < 0.0)
+        };
+        for notch in [(115.0, -25.0), (111.0, -21.0), (119.0, -29.0)] {
+            assert!(
+                !fill.chunks(3).any(|t| inside(t, notch)),
+                "no triangle reaches into the notch at {notch:?}"
+            );
+        }
+        assert!(fill.chunks(3).any(|t| inside(t, (103.0, -36.5))), "the L is filled");
+        // each vertex at its height
+        for p in &fill {
+            assert!((p.y - (0.01 * p.x + 0.02 * p.z)).abs() < 1e-4);
+        }
+        assert_eq!(lines.len(), 2 * metres.len(), "the outline is the ring");
     }
 }

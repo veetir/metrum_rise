@@ -609,7 +609,6 @@ impl BuildingAllocator {
                         ramps: site.ramps.clone(),
                         lot_footprint_world: site.lot_footprint_world,
                         front_dir: site.front_dir,
-                        corner_side: site.corner_side,
                     }
                 })
             })
@@ -969,7 +968,8 @@ impl BuildingAllocator {
             self.rebuild_building_site_clients(zone_cell_m);
         }
         if self.zone_index_needs_rebuild() {
-            self.rebuild_zone_index();
+            // Inside a road edit's removal span a kept index is repaired (`PARCEL-67`).
+            self.repair_stale_zone_index();
         }
     }
 
@@ -1025,23 +1025,18 @@ impl BuildingAllocator {
         building_idx: usize,
         change: Option<SiteChange>,
     ) {
-        let bounds = self.record_site_ground_change(building_idx, change);
+        self.record_site_ground_change(building_idx, change);
         let handle = self.building_handles.handle(building_idx);
         if !handle.is_none() {
             self.ramp_pending.push(handle);
-        }
-        if self.buildings.get(building_idx).is_some_and(|building| {
-            building.parcel_id == 0
-                && building.zone_type == crate::simulation::zoning::ZoneType::None
-        }) && let Some(bounds) = bounds
-        {
-            self.cell_site_dirty_bounds.push(bounds);
+            // the parcel book's tap (round G1b): its land is told at the book's next adoption
+            self.land_noted.push(handle);
         }
     }
 
     /// The ground part of [`Self::record_building_site_change`]: parking's journal and
     /// [`Self::record_site_ramp_change`]'s outboxes. Returns the change's bounds.
-    fn record_site_ground_change(
+    pub(super) fn record_site_ground_change(
         &mut self,
         building_idx: usize,
         change: Option<SiteChange>,
@@ -1072,11 +1067,6 @@ impl BuildingAllocator {
         self.graded_site_changes.extend(change);
         self.accumulate_pending_site_dirty_bounds(bounds);
         bounds
-    }
-
-    /// Drains one explicit-site exclusion edit, retaining the event buffer's capacity.
-    pub(crate) fn pop_pending_cell_site_dirty_bounds(&mut self) -> Option<(f32, f32, f32, f32)> {
-        self.cell_site_dirty_bounds.pop()
     }
 
     /// Takes the queued per-change site boxes, leaving the outbox empty; hand the storage back

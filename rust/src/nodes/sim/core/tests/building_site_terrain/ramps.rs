@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The ramp between a house pad and its street (`TERRAIN-78`), on the real placement path:
-//! houses with a front drive on both sides of a street, flat, across a 10 % slope, climbing
-//! 2.5, 8 and 10 %, skewed 5.2 degrees off the lattice and curved with a front gap. In the strip
-//! in front of each pad the drawn ground is the straight line from the pad's edge to the road's
-//! edge; at the road's edge it meets the edge within the edge rule's bounds; beside the ramp the
-//! ground keeps within its side line's cone; the pad holds its support height.
+//! houses on generated plots (`PARCEL-12` round FR7) on both sides of a street, flat, across a
+//! 10 % slope, climbing 2.5 and 7 %, skewed 5.2 degrees off the lattice and curved with a front
+//! gap. In front of each pad the drawn ground keeps its ramp's own profile from the pad's edge to
+//! the road's edge (a plot's drive and walk are eased setback ramps, `BUILD-05`); at the road's
+//! edge it meets the edge within the edge rule's bounds; beside the ramp the ground keeps within
+//! its side line's cone; the pad holds its support height.
 
 use super::yards::register_lawn_yard;
 use super::*;
@@ -50,12 +51,27 @@ pub(super) fn straight(angle_deg: f32) -> Vec<Vector2> {
     vec![-dir * 80.0, dir * 80.0]
 }
 
-// An arc of 60 m radius about (0, -60) through the origin, from -40 to 40 degrees.
+// The curved street's radius, metres: the tightest whole 10 m on which the test's house (a
+// recipe rectangle 30.0 m wide and 19.5 m deep) builds on both sides at both stations
+// (`PARCEL-12` round FR7; 60 m on the cell lots). On 120 m the inner side's station at 0.8 is
+// refused `DrivewayOffStreet` (`docs/parcels.md` 21.3 "Curved frontage": a setback surface's
+// street end more than 1,250 mm from the street edge), on 80 to 110 m both inner stations, and
+// on 60 and 70 m they are refused `NoFit` (section 6: the rectangle between the parcel's
+// converging sides).
+const CURVE_RADIUS_M: f32 = 130.0;
+// The stroke that zones a station of the curved street, metres. A station's own stroke is 1 m
+// longer than the house's rectangle is wide and straight (`street_scene::zone_station`): on a
+// curve its parcel is narrower than the rectangle (on the outer side the curb is shorter than
+// the stroke, on the inner side the parcel's sides converge), on every radius tried, 60 to
+// 150 m. 40 m is the shortest whole 10 m that holds the rectangle.
+const CURVE_STROKE_M: f32 = 40.0;
+
+// An arc of `CURVE_RADIUS_M` about (0, -radius) through the origin, from -40 to 40 degrees.
 fn curve() -> Vec<Vector2> {
     (-4..=4)
         .map(|i| {
             let a = (i as f32 * 10.0).to_radians();
-            Vector2::new(60.0 * a.sin(), -60.0 + 60.0 * a.cos())
+            Vector2::new(CURVE_RADIUS_M * a.sin(), CURVE_RADIUS_M * (a.cos() - 1.0))
         })
         .collect()
 }
@@ -110,8 +126,40 @@ pub(super) struct RampReport {
     widest_gap: f32,
 }
 
+// An eased ramp's side line as the terrain lays it (`visit_ramp_sides`): a polyline
+// through the eased profile at four equal steps over each end's ease and one segment between.
+fn eased_seam_fraction(x: f64, length: f64) -> f64 {
+    use crate::simulation::terrain::graded::eased_fraction;
+    if length <= 0.0 {
+        return 1.0;
+    }
+    let ease = 2.0f64.min(0.25 * length);
+    let step = ease / 4.0;
+    let station = |k: usize| {
+        if k <= 4 {
+            k as f64 * step
+        } else {
+            length - ease + (k - 5) as f64 * step
+        }
+    };
+    let x = x.clamp(0.0, length);
+    for k in 0..9 {
+        let (a, b) = (station(k), station(k + 1));
+        if x <= b || k == 8 {
+            let (fa, fb) = (eased_fraction(a, length), eased_fraction(b, length));
+            let u = if b > a { (x - a) / (b - a) } else { 0.0 };
+            return fa + u * (fb - fa);
+        }
+    }
+    1.0
+}
+
 // Bar 1's measurements over every house's ramps, asserting its limits.
+//
+// A ramp's reference is its own profile (`BUILD-05`, `TERRAIN-95`): an eased setback ramp is held
+// to `eased_fraction`, a straight one to the line between its pad and road ends.
 pub(super) fn measure(core: &SimCore, houses: &[usize], label: &str) -> RampReport {
+    use crate::simulation::terrain::graded::eased_fraction;
     let mut report = RampReport::default();
     for &house in houses {
         let site = &core.allocator.building_sites[house];
@@ -139,6 +187,7 @@ pub(super) fn measure(core: &SimCore, houses: &[usize], label: &str) -> RampRepo
         }
         for ramp in site.ramps.iter() {
             report.ramps += 1;
+            let eased = ramp.eased;
             let (frame, origin, rulings) = frame_rulings(ramp);
             let world = |s: f64, t: f64| {
                 [
@@ -153,7 +202,13 @@ pub(super) fn measure(core: &SimCore, houses: &[usize], label: &str) -> RampRepo
             let line = |s: f64, t: f64| {
                 let [p, r, h] = at_s(&rulings, s)?;
                 (t >= p && t <= r).then(|| {
-                    let v = if r > p { (t - p) / (r - p) } else { 1.0 };
+                    let v = if eased {
+                        eased_fraction(t - p, r - p)
+                    } else if r > p {
+                        (t - p) / (r - p)
+                    } else {
+                        1.0
+                    };
                     pad + v * (h - pad)
                 })
             };
@@ -262,7 +317,13 @@ pub(super) fn measure(core: &SimCore, houses: &[usize], label: &str) -> RampRepo
                             && core.transit_network.roadbed.exposed_height_at(q.x, q.y).is_none()
                             && !core.allocator.any_site_hold_at(q)
                         {
-                            let v = if r > p { (qt - p) / (r - p) } else { 1.0 };
+                            let v = if eased {
+                                eased_seam_fraction(qt - p, r - p)
+                            } else if r > p {
+                                (qt - p) / (r - p)
+                            } else {
+                                1.0
+                            };
                             let seam = pad + v * (h - pad);
                             let g = core.with_graded_surface(|s, scratch| s.ground_height_at(x, z, scratch));
                             let excess = (g - seam).abs() - 0.5 * off;
@@ -334,7 +395,7 @@ pub(super) fn compare_about(
     compared
 }
 
-// Houses on both sides of the street at `ts` of its first edge.
+// Houses on both sides of the street at `ts` of its first edge, at their stations on parcels.
 pub(super) fn houses(core: &mut SimCore, ts: &[f32]) -> Vec<usize> {
     let asset = register_lawn_yard(core);
     let mut placed = Vec::new();
@@ -350,18 +411,49 @@ pub(super) fn houses(core: &mut SimCore, ts: &[f32]) -> Vec<usize> {
     placed
 }
 
-fn case(label: &str, shape: impl Fn(&mut SimCore), points: &[Vector2]) -> RampReport {
-    case_at(label, shape, points, &[0.35, 0.65])
+// `houses` on parcels with each station's side zoned first by a Street stroke `stroke_m` long
+// about the station (`street_scene::zone_side_at`), for a street whose curve leaves a station's
+// own stroke too little land for the house.
+fn houses_on_strokes(core: &mut SimCore, ts: &[f32], stroke_m: f32) -> Vec<usize> {
+    use street_scene::{kind_land_use, kind_point, zone_side_at};
+    let asset = register_lawn_yard(core);
+    let land_use = kind_land_use(core, &asset).expect("a zoned asset");
+    let mut placed = Vec::new();
+    for &t in ts {
+        for side in [1.0, -1.0] {
+            // `place_yard_at`'s station
+            let at = |t| BuildingAllocator::sample_pos_on_edge(&core.region_graph, 0, t);
+            let along_m = (at(t) - at(0.5)).dot((at(1.0) - at(0.0)).normalized());
+            let point = kind_point(core, &asset, 0, along_m, side, None);
+            zone_side_at(core, 0, point, stroke_m, land_use);
+            match place_yard_at(core, 0, side, t, &asset) {
+                Ok(b) => placed.push(b),
+                Err(error) => panic!("house at t {t} side {side}: {error:?}"),
+            }
+        }
+    }
+    core.prepare_site_queries();
+    placed
 }
 
+fn case(label: &str, shape: impl Fn(&mut SimCore), points: &[Vector2]) -> RampReport {
+    case_at(label, shape, points, &[0.35, 0.65], None)
+}
+
+// The houses of a case on parcels at `ts`, their stations zoned by their own strokes or, with
+// `stroke_m`, by strokes that long (`houses_on_strokes`).
 fn case_at(
     label: &str,
     shape: impl Fn(&mut SimCore),
     points: &[Vector2],
     ts: &[f32],
+    stroke_m: Option<f32>,
 ) -> RampReport {
     let mut core = street_on(shape, points);
-    let houses = houses(&mut core, ts);
+    let houses = match stroke_m {
+        Some(stroke_m) => houses_on_strokes(&mut core, ts, stroke_m),
+        None => houses(&mut core, ts),
+    };
     assert!(
         core.allocator
             .stale_site_ramps(&core.transit_network.roadbed)
@@ -412,22 +504,24 @@ pub(super) fn worst_departure(core: &SimCore, houses: &[usize], ramps: &[SiteRam
     worst
 }
 
+// On parcels (`PARCEL-12` round FR7): a plot's drive and walk are eased setback ramps, each
+// measured against its own profile (`measure`). The street climbs 7 % at the most: on 8 and
+// 10 % the house is refused `SetbackRampTooSteep` (a setback ramp's 12 % cap).
 #[test]
-fn drives_run_straight_from_the_pad_to_the_road_edge() {
+fn ramps_keep_their_profile_from_the_pad_to_the_road_edge() {
     let along = Vector2::new(1.0, 0.0);
     let across = Vector2::new(0.0, 1.0);
     case("flat", |_| {}, &straight(0.0));
     case("across 10 %", |c| slope(c, across, 25.6), &straight(0.0));
     case("along 2.5 %", |c| slope(c, along, 6.4), &straight(0.0));
-    case("along 8 %", |c| slope(c, along, 20.48), &straight(0.0));
-    case("along 10 %", |c| slope(c, along, 25.6), &straight(0.0));
+    case("along 7 %", |c| slope(c, along, 17.92), &straight(0.0));
     case("skewed 5.2 degrees", |_| {}, &straight(5.2));
     case(
         "skewed 5.2 degrees across 10 %",
         |c| slope(c, Vector2::from_angle(95.2_f32.to_radians()), 25.6),
         &straight(5.2),
     );
-    let curved = case_at("curved", |_| {}, &curve(), &[0.2, 0.8]);
+    let curved = case_at("curved", |_| {}, &curve(), &[0.2, 0.8], Some(CURVE_STROKE_M));
     assert!(curved.widest_gap > 0.1, "a lot on the curve has a front gap: {curved:?}");
 }
 
@@ -477,7 +571,7 @@ pub(super) fn ramp_bits(core: &SimCore) -> Vec<Vec<u32>> {
 #[test]
 fn ramps_stay_fresh_through_edits_and_loads() {
     let mut core = street_on(|c| slope(c, Vector2::new(1.0, 0.0), 6.4), &straight(0.0));
-    let placed = houses(&mut core, &[0.25, 0.5, 0.75]);
+    let placed = houses(&mut core, &[0.3, 0.5, 0.7]);
     assert_fresh(&core, "placement");
     let placed_bits = ramp_bits(&core);
     assert!(core.bulldoze_building(placed[1]), "removal");
@@ -590,10 +684,10 @@ fn parking_products(core: &SimCore, houses: &[usize]) -> Vec<String> {
         .map(|&h| {
             let graph = &core.region_graph;
             let lot = lot_proof(&core.allocator, h, graph, &core.transit_network.roadbed);
-            let blockers = kerb_blockers(&core.allocator, h, graph, &lot.bays, &lot.side_street);
+            let blockers = kerb_blockers(&core.allocator, h, graph, &lot.bays);
             let handle = core.allocator.building_handles.handle(h).to_bits();
             format!(
-                "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {blockers:?} {:?}",
+                "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {blockers:?} {:?}",
                 lot.bays,
                 lot.issues,
                 lot.docks,
@@ -601,7 +695,6 @@ fn parking_products(core: &SimCore, houses: &[usize]) -> Vec<String> {
                 lot.dock_ways,
                 lot.tail_in,
                 lot.car_ways,
-                lot.side_street,
                 core.parking.candidate_products(handle),
             )
         })
@@ -640,11 +733,13 @@ fn a_ramp_only_change_keeps_parking_and_marks_the_ground() {
     let houses = houses(&mut core, &[0.35, 0.65]);
     core.publish_pending_building_site_changes();
     // A bay of each house on its ramp, between its first two rulings, with a car on it.
+    let mut bays = Vec::new();
     for (n, &h) in houses.iter().enumerate() {
         let ramp = core.allocator.building_sites[h].ramps.iter().next().unwrap();
         let [a, b] = [ramp.rulings[0], ramp.rulings[1]];
         let at = (a.pad + a.road + b.pad + b.road) * 0.25;
         let y = core.get_world_surface_height_internal(at);
+        bays.push([at.x, at.y]);
         let building = core.allocator.building_handles.handle(h).to_bits();
         core.parking.add_place(
             PlaceSource::Building { building, anchor: 1_000 + n as u32 },
@@ -667,7 +762,21 @@ fn a_ramp_only_change_keeps_parking_and_marks_the_ground() {
     core.allocator.reindex_site_clients();
     core.record_graded_reset();
     assert_eq!(parking_products(&core, &houses), with_ramps, "parking reads no ramp");
-    let flat = settled_poses(&mut core, "without ramps");
+    // The poses of the cars on the test's bays, in the bays' order (`PARCEL-12` round p12-P1-1b:
+    // a house on a parcel has its recipe's places too, whose cars stand on its pad); every
+    // published pose is checked against a fresh solve (`settled_poses`).
+    let on_ramps = |core: &mut SimCore, stage: &str| -> Vec<[u32; 12]> {
+        settled_poses(core, stage);
+        let mut poses: Vec<([u32; 2], [u32; 12])> = (core.parking.published_poses().into_iter())
+            .filter(|(_, _, position, _, _)| bays.contains(&[position[0], position[2]]))
+            .map(|(_, _, position, _, pose)| {
+                ([position[0], position[2]].map(f32::to_bits), pose.map(f32::to_bits))
+            })
+            .collect();
+        poses.sort();
+        poses.into_iter().map(|(_, pose)| pose).collect()
+    };
+    let flat = on_ramps(&mut core, "without ramps");
     assert_eq!(flat.len(), houses.len(), "a car on each ramp");
     // The ramp-only change.
     core.allocator.ramps_all_pending = true;
@@ -684,7 +793,7 @@ fn a_ramp_only_change_keeps_parking_and_marks_the_ground() {
         assert!(paint.contains(handle), "the bay paint of {handle} is marked: {paint:?}");
         assert!(edges.contains(handle), "the lot edges of {handle} are marked: {edges:?}");
     }
-    let sloped = settled_poses(&mut core, "with ramps");
+    let sloped = on_ramps(&mut core, "with ramps");
     assert_eq!(sloped.len(), flat.len(), "no car left its bay");
     assert!(
         sloped.iter().zip(&flat).all(|(a, b)| a != b),
@@ -723,8 +832,10 @@ fn a_cut_beside_houses_answers_every_query_as_the_reference() {
             place_yard_at(core, edge, side, t, &asset).expect("a house");
         }
     };
-    place(&mut core, 0, 1.0, &[0.3, 0.45, 0.6, 0.75]);
-    place(&mut core, 0, -1.0, &[0.3, 0.6]);
+    // Stations 32 m apart (`PARCEL-12` round p12-P1-1b): a station's stroke is 31 m wide, where
+    // the cell lots stood 24 m apart at 0.3, 0.45, 0.6 and 0.75.
+    place(&mut core, 0, 1.0, &[0.2, 0.4, 0.6, 0.8]);
+    place(&mut core, 0, -1.0, &[0.2, 0.6]);
     let upper: Vec<Vector3> = [Vector2::new(-80.0, 56.0), Vector2::new(80.0, 56.0)]
         .iter()
         .map(|&p| Vector3::new(p.x, core.get_world_surface_height_internal(p), p.y))
@@ -736,8 +847,8 @@ fn a_cut_beside_houses_answers_every_query_as_the_reference() {
                 && BuildingAllocator::sample_pos_on_edge(&core.region_graph, e, 0.5).y > 40.0
         })
         .expect("the upper street");
-    place(&mut core, upper_edge, 1.0, &[0.45, 0.75]);
-    place(&mut core, upper_edge, -1.0, &[0.3, 0.45, 0.6, 0.75]);
+    place(&mut core, upper_edge, 1.0, &[0.4, 0.8]);
+    place(&mut core, upper_edge, -1.0, &[0.2, 0.4, 0.6, 0.8]);
     core.prepare_site_queries();
     core.publish_pending_building_site_changes();
     assert_fresh(&core, "the cut");

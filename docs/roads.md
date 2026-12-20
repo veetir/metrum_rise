@@ -82,7 +82,7 @@ geometry segment; it does not reconstruct position from the rounded `segment + t
 An endpoint already on a straight centreline therefore retains its representable coordinates.
 The native orthogonal zoning-block fixture caught the earlier sideways drift at `(30, -150)`;
 that drift changed the road's tangent and produced incompatible zoning frames. Verification is
-recorded with the [zoning references](zoning.md#native-road-transactions-and-rendered-references).
+recorded with the [zoning references](archive/zoning_cells_2026-12-17.md#native-road-transactions-and-rendered-references).
 
 #### Crossing a road twice or crossing the stroke itself (`ROAD-147`)
 
@@ -165,7 +165,7 @@ segment. Regressions: `split_next_to_a_knot_leaves_no_sub_millimetre_segment` an
 
 Road insertion, rollback and undo also refresh the zoning system's recorded straight-road grid
 choices from the affected edge set. These choices belong to zoning, use one local adjacency ring,
-and survive save remapping; see [persistent alignment](zoning.md#persistent-straight-road-alignment-checkpoint).
+and survive save remapping; see [persistent alignment](archive/zoning_cells_2026-12-17.md#persistent-straight-road-alignment-checkpoint).
 
 The graph is not the final visible road surface, final terrain clip carrier, final earthwork
 boundary, or final node polygon carrier.
@@ -595,7 +595,7 @@ pocket, its Godot calls and its undo; the Road Properties section is round R5b2.
   reading them moved out by its kerb's move, so a pocket edit re-phases no grid, the curb no
   pocket moves keeps its cells through the transition, and a neighbouring road's junction
   anchor reads the base road's curb; end-column continuity, pinned frames and curve sources
-  read the pocket's curb and axis ([`zoning.md`](zoning.md#turn-pocket-pieces--road-95-round-r5d1)).
+  read the pocket's curb and axis ([`zoning.md`](archive/zoning_cells_2026-12-17.md#turn-pocket-pieces--road-95-round-r5d1)).
   Since round R5d3 the buildings on those lots do too: every building, lot, parcel and entrance
   reader takes each side's kerb from the carriageway axis (`Edge::frontage_half_width_m(side)`,
   `Edge::carriageway_segment` for segment tests): the side offset on placement, load, repair and
@@ -2154,7 +2154,7 @@ nothing: a save loads as saved or not at all (save compatibility is not required
 Built 2026-11-09/10 on branch `roads-over-zoning`, waiting for the user's in-game test. The rules
 (what is taken, what refuses, the release and re-lay of the painted land each edit regenerates
 (`ZONE-14`), inheritance, undo) are zoning's:
-[roads, road edits and placements over zoned land](zoning.md#roads-road-edits-and-placements-over-zoned-land-zone-09-zone-10-zone-11).
+[roads, road edits and placements over zoned land](archive/zoning_cells_2026-12-17.md#roads-road-edits-and-placements-over-zoned-land-zone-09-zone-10-zone-11).
 This section is the road side. It supersedes [open questions 1 and 2](#road-68-open-questions)
 and the refusals `parcel_overlap` and `zoning_cell_overlap` wherever this document names them for
 a stroke or a graph edit; `parcel_overlap` remains only for unstaged bulk adds, which plan no
@@ -11424,6 +11424,124 @@ sample's republished chunks and graded tiles, and the neighbourhood's cell claim
 cells, parcels and buildings, compared by geometry because everything the commits create takes
 ids after the background's.
 
+Since `PARCEL-12` round D-LOC-1 (2026-12-16; [parcels.md](parcels.md) section 22) the
+neighbourhood is the populated city's 800 m grid on parcels (eight row streets, the trunk the
+middle one; 199 buildings, 191 built parcels, 79 free parcels in 16 painted blocks, 62 frontage
+lines), and every edit's place is named by a row street's index. `LOCALITY_SETUP` gives
+`built_parcels`, `free_parcels`, `painted_blocks` and `lines`; `LOCALITY_PRODUCTS` the
+neighbourhood's built parcels (`built_digest`: polygon, land use, generation and saved site),
+free parcels (`free_digest`), frontage lines (`lines_digest`) and buildings; each edit's row in
+`LOCALITY_DEMOLITION`, `LOCALITY_IN_PLACE` and `LOCALITY_PLACEMENTS` gives the parcel book's
+counts (`cuts`, `kept`, `dropped`, `pieces_read`, `closed_made`, `cells_marked`,
+`built_released`, `blocks_cut`), which are products too, and a demolition's also the book job's
+adoption (`job_ms`, `wait_ms`, `adopt_ms`, `in_place_ms`); `COMMIT_BREAKDOWN` adds
+`book_job_ms`, `book_adopt_ms`, `book_in_place_ms`. The cells' fields (`erased_cells`,
+`inherited_cells`, the lot plan's adoption split, `land_release_ms`, `take_lots`, `take_cells`)
+are gone; the hovers (`PREVIEW_LOCALITY`) show a take's built parcels (`built`: count and a
+hash of their points). Since round D-LOC-2 (2026-12-16) tiers above 0 run again in the five
+locality tests (with `benchmark_parking_locality`, `benchmark_preview_locality`,
+`benchmark_batch_locality` and `lot_edge_locality_as_the_background_grows`); a test build runs
+them with its audits on, keeps its tiers at 200 or less and times nothing. The background is
+480 m streets in rows 96 m apart east of x 1,100, both sides of each zoned with houses on open
+land; the houses stand on its free parcels through growth's placement, one housed agent a home,
+the sites published after each street (`LOCALITY_SETUP` gives `roads_s`, `book_s`, `bulldoze_s`,
+`zoning_s`, `placement_s`, `publication_s`). Every tier lays the streets of the run's largest
+tier and bulldozes those it does not use before any house, so every tier starts the edits with
+the same node ids: the cut of free land follows them ([parcels.md](parcels.md) 3.9). The rows
+recorded above are the cells' builds'.
+
+The background's west edge is x 1,100 (800 until the release record): an edit of a street with
+zoned open land marks the parcel store's 512 m cells out to the line at x 1,024, and the zoned
+window matches every whole entry whose land meets them ([parcels.md](parcels.md) 20.32). With
+the edge at 800 the 30,000 tier's rows beside the neighbourhood gave the widening and the
+narrowing 28 more matched blocks (`kept` 29 against 1) and the test's own equality failed; a
+background inside that reach is not remote. With the edge at 1,100 every product and count is
+equal at every tier.
+
+**Release record on parcels (2026-12-16, fresh, one quiet session, eight workers on the
+P-cores).** All five tests pass; products and book counts are equal across tiers. Setup:
+`background_s` 2.8, 4.3, 31.8 and 99.7 s at 0, 1,000, 10,000 and 30,000 houses (bar: 120 s at
+30,000); `placement_s` a house 0.66, 1.17 and 1.33 ms and `publication_s` a house 1.10, 1.31
+and 1.33 ms at 1,000, 10,000 and 30,000 (bar: 10,000 at most twice 1,000). The cells' column
+is the last cells' build in the same session (`$CONTROL_TEST_BINARY`), not like for like: its
+background is one-cell sites and its neighbourhood another grid, so it shows only which growth
+the cells had too.
+
+| Row (ms) | 0 | 1,000 | 10,000 | 30,000 | Cells' build, 0 and 30,000 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Stroke `commit_ms`, three strokes | 48.9, 42.5, 54.3 | 44.1, 42.8, 58.4 | 50.1, 48.3, 61.9 | 60.1, 51.9, 70.3 | 21.2, 25.9, 28.4 and 32.7, 31.5, 35.1 |
+| Book `job_ms`, three strokes | 7.9, 1.8, 1.9 | 1.4, 4.4, 1.7 | 6.6, 5.3, 7.9 | 7.1, 7.7, 8.8 | no such row |
+| Widening `edit_ms` | 63.4 | 66.8 | 78.6 | 104.4 | 66.4 and 69.8 |
+| Widening `publish_ms` | 20.2 | 21.9 | 40.2 | 87.6 | 13.1 and 19.8 |
+| Narrowing `edit_ms`, `publish_ms` | 2.3, 19.8 | 2.2, 21.4 | 2.6, 40.0 | 3.1, 86.9 | 45.1, 11.6 and 43.7, 19.8 |
+| Pocket `edit_ms`, `publish_ms` | 6.1, 24.8 | 6.2, 25.4 | 7.8, 43.2 | 10.4, 81.4 | 46.8, 13.5 and 52.0, 20.5 |
+| Ring `edit_ms`, `publish_ms` | 19.3, 26.8 | 20.1, 29.2 | 22.6, 45.9 | 29.8, 82.7 | 52.3, 10.9 and 59.5, 18.9 |
+| `placement_ms` service on open land | 10.8 | 12.6 | 29.7 | 68.1 | 2.8 and 11.3 |
+| `placement_ms` service | 12.8 | 14.4 | 31.2 | 68.6 | 10.6 and 23.1 |
+| `placement_ms` farm | 13.7 | 15.3 | 31.8 | 69.1 | 7.0 and 19.4 |
+| `placement_ms` mine | 14.5 | 15.7 | 32.4 | 70.9 | 7.1 and 19.7 |
+| `placement_ms` field resize | 9.3 | 8.2 | 9.0 | 11.4 | 6.1 and 8.7 |
+| `placement_ms` area | 9.9 | 10.0 | 11.7 | 14.1 | 6.1 and 8.7 |
+| Lot edges `demolish_ms` | 18.1 | not run | 132.8 | 176.7 | 2.2 and 15.7 (11.1 at 10,000) |
+| Parking `per_lot_ms` | 0.27 | 0.25 | 0.24 | not run | 0.25 and 0.25 (10,000) |
+| Batch `ramp_commit_ms` | 9.2 | 8.8 | 8.4 | 8.7 | 8.6 and 8.5 |
+| Hover `preview_ms` p50, first stroke | 11.7 | not run | 11.2 | 11.3 | no control (its ring hover is refused) |
+
+Level with the background: the parking rebuild, the batch, the hovers (the ring's p50 2.8 to
+3.5 ms and a stale lot's 0.10 to 0.31 ms at 30,000), the in-place edits' own `edit_ms` apart
+from the widening. Not level, and the planning cost therefore does not yet follow the affected
+neighbourhood alone on parcels: every in-place edit's `publish_ms` (3.1 to 4.3 times at 30,000), the
+service, farm and mine placements (5 to 6 times), the lot edge's demolition (9.8 times), the
+widening's `edit_ms` (1.6 times) and the strokes' `commit_ms` (1.2 to 1.3 times). The cells'
+build grew too (publication 1.5 times, placements 2 to 4 times, the lot edge's demolition 7
+times) from lower starts. Attributed the same day (`PARCEL-64`): the whole-city attachment
+pass of every entrance rebuild (`PARCEL-65`), the index repair a taken building (`PARCEL-67`),
+the zoned window's ground (`PARCEL-66`), the yard readings' tile lookups (`TERRAIN-98`), and the
+benchmark's own part (`TOOLS-64`): the setup left every yard pending, so the lot edge's
+demolition and the first stroke above include an all-sites yard resolve (`ALLOC-07`). Since
+round DLT the setup ends with a publication; those rows are owed again.
+
+**Second release record (2026-12-16, fresh, one quiet session, the same pinning), after
+`PARCEL-65` (the entrance repair on candidates), `PARCEL-67` (the removal span) and `TOOLS-64`
+(the setup's publication).** All five tests pass with equal products and counts at every tier.
+
+| Row (ms) | 0 | 1,000 | 10,000 | 30,000 | First record, 0 and 30,000 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Stroke `commit_ms`, three strokes | 44.8, 42.6, 56.0 | 46.3, 42.4, 56.0 | 50.9, 45.5, 61.4 | 50.1, 48.3, 62.6 | 48.9, 42.5, 54.3 and 60.1, 51.9, 70.3 |
+| Widening `edit_ms` | 59.6 | 62.4 | 68.8 | 72.7 | 63.4 and 104.4 |
+| Widening `publish_ms` | 19.3 | 20.7 | 23.0 | 34.4 | 20.2 and 87.6 |
+| Narrowing `edit_ms`, `publish_ms` | 2.1, 19.9 | 2.2, 20.1 | 2.3, 21.3 | 2.8, 33.5 | 2.3, 19.8 and 3.1, 86.9 |
+| Pocket `edit_ms`, `publish_ms` | 5.9, 25.2 | 6.1, 25.0 | 7.3, 26.0 | 10.4, 26.6 | 6.1, 24.8 and 10.4, 81.4 |
+| Ring `edit_ms`, `publish_ms` | 18.9, 26.4 | 19.4, 29.5 | 21.2, 28.5 | 25.0, 29.0 | 19.3, 26.8 and 29.8, 82.7 |
+| `placement_ms` service on open land | 10.4 | 10.3 | 12.1 | 14.1 | 10.8 and 68.1 |
+| `placement_ms` service | 12.8 | 12.4 | 13.9 | 16.1 | 12.8 and 68.6 |
+| `placement_ms` farm | 14.3 | 13.3 | 13.8 | 16.0 | 13.7 and 69.1 |
+| `placement_ms` mine | 17.0 | 14.9 | 14.7 | 17.8 | 14.5 and 70.9 |
+| `placement_ms` field resize | 9.2 | 8.6 | 9.0 | 12.0 | 9.3 and 11.4 |
+| `placement_ms` area | 10.9 | 10.2 | 11.1 | 14.1 | 9.9 and 14.1 |
+| Lot edges `demolish_ms` | 3.2 | not run | 6.1 | 11.0 | 18.1 and 176.7 |
+| Parking `per_lot_ms` | 0.26 | 0.25 | 0.25 | not run | 0.27 and 0.24 (10,000) |
+| Batch `ramp_commit_ms` | 8.1 | 8.4 | 7.9 | 8.0 | 9.2 and 8.7 |
+| Hover `preview_ms` p50, first stroke | 12.0 | not run | 10.9 | 11.2 | 11.7 and 11.3 |
+
+Now level within the rows' noise from 0 to 30,000: the pocket's and the ring's publication
+(25 to 27 and 26 to 29 ms, from 81 and 83), the parking rebuild, the batch, the hovers. What
+still grows, with its numbers at 0 and 30,000: the widening's and the narrowing's publication
+19 -> 34 ms (the zoned window's ground, `PARCEL-66`: the 30,000 tier's rows lie inside the
+window); the service, farm and mine placements 10 to 17 -> 14 to 18 ms (from 68 to 71; the
+rest not attributed); the lot edge's demolition 3.2 -> 11.0 ms (from 177; the rest not
+attributed); the widening's `edit_ms` 60 -> 73 ms (from 104: the vacancy order restored a
+taken building, `PARCEL-67`, and the scans of `PARCEL-69`); the strokes' `commit_ms` by 12 to
+13 % (from 22 to 29 %: the same, and `TERRAIN-98`). Setup: `background_s` 2.6, 4.2, 31.8 and
+100.2 s.
+
+The populated city's rows of the same session (level R; the branch against the parcels'
+baseline, 30,000 agents at 32x, C B B C): frame mean 3.489 against 3.482 ms, p99 7.72 against
+7.54 ms, p99.9 9.33 against 9.31 ms, all level within the runner's tolerances; the acceptance
+fails alike on both sides (`PERF-38`). The K22 commit at 30,000: 8.42 against 8.16 ms. The
+economy contract's hour 0.9 and 2.6 ms at 10,000 and 30,000, with the one failing line it has
+on the baseline too (`cch_searches` scaling).
+
 ```bash
 METRUM_COMMIT_PREVIEW=1 RAYON_NUM_THREADS=8 METRUM_DEBUG=0 \
   taskset -c 0,2,4,6,8,10,12,14 "$TEST_BINARY" \
@@ -11798,7 +11916,7 @@ band (`widest_side_band_width_m`; since `ZONE-10` the parcel is taken instead of
 larger side does ([`ROAD-107`](#one-sided-sidewalks-road-107)). Walkers on a removed sidewalk go through the same reattach as cars: the
 nearest sidewalk lane within 30 m, else laneless on their road (`TRAFFIC-19`'s case); none is
 moved or lost. A sidewalk under a building's door stays: the edit is refused
-([`ROAD-109`](zoning.md#8-road-no-build-flag)). The closure's entrances are rebuilt, and the
+([`ROAD-109`](zoning.md#road-no-build-flag)). The closure's entrances are rebuilt, and the
 deferred routing rebuild takes the new speed and the walking topology.
 Zoning turned off does what the "No buildings" checkbox does: the allocator maintenance
 demolishes the road's buildings at once and its parcels are removed, other roads' buildings keep
@@ -11886,7 +12004,9 @@ road (round RB3c; a walkway sends the built-ins' 50 km/h with sidewalks), sums t
 undoes it once the window no longer has focus: a focused tool window keeps the HUD keys). When
 the type's zoning off would demolish buildings, Apply first asks in a `ConfirmationDialog`:
 "Apply removes N buildings. This cannot be undone." (round RB3b2: undo restores the road and its
-emptied parcels, never the buildings); Cancel leaves the roads as they are. A zoning-off Apply
+emptied parcels, never the buildings; `PARCEL-10` round R1b: when only buildings on built parcels
+go, which the undo gives back, the question drops its second sentence, by the verdict's
+`demolition_permanent`); Cancel leaves the roads as they are. A zoning-off Apply
 refreshes the no-build overlay, as the "No buildings" checkbox does. Every in-place refusal shows with
 its text, walkway <-> road among them ("A walkway cannot become a road: draw a road in its
 place", "A road cannot become a walkway"); the picker stays enabled on a walkway so that refusal
@@ -12204,7 +12324,7 @@ independent of zoning; speed per type; costs by type; Road Properties changes al
   (`ROAD-107`; both or none until then); at an end without one the roadbed draws its 0.75 m
   shoulder (`layout_widths` counts it in the total). On a road with neither the corridor
   and parcel checks reach the shoulder. A side without a sidewalk takes no cells and no building
-  ([`ROAD-109`](zoning.md#8-road-no-build-flag), which replaced RB3a's "a road without sidewalks
+  ([`ROAD-109`](zoning.md#road-no-build-flag), which replaced RB3a's "a road without sidewalks
   may zone"), and the road builder warns "No sidewalks: nothing is built along this road". The
   walking proof checks only the edges walkers cross, so such a road keeps it (round RB3a; open
   question 17's evidence above).
@@ -12229,7 +12349,7 @@ independent of zoning; speed per type; costs by type; Road Properties changes al
   description and the type's tooltip say "no street lights"; the picker lines do not.
 - **The 80 km/h rules are gone** (D5): neither creation nor load sets `no_building_spawn` from
   the speed; 80 km/h is only the builder's once-only zoning suggestion
-  ([`zoning.md`](zoning.md#8-road-no-build-flag)).
+  ([`zoning.md`](zoning.md#road-no-build-flag)).
 - **Costs.** One rule weights build and upkeep per metre by lanes, speed, median, sidewalks,
   parking lanes (0.2 a side, D3) and structure, anchored at the 2-Lane Road's 15 / m and 0.1 / m / day; the table and the
   difference-charged, never-refunded type change are in
@@ -12283,7 +12403,7 @@ D1-D5, D22, D23).
   zebra, no toggle (`crossing_arm_eligible`) and no default degree-two crossing.
 - **Buildings and lots.** A building or lot on the sidewalk side fronts the sidewalk and its door
   has foot lanes. The shoulder side takes neither (`ROAD-109`, which replaced D1 per side;
-  [`zoning.md`](zoning.md#8-road-no-build-flag)).
+  [`zoning.md`](zoning.md#road-no-build-flag)).
 - **Save format 116**: `network_edges.sidewalks` (0-3); a load refuses a code outside 0-3,
   sidewalks on an edge without cars, and a car road whose mask disagrees with its `FOOT` flag.
   Every road built before is both or none, so every existing product is bitwise unchanged
@@ -12968,7 +13088,8 @@ since round D).
   it) and the commit's request id (0 when the preview refused it: the bridge logs the tool's
   refusal and the stroke stays editable; after the core refused a commit, the unchanged stroke
   on the same context stays refused as `road_commit_rejected`, today's rule). `road_tool_set_option(name, value)`: `lanes`, the
-  snapping toggles and steps (`network_snap`, `guide_lines`, `zoning_grid`; `angle_step_deg`
+  snapping toggles and steps (`network_snap`, `guide_lines`; `zoning_grid` until `PARCEL-12`
+  round Z1b; `angle_step_deg`
   15, 30, 45 or 90 and `length_step_m`, any other step, 0 included, off), `continuous`, `altitude_offset_m` (PageUp/PageDown until round I, which replaced it with `straight_grade` and the height handles);
   the median, parking and attributes stay with `set_road_tool_median` / `_parking` /
   `_attributes`, which now also set the session's road type, so the session's requests and HUD
@@ -13001,7 +13122,7 @@ since round D).
   (lines, labels, HUD wording) is the next round's restyle; round N draws with round D's code.
 - **Snapping precedence** (round B, `road_tool/snap.rs`, pure `resolve` over one pose's
   candidates): a network **node** wins outright (an angle lock that was on is reported broken);
-  else the **zoning grid** where it captured the cursor (below); else the direction constraint
+  else the direction constraint
   `D` (the angle lock: the step multiple of the reference nearest the cursor, as a ray from the
   last placed point; the reference is the stroke's start tangent, the last placed leg, else world
   east) and the line constraint `L` (a network **edge** in reach, its centreline's local segment;
@@ -13014,41 +13135,16 @@ since round D).
   its start, or the road's own axis, when the leg's direction is within 8 degrees of it
   (`SQUARE_CAPTURE_DEG`), and keeps it until the direction is more than 12 degrees off
   (`SQUARE_RELEASE_DEG`, hysteresis kept by the session across poses); it is a guide line (off
-  with the Guides checkbox and under Shift), after a node, the grid where it captured and an edge,
+  with the Guides checkbox and under Shift), after a node and an edge,
   before any other guide line, and a guide crossing it within 4 m of the cursor's foot on it makes
   a corner. Before, the anchor's perpendicular was an ordinary guide line, which took the cursor
-  only within 2 m of it: 2.3 degrees at 50 m. The **zoning grid** has one rule (rounds GS and
-  GS2, `snap.rs` `grid_rule`, inside `resolve`): the grid's math is `RoadGridSnap::snap_road_cursor_on`
-  (the stroke's start is its first placed point, whatever it is on), and it takes a pose only
-  where that moved the cursor ("captured": a first point on an aligned road's lattice or
-  centreline, a stroke's end within 5 degrees and half a cell of an axis through its start);
-  elsewhere the pose is the grid-off one. Where it captured:
-
-  | Pose (grid on, no Shift) | Result |
-  | --- | --- |
-  | A node in reach | the node (`node`), as with the grid off |
-  | An edge in reach, no lock: a first point on the road the grid aligns to | the grid's point on its centreline (`grid_edge`) |
-  | An edge in reach, no lock: a stroke's end | where the start's grid axis crosses the centreline within 5 m (`grid_edge`), else the edge |
-  | An edge in reach, the lock on | the lock's edge rules (`angle_edge` / `edge`) |
-  | Open ground, no lock | the grid's point (`grid`), before any guide line |
-  | Open ground, the lock on | the grid's point where the lock's ray runs along the grid axis through the start, else their meeting ahead of the anchor (`angle_grid`), else the lock's rules |
-  | Not captured (other angles, no aligned road near a first point) | as with the grid off (`free`, `guide`, `angle`, ...) |
-  | Shift held | as with the grid off and Shift |
-
-  So the start does not matter: a stroke started in a cell, on a road (`grid_edge`), on a node
-  or chained on gets the same end for the same cursor (`grid_rule_over_every_start_and_drag`).
-  Before round GS2 the grid came after guide lines, and a start on a road, node or chain brings
-  guides along and across that road through the start (the grid's own axes), so their unrounded
-  projection took the end within 2 m of the axis: within 5 degrees that is every end nearer
-  than 23 m and part of the farther ones, which read as "snaps now and then"
-  (`grid_snap_from_a_road_start_matches_a_cell_start`, 132 of 150 swept poses before, 0 after);
-  and the lock's ray along the grid's axis never met it, so a locked stroke never took cells.
-  A node still wins; grid off, the frames are `dev` `73173102`'s bit for bit
-  (`grid_off_frames_are_unchanged`). `O(1)` more a pose, no allocation. Map-edge snap (25 m) and self snap
+  only within 2 m of it: 2.3 degrees at 50 m. The **zoning grid**'s rule (rounds GS and GS2,
+  between a node and the other constraints) went with the old zoning cells in `PARCEL-12` round
+  Z1b. Map-edge snap (25 m) and self snap
   (2.5 m to a placed point) only when nothing above took the cursor. The **length step** last
   rounds the distance from the anchor of a free or angle result, and of a guide result along the
-  guide from the anchor's foot; a node, edge, intersection or grid point keeps its place. Shift
-  frees the cursor of the lock, guides, grid and length step; network snaps stay. Ties: the
+  guide from the anchor's foot; a node, edge or intersection keeps its place. Shift
+  frees the cursor of the lock, guides and length step; network snaps stay. Ties: the
   candidate first in the fixed order (edges ascending by id); an angle exactly between two steps
   rounds half away from zero. **Guide lines** (within a fixed 64 m of the cursor, from the edge
   R-tree): at the anchor the line along the reference and its perpendicular; the stroke's own
@@ -13056,7 +13152,7 @@ since round D).
   and, at a dead end, the edge's extension. The network snap is today's acquisition (node grid,
   edge R-tree, node priority, `ROAD-99` levels, retained target released at 8 m) with a reused
   candidate buffer, bitwise equal to `get_closest_network_snap_at_hit` (tested). Defaults (U2):
-  network and guides on, grid, lock and length step off; steps 15 / 30 / 45 / 90. Fixed
+  network and guides on, lock and length step off; steps 15 / 30 / 45 / 90. Fixed
   world-metre tolerances, `O(log E + K * segments)` per pointer move, no allocation after
   warm-up.
 - **Session** (round B, `nodes/sim/road_tool/`, not wired until round C): `RoadToolSession`
@@ -13137,8 +13233,8 @@ around the origin with a dead-end spur and a free diagonal street (147 edges), i
 world, plus `background / 10` straight 480 m streets from x = 800 m (beyond every fixed radius
 the trail queries), built with the bulk road path and read through the road tool's published
 view; a trail of 512 camera rays circling the origin at 40-260 m. A straight stroke is started at
-the origin junction with every snap on (network, guides, zoning grid, a 15 degree lock, a 4 m
-length step). **Control:** today's `get_road_tool_cursor_pos` logic (`pick::road_tool_cursor`,
+the origin junction with every snap on (network, guides, a 15 degree lock, a 4 m
+length step; the zoning grid too until `PARCEL-12` round Z1b). **Control:** today's `get_road_tool_cursor_pos` logic (`pick::road_tool_cursor`,
 the bridge method copied operation for operation without the dictionary) for the same rays,
 placing a straight end from the junction with the 45 degree magnet; the bridge method itself
 cannot run outside Godot. The first fixture's seven-road neighbourhood made the empty tier
@@ -18656,18 +18752,17 @@ chips) and what Rust's answer to a sent stroke says (round R2-1). It keeps no st
   at its acknowledgement, the bridge's border check on the stroke's ends, and ends the chain).
   A refused commit keeps the stroke editable.
 - **Snapping** is the session's (the precedence under "Snapping precedence" above: network
-  node, then the zoning grid where it captured, then edge or guide line, map edge and self snap),
-  in every mode. With the zoning grid on, a cursor over an existing road stays on its centreline
-  and steps along it to the grid's positions, where a branch's curb lands on a cell line (round
-  GS), and a stroke's end takes whole cells the same from any start (round GS2). The
-  options panel (round E) has a **Snapping** row of three checkboxes, **Roads** (the network
-  snap: junctions, ends and centrelines), **Guides** (guide lines, the square lock and the faint
-  guides near the cursor, round UI1) and **Zoning grid**, and a **Steps**
+  node, then edge or guide line, map edge and self snap), in every mode; the zoning grid snap
+  (rounds GS and GS2) went in `PARCEL-12` round Z1b. The
+  options panel (round E) has a **Snapping** row of two checkboxes, **Roads** (the network
+  snap: junctions, ends and centrelines) and **Guides** (guide lines, the square lock and the
+  faint guides near the cursor, round UI1; the **Zoning grid** box went in round p12-X2), and a
+  **Steps**
   row with the **Angle** lock (Free, 15°, 30°, 45°, 90°) and a **Length** step (a checkbox and
   metres, 1-100 in 0.5 m steps, 10 m, the zoning cell, at first). Defaults are U2's: roads and
-  guide lines on, grid, angle lock and length step off. Each goes to the session under its
+  guide lines on, angle lock and length step off. Each goes to the session under its
   option name and is re-sent whenever the tool is switched on. Shift frees the cursor of the
-  lock, guides, grid and length step while held; the network snap stays (B5). The soft 45°
+  lock, guides and length step while held; the network snap stays (B5). The soft 45°
   magnet is gone.
 - **Gizmos** (`road_tool_gizmos.gd`, round V's look; one reused mesh, drawn over the terrain and
   the roads with no depth test, so the path stays visible where the lagging preview terrain's
@@ -18733,16 +18828,18 @@ chips) and what Rust's answer to a sent stroke says (round R2-1). It keeps no st
   It goes at a cancel and, after a commit, in the frame the commit's hold releases its preview;
   never on committed roads. A batch draft's hue follows the ghost's strokes.
 - **Zoning-depth guide** (round V): for a type that zones, a circle around the stroke's start and
-  end and the stroke offset to either side, all at the depth its cells reach: the kerb (half the
-  carriageway width plus the sidewalk) plus six 10 m rows (65 m for the two-lane road). A road
-  drawn along it leaves blocks exactly six cells deep. Curves follow the exact offset; a side
+  end and the stroke offset to either side, all at the depth its zoning reaches: the kerb (half
+  the carriageway width plus the sidewalk) plus the parcels' reach (`parcels::blocks::REACH_MM`,
+  60 m, since `PARCEL-12` round Z1b; before, the old cells' six 10 m rows, the same 60 m at the
+  default cell size): 65 m for the two-lane road. A road drawn along it leaves blocks exactly one
+  reach deep. Curves follow the exact offset; a side
   whose offset the kernel refuses (a curve tighter than the depth, a freeform corner) is left out.
   Rust splits it by distance to the stroke (item 9): the outside, every point the depth from the
   stroke (the side offsets and the circles' outer caps: a stadium for a straight), and the
   inside, nearer than the depth (the circles' halves over the stroke); a cap is also bounded by
   the line across its end tangent, since the distance changes only quadratically near it.
-- **Grid curbs** (round V): while the zoning-grid snap holds a straight stroke's cursor, the road's
-  two curbs (half the snap's width, lanes times 3.5 m and at least 2 m, plus the sidewalk) are drawn
+- **Grid curbs** (round V, gone with the zoning grid snap in `PARCEL-12` round Z1b): while the
+  zoning-grid snap held a straight stroke's cursor, the road's two curbs (half the snap's width, lanes times 3.5 m and at least 2 m, plus the sidewalk) were drawn
   along it and on past the end, each with a tick on the cell line the snap ended the road half a
   road past, so the player sees why the snapped point moves with the road's width.
 - **HUD** (`road_tool_hud.gd`, round V): label chips on the geometry, each a dark rounded panel

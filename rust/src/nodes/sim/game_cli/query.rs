@@ -3,7 +3,7 @@
 //! `query SAVE KIND`: a save loaded with its packs (as the game loads one: the registry first,
 //! then the save), optional operations (`--free-lots`, `--bulldoze`), and one question answered
 //! from the simulation's own state: `summary`, `buildings` (pad, lot, setback ramps), `lots`
-//! (every candidate of every free lot with its site verdict, the allocator's
+//! (every candidate of every free lot with its site verdict and its lot's, the allocator's
 //! [`lot_verdicts`](crate::simulation::buildings::allocator::BuildingAllocator::lot_verdicts)),
 //! `ways` (each building's walked way from its door to its kerb), `yards` (each building
 //! place's yard way to its door, `PARK-40` round W3), `tiles` (the graded terrain's finest
@@ -13,11 +13,18 @@
 //! `agents`, `trips` and `day` (its `SIM-02` day records), after `--at` runs the save's clock on;
 //! `plants` and `edges` (`BUILD-06` F3: each building's yard hedge and planted plants, and its
 //! paving's kerb and flush stretches, with what stands inside its parts' boxes); `ground` (each
-//! `GL0` lattice point of a box as baked and as queried, with the road over it, `TERRAIN-90`).
+//! `GL0` lattice point of a box as baked and as queried, with the road over it, `TERRAIN-90`);
+//! `parcels` (the parcel book: every frontage line, every free parcel of the zoned blocks with its
+//! cut and every built parcel, `PARCEL-08` round G3, `PARCEL-09` round F2); `paving` (what covers
+//! the land of each building on a generated plot and how smooth its ground is, `PARCEL-42`
+//! round YD1).
 
 mod agents;
 mod day;
 mod ground;
+mod land;
+pub(super) mod parcels;
+mod paving;
 mod trips;
 mod yard;
 
@@ -35,9 +42,9 @@ use serde_json::{Value, json};
 use std::path::Path;
 
 /// The questions this build answers.
-pub(super) const QUERIES: [&str; 14] = [
+pub(super) const QUERIES: [&str; 17] = [
     "summary", "buildings", "lots", "ways", "yards", "tiles", "tiles_gl1", "tiles_gl2", "agents",
-    "trips", "day", "plants", "edges", "ground",
+    "trips", "day", "plants", "edges", "ground", "parcels", "land", "paving",
 ];
 
 // The side file beside a save (`NAME.side.json`), when there is one.
@@ -121,12 +128,14 @@ pub(super) fn run(
             Some(area) => ground::ground(core, area),
             None => Err("ground needs --box X0,Z0,X1,Z1".to_string().into()),
         },
+        "parcels" => Ok(parcels::parcels(core, area, false)),
+        "land" => Ok(land::land(core)),
+        "paving" => Ok(paving::paving(core)),
         other => Err(Failure::missing_query(other)),
     }
 }
 
 fn summary(core: &SimCore) -> Value {
-    let parcels = core.zoning.parcels();
     let graph = &core.region_graph;
     let junctions = (0..graph.node_count() as u32).filter(|&n| graph.node_adjacency(n).len() >= 3);
     // The city's shape (`TOOLS-57` TP3): buildings by asset, lanes, junctions, usable parking
@@ -138,9 +147,7 @@ fn summary(core: &SimCore) -> Value {
     let docks: usize = (0..core.allocator.buildings.len())
         .map(|b| core.parking.building_dock_rows(core.allocator.building_handles.handle(b).to_bits()).count())
         .sum();
-    json!({"buildings": core.allocator.buildings.len(), "lots": parcels.len(),
-        "free_lots": parcels.iter().filter(|p| p.is_available()).count(),
-        "edges": graph.edge_count(),
+    json!({"buildings": core.allocator.buildings.len(), "edges": graph.edge_count(),
         "world_m": [core.config.width_m, core.config.height_m],
         "day": core.time.day_index, "minute": core.time.minute_of_day, "agents": core.agents.len(),
         "assets": core.allocator.registry.len(),
@@ -206,30 +213,77 @@ fn buildings(core: &SimCore) -> (Vec<Value>, Value) {
 }
 
 fn lots(core: &SimCore, bits: bool) -> (Vec<Value>, Value) {
-    let verdicts = core.allocator.lot_verdicts(
-        &core.zoning,
-        &core.region_graph,
-        core.demand.runtime_catalog(),
-        BuildingSiteEnvironment {
-            road_surface: &core.transit_network.roadbed,
-            terrain: &core.heightmap,
-        },
-    );
+    let env = BuildingSiteEnvironment {
+        road_surface: &core.transit_network.roadbed,
+        terrain: &core.heightmap,
+        parcels: (!core.parcels.in_job()).then_some(&core.parcels),
+    };
+    let catalog = core.demand.runtime_catalog();
+    let (verdicts, causes) =
+        core.allocator.lot_causes(core.config.zone_cell_m, &core.zone_profiles, &core.region_graph, catalog, env);
+    let joins = core.allocator.join_verdicts(core.config.zone_cell_m, &core.zone_profiles, &core.region_graph, catalog, env);
+    // one cause for each free-land row, in the rows' order (round NP1)
     let lots: std::collections::BTreeSet<u64> = verdicts.iter().map(|v| v.parcel).collect();
     let ok = verdicts.iter().filter(|v| v.refusal.is_none()).count();
+    // a lot no candidate takes, and why: its first candidate's refusal (`docs/parcels.md` 18.3)
+    let refused: std::collections::BTreeSet<u64> = (verdicts.iter())
+        .filter(|v| v.lot_refusal.is_some())
+        .map(|v| v.parcel)
+        .collect();
     let rows = verdicts
         .into_iter()
-        .map(|v| {
+        .enumerate()
+        .map(|(i, v)| {
             let mut row = json!({"lot": v.parcel, "asset": v.asset,
-                "verdict": v.refusal.unwrap_or_else(|| "ok".into()), "support": v.support_m});
+                "verdict": v.refusal.unwrap_or_else(|| "ok".into()), "support": v.support_m,
+                "lot_verdict": v.lot_refusal.unwrap_or_else(|| "ok".into())});
             if bits {
                 row["support_bits"] = v.support_m.to_bits().into();
+            }
+            if let Some(cause) = causes.get(i) {
+                row["parcels"] = json!(cause.parcels);
+                if !cause.step.is_empty() {
+                    let mut why = json!({"step": cause.step, "want_mm": cause.want_mm});
+                    if cause.step.starts_with("alone_") {
+                        why["pick"] = json!(cause.pick);
+                    }
+                    if let Some(fit) = &cause.fit {
+                        why["fit"] = fit_numbers(fit);
+                    }
+                    row["cause"] = why;
+                }
             }
             row
         })
         .collect::<Vec<_>>();
-    let summary = json!({"free_lots": lots.len(), "candidates": rows.len(), "ok": ok});
+    let joins: Vec<Value> = (joins.iter())
+        .map(|j| {
+            json!({"block": j.block, "land_use": super::stage::land_use_name(j.land_use),
+                "asset": j.asset, "want_mm": j.want_mm, "key": j.key, "parcels": j.parcels,
+                "fits": j.fits, "sound": j.sound, "picked": j.picked, "order": j.order,
+                "name": j.name, "offered": j.offered, "land_m2": j.land_twice_mm2 as f64 / 2.0e6,
+                "lot": j.lot, "step": j.step,
+                "verdict": j.refusal.clone().unwrap_or_else(|| "ok".into()),
+                "fit": fit_numbers(&j.fit)})
+        })
+        .collect();
+    let summary = json!({"free_lots": lots.len(), "candidates": rows.len(), "ok": ok,
+        "refused_lots": refused.len(), "joins": joins});
     (rows, summary)
+}
+
+// What a plot offers a wanted rectangle (`lot_verdicts::cause::FitNumbers`, round NP1): its
+// area in square metres, the greatest width at the wanted depth and depth at the wanted width
+// by the fit at the street (`widest_mm`, `deepest_mm`) and by a generated plot's fit along one
+// street (`street_*`), the greatest width on any edge's line (`any_widest_mm`), and each
+// frontage run as `[edges, length, longest edge, chord]` in millimetres.
+fn fit_numbers(
+    fit: &crate::simulation::buildings::allocator::FitNumbers,
+) -> Value {
+    json!({"area_m2": fit.area_mm2 as f64 / 1.0e6,
+        "widest_mm": fit.widest_mm, "deepest_mm": fit.deepest_mm,
+        "street_widest_mm": fit.street_widest_mm, "street_deepest_mm": fit.street_deepest_mm,
+        "any_widest_mm": fit.any_widest_mm, "runs": fit.runs})
 }
 
 fn ways(core: &SimCore) -> (Vec<Value>, Value) {
@@ -302,14 +356,9 @@ fn payload_bytes(p: &TilePayload) -> Vec<u8> {
     out
 }
 
-/// The box a save's buildings and lots lie in, grown by 64 m: `[min_x, min_z, max_x, max_z]`.
+/// The box a save's buildings' lots lie in, grown by 64 m: `[min_x, min_z, max_x, max_z]`.
 pub(super) fn town_box(core: &SimCore) -> Option<[f32; 4]> {
-    let points = core
-        .zoning
-        .parcels()
-        .iter()
-        .map(|p| p.center())
-        .chain(core.allocator.building_sites.iter().flat_map(|s| s.lot_footprint_world));
+    let points = (core.allocator.building_sites.iter()).flat_map(|s| s.lot_footprint_world);
     points.fold(None, |b: Option<[f32; 4]>, c| {
         let b = b.unwrap_or([c.x, c.y, c.x, c.y]);
         Some([b[0].min(c.x), b[1].min(c.y), b[2].max(c.x), b[3].max(c.y)])
@@ -397,7 +446,7 @@ pub(super) fn command(args: &Args) -> Outcome<(String, i32)> {
     let save = resolve(&cwd, args.positional(1, "save")?);
     let kind = args.positional(
         2,
-        "query (summary, buildings, lots, ways, yards, tiles[_gl1|_gl2], agents, trips, day)",
+        "query (summary, buildings, lots, ways, yards, tiles[_gl1|_gl2], agents, trips, day, parcels, land)",
     )?;
     if !QUERIES.contains(&kind) {
         return Err(Failure::missing_query(kind));
@@ -426,12 +475,19 @@ pub(super) fn command(args: &Args) -> Outcome<(String, i32)> {
             .transpose()?;
         super::stage::run_to(&mut core, &mut clock, &super::stage::RunTo::at(at, speed)?)?;
     }
-    let (rows, summary) = run(&mut core, &clock, kind, args.switch("--bits"), area_arg(args)?)?;
+    // `--zoned-blocks` (round U1) is a no-op alias since round U2b: the book holds the zoned
+    // blocks of open land, and the rows without it list them
+    let _ = args.switch("--zoned-blocks");
+    let (rows, summary) = if kind == "parcels" && args.switch("--all-blocks") {
+        parcels::parcels(&mut core, area_arg(args)?, true)
+    } else {
+        run(&mut core, &clock, kind, args.switch("--bits"), area_arg(args)?)?
+    };
     let filters = filters(args)?;
     let rows: Vec<Value> = rows.into_iter().filter(|r| passes(r, &filters)).collect();
     let mut summary = summary;
     summary["query"] = kind.into();
     summary["rows"] = rows.len().into();
-    Ok((answer(args, &rows, &summary, &["building", "lot", "tile", "agent", "day", "asset", "verdict", "state"])?, 0))
+    Ok((answer(args, &rows, &summary, &["building", "lot", "tile", "agent", "day", "asset", "verdict", "state", "kind", "parcel", "built"])?, 0))
 }
 

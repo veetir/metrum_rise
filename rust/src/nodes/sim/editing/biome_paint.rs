@@ -262,19 +262,16 @@ impl SimCore {
             open.merge(journal);
             return;
         }
-        self.adopt_pending_cell_lots();
         self.push_undo_snapshot(SimulationSnapshot {
             roadbed: None,
             graded: None,
             terrain: None,
             water: None,
             trans_graph: None,
-            zoning: None,
-            cells: None,
-            alignments: None,
             runtime: Some(SimulationRuntimeSnapshot::BiomeEdit(journal)),
             group: 0,
             charged: 0.0,
+            taken: Default::default(),
         });
     }
 

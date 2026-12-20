@@ -1,16 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 ## Road edits in place over zoned land (`ZONE-10`, round RZ10b, PLAN-RZ 10.5 test 9): on a T
-## junction whose street is lined with houses (`METRUM_ROAD_EDIT_DEMOLITION_FIXTURE`, written by
-## the Rust recorder `record_road_edit_demolition_fixture`, with the junction and a point on the
-## widened arm in `<fixture>.json`; ids are found by position, as a save compacts them), the
-## roundabout tool's hover over the junction outlines the lots the ring takes with the bulldoze
-## highlight and names the buildings in its label, and the click builds the ring; the Road
-## Properties window's confirmation reads "Apply removes N". Each part loads the fixture afresh.
+## junction whose street is lined with houses on built parcels (`METRUM_ROAD_EDIT_DEMOLITION_FIXTURE`,
+## written by the Rust recorder `record_road_edit_demolition_fixture`, with the junction and a point
+## on the widened arm in `<fixture>.json`; ids are found by position, as a save compacts them; on
+## parcels since `PARCEL-12` round DF), the roundabout tool's hover over the junction names the
+## buildings in its label, and the click builds the ring and takes them. The widening of the T's
+## west arm takes houses on built parcels: Road Properties' verdict outlines them as their
+## polygons, which the select tool's highlight draws as Rust triangulated them, and the window asks
+## "Apply removes N" without "cannot be undone" (the undo gives them back). Each part loads the
+## fixture afresh.
 extends SceneTree
 
 const RoundaboutTool := preload("res://scripts/tools/roundabout_tool.gd")
 const RoadPropertiesWindow := preload("res://scripts/ui/road_properties_window.gd")
+const HighlightMesh := preload("res://scripts/renderers/highlight_mesh.gd")
 const TIMEOUT_MS := 20000
 
 class RoadToolStub extends Node3D:
@@ -47,7 +51,7 @@ func _run() -> void:
 	var scene := Node3D.new()
 	root.add_child(scene)
 	await _test_ring(scene)
-	await _test_road_properties(scene)
+	_test_road_properties(scene)
 	_finish(scene)
 
 func _finish(scene: Node) -> void:
@@ -69,7 +73,7 @@ func _load(scene: Node3D) -> void:
 	scene.add_child(simulation)
 	var warnings := simulation.load_asset_packs(ProjectSettings.globalize_path("res://tests/mods"), PackedStringArray(["kuopio-test"]))
 	_expect(warnings.is_empty(), "the house pack loads: " + warnings)
-	_expect(simulation.load_game(_fixture), "the T fixture must load")
+	_expect(simulation.load_game(_fixture), "the fixture must load")
 	simulation.set_simulation_speed(0.0)
 	var terrain := Node3D.new()
 	terrain.name = "Terrain"
@@ -113,12 +117,7 @@ func _test_ring(scene: Node3D) -> void:
 	var count := int(preview.get("demolish_count", 0))
 	_expect(bool(preview.get("is_valid", false)), "the ring over the T is valid: %s" % preview.get("invalid_reason", ""))
 	_expect(count > 0, "the ring demolishes houses: %d" % count)
-	var lots: PackedVector3Array = preview.get("demolish_lots", PackedVector3Array())
-	_expect(lots.size() >= 4 and lots.size() % 4 == 0, "four corners per taken lot: %d" % lots.size())
-	_expect(tool._demolish_mesh.visible and tool._demolish_mesh.mesh != null, "the taken lots are outlined")
 	_expect(tool._label.text.contains("demolishes %d building" % count), "the label names the demolition: '%s'" % tool._label.text)
-	for corner in lots:
-		_expect(Vector2(corner.x - junction.x, corner.z - junction.z).length() < 60.0, "the outline lies at the ring: %s" % corner)
 	var before := _buildings()
 	var generation := simulation.get_network_render_generation()
 	var click := InputEventMouseButton.new()
@@ -130,6 +129,7 @@ func _test_ring(scene: Node3D) -> void:
 	tool.set_tool_active(false)
 	_expect(not tool._demolish_mesh.visible, "the outline goes with the tool")
 
+# The T's west arm widened to two lanes each way: Road Properties' verdict.
 func _test_road_properties(scene: Node3D) -> void:
 	_load(scene)
 	var on_arm := _vector(_spec["west_point"])
@@ -142,12 +142,20 @@ func _test_road_properties(scene: Node3D) -> void:
 		int(section.get("sidewalks", 3)), bool(section.get("zoning", true)), bool(section.get("street_lights", true)))
 	var removed := int(verdict.get("buildings_removed", 0))
 	_expect(bool(verdict.get("is_valid", false)), "the widening is valid: %s" % verdict)
-	_expect(removed > 0 and int(verdict.get("demolish_count", 0)) == removed, "the widening demolishes its front rows: %s" % verdict)
-	var lots: PackedVector3Array = verdict.get("demolish_lots", PackedVector3Array())
-	_expect(lots.size() >= 4 and lots.size() % 4 == 0, "four corners per taken lot: %d" % lots.size())
+	_expect(removed > 0 and int(verdict.get("demolish_count", 0)) == removed, "the widening takes houses on parcels: %s" % verdict)
+	_expect(not bool(verdict.get("demolition_permanent", true)), "their demolition is undone with the road")
+	var fill: PackedVector3Array = verdict.get("demolish_parcels", PackedVector3Array())
+	var lines: PackedVector3Array = verdict.get("demolish_parcel_lines", PackedVector3Array())
+	_expect(fill.size() >= 3 * removed and fill.size() % 3 == 0, "the parcels as a triangle list: %d" % fill.size())
+	_expect(lines.size() >= 6 * removed and lines.size() % 2 == 0, "their outlines as point pairs: %d" % lines.size())
+	var mesh: Mesh = HighlightMesh.demolition(verdict)
+	_expect(mesh != null and mesh.get_surface_count() == 2, "the highlight is a fill and a line surface")
+	if mesh != null:
+		var drawn: PackedVector3Array = mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		_expect(drawn == fill, "the drawn triangles are Rust's: %d of %d" % [drawn.size(), fill.size()])
 	var window: Node = RoadPropertiesWindow.new()
 	scene.add_child(window)
 	window.show_verdict(verdict)
 	var text: String = window.demolition_text()
-	_expect(text.begins_with("Apply removes %d building" % removed), "the window asks before demolishing: '%s'" % text)
+	_expect(text == "Apply removes %d building%s." % [removed, "" if removed == 1 else "s"], "the window asks, and the undo gives them back: '%s'" % text)
 	window.free()

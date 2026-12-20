@@ -10,7 +10,7 @@ use super::*;
 use crate::nodes::sim::core::road_edit_plan::PlottedOverlap;
 use crate::nodes::sim::core::road_preview::RoadPreview;
 use crate::nodes::sim::core::{
-    RoadCorridorClearance, RoadEditPlan, RoadLandTake, RoadPreviewContext,
+    RoadEditPlan, RoadLandTake, RoadPreviewContext,
 };
 use crate::simulation::network::graph::RoadParking;
 use crate::simulation::network::road_types::RoadAttributes;
@@ -94,56 +94,12 @@ fn assert_takes_equal(
     let view = view_take(context, points);
     let live = commit_take(context, core, points);
     assert_eq!(view.plotted, live.plotted, "plotted land");
-    assert_eq!(view.cells, live.cells, "covered cells");
-    assert_eq!(view.lots, live.lots, "removed lots");
-    assert_eq!(view.lot_points, live.lot_points, "lot points");
     assert_eq!(
         view.buildings,
         handles(core, &live.buildings),
         "demolished buildings"
     );
     view
-}
-
-// PLAN-RZ test 5: a stroke through built lots previews what its commit takes, the outlines are
-// the removed parcels' own, and the commit then demolishes exactly the previewed houses.
-#[test]
-fn the_preview_takes_what_the_commit_takes() {
-    let (mut core, houses) = street_with_houses();
-    let mut context = tool_context(&mut core);
-    for stroke in [&SIDE[..], &DIAGONAL[..]] {
-        let take = assert_takes_equal(&mut context, &core, stroke);
-        assert!(!take.buildings.is_empty(), "the stroke demolishes houses");
-        assert!(take.lots.len() >= take.buildings.len());
-        for (&lot, &at) in take.lots.iter().zip(&take.lot_points) {
-            let parcel = core.zoning.parcel_by_raw_id(lot).expect("a taken lot");
-            assert_eq!(context.land.lot_corners(lot, at), Some(parcel.corners()));
-        }
-        let previewed = preview(&mut context, stroke);
-        assert!(previewed.validation.is_valid, "zoned land does not refuse");
-    }
-
-    let take = view_take(&mut context, &SIDE);
-    let all = handles(&core, &houses);
-    assert_eq!(commit(&mut core, &SIDE), "");
-    for handle in all {
-        let standing = core
-            .allocator
-            .building_handles
-            .resolve(crate::simulation::core::handles::Handle::from_bits(handle))
-            .is_some();
-        assert_eq!(
-            standing,
-            !take.buildings.contains(&handle),
-            "house {handle:#x}"
-        );
-    }
-    for lot in &take.lots {
-        assert!(
-            core.zoning.parcel_by_raw_id(*lot).is_none(),
-            "lot {lot} removed"
-        );
-    }
 }
 
 // PLAN-RZ tests 5 and 9: the preview refuses what the commit refuses, with its reason, for a
@@ -204,190 +160,81 @@ fn the_preview_refuses_plotted_land_as_the_commit_does() {
     }
 }
 
-// Decision D2 in the preview: a bridge's deck over built lots takes nothing, as its commit.
-#[test]
-fn a_bridge_deck_previews_no_take() {
-    let (mut core, houses) = street_with_houses();
-    let x = core.allocator.buildings[houses[houses.len() / 2]].center_x;
-    let mut context = tool_context(&mut core);
-    let take = assert_takes_equal(&mut context, &core, &bridge_at(x));
-    assert_eq!(take, RoadLandTake::default());
-    assert!(preview(&mut context, &bridge_at(x)).validation.is_valid);
-}
-
-// The road tool's land follows the city between edits: a demolished house leaves the preview's
-// count; an unchanged city publishes nothing.
-#[test]
-fn the_preview_land_follows_the_buildings() {
-    let (mut core, _) = street_with_houses();
-    let mut context = tool_context(&mut core);
-    assert!(core.refresh_road_tool_land().is_none(), "nothing changed");
-    let take = view_take(&mut context, &SIDE);
-    assert!(!take.buildings.is_empty());
-    let first = core
-        .allocator
-        .building_handles
-        .resolve(crate::simulation::core::handles::Handle::from_bits(
-            take.buildings[0],
-        ))
-        .expect("a previewed house");
-    assert!(core.bulldoze_building(first));
-    assert!(
-        core.refresh_road_tool_land().is_some(),
-        "a demolition changes the land"
-    );
-    // The demolished house's lot was released and its cells cut again (`ZONE-22`): the view's
-    // cells follow at its next publication.
-    let mut context = tool_context(&mut core);
-    let after = assert_takes_equal(&mut context, &core, &SIDE);
-    assert_eq!(after.buildings.len(), take.buildings.len() - 1);
-}
-
-// The one-shot clearance on the stroke's pieces (`ROAD-102`, decisions D2 and D8): with them, a
-// bridge's deck over a field or a placed building's lot is no overlap, as its commit accepts;
-// the corridor alone would refuse it.
-#[test]
-fn the_one_shot_check_follows_a_bridge_decks_pieces() {
-    let clearance = |context: &mut RoadPreviewContext, core: &SimCore, points: &[Vector3]| {
-        let plan = RoadEditPlan::compile_from(
-            &context.view.terrain,
-            &context.replica,
-            &context.view.roadbed,
-            &*context.land.clone(),
-            request(context, points),
-        );
-        let stroke = (None, RoadParking::NONE, RoadAttributes::DEFAULT);
-        let pieces = context
-            .with_plan_pieces(&plan, |pieces| {
-                RoadCorridorClearance::evaluate(core, points, (1, 1), stroke, Some(pieces))
-            })
-            .expect("the stroke compiles");
-        let corridor = RoadCorridorClearance::evaluate(core, points, (1, 1), stroke, None);
-        (pieces, corridor)
-    };
-
-    let (mut core, _) = street_with_houses();
-    let owner = core.allocator.buildings.len();
-    let field = [
-        Vector2::new(80.0, -60.0),
-        Vector2::new(120.0, -60.0),
-        Vector2::new(120.0, -20.0),
-        Vector2::new(80.0, -20.0),
-    ];
-    core.allocator.field_clearance_mut().set(owner, &field);
-    let mut context = tool_context(&mut core);
-    let (pieces, corridor) = clearance(&mut context, &core, &bridge_at(100.0));
-    assert!(corridor.field_overlap, "the corridor crosses the field");
-    assert!(!pieces.field_overlap, "the deck takes no field");
-
-    let (mut core, farm, _) = crate::nodes::sim::core::tests::fields::farm_fixture();
-    core.benchmark_mode = false;
-    core.treasury.balance = 1.0e9;
-    let (min, max) = lot_bounds(&core.allocator.building_sites[farm].lot_footprint_world);
-    let z = (min.y + max.y) * 0.5;
-    let bridge = [
-        Vector3::new(min.x - 40.0, 6.0, z),
-        Vector3::new(max.x + 40.0, 6.0, z),
-    ];
-    let mut context = tool_context(&mut core);
-    let (pieces, corridor) = clearance(&mut context, &core, &bridge);
-    assert!(
-        corridor.plotted_overlap,
-        "the corridor crosses the farm's lot"
-    );
-    assert!(!pieces.plotted_overlap, "the deck takes no lot");
-    assert_eq!(
-        commit(&mut core, &bridge),
-        "",
-        "the commit accepts the deck"
-    );
-}
-
-// A lot's bounding box.
-fn lot_bounds(lot: &[Vector2; 4]) -> (Vector2, Vector2) {
-    lot.iter().fold(
-        (
-            Vector2::splat(f32::INFINITY),
-            Vector2::splat(f32::NEG_INFINITY),
-        ),
-        |(min, max), &p| {
-            (
-                Vector2::new(min.x.min(p.x), min.y.min(p.y)),
-                Vector2::new(max.x.max(p.x), max.y.max(p.y)),
-            )
-        },
-    )
-}
-
-// The land the preview takes is shared, not copied, between publications that change nothing
-// in a chunk: a refresh after one demolition rebuilds only its parcel chunk.
-#[test]
-fn a_land_refresh_rebuilds_only_changed_chunks() {
-    let (mut core, houses) = street_with_houses();
-    let before = core.current_road_tool_land();
-    assert!(core.bulldoze_building(houses[0]));
-    let after = core.refresh_road_tool_land().expect("changed");
-    assert!(after.sequence() > before.sequence());
-    let shared = after.shares_chunks_with(&before);
-    assert!(shared.0 >= 1, "unchanged chunks are shared: {shared:?}");
-    assert!(
-        shared.1 >= 1,
-        "the demolition's chunk is rebuilt: {shared:?}"
-    );
-}
-
-// The Godot road tool's demolition test fixture (`godot/tests/road_tool_demolition_test.gd`,
-// PLAN-RZ test 9): a street with the frozen test pack's houses (`TOOLS-57` TP2) on their cell
-// lots, saved to
-// `METRUM_ROAD_DEMOLITION_FIXTURE`, and beside it, in `<save>.json`, a side street stroke over
-// the house that the preview here takes exactly that house with.
+// The Godot road tool's demolition test's fixture (`godot/tests/road_tool_demolition_test.gd`,
+// PLAN-RZ test 9), which `godot/tests/parcel_paint_notice_test.gd` loads too: the parcel town
+// (`PARCEL-10` round R1b; the recorder's one save since `PARCEL-12` round DF), the painted grid
+// town with the frozen pack's houses on built parcels of its house block, saved to
+// `METRUM_ROAD_DEMOLITION_FIXTURE`, and beside it, in `<save>.json`, the stroke through the house
+// block (`parcel_stroke`) with what its hover here takes (`parcel_count` buildings on built
+// parcels, `parcel_concave` of them concave), a side street that takes none (`away_stroke`), and
+// the point where the bundled parking lot, placed on the town after its save as the Godot test
+// places it, refuses a stroke from 80 m north onto it (`parking_at`).
 #[test]
 #[ignore = "writes the Godot road demolition test's fixture"]
 fn record_road_demolition_fixture() {
-    use crate::nodes::sim::core::tests::road_pockets::buildings::{grow, register_frozen_houses};
-    use crate::nodes::sim::core::tests::road_terrain_plan::commit_ready;
+    use crate::nodes::sim::core::tests::parking::register_lot;
+    use crate::simulation::buildings::allocator::parcel_slot_tests::{
+        HOUSE, painted_town, place_at,
+    };
     let path = std::env::var("METRUM_ROAD_DEMOLITION_FIXTURE")
         .expect("METRUM_ROAD_DEMOLITION_FIXTURE: path of the fixture save to write");
-    let mut core = test_core();
-    core.benchmark_mode = false;
-    core.treasury.balance = 1.0e9;
-    register_frozen_houses(&mut core);
-    commit_ready(
-        &mut core,
-        vec![
-            Vector3::new(-150.0, 0.0, 0.0),
-            Vector3::new(150.0, 0.0, 0.0),
-        ],
-    );
-    let street = (0..core.region_graph.edge_count())
-        .find(|&edge| !core.region_graph.edge(edge).deleted)
-        .expect("the street");
-    let houses = grow(&mut core, street, -1.0, [-12.0, 12.0]);
-    assert!(!houses.is_empty(), "houses along the street");
+    let mut core = painted_town();
+    let placed = (0..10)
+        .filter(|&key| place_at(&mut core, HOUSE, (-100.0, -100.0), key).is_ok())
+        .count();
+    core.adopt_book_and_seal_take();
     let ground = |core: &SimCore, x: f32, z: f32| {
-        Vector3::new(
-            x,
-            core.get_world_surface_height_internal(Vector2::new(x, z)),
-            z,
-        )
+        Vector3::new(x, core.get_world_surface_height_internal(Vector2::new(x, z)), z)
     };
-    // The first house whose side street, through its centre, takes it alone.
+    let through = [ground(&core, -100.0, -150.0), ground(&core, -100.0, -50.0)];
+    let away = [ground(&core, -100.0, -200.0), ground(&core, -100.0, -150.0)];
     let mut context = tool_context(&mut core);
-    let (stroke, take) = houses
-        .iter()
-        .find_map(|&house| {
-            let x = core.allocator.buildings[house].center_x;
-            let stroke = [ground(&core, x, -70.0), ground(&core, x, 0.0)];
-            let take = view_take(&mut context, &stroke);
-            (take.buildings.len() == 1).then_some((stroke, take))
+    let take = view_take(&mut context, &through);
+    assert!(view_take(&mut context, &away).buildings.is_empty());
+    assert!(!take.built.is_empty(), "the stroke takes houses on parcels");
+    // A polygon whose turns change side is concave.
+    let concave = (take.built.iter())
+        .filter(|&&id| {
+            let polygon = &core.parcels.built().get(id).expect("built").polygon;
+            let n = polygon.len();
+            let turns: Vec<i128> = (0..n)
+                .map(|i| {
+                    let [a, b, c] = [polygon[i], polygon[(i + 1) % n], polygon[(i + 2) % n]];
+                    i128::from(b[0] - a[0]) * i128::from(c[1] - b[1])
+                        - i128::from(b[1] - a[1]) * i128::from(c[0] - b[0])
+                })
+                .filter(|&turn| turn != 0)
+                .collect();
+            turns.iter().any(|&t| t > 0) && turns.iter().any(|&t| t < 0)
         })
-        .expect("a stroke that takes one house");
-    let x = stroke[0].x;
+        .count();
     core.save_game_settled_at(&path, None, 0).unwrap();
-    let strokes = serde_json::json!({"house_stroke": stroke.map(|p| [p.x, p.y, p.z])});
-    std::fs::write(format!("{path}.json"), strokes.to_string()).unwrap();
+    // The parking lot beside the commercial block's north street, and the stroke onto it.
+    let lot = register_lot(&mut core);
+    let parking_at = Vector2::new(100.0, 30.0);
+    let placed_lot = core.place_service_building_internal(&lot, parking_at.x, parking_at.y);
+    assert!(placed_lot.is_ok(), "the parking lot places: {placed_lot:?}");
+    let height = core.get_world_surface_height_internal(parking_at);
+    let onto = [
+        Vector3::new(parking_at.x, height, 80.0),
+        Vector3::new(parking_at.x, height, 0.0),
+    ];
+    let mut context = tool_context(&mut core);
+    assert_eq!(
+        preview(&mut context, &onto).validation.invalid_reason,
+        "plotted_building_overlap"
+    );
+    let points = |stroke: [Vector3; 2]| stroke.map(|p| [p.x, p.y, p.z]);
+    let spec = serde_json::json!({
+        "parcel_stroke": points(through),
+        "parcel_count": take.buildings.len(),
+        "parcel_concave": concave,
+        "away_stroke": points(away),
+        "parking_at": [parking_at.x, parking_at.y],
+    });
+    std::fs::write(format!("{path}.json"), spec.to_string()).unwrap();
     eprintln!(
         "ROAD_DEMOLITION_FIXTURE {}",
-        serde_json::json!({"path": path, "house": houses[0], "x": x, "lots": take.lots})
+        serde_json::json!({"path": path, "houses": placed, "spec": spec})
     );
 }

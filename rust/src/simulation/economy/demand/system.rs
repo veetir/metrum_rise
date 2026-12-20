@@ -2,6 +2,7 @@
 
 //! Demand system state and pass orchestration.
 
+use crate::simulation::zoning::ZoningProfileRegistry;
 use super::UseTuningF32;
 use super::actions::{DemandBuildingActionPlan, DemandSpawnAction, PlanningSlot};
 use super::admission::HouseholdAdmissionBudget;
@@ -28,7 +29,6 @@ use crate::simulation::economy::hiring::{CensusKey, JobFunding};
 use crate::simulation::economy::households::{HouseholdExitPolicy, HouseholdSystem};
 use crate::simulation::economy::logistics::{ShipmentSystem, collect_connected_border_nodes};
 use crate::simulation::network::{TransitNetwork, graph::RegionGraph};
-use crate::simulation::zoning::ZoningSystem;
 use std::sync::Arc;
 
 /// What one lending of a census book prepares for planning (`SIM-02-K`): the minute-58 and
@@ -223,7 +223,8 @@ impl DemandSystem {
         allocator: &BuildingAllocator,
         households: &mut HouseholdSystem,
         graph: &RegionGraph,
-        zoning: &ZoningSystem,
+        zone_cell_m: f32,
+        profiles: &ZoningProfileRegistry,
         treasury_balance: f64,
     ) {
         let fiscal_policy = CityFiscalPolicy::from_runtime_tuning(self.runtime_tuning.as_ref());
@@ -241,7 +242,8 @@ impl DemandSystem {
             allocator,
             households,
             graph,
-            zoning,
+            zone_cell_m,
+            profiles,
             treasury_balance,
             &fiscal_policy,
             &network,
@@ -249,6 +251,7 @@ impl DemandSystem {
             BuildingSiteEnvironment {
                 road_surface: &road_surface,
                 terrain: &terrain,
+                parcels: None,
             },
             420,
         );
@@ -264,7 +267,8 @@ impl DemandSystem {
         allocator: &BuildingAllocator,
         households: &mut HouseholdSystem,
         graph: &RegionGraph,
-        zoning: &ZoningSystem,
+        zone_cell_m: f32,
+        profiles: &ZoningProfileRegistry,
         treasury_balance: f64,
         fiscal_policy: &CityFiscalPolicy,
         network: &TransitNetwork,
@@ -288,7 +292,8 @@ impl DemandSystem {
                 allocator,
                 households,
                 graph,
-                zoning,
+                zone_cell_m,
+                profiles,
                 treasury_balance,
                 fiscal_policy,
                 network,
@@ -322,7 +327,8 @@ impl DemandSystem {
         allocator: &BuildingAllocator,
         live_households: &mut HouseholdSystem,
         graph: &RegionGraph,
-        zoning: &ZoningSystem,
+        zone_cell_m: f32,
+        profiles: &ZoningProfileRegistry,
         treasury_balance: f64,
         fiscal_policy: &CityFiscalPolicy,
         network: &TransitNetwork,
@@ -473,7 +479,8 @@ impl DemandSystem {
                         &mut inputs,
                         &mut reservations,
                         allocator,
-                        zoning,
+                        profiles,
+                        environment.parcels,
                         network,
                         graph,
                         logistics,
@@ -512,7 +519,8 @@ impl DemandSystem {
             slot,
             allocator,
             graph,
-            zoning,
+            zone_cell_m,
+            profiles,
             &snapshot,
             funded_jobs,
             catalog.as_ref(),
@@ -579,7 +587,8 @@ impl DemandSystem {
         key: CensusKey,
         allocator: &BuildingAllocator,
         graph: &RegionGraph,
-        zoning: &ZoningSystem,
+        profiles: &ZoningProfileRegistry,
+        parcels: Option<&crate::simulation::parcels::book::ParcelBook>,
         fiscal_policy: &CityFiscalPolicy,
         network: &TransitNetwork,
         logistics: &mut ShipmentSystem,
@@ -622,7 +631,8 @@ impl DemandSystem {
                 &mut inputs,
                 &mut reservations,
                 allocator,
-                zoning,
+                profiles,
+                parcels,
                 network,
                 graph,
                 logistics,
@@ -834,6 +844,24 @@ impl DemandSystem {
     #[cfg(test)]
     pub(crate) fn discard_snapshot_front(&mut self) {
         self.snapshot_sweep.discard_front();
+    }
+
+    /// The slots of supply's owners of free land of the parcel system, as a save keeps them
+    /// (`docs/parcels.md` section 19.6). `O(S)` for the `S` slots.
+    pub(crate) fn saved_parcel_owners(&self) -> super::SavedParcelOwners {
+        self.construction_execution.reservations.saved_parcel_owners()
+    }
+
+    /// Puts back the slots a save kept; a load's demand has none before. The caller checked the
+    /// slots (each below the count, each key once). `O(S log S)`.
+    pub(crate) fn restore_parcel_owners(&mut self, saved: &super::SavedParcelOwners) {
+        (self.construction_execution.reservations).restore_parcel_owners(saved);
+    }
+
+    /// Holds the slots' syncs while a load's warm preparation runs, or lets go of the hold
+    /// (`supply/parcel_owners.rs`). `O(1)`.
+    pub(crate) fn hold_parcel_owners(&mut self, held: bool) {
+        (self.construction_execution.reservations).hold_parcel_owners(held);
     }
 
     /// The snapshot sweep's saved form.

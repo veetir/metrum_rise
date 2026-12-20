@@ -9,15 +9,16 @@ use super::yards::{hedge_modules, pad_centre, register_lawn_yard};
 use super::*;
 use crate::nodes::sim::editing::TerrainBrushMode;
 use crate::nodes::simulation_node::vegetation_api::publish_yards;
-use crate::simulation::buildings::allocator::BuildingSiteEnvironment;
+use crate::simulation::buildings::allocator::{BuildingSiteEnvironment, site_footprint_contains};
 use crate::simulation::parking::{Bay, PlaceSource};
 
-// One 20 m lot of the 160 m reference street, as an edge parameter.
-const LOT_T: f32 = 20.0 / (2.0 * road_edit_order::ARM_M);
+// One station of a lawn-yard house on parcels, as an edge parameter: its stroke's 31 m
+// (`street_scene::station_width`).
+const STATION_T: f32 = 31.0 / (2.0 * road_edit_order::ARM_M);
 
 // The reference street (one edge along x through the origin) on ground shaped by `shape`, with
 // lawn-yard houses (`register_lawn_yard`, or `asset` when given) on the `(side, t)` slots and
-// "Roads follow" on.
+// "Roads follow" on. The houses stand at their stations on parcels.
 fn street(
     shape: impl Fn(&mut SimCore),
     slots: &[(f32, f32)],
@@ -74,6 +75,7 @@ fn fresh_height(core: &SimCore, building: usize) -> Option<f32> {
             BuildingSiteEnvironment {
                 road_surface: &core.transit_network.roadbed,
                 terrain: &core.heightmap,
+                parcels: None,
             },
         )
         .map(|(height, _)| height)
@@ -94,8 +96,9 @@ fn support(core: &SimCore, building: usize) -> f32 {
     core.allocator.building_sites[building].support_height_m
 }
 
-// A point on `building`'s front walk, which the placement paves from the street to the door:
-// Flatten pressed there takes the building's floor height.
+// A point 12 m before the centre of `building`'s lot. On a plot it lies before the lot's front
+// line, on the street's ground, and Flatten pressed there takes the ground's height (round HF;
+// on a cell lot it was a point of the paved front walk, at the floor height).
 fn front_walk(core: &SimCore, building: usize) -> Vector2 {
     let lot = &core.allocator.building_sites[building].lot_footprint_world;
     let centre = lot.iter().copied().sum::<Vector2>() * 0.25;
@@ -154,8 +157,25 @@ fn products(core: &SimCore) -> (Vec<String>, Vec<u32>, Vec<u32>) {
     (sites, source, street_bits(core))
 }
 
-// Each house's pad reads level at its support height: the drawn ground at its corners (pulled
-// 5 % in) and centre, and its door.
+// Whether no pad edge crosses the `GL0` lattice cell (0.5 m) that holds `p`: its four lattice
+// points stand in the pad, a convex hull.
+fn cell_in_pad(pad: &[Vector2], p: Vector2) -> bool {
+    const GL0_M: f32 = 0.5;
+    let low = (p / GL0_M).floor() * GL0_M;
+    [[0.0, 0.0], [GL0_M, 0.0], [0.0, GL0_M], [GL0_M, GL0_M]]
+        .iter()
+        .all(|&[x, z]| site_footprint_contains(pad, low + Vector2::new(x, z)))
+}
+
+// Each house's pad reads level at its support height: the drawn ground at its centre, its door
+// and its corners pulled 5 % in. The drawn ground is the `GL0` lattice's: exact where the
+// point's cell lies in the pad, and in a cell a pad edge crosses the interpolation of the pad
+// and the 1:2 bank beside it (`docs/terrain.md`, "Sites, pads and paving": the pad's sides grade
+// out like a road seam, whose edge sags by up to `GL0`'s 0.18 m across a cell). So a corner
+// whose cell an edge crosses reads within that bound, and level at the first further 5 % whose
+// cell lies in the pad. Round HF read 4.95 mm at 5 % in from the back corner of a plot with its
+// drive on the left: the cell's lattice point 0.17 m outside the slanted back edge stands
+// 0.08 m up the bank, at a weight of 0.06.
 fn assert_pads_level(core: &mut SimCore, houses: &[usize], stage: &str) {
     core.prepare_site_queries();
     for &house in houses {
@@ -166,16 +186,32 @@ fn assert_pads_level(core: &mut SimCore, houses: &[usize], stage: &str) {
             "{stage}: house {house}'s instance stands at its site's height"
         );
         let door = core.allocator.entrances[house].door_pos;
-        for p in site
-            .footprint_world
-            .iter()
-            .map(|&corner| corner.lerp(pad_centre(&site), 0.05))
-            .chain([pad_centre(&site), door])
-        {
-            let drawn = core.get_world_surface_height_internal(p);
+        let (pad, centre) = (&site.footprint_world, pad_centre(&site));
+        let off = |p| (core.get_world_surface_height_internal(p) - site.support_height_m).abs();
+        for &corner in pad {
+            let inwards = |step: usize| corner.lerp(centre, 0.05 * step as f32);
+            let step = (1..10)
+                .find(|&step| cell_in_pad(pad, inwards(step)))
+                .expect("a lattice cell in the pad");
             assert!(
-                (drawn - site.support_height_m).abs() < 1e-3,
-                "{stage}: house {house}'s pad at {p:?} reads {drawn}, support {}",
+                off(inwards(1)) < 0.18,
+                "{stage}: house {house}'s pad edge at {:?} is {} off its support",
+                inwards(1),
+                off(inwards(1))
+            );
+            assert!(
+                off(inwards(step)) < 1e-3,
+                "{stage}: house {house}'s pad at {:?} is {} off its support {}",
+                inwards(step),
+                off(inwards(step)),
+                site.support_height_m
+            );
+        }
+        for p in [centre, door] {
+            assert!(
+                off(p) < 1e-3,
+                "{stage}: house {house}'s pad at {p:?} is {} off its support {}",
+                off(p),
                 site.support_height_m
             );
         }
@@ -227,12 +263,15 @@ fn assert_fresh(core: &mut SimCore, houses: &[usize], stage: &str) {
     assert_eq!(incremental, bits(core), "{stage}: the kerb rows");
 }
 
-// A parked car on `building`'s pad and one on its back lawn (kerb-sourced bays, as TB2's test
-// places one), so the pad's and the lawn's cars are both checked.
+// A parked car on `building`'s pad and one on its back lawn, 1.5 m inside the lot's back line
+// (kerb-sourced bays, as TB2's test places one), so the pad's and the lawn's cars are both
+// checked.
 fn park_on_lot(core: &mut SimCore, building: usize) {
     let site = core.allocator.building_sites[building].clone();
     let centre = site.lot_footprint_world.iter().copied().sum::<Vector2>() * 0.25;
-    let lawn = centre + Vector2::new(0.0, centre.y.signum()) * 11.0;
+    // The street runs along x: the lot's depth lies along z.
+    let half_depth = (site.lot_footprint_world[0].y - centre.y).abs();
+    let lawn = centre + Vector2::new(0.0, centre.y.signum()) * (half_depth - 1.5);
     assert!(!core.allocator.any_site_pad_at(lawn));
     for (k, p) in [pad_centre(&site), lawn].into_iter().enumerate() {
         let y = core.get_world_surface_height_internal(p);
@@ -254,20 +293,23 @@ fn park_on_lot(core: &mut SimCore, building: usize) {
     core.parking.fill_test_fleet();
 }
 
+// Four touching houses, a station apart.
 fn four_houses() -> Vec<(f32, f32)> {
-    (0..4).map(|i| (1.0, 0.5 + (i as f32 - 1.5) * LOT_T)).collect()
+    (0..4).map(|i| (1.0, 0.5 + (i as f32 - 1.5) * STATION_T)).collect()
 }
 
-// A held Flatten with "Roads follow" pressed on a house's front walk on the sloping street: the
-// pads are free, the street and the four houses settle together, each at the height placement
-// chooses on the moved road (within 1 cm of its connection where the ground allows), every free
-// sample of the inner disc within 1 cm of the floor height; one undo restores terrain, street
-// and sites bitwise, redo repeats them, and the yards' items are on a fresh solve throughout.
+// A held Flatten with "Roads follow" pressed on a house's pad, at the house's own height, on the
+// sloping street: the pads are free, the street follows, and each house stands as the placement
+// height rule leaves it on the moved road (re-seated, kept by `TERRAIN-75` D3, or untouched;
+// each stated below); every free sample of the inner disc is within 1 cm of the floor height;
+// one undo restores terrain, street and sites bitwise, redo repeats them, and the yards' items
+// are on a fresh solve throughout. On parcels since round HF (`PARCEL-12`).
 #[test]
 fn a_held_flatten_with_roads_follow_reseats_the_houses_on_a_sloping_street() {
     let (mut core, houses) = street(along, &four_houses(), None);
     park_on_lot(&mut core, houses[1]);
-    let at = front_walk(&core, houses[1]);
+    // Pressed on the pad itself, where Flatten's target is the house's floor height.
+    let at = pad_centre(&core.allocator.building_sites[houses[1]]);
     let radius = 40.0;
     let target = core.game_terrain_flatten_height_m(at);
     assert_eq!(target.to_bits(), support(&core, houses[1]).to_bits());
@@ -288,25 +330,37 @@ fn a_held_flatten_with_roads_follow_reseats_the_houses_on_a_sloping_street() {
     assert_eq!(core.undo_stack.len(), records + 3, "roads, buildings, terrain");
     let group = core.undo_stack.back().unwrap().group;
     assert!(core.undo_stack.iter().rev().take(3).all(|r| r.group == group));
-    let mut moved = 0;
-    for (&house, &old) in houses.iter().zip(&heights) {
-        let now = support(&core, house);
-        assert_eq!(
-            Some(now.to_bits()),
-            fresh_height(&core, house).map(f32::to_bits),
-            "house {house} stands at the placement height"
-        );
-        let connection = connection_height(&core, house);
-        assert!(
-            (now - connection).abs() < 0.01,
-            "house {house}: support {now} connection {connection} (was {old})"
-        );
-        moved += usize::from((now - old).abs() > 0.1);
-    }
-    assert!(moved >= 2, "the houses moved with the street: {moved}");
-    // The street keeps its cut or fill over the levelled ground (Roads follow's rule), so the
-    // pressed house, at its street, ends that far off the floor height it was pressed at: here
-    // 3.19 m over 3.07 m, the bed's fill at its driveway.
+    // The stations are 31 m apart: the disc holds the pressed house and its two neighbours,
+    // and the last house stands outside it. Per house: its move, its height over its street
+    // connection, and whether it stands at the height placement chooses now.
+    let outcome: Vec<(f32, f32, bool)> = houses
+        .iter()
+        .zip(&heights)
+        .map(|(&house, &old)| {
+            let now = support(&core, house);
+            let fresh = fresh_height(&core, house).map(f32::to_bits);
+            (now - old, now - connection_height(&core, house), fresh == Some(now.to_bits()))
+        })
+        .collect();
+    // House 0, in the disc's rim: the street rose under its drive and hardly under its walk,
+    // and the walk's eased ramp caps the pad over its road edge (`BUILD-05`, 12 %;
+    // `setback_support_band`). Re-seated at the placement height, the highest the cap allows:
+    // 0.12 m up, 0.25 m under its drive's connection.
+    let (moved, over, placed) = outcome[0];
+    assert!(placed && moved > 0.1 && over < -0.01, "house 0: {:?}", outcome[0]);
+    // House 1, pressed at its own height: it keeps it to the bit, and the street came to it.
+    let (moved, over, placed) = outcome[1];
+    assert!(placed && moved == 0.0 && over.abs() < 0.01, "house 1: {:?}", outcome[1]);
+    // House 2: the street fell under its walk and not under its drive's far end, more than the
+    // ramps' cap spans, so no height is allowed and it keeps its own (`TERRAIN-75` D3; a
+    // generated plot's re-seat has no ladder of setbacks, `TERRAIN-94`): 0.31 m over its
+    // connection.
+    let (moved, over, _) = outcome[2];
+    assert_eq!(fresh_height(&core, houses[2]), None, "house 2 has no allowed height");
+    assert!(moved == 0.0 && over > 0.01, "house 2: {:?}", outcome[2]);
+    // House 3, outside the disc: untouched, at its connection.
+    let (moved, over, placed) = outcome[3];
+    assert!(placed && moved == 0.0 && over.abs() < 0.01, "house 3: {:?}", outcome[3]);
     // Every free sample of the inner disc reached the floor height.
     core.game_terrain_brush_status(at, radius, false);
     let inner = (radius + 0.5 * core.heightmap.cell_size_m()) * 0.6;
@@ -335,111 +389,6 @@ fn a_held_flatten_with_roads_follow_reseats_the_houses_on_a_sloping_street() {
     assert_fresh(&mut core, &houses, "redo");
 }
 
-// On a street across a 10 % slope a house whose lot climbs from the street and one whose lot
-// falls away both take their street's new height after a Raise with "Roads follow", as
-// placement would put them there.
-#[test]
-fn uphill_and_downhill_lots_reseat_with_their_street() {
-    let (mut core, houses) = street(across, &[(-1.0, 0.5), (1.0, 0.5)], None);
-    let lots: Vec<f32> = houses
-        .iter()
-        .map(|&h| {
-            let site = &core.allocator.building_sites[h];
-            site.lot_footprint_world.iter().map(|p| p.y).sum::<f32>() * 0.25
-        })
-        .collect();
-    let ground = |core: &SimCore, z: f32| core.get_height_at_internal(Vector2::new(0.0, z));
-    assert!(ground(&core, lots[0]) > support(&core, houses[0]) + 0.5, "uphill lot");
-    assert!(ground(&core, lots[1]) < support(&core, houses[1]) - 0.5, "downhill lot");
-    let before = products(&core);
-    let heights: Vec<f32> = houses.iter().map(|&h| support(&core, h)).collect();
-    let at = Vector2::new(core.allocator.buildings[houses[0]].center_x, 0.0);
-    assert!(hold(&mut core, TerrainBrushMode::Raise, at, 30.0, 1.0, 0.5));
-    assert_eq!(core.game_terrain_rejection, None);
-    for (&house, &old) in houses.iter().zip(&heights) {
-        let now = support(&core, house);
-        assert_eq!(
-            Some(now.to_bits()),
-            fresh_height(&core, house).map(f32::to_bits)
-        );
-        let connection = connection_height(&core, house);
-        assert!(
-            (now - connection).abs() < 0.01,
-            "house {house}: support {now} connection {connection} (was {old})"
-        );
-        assert!(now > old + 0.5, "house {house} rose with its street: {old} -> {now}");
-    }
-    assert_pads_level(&mut core, &houses, "release");
-    assert!(core.undo_action_internal());
-    assert_eq!(products(&core), before);
-}
-
-// House 1's yard with a house as wide as its lot, so neighbours' pads touch.
-fn register_terrace(core: &mut SimCore) -> String {
-    let mut manifest: AssetManifest = toml::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../benchmarks/fixtures/kuopio-terrain/building-site.toml"
-    )))
-    .unwrap();
-    manifest.asset_id = "building.residential.terrace".to_owned();
-    // 19.96 m wide at the fixture's scale of 7: a 4 cm gap between neighbours' pads, within the
-    // neighbour rule's contact tolerance.
-    manifest.mesh_parts[0].imported_bounds = Some([[-1.4257, 0.0, -0.75], [1.4257, 1.0, 0.75]]);
-    let id = format!("test:{}", manifest.asset_id);
-    core.allocator
-        .registry
-        .register("test", manifest, String::new());
-    id
-}
-
-// Two touching houses on a level street re-seat together after a Raise between them: neither is
-// a fixed neighbour of the other, though each new height is metres off the other's old one. A
-// house re-seated beside a neighbour that keeps its height still holds the 0.10 m rule: it
-// keeps its own.
-#[test]
-fn touching_houses_reseat_together_and_a_kept_neighbour_holds_the_rule() {
-    let slots = [(1.0, 0.5 - 0.5 * LOT_T), (1.0, 0.5 + 0.5 * LOT_T)];
-    let (mut core, houses) = street(|_| {}, &slots, Some(register_terrace));
-    let [a, b] = [houses[0], houses[1]];
-    let cell = core.config.zone_cell_m;
-    let pads = |core: &SimCore, i: usize| core.allocator.building_sites[i].footprint_world.clone();
-    // The pads touch: the neighbour rule binds them.
-    let far = core.allocator.building_sites[b].support_height_m + 2.1;
-    assert!(!core.allocator.support_height_fits_neighbours(a, &pads(&core, a), far, &[]));
-    let old = [a, b].map(|h| support(&core, h));
-    assert!(hold(&mut core, TerrainBrushMode::Raise, Vector2::ZERO, 30.0, 1.0, 0.5));
-    assert_eq!(core.game_terrain_rejection, None);
-    let new = [a, b].map(|h| support(&core, h));
-    for i in 0..2 {
-        assert!(new[i] > old[1 - i] + 0.5, "house {i} rose: {old:?} -> {new:?}");
-        assert_eq!(Some(new[i].to_bits()), fresh_height(&core, houses[i]).map(f32::to_bits));
-    }
-
-    // The same move with house B kept at its old height: house A keeps its own.
-    core.allocator
-        .set_support_heights(&[(a, old[0]), (b, old[1])], cell);
-    let SimCore {
-        allocator,
-        region_graph,
-        transit_network,
-        heightmap,
-        ..
-    } = &mut core;
-    let environment = BuildingSiteEnvironment {
-        road_surface: &transit_network.roadbed,
-        terrain: heightmap,
-    };
-    let kept = allocator.reseat_support_heights(&[a], cell, region_graph, environment);
-    assert!(kept.is_empty(), "house A keeps its height beside a kept neighbour");
-    assert_eq!(allocator.building_sites[a].support_height_m.to_bits(), old[0].to_bits());
-    let both = allocator.reseat_support_heights(&[a, b], cell, region_graph, environment);
-    assert_eq!(both, vec![(a, old[0]), (b, old[1])]);
-    assert_eq!(
-        [a, b].map(|h| allocator.building_sites[h].support_height_m.to_bits()),
-        new.map(f32::to_bits)
-    );
-}
-
 // A house whose new street and ground leave no allowed height keeps its own, and the stroke
 // stands (`TERRAIN-75`, decision D3): a Strong Raise behind it lifts the ground behind its lot
 // far above the street, which "Roads follow" lifts a little.
@@ -463,6 +412,29 @@ fn a_house_with_no_allowed_height_keeps_it_and_the_stroke_stands() {
     assert_eq!(fresh_height(&core, house), None, "no height is allowed");
     assert_eq!(support(&core, house).to_bits(), old.to_bits());
     assert_pads_level(&mut core, &houses, "release");
+}
+
+// The release resolves the ramps of every site in front of the roads it moved, re-seated or
+// not (`TERRAIN-92`): the house above keeps its height, yet its street moved under its ramps,
+// which are a fresh resolve at once, before any roadbed publication.
+#[test]
+fn a_kept_house_has_fresh_ramps_after_a_roads_follow_release() {
+    let (mut core, houses) = street(along, &[(1.0, 0.5)], None);
+    let house = houses[0];
+    let (old, site) = (support(&core, house), core.allocator.building_sites[house].clone());
+    assert!(!site.ramps.is_empty(), "the house has ramps");
+    let centre = site.lot_footprint_world.iter().copied().sum::<Vector2>() * 0.25;
+    let behind = centre + Vector2::new(0.0, centre.y.signum()) * 69.0;
+    let street = street_bits(&core);
+    assert!(hold(&mut core, TerrainBrushMode::Raise, behind, 100.0, 2.0, 0.6667));
+    assert_ne!(street_bits(&core), street, "the street followed");
+    assert_eq!(support(&core, house).to_bits(), old.to_bits(), "not re-seated");
+    assert_eq!(
+        core.allocator
+            .stale_site_ramps(&core.transit_network.roadbed),
+        Vec::<usize>::new(),
+        "no ramp is stale after the release"
+    );
 }
 
 // A save after a re-seat loads to the same sites, twice (`TERRAIN-75`; the support height is

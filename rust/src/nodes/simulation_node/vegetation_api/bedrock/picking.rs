@@ -123,10 +123,7 @@ impl Ray {
                     }
                     let hit = self.eye + self.dir * t as f32;
                     let p = Vector2::new(hit.x, hit.z);
-                    let mut parcel = false;
-                    core.zoning.parcels.visit_in_bounds(p, p, |lot| {
-                        parcel |= cut::contains(lot.corners(), p);
-                    });
+                    let parcel = core.painted(p.x, p.y);
                     if !parcel && available(core, surface, scratch, p) {
                         self.limit = t;
                     }

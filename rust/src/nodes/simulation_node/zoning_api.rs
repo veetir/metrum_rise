@@ -38,7 +38,7 @@ impl SimulationNode {
     pub fn get_zone_profiles(&self) -> VarArray {
         let core = self.lock_core();
         let mut arr = VarArray::new();
-        for profile in core.zoning.profiles.profiles() {
+        for profile in core.zone_profiles.profiles() {
             let mut dict = VarDictionary::new();
             dict.set("id", GString::from(profile.id.as_str()));
             dict.set("runtime_id", i64::from(profile.runtime_id));
@@ -261,6 +261,7 @@ impl SimulationNode {
                 let corners = PackedVector3Array::from_iter(preview.corners.iter().map(|corner| {
                     Vector3::new(corner.x, preview.support_height_m + 0.08, corner.y)
                 }));
+                let (parcels, lines) = road_tool::core_parcel_highlight(&core, &hover.take);
                 vdict! {
                     "valid": preview.valid,
                     "error": GString::from(preview.rejection.map(message).unwrap_or("")),
@@ -271,7 +272,8 @@ impl SimulationNode {
                     "facing_dir": preview.facing_dir,
                     "part_transforms": part_transforms,
                     "demolish_count": hover.take.buildings.len() as i64,
-                    "demolish_lots": road_tool::core_lot_outlines(&core, &hover.take),
+                    "demolish_parcels": parcels,
+                    "demolish_parcel_lines": lines,
                 }
             }
             Err(rejection) => Self::empty_service_preview_dict(message(rejection)),
@@ -401,8 +403,8 @@ impl SimulationNode {
     }
 
     /// Returns a road-frontage snapped footprint preview for one service building asset, with
-    /// `demolish_count` and `demolish_lots` (four corners per lot, as the road preview's) for the
-    /// zoned land a valid placement takes (`ZONE-11`). A hover: `{"pending": true}` at once
+    /// `demolish_count`, `demolish_parcels` and `demolish_parcel_lines` (as the road preview's)
+    /// for the zoned land a valid placement takes (`ZONE-11`). A hover: `{"pending": true}` at once
     /// while the simulation thread holds the core, and the tool keeps its last preview
     /// (`CODE-25`).
     #[func]
@@ -614,9 +616,9 @@ impl SimulationNode {
     }
 
     /// Quotes area construction and imported daily utilities without committing the polygon,
-    /// validated as its commit will validate it, with `demolish_count` and `demolish_lots` for
-    /// the zoned land it takes (`ZONE-11`). A hover: `{"pending": true}` while the simulation
-    /// thread holds the core.
+    /// validated as its commit will validate it, with `demolish_count`, `demolish_parcels` and
+    /// `demolish_parcel_lines` for the zoned land it takes (`ZONE-11`). A hover:
+    /// `{"pending": true}` while the simulation thread holds the core.
     #[func]
     pub fn get_industry_area_quote(
         &self,
@@ -662,15 +664,19 @@ impl SimulationNode {
                 Ok((preview, cost, utilities))
             });
         match preview {
-            Ok((preview, cost, utilities)) => vdict! {
-                "ok": true,
-                "area_m2": f64::from(preview.area_m2),
-                "area_hectares": f64::from(preview.area_m2) / 10_000.0,
-                "build_cost": cost,
-                "imported_utilities_per_day": f64::from(utilities),
-                "demolish_count": preview.take.buildings.len() as i64,
-                "demolish_lots": road_tool::core_lot_outlines(core, &preview.take),
-            },
+            Ok((preview, cost, utilities)) => {
+                let (parcels, lines) = road_tool::core_parcel_highlight(core, &preview.take);
+                vdict! {
+                    "ok": true,
+                    "area_m2": f64::from(preview.area_m2),
+                    "area_hectares": f64::from(preview.area_m2) / 10_000.0,
+                    "build_cost": cost,
+                    "imported_utilities_per_day": f64::from(utilities),
+                    "demolish_count": preview.take.buildings.len() as i64,
+                    "demolish_parcels": parcels,
+                    "demolish_parcel_lines": lines,
+                }
+            }
             Err(error) => vdict! {
                 "ok": false,
                 "error": GString::from(error.as_str()),
@@ -825,567 +831,5 @@ impl SimulationNode {
         payload.set("queued", true);
         self.lock_terrain_patch_payload_jobs().abandon();
         payload
-    }
-
-    /// Creates or rezones a road-aligned zoning parcel at one world-space point.
-    #[func]
-    pub fn apply_zoning_parcel_at(
-        &mut self,
-        world_x: f32,
-        world_z: f32,
-        target_profile_runtime_id: i32,
-        frontage_cells: i32,
-        depth_cells: i32,
-    ) -> bool {
-        let Ok(runtime_id) = u16::try_from(target_profile_runtime_id) else {
-            return false;
-        };
-        let mut core = self.lock_core();
-        let core = &mut *core;
-        prepare_zoning_site_queries(core);
-        let Some((frontage_m, depth_m)) =
-            zoning_parcel_cell_dimensions(&core.config, frontage_cells, depth_cells)
-        else {
-            return false;
-        };
-        let geometry = if let Some(geometry) = core.zoning.parcel_geometry_at(world_x, world_z) {
-            geometry
-        } else {
-            let Ok(geometry) = core.zoning.preview_parcel_at(
-                world_x,
-                world_z,
-                frontage_m,
-                depth_m,
-                &core.region_graph,
-            ) else {
-                return false;
-            };
-            geometry
-        };
-        if zoning_geometry_feasibility(core, &geometry, runtime_id).is_err() {
-            return false;
-        }
-        let result = core.zoning.place_or_rezone_parcel_at(
-            world_x,
-            world_z,
-            runtime_id,
-            frontage_m,
-            depth_m,
-            &core.region_graph,
-        );
-        match result {
-            Ok(_) => {
-                core.allocator.dirty = true;
-                true
-            }
-            Err(_) => false,
-        }
-    }
-
-    /// Returns preview geometry for a road-aligned zoning parcel.
-    #[func]
-    pub fn get_zoning_parcel_preview(
-        &self,
-        world_x: f32,
-        world_z: f32,
-        target_profile_runtime_id: i32,
-        frontage_cells: i32,
-        depth_cells: i32,
-    ) -> VarDictionary {
-        let mut core = self.lock_core();
-        // A preview readies only the site part of a stale zone index (`ALLOC-05`).
-        core.prepare_site_and_road_reads();
-        let Ok(runtime_id) = u16::try_from(target_profile_runtime_id) else {
-            return VarDictionary::new();
-        };
-        let Some((frontage_m, depth_m)) =
-            zoning_parcel_cell_dimensions(&core.config, frontage_cells, depth_cells)
-        else {
-            return VarDictionary::new();
-        };
-        if let Some(geometry) = core.zoning.parcel_geometry_at(world_x, world_z) {
-            if core
-                .allocator
-                .parcel_geometry_overlaps_explicit_site(&geometry, core.config.zone_cell_m)
-            {
-                return VarDictionary::new();
-            }
-            return zoning_parcel_geometry_dict(&core, &geometry, runtime_id, false, 0);
-        }
-        let Ok(geometry) = core.zoning.preview_parcel_at(
-            world_x,
-            world_z,
-            frontage_m,
-            depth_m,
-            &core.region_graph,
-        ) else {
-            return VarDictionary::new();
-        };
-        if core
-            .allocator
-            .parcel_geometry_overlaps_explicit_site(&geometry, core.config.zone_cell_m)
-        {
-            return VarDictionary::new();
-        }
-        zoning_parcel_geometry_dict(&core, &geometry, runtime_id, false, 0)
-    }
-
-    /// Returns true when one world-space point is inside an authored zoning parcel.
-    #[func]
-    pub fn has_zoning_parcel_at(&self, world_x: f32, world_z: f32) -> bool {
-        self.lock_core().zoning.has_parcel_at(world_x, world_z)
-    }
-
-    /// Returns the parcel profile id at a world-space point, or `-1` when no parcel is present.
-    #[func]
-    pub fn get_zoning_parcel_profile_runtime_id_at(&self, world_x: f32, world_z: f32) -> i32 {
-        self.lock_core()
-            .zoning
-            .parcel_profile_runtime_id_at(world_x, world_z)
-            .map(i32::from)
-            .unwrap_or(-1)
-    }
-
-    /// Returns preview geometry for legal parcels in a road-side parcel drag run.
-    #[func]
-    #[allow(clippy::too_many_arguments)]
-    pub fn get_zoning_parcel_drag_preview(
-        &self,
-        start_x: f32,
-        start_z: f32,
-        end_x: f32,
-        end_z: f32,
-        target_profile_runtime_id: i32,
-        frontage_cells: i32,
-        depth_cells: i32,
-        gap_m: f32,
-    ) -> VarArray {
-        let mut core = self.lock_core();
-        // A preview readies only the site part of a stale zone index (`ALLOC-05`).
-        core.prepare_site_and_road_reads();
-        let Ok(runtime_id) = u16::try_from(target_profile_runtime_id) else {
-            return VarArray::new();
-        };
-        let Some((frontage_m, depth_m)) =
-            zoning_parcel_cell_dimensions(&core.config, frontage_cells, depth_cells)
-        else {
-            return VarArray::new();
-        };
-        let Ok(geometries) = core.zoning.preview_parcel_run_at(
-            start_x,
-            start_z,
-            end_x,
-            end_z,
-            frontage_m,
-            depth_m,
-            gap_m,
-            &core.region_graph,
-        ) else {
-            return VarArray::new();
-        };
-        zoning_parcel_geometries_array(&core, &geometries, runtime_id)
-    }
-
-    /// Returns the road segment under the zoning cursor, or `-1` outside road corridors.
-    #[func]
-    pub fn get_zoning_road_at(&self, world_x: f32, world_z: f32) -> i64 {
-        let core = self.lock_core();
-        core.zoning
-            .road_edge_at(world_x, world_z, &core.region_graph)
-            .map(|edge| edge as i64)
-            .unwrap_or(-1)
-    }
-
-    /// Returns both-side road zoning geometry with the same site feasibility as commit.
-    #[func]
-    pub fn get_zoning_road_preview_packed(
-        &self,
-        edge_idx: i64,
-        target_profile_runtime_id: i32,
-        frontage_cells: i32,
-        depth_cells: i32,
-        gap_m: f32,
-    ) -> VarDictionary {
-        let mut core = self.lock_core();
-        // A preview readies only the site part of a stale zone index (`ALLOC-05`).
-        core.prepare_site_and_road_reads();
-        let (Ok(edge_idx), Ok(runtime_id)) = (
-            usize::try_from(edge_idx),
-            u16::try_from(target_profile_runtime_id),
-        ) else {
-            return VarDictionary::new();
-        };
-        let Some((frontage_m, depth_m)) =
-            zoning_parcel_cell_dimensions(&core.config, frontage_cells, depth_cells)
-        else {
-            return VarDictionary::new();
-        };
-        match core.zoning.preview_parcels_on_road(
-            edge_idx,
-            frontage_m,
-            depth_m,
-            gap_m,
-            &core.region_graph,
-        ) {
-            Ok(geometries) => zoning_parcel_geometries_packed_dict(&core, &geometries, runtime_id),
-            Err(_) => {
-                let mut payload = VarDictionary::new();
-                payload.set("reason", "No available zoning lots on this road");
-                payload
-            }
-        }
-    }
-
-    /// Immediately zones the valid lots on both sides of the road currently under the cursor.
-    /// Re-picks and validates under one lock so a stale hover cannot commit an old edge ID.
-    #[func]
-    pub fn apply_zoning_road_at(
-        &mut self,
-        world_x: f32,
-        world_z: f32,
-        target_profile_runtime_id: i32,
-        frontage_cells: i32,
-        depth_cells: i32,
-        gap_m: f32,
-    ) -> bool {
-        let Ok(runtime_id) = u16::try_from(target_profile_runtime_id) else {
-            return false;
-        };
-        let mut core = self.lock_core();
-        let core = &mut *core;
-        prepare_zoning_site_queries(core);
-        let Some(edge_idx) = core
-            .zoning
-            .road_edge_at(world_x, world_z, &core.region_graph)
-        else {
-            return false;
-        };
-        let Some((frontage_m, depth_m)) =
-            zoning_parcel_cell_dimensions(&core.config, frontage_cells, depth_cells)
-        else {
-            return false;
-        };
-        let Ok(geometries) = core.zoning.preview_parcels_on_road(
-            edge_idx,
-            frontage_m,
-            depth_m,
-            gap_m,
-            &core.region_graph,
-        ) else {
-            return false;
-        };
-        let geometries = zoning_buildable_geometries(core, geometries, runtime_id);
-        match core
-            .zoning
-            .place_prevalidated_parcel_geometries(geometries, runtime_id)
-        {
-            Ok(ids) if !ids.is_empty() => {
-                core.allocator.dirty = true;
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// Returns packed preview geometry for legal parcels in a road-side parcel drag run.
-    #[func]
-    #[allow(clippy::too_many_arguments)]
-    pub fn get_zoning_parcel_drag_preview_packed(
-        &self,
-        start_x: f32,
-        start_z: f32,
-        end_x: f32,
-        end_z: f32,
-        target_profile_runtime_id: i32,
-        frontage_cells: i32,
-        depth_cells: i32,
-        gap_m: f32,
-    ) -> VarDictionary {
-        let mut core = self.lock_core();
-        // A preview readies only the site part of a stale zone index (`ALLOC-05`).
-        core.prepare_site_and_road_reads();
-        let Ok(runtime_id) = u16::try_from(target_profile_runtime_id) else {
-            return VarDictionary::new();
-        };
-        let Some((frontage_m, depth_m)) =
-            zoning_parcel_cell_dimensions(&core.config, frontage_cells, depth_cells)
-        else {
-            return VarDictionary::new();
-        };
-        let Ok(geometries) = core.zoning.preview_parcel_run_at(
-            start_x,
-            start_z,
-            end_x,
-            end_z,
-            frontage_m,
-            depth_m,
-            gap_m,
-            &core.region_graph,
-        ) else {
-            return VarDictionary::new();
-        };
-        if geometries.is_empty() {
-            return VarDictionary::new();
-        }
-        zoning_parcel_geometries_packed_dict(&core, &geometries, runtime_id)
-    }
-
-    /// Returns packed preview geometry for existing parcels touched by a zoning paint stroke.
-    #[func]
-    pub fn get_zoning_parcel_rezone_drag_preview_packed(
-        &self,
-        start_x: f32,
-        start_z: f32,
-        end_x: f32,
-        end_z: f32,
-        target_profile_runtime_id: i32,
-    ) -> VarDictionary {
-        let mut core = self.lock_core();
-        // A preview readies only the site part of a stale zone index (`ALLOC-05`).
-        core.prepare_site_and_road_reads();
-        let Ok(runtime_id) = u16::try_from(target_profile_runtime_id) else {
-            return VarDictionary::new();
-        };
-        if core
-            .zoning
-            .profiles
-            .profile_by_runtime_id(runtime_id)
-            .is_none()
-            && runtime_id != 0
-        {
-            return VarDictionary::new();
-        }
-        let geometries = core
-            .zoning
-            .preview_rezone_stroke(start_x, start_z, end_x, end_z);
-        if geometries.is_empty() {
-            return VarDictionary::new();
-        }
-        zoning_parcel_geometries_packed_dict(&core, &geometries, runtime_id)
-    }
-
-    /// Creates legal parcels in a road-side parcel drag run.
-    #[func]
-    #[allow(clippy::too_many_arguments)]
-    pub fn apply_zoning_parcel_drag(
-        &mut self,
-        start_x: f32,
-        start_z: f32,
-        end_x: f32,
-        end_z: f32,
-        target_profile_runtime_id: i32,
-        frontage_cells: i32,
-        depth_cells: i32,
-        gap_m: f32,
-    ) -> bool {
-        let Ok(runtime_id) = u16::try_from(target_profile_runtime_id) else {
-            return false;
-        };
-        let mut core = self.lock_core();
-        let core = &mut *core;
-        prepare_zoning_site_queries(core);
-        let Some((frontage_m, depth_m)) =
-            zoning_parcel_cell_dimensions(&core.config, frontage_cells, depth_cells)
-        else {
-            return false;
-        };
-        let Ok(geometries) = core.zoning.preview_parcel_run_at(
-            start_x,
-            start_z,
-            end_x,
-            end_z,
-            frontage_m,
-            depth_m,
-            gap_m,
-            &core.region_graph,
-        ) else {
-            return false;
-        };
-        let geometries = zoning_buildable_geometries(core, geometries, runtime_id);
-        let result = core
-            .zoning
-            .place_prevalidated_parcel_geometries(geometries, runtime_id);
-        match result {
-            Ok(ids) if !ids.is_empty() => {
-                core.allocator.dirty = true;
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// Rezones every existing parcel touched by a world-space zoning paint stroke.
-    #[func]
-    pub fn apply_zoning_parcel_rezone_drag(
-        &mut self,
-        start_x: f32,
-        start_z: f32,
-        end_x: f32,
-        end_z: f32,
-        target_profile_runtime_id: i32,
-    ) -> bool {
-        let Ok(runtime_id) = u16::try_from(target_profile_runtime_id) else {
-            return false;
-        };
-        let mut core = self.lock_core();
-        let core = &mut *core;
-        prepare_zoning_site_queries(core);
-        let geometries = core
-            .zoning
-            .preview_rezone_stroke(start_x, start_z, end_x, end_z);
-        let geometries = zoning_buildable_geometries(core, geometries, runtime_id);
-        if geometries.is_empty() {
-            return false;
-        }
-        let result = core
-            .zoning
-            .rezone_prevalidated_parcel_geometries(&geometries, runtime_id);
-        match result {
-            Ok(ids) if !ids.is_empty() => {
-                core.allocator.dirty = true;
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// Returns exact dependency epochs for invalidating retained zoning previews.
-    #[func]
-    pub fn get_zoning_site_dependencies(&self) -> PackedInt64Array {
-        let core = self.lock_core();
-        [
-            core.road_tool_surface_generation,
-            core.heightmap.source_generation(),
-            core.heightmap.source_generation(),
-            core.transit_network.roadbed.generation(),
-            core.allocator.building_ref_revision(),
-            core.allocator.registry.revision(),
-            core.zoning.overlay_revision(),
-            core.zoning.overlay_occupancy_revision(),
-        ]
-        .into_iter()
-        .map(|v| v as i64)
-        .collect()
-    }
-
-    /// Returns committed zoning parcels for the Godot overlay mesh.
-    #[func]
-    pub fn get_zoning_parcels_overlay(&self) -> VarArray {
-        let core = self.lock_core();
-        let mut arr = VarArray::new();
-        for parcel in core.zoning.parcels() {
-            let geometry = crate::simulation::zoning::ParcelGeometry {
-                edge_idx: parcel.edge_idx(),
-                side: parcel.side(),
-                frontage_center_t: parcel.frontage_center_t(),
-                frontage_m: parcel.frontage_m(),
-                depth_m: parcel.depth_m(),
-                front_center: parcel.front_center(),
-                center: parcel.center(),
-                tangent: parcel.tangent(),
-                normal: parcel.normal(),
-                corners: parcel.corners(),
-                aabb_min: parcel.aabb_min(),
-                aabb_max: parcel.aabb_max(),
-                corner_roads: Default::default(),
-            };
-            let dict = zoning_parcel_geometry_dict(
-                &core,
-                &geometry,
-                parcel.zone_profile_runtime_id(),
-                parcel.occupied_building().is_some(),
-                parcel.id().raw(),
-            );
-            arr.push(&dict.to_variant());
-        }
-        arr
-    }
-
-    /// Returns the revision that changes whenever zoning overlay geometry or profiles change.
-    #[func]
-    pub fn get_zoning_overlay_revision(&self) -> i64 {
-        let revision = self.snapshot.read().unwrap().zoning_overlay_revision;
-        i64::try_from(revision).unwrap_or(i64::MAX)
-    }
-
-    /// Returns the revision that changes whenever zoning occupancy affects overlay coloring.
-    #[func]
-    pub fn get_zoning_overlay_occupancy_revision(&self) -> i64 {
-        let revision = self
-            .snapshot
-            .read()
-            .unwrap()
-            .zoning_overlay_occupancy_revision;
-        i64::try_from(revision).unwrap_or(i64::MAX)
-    }
-
-    /// Returns committed zoning parcel buffers without waiting when the simulation is busy.
-    #[func]
-    pub fn try_get_zoning_parcels_overlay_packed(&self) -> VarDictionary {
-        let mut dict = VarDictionary::new();
-        dict.set("busy", true);
-        let Some(mut core) = self.try_lock_core() else {
-            return dict;
-        };
-        // The corners stand on the graded surface, which reads the site index.
-        core.prepare_site_queries();
-        let revision = core.zoning.overlay_revision();
-        let occupancy_revision = core.zoning.overlay_occupancy_revision();
-        let parcel_count = core.zoning.parcels().len();
-        let mut triangle_vertices = PackedVector3Array::new();
-        let mut triangle_colors = PackedColorArray::new();
-        let mut line_vertices = PackedVector3Array::new();
-        let mut line_colors = PackedColorArray::new();
-
-        for parcel in core.zoning.parcels() {
-            let geometry = crate::simulation::zoning::ParcelGeometry {
-                edge_idx: parcel.edge_idx(),
-                side: parcel.side(),
-                frontage_center_t: parcel.frontage_center_t(),
-                frontage_m: parcel.frontage_m(),
-                depth_m: parcel.depth_m(),
-                front_center: parcel.front_center(),
-                center: parcel.center(),
-                tangent: parcel.tangent(),
-                normal: parcel.normal(),
-                corners: parcel.corners(),
-                aabb_min: parcel.aabb_min(),
-                aabb_max: parcel.aabb_max(),
-                corner_roads: Default::default(),
-            };
-            let corners = zoning_parcel_surface_corners(&core, &geometry);
-            let color = zoning_parcel_color(
-                &core,
-                parcel.zone_profile_runtime_id(),
-                parcel.occupied_building().is_some(),
-            );
-            for corner_idx in [0_usize, 1, 2, 0, 2, 3] {
-                triangle_vertices.push(corners[corner_idx]);
-                triangle_colors.push(color);
-            }
-            let line_color = Color::from_rgba(color.r, color.g, color.b, 0.9);
-            for corner_idx in 0..4 {
-                line_vertices.push(corners[corner_idx]);
-                line_vertices.push(corners[(corner_idx + 1) % 4]);
-                line_colors.push(line_color);
-                line_colors.push(line_color);
-            }
-        }
-
-        dict.set("busy", false);
-        dict.set("revision", i64::try_from(revision).unwrap_or(i64::MAX));
-        dict.set(
-            "occupancy_revision",
-            i64::try_from(occupancy_revision).unwrap_or(i64::MAX),
-        );
-        dict.set(
-            "parcel_count",
-            i64::try_from(parcel_count).unwrap_or(i64::MAX),
-        );
-        dict.set("triangle_vertices", triangle_vertices);
-        dict.set("triangle_colors", triangle_colors);
-        dict.set("line_vertices", line_vertices);
-        dict.set("line_colors", line_colors);
-        dict
     }
 }

@@ -2,8 +2,7 @@
 
 //! Shared, bounded site feasibility for demand and non-mutating zoning checks.
 
-mod zoning;
-
+use crate::simulation::zoning::ZoningProfileRegistry;
 use super::*;
 use crate::simulation::network::roadbed::PieceId;
 use crate::simulation::terrain::TerrainSourceCapture;
@@ -17,6 +16,10 @@ pub(crate) struct BuildingSiteEnvironment<'a> {
     pub(crate) road_surface: &'a RoadbedSystem,
     /// Current source and engineered visual terrain.
     pub(crate) terrain: &'a TerrainSystem,
+    /// The parcel book, adopted, when growth reads painted land (`PARCEL-08` round G2,
+    /// `docs/parcels.md` section 19.3 "a growth hour"); `None` reads cell lots alone, as every
+    /// fixture without paint and every path that places no new building does.
+    pub(crate) parcels: Option<&'a crate::simulation::parcels::book::ParcelBook>,
 }
 
 type Bounds = (f32, f32, f32, f32);
@@ -33,6 +36,9 @@ struct PoseKey {
     profile: u16,
     width: usize,
     depth: usize,
+    // a generated plot's choice (a house's drive side, a shop's 0), whose Driveways the solve
+    // reads: 0 none, else its byte + 1 (`docs/parcels.md` section 21.2)
+    drive: u8,
     bits: [u32; 6],
 }
 
@@ -40,12 +46,13 @@ impl PoseKey {
     fn new(p: &ResolvedPlacement) -> Self {
         Self {
             replaced_building: p.replaced_building,
-            parcel: p.parcel_id,
+            parcel: p.parcel_id.raw(),
             edge: p.edge_idx,
             side: p.side,
             profile: p.zone_profile_runtime_id,
             width: p.width_cells,
             depth: p.depth_cells,
+            drive: p.plot_choice.map_or(0, |choice| choice.byte() + 1),
             bits: [
                 p.center_2d.x.to_bits(),
                 p.center_2d.y.to_bits(),
@@ -213,9 +220,15 @@ const SITE_CACHE_SHARDS: usize = 32;
 pub(crate) struct SiteFeasibilityCache {
     entries: [Mutex<HashMap<String, HashMap<PoseKey, CachedSite>>>; SITE_CACHE_SHARDS],
     previews: Mutex<HashMap<String, HashMap<PoseKey, CachedSite>>>,
-    zoning: zoning::ZoningSiteCache,
+    // Whether a solve of free land of the parcel system may be cached (round G2): the parcel
+    // scan's prune walks the cache only then, so a city with nothing painted pays nothing.
+    free_land: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     solves: std::sync::atomic::AtomicU64,
+    // A test's ground (round NP2): every site solve of a placement centred on one of these
+    // points refuses, as a slope refuses one, without a ladder.
+    #[cfg(test)]
+    refused_at: Mutex<Vec<godot::prelude::Vector2>>,
 }
 
 impl SiteFeasibilityCache {
@@ -298,6 +311,9 @@ impl BuildingAllocator {
             .prepare_site_support(p, &[], graph, env.road_surface, env.terrain, &mut read)
             .map(|()| p.support_height_m);
         let dependencies = Arc::new(Dependencies::capture(self, p, env, read));
+        if let LandKind::Free(_) = LandId::from_raw(key.parcel).kind() {
+            (self.site_feasibility.free_land).store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         let mut cache = self.site_feasibility.poses(key).lock().unwrap();
         let poses = cache.entry(p.asset_id.clone()).or_default();
         // Cursor previews have no persistent identity. Bound their memoization separately.
@@ -315,52 +331,12 @@ impl BuildingAllocator {
         verdict
     }
 
-    /// Drops results for removed, occupied, rezoned or reattached parcels during hourly
-    /// collection, and poses that are no longer where the asset's plot stands on its lot
-    /// (`ZONE-21`: a trimmed plot follows its neighbouring cells). O(cached poses), plus the
-    /// plot's road test for each pose of an asset smaller than its lot.
-    pub(crate) fn prune_site_feasibility(&self, zoning: &ZoningSystem, graph: &RegionGraph) {
-        self.site_feasibility.zoning.prune(zoning);
+    /// Drops the cached poses of assets the registry no longer holds, during hourly
+    /// collection; the free parcels' poses are otherwise the parcel scan's to prune
+    /// ([`Self::prune_parcel_site_feasibility`]). O(cached assets).
+    pub(crate) fn prune_site_feasibility(&self) {
         for shard in &self.site_feasibility.entries {
-            shard.lock().unwrap().retain(|asset, poses| {
-                let Some(building) = self
-                    .registry
-                    .get(asset)
-                    .and_then(|e| e.manifest.building.as_ref())
-                else {
-                    return false;
-                };
-                poses.retain(|key, _| {
-                    if key.width != building.lot_width_cells as usize
-                        || key.depth != building.lot_depth_cells as usize
-                    {
-                        return false;
-                    }
-                    zoning.parcel_by_raw_id(key.parcel).is_some_and(|p| {
-                        p.is_available()
-                            && p.zone_profile_runtime_id() == key.profile
-                            && zoning
-                                .building_plot(p, key.width, key.depth, graph)
-                                .is_some_and(|plot| {
-                                    let g = plot.geometry;
-                                    let center = g.front_center
-                                        + g.normal
-                                            * (key.depth as f32
-                                                * f32::from_bits(key.bits[5])
-                                                * 0.5);
-                                    let facing = -g.normal;
-                                    g.edge_idx == key.edge
-                                        && g.side == key.side
-                                        && g.frontage_center_t.to_bits() == key.bits[4]
-                                        && center.x.to_bits() == key.bits[0]
-                                        && center.y.to_bits() == key.bits[1]
-                                        && facing.x.to_bits() == key.bits[2]
-                                        && facing.y.to_bits() == key.bits[3]
-                                })
-                    })
-                });
-                !poses.is_empty()
-            });
+            (shard.lock().unwrap()).retain(|asset, _| self.registry.get(asset).is_some());
         }
         self.site_feasibility
             .previews
@@ -369,11 +345,66 @@ impl BuildingAllocator {
             .retain(|asset, _| self.registry.get(asset).is_some());
     }
 
+    /// Drops the cached solves of free land of the parcel system (round G2) that the parcel
+    /// scan of the zone `only` (every zone for `None`) no longer read: `lands`, the free keys it
+    /// read. The cache stays exact without it (every verdict is checked against what it read);
+    /// this bounds it by the free parcels of the painted blocks. `O(L log L + cached poses)`
+    /// while any solve of free land may be cached; `O(1)` otherwise (nothing ever painted, or
+    /// every such solve pruned).
+    pub(crate) fn prune_parcel_site_feasibility(
+        &self,
+        lands: &[u64],
+        only: Option<crate::simulation::zoning::ZoneType>,
+        profiles: &ZoningProfileRegistry,
+    ) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if !self.site_feasibility.free_land.load(Relaxed) {
+            return;
+        }
+        let mut lands = lands.to_vec();
+        lands.sort_unstable();
+        let read = |key: &PoseKey| {
+            let LandKind::Free(_) = LandId::from_raw(key.parcel).kind() else {
+                return true;
+            };
+            let zone = profiles
+                .profile_by_runtime_id(key.profile)
+                .map(|profile| profile.zone_type);
+            only.is_some_and(|only| zone != Some(only))
+                || lands.binary_search(&LandId::from_raw(key.parcel).raw()).is_ok()
+        };
+        let mut left = false;
+        for shard in &self.site_feasibility.entries {
+            shard.lock().unwrap().retain(|_, poses| {
+                poses.retain(|key, _| read(key));
+                left |= (poses.keys())
+                    .any(|key| matches!(LandId::from_raw(key.parcel).kind(), LandKind::Free(_)));
+                !poses.is_empty()
+            });
+        }
+        self.site_feasibility.free_land.store(left, Relaxed);
+    }
+
     #[cfg(test)]
     pub(crate) fn site_feasibility_solve_count(&self) -> u64 {
         self.site_feasibility
             .solves
             .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// A test's ground (round NP2): every later site solve of a placement centred within 1 mm
+    /// of `at` refuses with `WallsOnRoad` (a refusal no ladder climbs), on the scan's cached
+    /// solves and the landing's alike. Set it before the place is first solved.
+    #[cfg(test)]
+    pub(crate) fn refuse_sites_at(&self, at: godot::prelude::Vector2) {
+        self.site_feasibility.refused_at.lock().unwrap().push(at);
+    }
+
+    // Whether the test's ground refuses a site centred at `at` (`refuse_sites_at`).
+    #[cfg(test)]
+    pub(super) fn site_refused_at(&self, at: godot::prelude::Vector2) -> bool {
+        (self.site_feasibility.refused_at.lock().unwrap().iter())
+            .any(|p| p.distance_to(at) < 0.001)
     }
 }
 
@@ -448,6 +479,7 @@ mod tests {
                         BuildingSiteEnvironment {
                             road_surface,
                             terrain: &terrain,
+                            parcels: None,
                         },
                     )
                 };

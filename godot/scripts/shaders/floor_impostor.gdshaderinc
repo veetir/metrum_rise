@@ -11,7 +11,6 @@
 #include "res://scripts/shaders/floor_fade.gdshaderinc"
 #include "res://scripts/shaders/terrain_brush.gdshaderinc"
 #include "res://scripts/shaders/vegetation_brush.gdshaderinc"
-#include "res://scripts/shaders/zoning_ground.gdshaderinc"
 
 // Far draw origin, child width and 16 resident bits (zero width on individual cards).
 instance uniform vec4 floor_children = vec4(0.0);
@@ -293,9 +292,6 @@ void fragment() {
 	ALPHA_SCISSOR_THRESHOLD = 0.4;
 	// The zoning overlay and brush footprint the ground and grass draw: the floor covers the
 	// ground, so it carries them too.
-	if (zoning_mask_enabled) {
-		apply_zoning_ground(zoning_at, CAMERA_POSITION_WORLD, ALBEDO, EMISSION);
-	}
 	if (vegetation_brush_enabled) {
 		apply_vegetation_brush(brush_xz, ALBEDO, EMISSION);
 	}

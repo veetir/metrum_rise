@@ -20,7 +20,6 @@ use super::core::{
 };
 use crate::debug_log;
 use crate::simulation::network::graph::RegionGraphUndoDelta;
-use crate::simulation::zoning::CellPaintUndo;
 use crate::simulation::network::graph::{Edge, RegionGraph};
 use crate::simulation::network::pockets::{
     PocketApplied, PocketDependentsUndo, PocketEndView, PocketPlan, PocketRequest, PocketState,
@@ -164,7 +163,7 @@ impl SimCore {
         batch: Option<&mut HashSet<usize>>,
     ) -> bool {
         // A commit's deferred lots first: this edit reads or writes them (`ROAD-68-G` part 7).
-        self.adopt_pending_cell_lots();
+        self.adopt_book_and_seal_take();
         // The take reads the explicit sites through the site index, as a stroke's commit does.
         self.allocator
             .prepare_building_site_query_index(self.config.zone_cell_m);
@@ -196,20 +195,15 @@ impl SimCore {
             .chain(changed.iter().copied())
             .chain(applied.edges())
             .collect();
-        // The frontage moves with the split: the pair's lots and its neighbours' mouths, the
-        // region whose paint the take releases (`ZONE-14`).
-        let regeneration = self
-            .zoning
-            .mark_cell_lots_for_roads(&self.region_graph, affected.iter().copied());
         // The land the pocket covers, before the dependents move (its journal then holds only
         // the buildings that stay) and before the lanes rebuild (`ZONE-10`).
-        let erased = self.take_land_for_edit(take, Some(&regeneration));
-        let erased_paint = erased.is_some();
+        let crate::nodes::sim::editing::TakenLand { buildings: taken } =
+            self.take_land_for_edit(take);
         let nodes: HashSet<u32> = nodes.into_iter().chain(applied.transition).collect();
         let dependents = migrate_pocket_dependents(
             &self.region_graph,
             &applied,
-            &self.zoning,
+            self.config.zone_cell_m,
             &mut self.allocator,
         );
         self.transit_network
@@ -225,7 +219,8 @@ impl SimCore {
         } else {
             crate::thread_pools::install(|| self.restore_lanes_locally(&affected, &nodes));
         }
-        self.push_pocket_undo(checkpoint, dependents, erased);
+        self.push_pocket_undo(checkpoint, dependents);
+        self.keep_taken_buildings(taken);
         // The record keeps the charge, which undo refunds (U5).
         if verdict.cost_delta > 0.0 {
             self.charge_undoable_build_cost(verdict.cost_delta);
@@ -238,9 +233,6 @@ impl SimCore {
         if batched {
             self.rebuild_network_surface_terrain_internal_with_entrance_rebuild(false);
         }
-        if erased_paint {
-            self.plan_lots_after_erase();
-        }
         true
     }
 
@@ -251,7 +243,7 @@ impl SimCore {
         &mut self,
         request: PocketRequest,
     ) -> Result<PocketVerdict, RoadRejection> {
-        self.adopt_pending_cell_lots();
+        self.adopt_book_and_seal_take();
         self.try_pocket_edit(request).map(|tried| tried.verdict)
     }
 
@@ -265,13 +257,12 @@ impl SimCore {
     }
 
     // The pocket edit's undo record: the graph checkpoint (whole records; the transition and
-    // second edge an add appended drop past the original counts), the dependents journal and the
-    // paint the land take erased (`ZONE-10`).
+    // second edge an add appended drop past the original counts) and the dependents journal
+    // (`ZONE-10`).
     pub(super) fn push_pocket_undo(
         &mut self,
         checkpoint: RegionGraphUndoDelta,
         dependents: PocketDependentsUndo,
-        cells: Option<CellPaintUndo>,
     ) {
         self.push_undo_snapshot(SimulationSnapshot {
             roadbed: None,
@@ -279,12 +270,10 @@ impl SimCore {
             terrain: None,
             water: None,
             trans_graph: Some(checkpoint),
-            zoning: None,
-            cells,
-            alignments: None,
             runtime: Some(SimulationRuntimeSnapshot::RoadDependents(dependents)),
             group: 0,
             charged: 0.0,
+            taken: Default::default(),
         });
     }
 }

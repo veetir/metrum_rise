@@ -82,9 +82,6 @@ fn settle(
     assert!(core.acknowledge_network_render_generation(core.cached_road_mesh_generation));
     loop {
         let frame = core.step_frame(FRAME_DT_S);
-        if let Some(publication) = core.take_adopted_road_tool_view() {
-            published.publish(publication);
-        }
         if !frame.routing_held {
             break;
         }
@@ -112,11 +109,11 @@ fn singles(core: &mut SimCore) -> Vec<serde_json::Value> {
             let commit_ms = start.elapsed().as_secs_f64() * 1e3;
             assert!(outcome.committed, "{}", outcome.rejection_reason);
             let m = &core.last_road_edit_metrics;
-            let tail_ms = m.mesh_ms + m.snapshot_ms + m.routing_ms + m.lots_spawn_ms;
+            let tail_ms = m.mesh_ms + m.snapshot_ms + m.routing_ms;
             let row = serde_json::json!({"commit_ms": commit_ms, "tail_ms": tail_ms,
                 "core_ms": commit_ms - tail_ms, "mesh_ms": m.mesh_ms,
                 "snapshot_ms": m.snapshot_ms, "routing_ms": m.routing_ms,
-                "lots_spawn_ms": m.lots_spawn_ms, "core_parts": core_parts(m)});
+                "core_parts": core_parts(m)});
             settle(core, &published, outcome.road_snapshot);
             row
         })
@@ -145,6 +142,7 @@ fn batch(core: &mut SimCore) -> serde_json::Value {
     );
     let times = batch.times;
     settle(core, &published, batch.outcome.road_snapshot);
+    super::commit_locality::audit_after_commit(core);
     let dry = times.dry_parts;
     serde_json::json!({"batch_ms": batch_ms, "dry_run_ms": times.dry_run_ms,
         "core_ms": times.core_ms, "tail_ms": times.tail_ms, "reused": times.reused,
@@ -154,9 +152,8 @@ fn batch(core: &mut SimCore) -> serde_json::Value {
         "core_parts": times.core_parts, "tail_parts": times.tail_parts})
 }
 
-// The network products the strokes leave: live edges' ends and geometry, the roadbed's pieces,
-// the cells and the parcels.
-fn network_products(core: &SimCore, edges_before: usize, nodes_before: u32) -> [u64; 4] {
+// The network products the strokes leave: live edges' ends and geometry, the roadbed's pieces.
+fn network_products(core: &SimCore, edges_before: usize, nodes_before: u32) -> [u64; 2] {
     let edges: Vec<_> = core
         .region_graph
         .edges()
@@ -181,8 +178,6 @@ fn network_products(core: &SimCore, edges_before: usize, nodes_before: u32) -> [
     [
         debug_hash(&edges),
         debug_hash(&(spans, nodes)),
-        core.zoning.cells.state_digest(),
-        debug_hash(core.zoning.parcels()),
     ]
 }
 
@@ -263,7 +258,7 @@ fn benchmark_populated_batch_commit() {
 #[test]
 #[ignore = "release ROAD-112 round F batch locality; builds each tier's neighbourhood and background outside timing"]
 fn benchmark_batch_locality() {
-    super::contract::timing_mode();
+    super::commit_locality::locality_mode();
     let tiers: Vec<usize> = std::env::var("METRUM_LOCALITY_TIERS")
         .map(|value| {
             value
@@ -273,12 +268,12 @@ fn benchmark_batch_locality() {
         })
         .unwrap_or_else(|_| vec![0, 1_000, 10_000, 30_000]);
     let mut reference = None;
-    for background in tiers {
+    for &background in &tiers {
         let mut core = super::zoned_city_in_world(
             super::commit_locality::NEIGHBOURHOOD_SIDE_M,
             super::commit_locality::WORLD_M,
         );
-        super::commit_locality::add_background(&mut core, background);
+        super::commit_locality::add_background(&mut core, background, &tiers);
         let edges_before = core.region_graph.edge_count();
         let lines = branches(&core);
         let times = batch(&mut core);

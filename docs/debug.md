@@ -288,6 +288,10 @@ control. Per-stroke messages come only from refused roads.
   on, each stalled car.
 - Every [trip failure](#trip-failures) logs why and what happens next, folded into a summary per
   minute past 20 per place or 200 in total.
+- A zoning drag whose stretch gives no parcel because its cut failed logs the cause and the
+  blocks at the release (`zoning: a <land use> stretch gave no parcel, its cut failed (<cause>)
+  in blocks [...]`; [`parcels.md` 20.20](parcels.md#2020-as-built-round-f6)). The player reads
+  only "no parcel could be cut here".
 
 Godot calls loggers from any thread. The logger keeps no state and forwards to the thread-safe
 Rust log.
@@ -712,6 +716,17 @@ A Godot test must hold there:
   that needs the answer does not poll for it: it passes `wait` as the game's one-shot input
   does, and the call waits for the core. `debug_hold_core` makes the simulation thread hold the
   core until a call waits for it, for tests of exactly that (`core_busy_input_test`).
+- A test that reads a tool's or a renderer's answer drives it until the answer is settled. A
+  hover, a quote, a drag check, the select tool's junction dots and outline and the junction
+  overlay have no `wait`: while the core is held they keep their last answer and the next frame
+  asks again. A test that switched the tool's processing off calls the same update again on later
+  frames until the tool holds an answer (its pending flag clears, its label shows, its generation
+  is set), under a deadline that fails with a clear `_expect`, then makes its assertions. A read
+  the test makes itself (`get_*_placement_preview`, `get_industry_area_quote`,
+  `validate_field_polygon`, `try_get_*`) is asked again while it answers `pending` or `busy`.
+- A road commit's answer (`get_road_commit_result`) comes before the simulation frame that
+  publishes its render generation. A test whose next step reads what is drawn waits until
+  `get_network_render_generation()` reaches the answer's `generation`.
 - Work that finishes on another thread can finish before the first frame under load, so a test
   may close what it opened in the same frame. A deferred call that takes a node must accept a
   freed one: an untyped parameter checked with `is_instance_valid`, or the call deferred on the
@@ -750,7 +765,17 @@ rule for game code (`CODE-25`):
   the end of any frame that changed it, into an O(1) slot the context reads. The ring's click asks
   the core. The service and industry building hovers, the industry area quote and the field
   editor's check try-lock the core and answer `pending` while it is held; the tools keep their last
-  ghost, outline and label. Such a hover readies only the site part of a stale site index, so when
+  ghost, outline and label and ask again on the next frame. The field editor asks again while its
+  check is pending even when the pointer has stopped (round `FT`): it used to ask only on a motion,
+  so a pointer that stopped on a pending check kept the previous point's hint and outline until
+  the release. The zoning drag (round F3) asks again on the next frame for a move whose hover a
+  held core answered with `false`, and polls `paint_preview` each frame while its answer says
+  `pending`; a test waits on that flag in the tool's last answer. Its hover (round F4) asks
+  `paint_hover` at most once a frame after a pointer move, under a try-lock: a held core (the
+  ground query's `false` or the hover's `busy`) is asked again on the next frame, an unchanged
+  answer lays nothing, and a test waits until the tool stops processing. The paint tool's rest comes once, so its pointer waits for the core as the reason
+  query after it does (round `FT`: it read a held core as no ground and said nothing until the
+  pointer moved). Such a hover readies only the site part of a stale site index, so when
   it runs never changes the simulation's order
   ([`building_allocator.md`](building_allocator.md#indices-and-vacancy-rules)).
   `core_busy_input_test` holds the core through a ring hover and a building hover:
@@ -984,6 +1009,13 @@ available in every build and scene.
     backdrop cell, or nothing (sky). The backdrop's cells lie beyond the distance haze's end
     whenever they lie outside the wanted square (the haze ends at the square's radius), so a cell
     counted in view there shows as haze.
+  - `paint` turns zoning by street on or off (`PARCEL-09`, the parcel system's tool,
+    [`parcels.md` 20.6](parcels.md#206-the-tool)): it opens the Zoning palette with the tool, as
+    its "Zone by street" tile does, and gives Zoning back to the cell tool when the tool runs. The
+    tool is the zoning drag ([`parcels.md` 20.16](parcels.md#2016-as-built-round-f3) to
+    [20.18](parcels.md#2018-as-built-round-f5)): Street (press by a street and drag along it) or
+    Block (click inside a block); the controls show the stretch's length and Rust's words. The
+    command keeps its name from the paint tool, which round F5 removed.
   - `dump`
   - `clear`
 - **Copy** puts the visible, filtered lines on the clipboard.
@@ -1262,7 +1294,10 @@ Removed debug aliases:
 ### Import Cache Check
 
 Before Godot starts, every launch mode checks the import cache of each source image and model
-under `godot/assets` and `godot/bootstrap` (`png`, `jpg`, `jpeg`, `exr`, `hdr`, `glb`, `gltf`).
+under `godot/assets`, `godot/bootstrap` and `godot/tests/fixtures` (`png`, `jpg`, `jpeg`, `exr`,
+`hdr`, `glb`, `gltf`). The test fixtures are checked because a rendered test loads them as
+imported resources: in a checkout that had never imported them, the garden plants' test found no
+scene to load.
 The first asset in `find` order whose `.import` is missing, whose content changed since Godot
 imported it, or whose `.import` names a `res://.godot/imported/...` output that is not a file
 triggers one `godot --headless --import`.

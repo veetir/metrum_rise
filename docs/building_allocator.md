@@ -41,7 +41,11 @@ This document owns the allocator-side contracts. It does not own:
 Daily settlement passes one elapsed day. Immediate no-building road edits pass zero: they remove
 invalid attachments immediately without consuming unrelated buildings' rezoning grace. The first
 incompatible-zone detection starts three full grace days; subsequent daily calls consume one each.
-Restoring compatible zoning clears the pending state even when no day has elapsed. Missing assets
+Restoring compatible zoning clears the pending state even when no day has elapsed. A building on
+a built parcel of the parcel book is compatible while the land use painted at the centre of its
+building rectangle accepts its asset ([`parcels.md` 19.24](parcels.md#1924-as-built-round-g3)):
+the daily phase and the removal queue read the paint; editing paths' maintenance holds no book
+and leaves such a building's grace as it stands. Missing assets
 (an asset whose lot no longer matches the building's counts as missing, `BUILD-08`),
 parcels, deleted roads and roads that disallow buildings remain immediate-removal conditions;
 an edit that deletes a road removes its buildings itself ([below](#stale-building-cleanup), `SAVE-07`).
@@ -144,10 +148,18 @@ invalidate building references, swap-removed building IDs are remapped through d
 site terrain bounds are marked dirty, and entrance caches are rebuilt.
 
 A removal's cell lot goes as the caller's `VacatedLot` says (`ZONE-22`,
-[`zoning.md`](zoning.md#released-lots-zone-22)): the bulldoze, the demand's clearance and an
+[`zoning.md`](archive/zoning_cells_2026-12-17.md#released-lots-zone-22)): the bulldoze, the demand's clearance and an
 expired compatibility in the `building removals` queue release it to free paint
 (`ZoningSystem::vacate_parcel`), to be cut again with the free cells beside it at the next lot
 service; a road edit's demolitions keep it for the edit's own take.
+
+A building on a built parcel of the parcel book (`PARCEL-08` round G1b,
+[`parcels.md` 19.19](parcels.md#1919-as-built-round-g1b)) gives up its land in the same place
+(`vacate_land`): its built parcel goes into the allocator's release outbox whatever
+`VacatedLot` says, and the core releases it in the book at the book's next adoption
+(`BuildingAllocator::tell_book`), with the land of every building whose site changed (the
+book's taken land). Such buildings are placed by `resolve_parcel_slot` and `place_on_parcel`
+(`placement/parcel_slot.rs`), through `place_building_instance` like every other.
 
 Production-site remaps are published after ordinary cleanup as well as player demolition.
 Field reservations follow swap-removal immediately and are restored with their saved polygons
@@ -157,7 +169,7 @@ building footprint need not contain the logical lot center.
 
 **Roads, road edits and explicit placements as callers** (`ZONE-09`-`ZONE-11`, branch
 `roads-over-zoning`; rules in
-[`zoning.md`](zoning.md#roads-road-edits-and-placements-over-zoned-land-zone-09-zone-10-zone-11)).
+[`zoning.md`](archive/zoning_cells_2026-12-17.md#roads-road-edits-and-placements-over-zoned-land-zone-09-zone-10-zone-11)).
 A road stroke, a graph edit or an explicit placement (building, field, extraction area) that takes
 zoned land demolishes the growable buildings on the lots it removes through
 `SimCore::demolish_for_road` (`nodes/sim/editing.rs`), with no undo record (road undo returns the
@@ -230,9 +242,8 @@ exception; compatible assets are ranked deterministically within each parcel.
 4. that `ZoneProfile` accepts the candidate asset's baseline `zone_type`, `density`, and authored
    tag filters
 5. the asset footprint fits inside the parcel frontage and depth
-6. a corner asset (`corner_side`, `ZONE-15`) only on a cell lot of exactly its size whose parcel
-   records a road on its hand, and with every Driveway's kerb cut between its road's junction
-   mouths (`DrivewayAtJunction`); an authored parcel never takes one
+6. an asset that declares the retired `corner_side` key grows on no parcel (`PARCEL-12`; corner
+   assets and their side street went with the cell lots, [`zoning.md`](zoning.md))
 7. the asset's plot (`ZONE-21`): on a cell lot larger than the asset's `lot_width_cells` x
    `lot_depth_cells`, the placement stands on that plot of the lot, flush to the end with no free
    paint of the lot's profile beside it, and its road, frontage parameter and pose are the
@@ -266,7 +277,7 @@ bulldoze queries retain their support-footprint bounds. Both use the same buildi
 
 Committing placement first trims a cell lot larger than the asset's plot to the plot
 (`ZoningSystem::trim_cell_lot`: the other cells return to free paint and their lot service is
-queued, [zoning.md](zoning.md#building-plots-zone-21)), then appends the building and derived
+queued, [zoning.md](archive/zoning_cells_2026-12-17.md#building-plots-zone-21)), then appends the building and derived
 site, marks `dirty`, `dirty_index`, `entrances_dirty` and the relevant `dirty_zones` entry, and
 claims parcel occupancy in `ZoningSystem`. The site support cache's hourly prune keeps a pose
 only while it is the pose `building_plot` answers for its lot, and the demand pass's free-lot

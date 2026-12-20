@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The one conversion of a shop's layout to floats (`docs/parcels.md` section 21.4, "Floats"):
+//! its anchors, surfaces and ways in the manifest's own types, asset-local metres, as a reader of
+//! an authored site takes them (21.2). Boundary work: made at a placement, a load or a
+//! publication, never in a tick.
+
+use super::super::PLACE_LENGTH_MM;
+use super::super::court::{
+    local_dir, local_m, local_mm, site_anchor, site_lot, site_surface, site_way,
+};
+use super::super::door_paths::DoorPaths;
+use super::{BAY_LENGTH_MM, BAY_WIDTH_MM, LANE_MM, ShopInputs, ShopLayout, ShopSurface};
+use crate::assets::asset::BayStand;
+use crate::assets::AnchorType;
+
+/// A shop's generated plot as a site's readers take it: the house recipe's `PlotSite`, one
+/// shape for every recipe, so the site source borrows one type (round P13e2). The anchors in a
+/// fixed order, so saved place and dock indices stay stable: the main entrance (the building's
+/// own, as authored), the car Driveways by aisle, the freight Driveway when docked, the places
+/// `0 .. m`, the loading bay when docked.
+pub use super::super::PlotSite as ShopSite;
+
+impl ShopLayout {
+    /// The lane joint ([`ShopLayout::lane_joint`], round P13p) appended to `site`'s surfaces
+    /// after the layout's own, before the paths to the other doors, which take it as paving. A
+    /// shop without a dock keeps its site to the bit. O(columns).
+    pub fn lane_joint_into(&self, site: &mut ShopSite) {
+        let need = self.need();
+        let mut rects = Vec::new();
+        self.lane_joint(&mut rects);
+        (site.surfaces).extend(rects.iter().map(|s| site_surface(&need, s)));
+    }
+
+    /// The paths to the shop's walked doors other than its main entrance (round P13m,
+    /// `door_paths`' rule: a staff door's path from the front path, the court or the lane along
+    /// the building's faces), appended to `site`'s surfaces as concrete pad paving named `path`,
+    /// after the layout's own, so a shop that states one door keeps its site to the bit.
+    /// O(doors × (surfaces + wall edges)).
+    pub fn door_paths(&self, paths: &DoorPaths, site: &mut ShopSite) {
+        if paths.is_empty() {
+            return;
+        }
+        let need = self.need();
+        let mut rects = Vec::new();
+        self.surfaces(&mut rects);
+        self.lane_joint(&mut rects);
+        let paving: Vec<[i64; 4]> = rects.iter().map(|s| s.rect).collect();
+        let path = |rect| ShopSurface {
+            rect,
+            material: crate::assets::SiteSurfaceMaterial::Concrete,
+            setback: false,
+            name: "path",
+        };
+        let surfaces = &mut site.surfaces;
+        paths.pave(
+            need.origin,
+            self.building(),
+            &paving,
+            |rect| surfaces.push(site_surface(&need, &path(rect))),
+            |_, _| {},
+        );
+    }
+
+    /// The asset-local point, millimetres, of the point `[a, b]` of `R`: the inverse of
+    /// `PlotNeed::place` on the layout's need (the need's turn is its own inverse). Exact. O(1).
+    pub fn local_mm(&self, at: [i64; 2]) -> [i64; 2] {
+        local_mm(&self.need(), at)
+    }
+
+    /// The asset-local point of `[a, b]` in metres: millimetres to `f64` metres, then `f32`.
+    /// O(1).
+    pub fn local_m(&self, at: [i64; 2]) -> [f32; 2] {
+        local_m(&self.need(), at)
+    }
+
+    /// The one conversion out (21.4, "Floats"): the layout's lot, anchors, surfaces and ways in
+    /// the manifest's types, asset-local metres; the main entrance is the asset's own anchor,
+    /// cloned. A way's point equal to the one before it is left out. Allocates the site's lists;
+    /// O(places + columns).
+    pub fn to_site(&self, shop: &ShopInputs) -> ShopSite {
+        let need = self.need();
+        let lot = site_lot(&need);
+        let inward = local_dir(&need, [0, 1]);
+        let docked = self.lane().is_some();
+        // with one gate (round P13t) the aisles have no Driveway: the cars come in by the lane's
+        let aisles = if self.joined() { 0 } else { self.aisles() };
+        let mut anchors = Vec::with_capacity(
+            1 + usize::from(aisles) + usize::from(self.places()) + 2 * usize::from(docked),
+        );
+        anchors.push(shop.entrance.clone());
+        for g in 0..aisles {
+            let (at, width) = self.driveway(g);
+            let (p, d) = (self.local_m(at), (width, None));
+            anchors.push(site_anchor(
+                AnchorType::Driveway,
+                "aisle",
+                p,
+                inward,
+                d,
+                "car",
+            ));
+        }
+        if let Some(door) = self.loading_door() {
+            let (p, d) = (self.local_m([door[0], 0]), (LANE_MM, None));
+            anchors.push(site_anchor(
+                AnchorType::Driveway,
+                "gate",
+                p,
+                inward,
+                d,
+                "freight",
+            ));
+        }
+        for i in 0..self.places() {
+            let (at, sign) = self.place_anchor(i);
+            let forward = local_dir(&need, [sign, 0]);
+            let size = (super::super::PLACE_WIDTH_MM, Some(PLACE_LENGTH_MM));
+            let p = self.local_m(at);
+            let mut place = site_anchor(AnchorType::Parking, "", p, forward, size, "car");
+            if let Some(route) = self.route_in(i) {
+                place.route_in = route.iter().map(|&at| self.local_m(at)).collect();
+            }
+            anchors.push(place);
+        }
+        if let Some(at) = self.bay_anchor() {
+            let size = (BAY_WIDTH_MM, Some(BAY_LENGTH_MM));
+            let p = self.local_m(at);
+            let mut bay = site_anchor(AnchorType::LoadingBay, "dock", p, inward, size, "freight");
+            bay.stand = Some(BayStand::TailIn);
+            anchors.push(bay);
+        }
+        let mut rects = Vec::new();
+        self.surfaces(&mut rects);
+        let surfaces = rects.iter().map(|s| site_surface(&need, s)).collect();
+        // A way's door end is the main entrance's own position, not its millimetre reading:
+        // the walkers' way starts where the entrance cache puts the door, bit for bit
+        // (`walk_ways.rs`), as round P13c fixed for the house recipe (round P13e2).
+        let door = [shop.entrance.position[0], shop.entrance.position[2]];
+        let way = |points: &[[i64; 2]]| site_way(&need, points);
+        let first_place = 1 + u32::from(aisles) + u32::from(docked);
+        let stop_ways = (0..self.places())
+            .map(|i| {
+                let mut way = way(&self.stop_way(i));
+                if let Some(last) = way.last_mut() {
+                    *last = door;
+                }
+                (first_place + u32::from(i), way)
+            })
+            .collect();
+        let mut door_way = match self.lane_way() {
+            Some(rest) => way(&[self.door_way().as_slice(), &rest].concat()),
+            None => way(&self.door_way()),
+        };
+        if let Some(first) = door_way.first_mut() {
+            *first = door;
+        }
+        ShopSite {
+            lot,
+            anchors,
+            surfaces,
+            door_way: Some(door_way),
+            stop_ways,
+        }
+    }
+}

@@ -39,6 +39,34 @@ static func polygons(points: PackedVector3Array, corners: int) -> Mesh:
 	im.surface_end()
 	return im
 
+## What a verdict demolishes (`PARCEL-10`) as one highlight: its built parcels given whole
+## (`demolish_parcels`, a triangle list triangulated in Rust, so a concave parcel is drawn as it
+## is, and `demolish_parcel_lines`, their outlines as point pairs); null when it takes none.
+static func demolition(verdict: Dictionary) -> Mesh:
+	return demolition_of(verdict.get("demolish_parcels", PackedVector3Array()),
+		verdict.get("demolish_parcel_lines", PackedVector3Array()))
+
+## [method demolition] of the parcels' triangles and the parcels' outline pairs given apart.
+static func demolition_of(fill: PackedVector3Array, lines: PackedVector3Array) -> Mesh:
+	var triangles := fill.size() / 3
+	if triangles == 0:
+		return null
+	var im := ImmediateMesh.new()
+	im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	im.surface_set_color(FILL)
+	for i in triangles * 3:
+		im.surface_add_vertex(fill[i])
+	im.surface_end()
+	var pairs := lines.size() / 2
+	if pairs == 0:
+		return im
+	im.surface_begin(Mesh.PRIMITIVE_LINES)
+	im.surface_set_color(LINE)
+	for i in pairs * 2:
+		im.surface_add_vertex(lines[i])
+	im.surface_end()
+	return im
+
 ## The highlight's material: unshaded (it marks, it is not lit), vertex-coloured, see-through,
 ## drawn after the ground.
 static func material() -> StandardMaterial3D:

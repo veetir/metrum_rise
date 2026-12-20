@@ -8,7 +8,7 @@ use metrum_rise::assets::AssetManifest;
 use metrum_rise::assets::asset::{
     Anchor, AnchorType, BuildingData, LodEntry, MeshPart, PlacementMode, ZoneClass,
 };
-use metrum_rise::simulation::buildings::allocator::BuildingAllocator;
+use metrum_rise::simulation::buildings::allocator::{BuildingAllocator, LandId};
 use metrum_rise::simulation::core::config::WorldConfig;
 use metrum_rise::simulation::core::time::TimeSystem;
 use metrum_rise::simulation::economy::agents::data::Agent;
@@ -27,7 +27,8 @@ use metrum_rise::simulation::network::lanes::{Lane, LaneType};
 use metrum_rise::simulation::network::types::{
     EdgeClass, NodeType, TransitFlags, TransitType, VehicleFrontageAccess,
 };
-use metrum_rise::simulation::zoning::{ZoneType, ZoningSystem};
+use std::sync::Arc;
+use metrum_rise::simulation::zoning::{ZoneType, ZoningProfileRegistry, load_builtin_profile_registry};
 use std::time::Duration;
 
 struct SharedSetup {
@@ -39,7 +40,8 @@ struct SharedSetup {
 
 struct AccessSharedSetup {
     graph: RegionGraph,
-    zoning: ZoningSystem,
+    config: WorldConfig,
+    profiles: Arc<ZoningProfileRegistry>,
     allocator: BuildingAllocator,
     door_pos: Vector2,
     lane_point: Vector2,
@@ -336,7 +338,7 @@ fn build_access_shared() -> AccessSharedSetup {
     graph.rebuild_adjacency_list();
 
     let map_cfg = WorldConfig::default();
-    let zoning = ZoningSystem::new(&map_cfg);
+    let profiles = load_builtin_profile_registry().unwrap();
 
     let mut allocator = BuildingAllocator::new();
     let asset_id = register_test_asset(
@@ -375,7 +377,7 @@ fn build_access_shared() -> AccessSharedSetup {
             width_cells: 1,
             depth_cells: 1,
             zone_profile_runtime_id: 0,
-            parcel_id: 0,
+            parcel_id: LandId::NONE,
             applicant_seed: 0,
             zone_type: ZoneType::Commercial,
             facing_dir: Vector2::new(0.0, -1.0),
@@ -384,7 +386,7 @@ fn build_access_shared() -> AccessSharedSetup {
             front_gap_m: [0.0; 3],
             is_deserted: false,
             budget_distress: false,
-            side_road: None,
+            plot_choice: None,
             edge_idx,
             side: 1,
             cell_x: 0,
@@ -440,7 +442,8 @@ fn build_access_shared() -> AccessSharedSetup {
 
     AccessSharedSetup {
         graph,
-        zoning,
+        config: map_cfg,
+        profiles,
         allocator,
         door_pos,
         lane_point,
@@ -587,7 +590,8 @@ fn make_access_ingress_agent(shared: &AccessSharedSetup) -> Agent {
 
 fn build_access_state(shared: &AccessSharedSetup, count: usize, phase: u8) -> AccessBenchState {
     let mut graph = shared.graph.clone();
-    let mut zoning = shared.zoning.clone();
+    let map_cfg = shared.config;
+    let profiles = shared.profiles.clone();
     let mut allocator = shared.allocator.clone();
     let mut transit = TransitNetwork::new();
     transit.lane_system.rebuild(&mut graph);
@@ -597,7 +601,8 @@ fn build_access_state(shared: &AccessSharedSetup, count: usize, phase: u8) -> Ac
     let mut logistics = ShipmentSystem::new();
     allocator.maintain(
         0,
-        &mut zoning,
+        map_cfg.zone_cell_m,
+        &profiles,
         &mut allocator_agents,
         &mut households,
         &mut logistics,
