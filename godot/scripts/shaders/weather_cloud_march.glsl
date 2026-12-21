@@ -218,12 +218,20 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 	}
 	float enter_m = max((CLOUD_BASE_M - origin.y) / eye.y, 0.0);
 	float exit_m = (CLOUD_BASE_M + CLOUD_THICKNESS_M - origin.y) / eye.y;
-	// Fade into the directional atmosphere already behind the layer. Start well
-	// before path truncation and taper to zero before the last base intersection.
-	float fade = smoothstep(0.0, mix(0.22, 0.14, deck), eye.y)
+	// Under a continuous roof the distant air receives diffuse light. Let its
+	// tint converge to the open horizon at grazing angles, independently of
+	// the march limit. Broken clouds simply reveal the directional sky.
+	float grey = dot(haze_colour, vec3(0.2126, 0.7152, 0.0722));
+	float grazing = smoothstep(0.002, 0.09, eye.y);
+	vec3 diffuse = mix(haze_colour, vec3(grey), 0.85)
+		* mix(0.66, 0.28, params.high.w);
+	vec3 air = mix(haze_colour, diffuse, grazing);
+	float veil = deck * smoothstep(0.002, 0.035, eye.y);
+	vec4 distant = vec4(air * veil, 1.0 - veil);
+	float fade = smoothstep(0.0, mix(0.22, 0.25, deck), eye.y)
 		* (1.0 - smoothstep(12000.0, MAX_BASE_DISTANCE_M, enter_m));
 	if (fade <= 0.0) {
-		return vec4(0.0, 0.0, 0.0, 1.0);
+		return distant;
 	}
 	exit_m = min(exit_m, enter_m + MAX_PATH_M);
 	float step_m = (exit_m - enter_m) / float(steps);
@@ -289,7 +297,7 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 	float haze = 1.0 - exp(-distance_m / HAZE_DISTANCE_M);
 	scattered = mix(scattered, haze_colour * opacity, haze * mix(1.0, 0.22, params.high.w));
 	// Fade premultiplied scatter and opacity together for the view and panorama.
-	return vec4(scattered * fade, 1.0 - opacity * fade);
+	return mix(distant, vec4(scattered, transmittance), fade);
 }
 
 // Cirrus: a thin sheet of ice cloud far above the main layer, drawn as one translucent surface

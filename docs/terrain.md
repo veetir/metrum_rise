@@ -25672,7 +25672,8 @@ shadow projection, schedule, scenario IDs and rain thresholds are unchanged.
 
 At grazing angles the view and panorama attenuate cloud opacity and premultiplied
 scatter together. A 12–45 km base-distance taper overlaps the elevation fade.
-The directional sky shows through as opacity vanishes.
+Broken cloud reveals the directional sky. Beneath a closed deck, diffuse
+haze takes over and approaches the atmospheric horizon at grazing angles.
 
 ### Summer atmosphere (RENDER-91)
 
