@@ -298,6 +298,9 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0,
 	var depth := 0.036 * aerosol * low / maxf(out.sun_direction.y, 0.035)
 	out.haze = 1.0 - exp(-depth)
 	var exposure := EXPOSURE * (1.0 + 0.7 * (1.0 - smoothstep(-5.0, 16.0, elevation)))
+	# Keep contrast through the long shoulder between gold and midday.
+	var shoulder := smoothstep(13.0, 20.0, elevation) * (1.0 - smoothstep(20.0, 32.0, elevation))
+	exposure *= 1.0 - 0.26 * shoulder
 	# Ease off the AgX blue compensation at grazing angles. The solar
 	# meridian stays warm without tinting the opposite sky orange.
 	var golden := smoothstep(0.0, 9.0, elevation) * (1.0 - smoothstep(12.0, 26.0, elevation))

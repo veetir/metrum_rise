@@ -166,7 +166,9 @@ float cloud_density(vec3 p, float lod, bool detail, vec3 regional) {
 	float rise = smoothstep(base, base + 0.13, height);
 	float dome = sqrt(max(0.0, 1.0 - height * height / (top * top)));
 	float local = presence * dome;
-	float broken = max(shape + local - 0.96, 0.0);
+	// Taper the saturated centre too, so the top does not flatten where
+	// the weather field reaches full presence.
+	float broken = max(shape + local - 0.95 - 0.32 * height, 0.0);
 	float layer = local * (0.32 + 0.68 * shape);
 	float density = mix(broken, layer, closed) * rise;
 	if (density <= 0.0 || !detail || closed >= 1.0) {
@@ -255,6 +257,9 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 		* mix(1.0, 0.65, params.high.w);
 	vec3 sun_light = max(params.light.rgb - params.shade.rgb, vec3(0.0)) * 1.65
 		* mix(1.0, 0.08, deck) * params.sun.w;
+	// At grazing angles a wet column screens the direct beam even in
+	// shallow folds where the finite light march can miss the next roll.
+	sun_light *= 1.0 - 0.88 * params.high.w * (1.0 - smoothstep(0.20, 0.55, sun.y));
 
 	// Lambertian ground return under the column, screened by the deck.
 	vec3 ground = (ambient + sun_light * max(sun.y, 0.0) * (1.0 - coverage))
