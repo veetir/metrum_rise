@@ -627,6 +627,24 @@ tracing:
   floor is there on the first frame; on new ground the plants inside 40 m land in 44 frames
   (100 before), the near ring in 140 (195) and the patches in 300 (360), at about 26 ms a frame
   while catching up against 20 ms.
+- **Building off the main thread (2026-12-22).** A camera moving over the forest spent its frames
+  laying out chunks: panning at 24 m/s took 26.6 to 26.9 ms a frame with up to five chunks
+  missing, against 17.6 to 18.3 ms panning with the floor frozen. The main thread now only reads
+  the simulation for a chunk and publishes the finished buffers; up to three chunks (`BUILD_JOBS`,
+  one more for an edited chunk) are laid out on `WorkerThreadPool`, and publish in the order they
+  began. The main thread must not touch a running job's `build` dictionary. Loose stones take
+  their height from the live bedrock when they publish. A chunk that only sheds detail waits
+  behind the missing ones (`TRIM_LAST_M`), and a build holding more detail than its chunk now
+  needs is kept. Same camera, 1600 x 1000, M2 Pro, median / 95th percentile:
+
+  | Move | Before | After |
+  | --- | --- | --- |
+  | pan 12 m/s | 24.7-25.0 / 32.4-32.8 ms | 21.6 / 26.3 ms |
+  | pan 24 m/s | 26.6-26.9 / 34 ms | 21.7 / 24.9 ms |
+  | zoom | 26.0-26.9 / 37 ms | 23.5 / 29.2 ms |
+
+  No chunk was missing at the end of the fast pan (360 to 382 ms of catching up before). Once
+  loaded, the still at that spot is identical to the old build's.
 - **Edits under a built floor (2026-12-14).** The floor rebuilt a chunk only for a biome edit, so
   a road, pad, field, grading or vegetation edit after it was built left plants and patches over
   the road or the clearing. `get_floor_revision` sums, over the terrain render patches a square

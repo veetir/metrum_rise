@@ -85,6 +85,8 @@ func _levels() -> void:
 			if group.get_slice("#", 0) == level:
 				for at: Transform3D in transforms[group]:
 					ys.append(snappedf(at.origin.y, 0.0001))
+		# A level's groups follow its own cells, so only the heights themselves compare.
+		ys.sort()
 		heights[level] = ys
 	# The impostors' transforms run parallel to their custom data.
 	var impostor_ys := []
@@ -92,6 +94,7 @@ func _levels() -> void:
 	for k in custom.size():
 		if int((custom[k] as Color).r) == 0:
 			impostor_ys.append(snappedf((transforms[Floor.IMPOSTOR_KEY][k] as Transform3D).origin.y, 0.0001))
+	impostor_ys.sort()
 	var lilies: Array = heights["lily_0"]
 	_expect(lilies.size() == 30, "every lily drawn, got %d" % lilies.size())
 	_expect(heights["lily_0_lod1"] == lilies, "the reduced model at the full model's height")

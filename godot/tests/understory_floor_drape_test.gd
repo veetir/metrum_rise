@@ -80,10 +80,12 @@ func _rock() -> void:
 		var build := {"field": {"world_bounds": Vector4(0, 0, 8, 8), "width": 1, "height": 1,
 			"bytes": PackedByteArray([0, 255, 0, exposure])}}
 		var rock := Floor._rock_share(exposure / 255.0, Floor._wander(xz))
-		_near(Floor._floor_share(build, xz), 1.0 - rock, "floor beside rock at %d" % exposure)
+		# Loose stones give way to the slab by its share; the soil in its joints keeps its plants.
+		_near(Floor._floor_share(build, xz, true), 1.0 - rock, "stones beside rock at %d" % exposure)
+		_near(Floor._floor_share(build, xz), 1.0, "plants beside rock at %d" % exposure)
 	var bare := {"field": {"world_bounds": Vector4(0, 0, 8, 8), "width": 1, "height": 1,
 		"bytes": PackedByteArray([0, 255, 0, 255])}}
-	_near(Floor._floor_share(bare, xz), 0.0, "no floor on bare rock")
+	_near(Floor._floor_share(bare, xz, true), 0.0, "no loose stone on bare rock")
 
 func _water_forms() -> void:
 	_expect(Floor._water_kind("lily_white_a") == 2, "a lily floats")
@@ -194,10 +196,10 @@ func _water_rim() -> void:
 	build["n"] = 13
 	build["origin"] = Vector2.ZERO
 	build["ground"] = {"open": open}
-	_expect(not Floor._tile_has_open(build, Vector2.ZERO, 12.0), "a tile on water has no open ground")
+	_expect(Floor._tile_ground(build, Vector2.ZERO, 12.0) == 0, "a tile on water has no open ground")
 	open[168] = 1
 	build["ground"] = {"open": open}
-	_expect(Floor._tile_has_open(build, Vector2.ZERO, 12.0), "its far corner counts")
+	_expect(Floor._tile_ground(build, Vector2.ZERO, 12.0) == 1, "its far corner counts")
 	floor_node.free()
 
 func _far_colours() -> void:

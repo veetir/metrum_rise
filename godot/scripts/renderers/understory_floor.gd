@@ -153,6 +153,8 @@ const FAR_STEP_M := 1.5
 const PATCH_FILE := "impostors/floor_patches.json"
 # Chunk bands: a chunk whose nearest point lies beyond a switch draws no level that ends there.
 const BANDS_M := [SMALL_SWITCH_M, IMPOSTOR_SWITCH_M, LARGE_SWITCH_M, PATCH_SWITCH_M]
+# Puts a rebuild that only drops hidden detail after every other near and far build.
+const TRIM_LAST_M := 1.0e6
 const REDUCED_M := 90.0
 # The band over which the plants and the duff thin out by their distance from the camera, ending
 # inside REDUCED_M, so the ring ends in a fray rather than the chunks' straight sides
@@ -160,6 +162,8 @@ const REDUCED_M := 90.0
 const FLOOR_FADE_M := Vector2(74.0, 88.0)
 const BUILD_BUDGET_US := 3000
 const CATCH_UP_BUDGET_US := 9000
+# Chunks laid out at once on worker threads (_lay, _lay_far); an edited chunk may start one more.
+const BUILD_JOBS := 3
 # The crown cover's ramp, 0 to 1 of the 40 m average, over which the floor fades in.
 const STAND_RAMP := Vector2(0.015, 0.07)
 # The ramp's wander (understory_share.gdshaderinc UNDERSTORY_WANDER_M and UNDERSTORY_WANDER).
@@ -247,6 +251,25 @@ class Chunk:
 	# the map's stroke counter and the wider rebuild footprint above.
 	var soil_generation := 0
 
+# A chunk being built. The main thread reads the simulation into `build` (_begin, _begin_far), a
+# worker lays the plants out and packs the draws' arrays (_lay, _lay_far), and the main thread
+# publishes them (_finish, _finish_far). `build` is the worker's alone until its task is done: what
+# the main thread asks of a running job is held here.
+class Job:
+	var build := {}
+	var far := false
+	var task := -1
+	## Its ground, biome or need changed: its result is thrown away.
+	var stale := false
+	var key: Vector2i
+	var origin: Vector2
+	var level := 0
+	var wet := false
+	var ground_revision := 0
+	var biome_generation := 0
+	## The biome stamp a far chunk was read at (_check_biome).
+	var revision := 0
+
 ## Per set: Array of tiles, each a Dictionary of PackedArrays (model, x, z, yaw, size).
 var _sets := {}
 var _models: PackedStringArray = []
@@ -298,7 +321,10 @@ var _far_shown := true
 var _keys_by_band: Array = []
 var _meshes := {}
 var _chunks := {}
-var _building: Dictionary = {}
+# The jobs under way, in the order they began, which is the order they publish in.
+var _jobs: Array[Job] = []
+# Mesh bounds by mesh name, for the workers: read-only once _ready has filled it.
+var _bounds := {}
 var _sim: Node
 var _terrain: Node
 var _materials := {}
@@ -321,7 +347,6 @@ var _patch_quad: QuadMesh
 var _ground: Texture2DArray
 ## Far chunks by key: {"node": MultiMeshInstance3D or null, "revision": biome revision built at}.
 var _far := {}
-var _far_building: Dictionary = {}
 var _paint_pending := false
 var _mask_origin := Vector2(INF, INF)
 var _mask_texture: ImageTexture
@@ -343,6 +368,11 @@ var _debug := not OS.get_environment("METRUM_UNDERSTORY_DEBUG").is_empty()
 var chunks_built := 0
 var mesh_warm_us := 0
 var instances_drawn := 0
+## Main-thread time since the start: the whole frame step, and in it the chunks' readings and their
+## publishing.
+var frame_us := 0
+var read_us := 0
+var publish_us := 0
 
 func _ready() -> void:
 	# The exclusion follows the floor draw. Reuse these metre-cell cuts for
@@ -379,9 +409,23 @@ func _ready() -> void:
 	for model in _models:
 		_mesh(model)
 		_mesh(model + "_lod1")
+		for name: String in [model, model + "_lod1"]:
+			_bounds[name] = _mesh(name).get_aabb()
 	if not _models.is_empty():
 		_duff_material()
+	# The caches a build reads, filled here so no worker writes them.
+	for band in BANDS_M.size() + 1:
+		_band_keys(band)
+	for index in _models.size():
+		if _impostor_layers.has(_models[index]):
+			_impostor_sway(index)
+	_far_water_model(2, 0)
 	mesh_warm_us = Time.get_ticks_usec() - started
+
+func _exit_tree() -> void:
+	for job in _jobs:
+		WorkerThreadPool.wait_for_task_completion(job.task)
+	_jobs.clear()
 
 ## The floor models that become impostors past IMPOSTOR_SWITCH_M: every model a tile set places,
 ## less the rocks and logs (which keep their reduced model to the ring's end), sorted; an impostor
@@ -473,8 +517,7 @@ func rebuild_from_simulation_state() -> void:
 		if entry.node != null:
 			entry.node.queue_free()
 	_far.clear()
-	_building = {}
-	_far_building = {}
+	_drop_jobs()
 	_stamp = -1
 	_biome_revision = -1
 	_biome_installed = -1
@@ -486,6 +529,12 @@ func rebuild_from_simulation_state() -> void:
 	_mask_dirty = true
 
 func _process(_delta: float) -> void:
+	var entered := Time.get_ticks_usec()
+	_stream()
+	frame_us += Time.get_ticks_usec() - entered
+
+# Publishes the chunks laid out since the last frame and starts the ones the camera wants next.
+func _stream() -> void:
 	var camera := get_viewport().get_camera_3d()
 	if _debug and Engine.get_process_frames() % 120 == 0:
 		print("UNDERSTORY frame: camera %s sim %s sets %d chunks %d" % [camera != null, _sim != null, _sets.size(), _chunks.size()])
@@ -529,58 +578,60 @@ func _process(_delta: float) -> void:
 	for key: Vector2i in _chunks.keys():
 		if not wanted.has(key) and _near_shown:
 			_drop(key)
-	if not _building.is_empty() and wanted.get(_building["key"], -1) != _building["level"]:
-		_building = {}
+	# A build that holds at least the detail its chunk now needs still serves it.
+	for job in _jobs:
+		if not job.far and wanted.get(job.key, -1) < job.level:
+			job.stale = true
 	var far_wanted := _far_wanted(eye, height)
 	# Near chunks and far chunks share the budget nearest first. A near chunk past the patch
 	# switch thins the grass for the patches, so the far chunk under it (whose nearest point is
 	# no farther) lands first; the near queue first starved the far one, which left bare ground
 	# past the plants for seconds after a zoom in.
-	# A stale draw uses the existing zoom catch-up allowance. Select once
-	# on idle frames, and keep the outgoing draw until _finish publishes.
-	var fade_start := Time.get_ticks_usec()
+	# A stale draw uses the catch-up allowance, and the outgoing draw stays until _finish publishes.
+	var started := Time.get_ticks_usec()
 	_advance_fades()
-	var fade_us := Time.get_ticks_usec() - fade_start
 	var next := _next_chunk(wanted, eye, height)
 	var far_next := _next_far(far_wanted)
 	var near_edit: bool = _chunks.has(next) and _chunks[next].level < 0
 	var far_edit := _far.has(far_next)
-	# Only interrupt ordinary streaming. A replacement keeps its progress
-	# across frames even if a different edited neighbour becomes closer.
-	if near_edit or far_edit:
-		if not _building.is_empty() and not _chunks.has(_building.key):
-			_building = {}
-		if not _far_building.is_empty() and not _far.has(_far_building.key):
-			_far_building = {}
-	var urgent := near_edit or far_edit or (wanted.has(next) and _chunk_distance(next, eye, height) < PATCH_SWITCH_M)
-	_frame_budget_us = maxi(_budget_us, CATCH_UP_BUDGET_US) if urgent else _budget_us
-	var started := Time.get_ticks_usec() - fade_us
+	_frame_budget_us = maxi(_budget_us, CATCH_UP_BUDGET_US) if near_edit or far_edit else _budget_us
+	# Publish what is laid out, in the order it began: the far chunk under a near one lands first.
+	while not _jobs.is_empty() and WorkerThreadPool.is_task_completed(_jobs[0].task) \
+			and Time.get_ticks_usec() - started < _frame_budget_us:
+		var job: Job = _jobs.pop_front()
+		WorkerThreadPool.wait_for_task_completion(job.task)
+		if job.stale:
+			continue
+		var publishing := Time.get_ticks_usec()
+		if job.far:
+			job.build["revision"] = job.revision
+			_finish_far(job.build, far_wanted.get(job.key, INF))
+		else:
+			_finish(job.build)
+		publish_us += Time.get_ticks_usec() - publishing
 	while Time.get_ticks_usec() - started < _frame_budget_us:
-		if _building.is_empty() and _far_building.is_empty():
-			var near_d := _chunk_distance(next, eye, height) if wanted.has(next) else INF
-			var far_d: float = far_wanted.get(far_next, INF)
-			if near_d == INF and far_d == INF:
-				break
-			# Beyond the individual ring, renew the painted patches before
-			# rebuilding the 24 m exclusion lattice under them.
-			var painted: bool = far_edit and far_d < REDUCED_M and _far[far_next].get("paint") == _stamp
-			if (near_edit and not far_edit) or (near_edit == far_edit and near_d <= far_d \
-					and not (painted and near_d >= PATCH_SWITCH_M)):
-				_building = _begin(next, wanted[next])
-			else:
-				_far_building = _begin_far(far_next)
-		if not _building.is_empty():
-			if _step(_building, started):
-				_finish(_building)
-				_building = {}
-		elif _step_far(_far_building, started):
-			_finish_far(_far_building, far_wanted.get(_far_building.key, INF))
-			_far_building = {}
-		if _building.is_empty() and _far_building.is_empty():
-			next = _next_chunk(wanted, eye, height)
-			far_next = _next_far(far_wanted)
-			near_edit = _chunks.has(next) and _chunks[next].level < 0
-			far_edit = _far.has(far_next)
+		next = _next_chunk(wanted, eye, height)
+		far_next = _next_far(far_wanted)
+		near_edit = _chunks.has(next) and _chunks[next].level < 0
+		far_edit = _far.has(far_next)
+		if _jobs.size() >= BUILD_JOBS + int(near_edit or far_edit):
+			break
+		var near_d := INF
+		if wanted.has(next):
+			near_d = TRIM_LAST_M if _only_trims(next, wanted) else _chunk_distance(next, eye, height)
+		var far_d: float = far_wanted.get(far_next, INF)
+		if near_d == INF and far_d == INF:
+			break
+		# Beyond the individual ring, renew the painted patches before
+		# rebuilding the 24 m exclusion lattice under them.
+		var painted: bool = far_edit and far_d < REDUCED_M and _far[far_next].get("paint") == _stamp
+		var reading := Time.get_ticks_usec()
+		if (near_edit and not far_edit) or (near_edit == far_edit and near_d <= far_d \
+				and not (painted and near_d >= PATCH_SWITCH_M)):
+			_start(_begin(next, wanted[next]), false)
+		else:
+			_start(_begin_far(far_next), true)
+		read_us += Time.get_ticks_usec() - reading
 	if _near_shown and _range_eye != camera.global_position:
 		_range_eye = camera.global_position
 		for key: Vector2i in _chunks:
@@ -588,6 +639,34 @@ func _process(_delta: float) -> void:
 			for draw: RangedDraw in chunk.ranged:
 				draw.update_range(_range_eye)
 	_update_mask(eye)
+
+# Hands a chunk's readings to a worker. O(1).
+func _start(build: Dictionary, far: bool) -> void:
+	var job := Job.new()
+	job.build = build
+	job.far = far
+	job.key = build["key"]
+	job.origin = build["origin"]
+	job.level = build.get("level", 0)
+	job.wet = build["wet"]
+	job.ground_revision = build["ground_revision"]
+	job.biome_generation = build["biome_generation"]
+	job.revision = build.get("revision", 0)
+	job.task = WorkerThreadPool.add_task((_lay_far if far else _lay).bind(build), false,
+		"Forest floor chunk")
+	_jobs.append(job)
+
+# Throws away every build under way. The tasks run out; _process collects them.
+func _drop_jobs() -> void:
+	for job in _jobs:
+		job.stale = true
+
+# Whether a build under way will serve the chunk. O(BUILD_JOBS).
+func _under_way(key: Vector2i, far: bool) -> bool:
+	for job in _jobs:
+		if job.key == key and job.far == far and not job.stale:
+			return true
+	return false
 
 static func _band(d: float) -> int:
 	var band := 0
@@ -767,6 +846,14 @@ func _needs_full(key: Vector2i, eye: Vector2, height: float) -> bool:
 				return true
 	return false
 
+# Whether a chunk already holds the detail wanted of it and a rebuild would only drop what its
+# shaders hide at this distance.
+func _only_trims(key: Vector2i, wanted: Dictionary) -> bool:
+	var chunk: Chunk = _chunks.get(key)
+	return chunk != null and chunk.level >= 0 and chunk.level < wanted[key]
+
+# The nearest chunk that lacks something, else the nearest that holds more than it needs: moving
+# on leaves finer chunks behind, and rebuilding those first starved the ground ahead.
 func _next_chunk(wanted: Dictionary, eye: Vector2, height: float) -> Vector2i:
 	var best := Vector2i(1 << 30, 0)
 	var best_d := INF
@@ -774,9 +861,13 @@ func _next_chunk(wanted: Dictionary, eye: Vector2, height: float) -> Vector2i:
 		var chunk: Chunk = _chunks.get(key)
 		if chunk != null and (chunk.level == wanted[key] or chunk.progress < FADE_STEPS):
 			continue
+		if _under_way(key, false):
+			continue
 		var d := _chunk_distance(key, eye, height)
 		if chunk != null and chunk.level < 0:
 			d -= REDUCED_M
+		elif _only_trims(key, wanted):
+			d += TRIM_LAST_M
 		if d < best_d:
 			best_d = d
 			best = key
@@ -795,8 +886,7 @@ func _check_biome(was: int) -> void:
 			entry["revision"] = -1
 		for chunk: Chunk in _chunks.values():
 			chunk.level = -1
-		_building = {}
-		_far_building = {}
+		_drop_jobs()
 		return
 	for chunk: Chunk in _chunks.values():
 		if chunk.biome_generation != _biome_generation(Vector2(chunk.key) * CHUNK_M, CHUNK_M):
@@ -809,9 +899,13 @@ func _check_biome(was: int) -> void:
 				chunk.retiring_duff = chunk.duff
 				chunk.soil_step = 0
 				_mask_dirty = true
-	if not _building.is_empty() and int(_building["biome_generation"]) \
-			!= _biome_generation(_building["origin"], CHUNK_M):
-		_building = {}
+	for job in _jobs:
+		if job.biome_generation != _biome_generation(job.origin, FAR_CHUNK_M if job.far else CHUNK_M):
+			job.stale = true
+		elif job.far and job.revision == was:
+			job.revision = _stamp
+		elif job.far:
+			job.stale = true
 	for key: Vector2i in _far:
 		var entry: Dictionary = _far[key]
 		if int(entry["revision"]) == was and int(entry.get("biome", -1)) \
@@ -819,12 +913,6 @@ func _check_biome(was: int) -> void:
 			entry["revision"] = _stamp
 		elif _sim.get_biome_generation(Vector2(key) * FAR_CHUNK_M, FAR_CHUNK_M) != entry.soil_generation:
 			entry["paint"] = _stamp
-	if not _far_building.is_empty():
-		if int(_far_building["revision"]) == was and int(_far_building["biome_generation"]) \
-				== _biome_generation(_far_building["origin"], FAR_CHUNK_M):
-			_far_building["revision"] = _stamp
-		else:
-			_far_building = {}
 
 # The biome edits under what a chunk's build reads: the field's open share reaches furthest, from a
 # texel centre up to 8 m outside the chunk by a 12 m tap and the border jitter to the 8 m texel the
@@ -843,12 +931,10 @@ func _check_ground() -> void:
 	if epoch == _land_cover_epoch:
 		return
 	_land_cover_epoch = epoch
-	if not _building.is_empty() and int(_building["ground_revision"]) \
-			!= _ground_revision(_building["origin"], CHUNK_M, _building["wet"]):
-		_building = {}
-	if not _far_building.is_empty() and int(_far_building["ground_revision"]) \
-			!= _ground_revision(_far_building["origin"], FAR_CHUNK_M, _far_building["wet"]):
-		_far_building = {}
+	for job in _jobs:
+		if job.ground_revision != _ground_revision(job.origin, FAR_CHUNK_M if job.far else CHUNK_M,
+				job.wet):
+			job.stale = true
 	for chunk: Chunk in _chunks.values():
 		if chunk.ground_revision != _ground_revision(Vector2(chunk.key) * CHUNK_M, CHUNK_M, chunk.wet):
 			chunk.level = -1
@@ -886,50 +972,149 @@ func _drop(key: Vector2i) -> void:
 	_refresh_parent(key)
 	_mask_dirty = true
 
-# Reads the chunk's ground, biome and stand; the stamping then runs over its tiles in steps.
+# Reads the chunk's ground, biome and stand from the simulation and the terrain; _lay does the rest.
 func _begin(key: Vector2i, level: int) -> Dictionary:
 	var origin := Vector2(key) * CHUNK_M
 	var ground: Dictionary = _sim.get_floor_ground(origin, CHUNK_M, GROUND_STEP_M)
-	_drape(ground, origin)
+	_read_drawn(ground, origin)
 	var pad := BORDER_JITTER_M + 8.0
 	var biome: Dictionary = _sim.get_floor_blend(Rect2(origin - Vector2.ONE * pad,
 		Vector2.ONE * (CHUNK_M + 2.0 * pad)))
 	var field: Dictionary = _sim.get_vegetation_floor_field(origin, CHUNK_M)
 	var n := int(ground.get("n", 0))
-	var cover := PackedByteArray()
-	cover.resize(n * n)
 	var wet: bool = biome.get("wet", false)
 	var build := {"key": key, "level": level, "origin": origin, "ground": ground, "biome": biome,
-		"field": field, "n": n, "cover": cover, "tile": 0, "transforms": {}, IMPOSTOR_KEY: [], WATER_IMPOSTOR_KEY: [],
-		"wet": wet, "ground_revision": _ground_revision(origin, CHUNK_M, wet),
+		"field": field, "n": n, "transforms": {}, IMPOSTOR_KEY: [], WATER_IMPOSTOR_KEY: [],
+		"stones": [], "packed": {}, "wet": wet, "ground_revision": _ground_revision(origin, CHUNK_M, wet),
 		"biome_generation": _biome_generation(origin, CHUNK_M)}
-	if n == 0 or biome.is_empty():
-		build["tile"] = 1 << 20
-		return build
-	# The cover lattice first: open ground and the floor's share, for the grass mask and the duff.
-	var open: PackedByteArray = ground["open"]
-	var margin: PackedByteArray = ground["margin"]
-	if wet:
+	if wet and n > 0 and not biome.is_empty():
 		build["plants"] = _plant_grid(origin, CHUNK_M)
-	for j in n:
-		for i in n:
-			var xz := origin + Vector2(i, j) * GROUND_STEP_M
-			var c := 0.0
-			if open[j * n + i] == 1:
-				var share := _floor_weights(build, xz).x
-				if share > 0.0:
-					c = share * _floor_share(build, xz)
-			cover[j * n + i] = int(c * margin[j * n + i])
 	return build
+
+# A chunk's plants, duff and grass mask, on a worker thread: it touches `build` and what _ready made
+# and nothing else, neither the simulation nor the scene. O(n^2 + placements).
+func _lay(build: Dictionary) -> void:
+	var n: int = build["n"]
+	var origin: Vector2 = build["origin"]
+	var cover := PackedByteArray()
+	cover.resize(n * n)
+	if n > 0 and not (build["biome"] as Dictionary).is_empty():
+		_drape(build["ground"], origin)
+		# The cover lattice first: open ground and the floor's share, for the grass mask and the duff.
+		var open: PackedByteArray = build["ground"]["open"]
+		var margin: PackedByteArray = build["ground"]["margin"]
+		for j in n:
+			for i in n:
+				var xz := origin + Vector2(i, j) * GROUND_STEP_M
+				var c := 0.0
+				if open[j * n + i] == 1:
+					var share := _floor_weights(build, xz).x
+					if share > 0.0:
+						c = share * _floor_share(build, xz)
+				cover[j * n + i] = int(c * margin[j * n + i])
+		build["cover"] = cover
+		var per_side := int(CHUNK_M / 12.0)
+		for t in per_side * per_side:
+			_stamp_tile(build, Vector2i(t % per_side, t / per_side))
+		for group: String in build["transforms"]:
+			_pack_group(build, group)
+	build["cover"] = cover
+	build["duff"] = _duff_arrays(build)
+	build["mask"] = _grass_mask(build)
+
+# The draws' arrays of one group of plants: a MultiMesh's `buffer` (_buffer), its bounds as the
+# renderer would find them, and for a level that ends the box and the reach of its roots. O(plants).
+func _pack_group(build: Dictionary, group: String) -> void:
+	var list: Array = build["transforms"][group]
+	var name := group.get_slice("#", 0)
+	if name == IMPOSTOR_KEY or name == WATER_IMPOSTOR_KEY:
+		build["packed"][group] = {"count": list.size(), "buffer": _buffer(list, build[name])}
+		return
+	var packed := {"count": list.size(), "buffer": _buffer(list, [])}
+	var mesh: AABB = _bounds[name]
+	var bounds: AABB = (list[0] as Transform3D) * mesh
+	for at: Transform3D in list:
+		bounds = bounds.merge(at * mesh)
+	packed["bounds"] = bounds
+	if _level_end_m(name) > 0.0:
+		var centre := bounds.get_center()
+		var radius := 0.0
+		var roots := AABB((list[0] as Transform3D).origin, Vector3.ZERO)
+		for at: Transform3D in list:
+			radius = maxf(radius, at.origin.distance_to(centre))
+			roots = roots.expand(at.origin)
+		packed["radius"] = radius
+		packed["roots"] = roots
+	build["packed"][group] = packed
+
+# A MultiMesh `buffer`: per instance its transform's three rows, then its custom data from `data`
+# (an array layer, or a whole datum), or white where `data` is empty. O(instances).
+static func _buffer(list: Array, data: Array) -> PackedFloat32Array:
+	var buffer := PackedFloat32Array()
+	buffer.resize(list.size() * 16)
+	var k := 0
+	for i in list.size():
+		var at: Transform3D = list[i]
+		var b := at.basis
+		buffer[k] = b.x.x
+		buffer[k + 1] = b.y.x
+		buffer[k + 2] = b.z.x
+		buffer[k + 3] = at.origin.x
+		buffer[k + 4] = b.x.y
+		buffer[k + 5] = b.y.y
+		buffer[k + 6] = b.z.y
+		buffer[k + 7] = at.origin.y
+		buffer[k + 8] = b.x.z
+		buffer[k + 9] = b.y.z
+		buffer[k + 10] = b.z.z
+		buffer[k + 11] = at.origin.z
+		var datum := Color.WHITE
+		if not data.is_empty():
+			datum = data[i] if data[i] is Color else Color(data[i], 0.0, 0.0, 0.0)
+		buffer[k + 12] = datum.r
+		buffer[k + 13] = datum.g
+		buffer[k + 14] = datum.b
+		buffer[k + 15] = datum.a
+		k += 16
+	return buffer
+
+# The grass's exclusion from the cover and the slabs (Chunk.cover). Zero is kept for a chunk not
+# built yet. O(n^2).
+static func _grass_mask(build: Dictionary) -> PackedByteArray:
+	var mask: PackedByteArray = (build["cover"] as PackedByteArray).duplicate()
+	var open: PackedByteArray = build["ground"].get("open", PackedByteArray())
+	var side: int = build["n"]
+	for j in side - 1:
+		for i in side - 1:
+			var k := j * side + i
+			mask[k] = 255 if _touches_slab(open, k, side) else clampi(mask[k], 1, 254)
+	return mask
+
+# How the terrain draws each patch the chunk meets, read for _drape: "draws" by patch key.
+# O(patches the chunk meets).
+func _read_drawn(ground: Dictionary, origin: Vector2) -> void:
+	if not ground.has("base") or _terrain == null or not _terrain.has_method("drawn_ground"):
+		return
+	var draws := {}
+	var first: Vector2i = _terrain.patch_key_at(origin)
+	var last: Vector2i = _terrain.patch_key_at(origin + Vector2.ONE * (int(ground["n"]) - 1) * GROUND_STEP_M)
+	for z in range(first.y, last.y + 1):
+		for x in range(first.x, last.x + 1):
+			var draw: Dictionary = _terrain.drawn_ground(Vector2i(x, z))
+			draw["graded"] = (draw["graded"] as Array).duplicate()
+			draws[Vector2i(x, z)] = draw
+	ground["draws"] = draws
+	ground["half"] = _terrain.terrain_world_size * 0.5
+	ground["span"] = _terrain.patch_span_m
 
 # Puts the ground lattice on the ground as the terrain draws it. On ungraded ground the graded
 # query answers the bilinear source over its cells, but the terrain draws triangles over cells of
 # its patch's step, split on the diagonal its patch uses (terrain.gd drawn_ground); in a twisted
 # cell the two part by up to a quarter of the twist, enough to bury a hand-high carpet in one
 # triangle and float it over the other. A tile drawn by graded cells keeps the query's ground.
-# O(n^2), one drawn_ground per patch the chunk meets.
-func _drape(ground: Dictionary, origin: Vector2) -> void:
-	if not ground.has("base") or _terrain == null or not _terrain.has_method("drawn_ground"):
+# Runs on a worker, over what _read_drawn read. O(n^2).
+static func _drape(ground: Dictionary, origin: Vector2) -> void:
+	if not ground.has("draws"):
 		return
 	var base: PackedFloat32Array = ground["base"]
 	var first: Vector2i = ground["base_first"]
@@ -937,17 +1122,15 @@ func _drape(ground: Dictionary, origin: Vector2) -> void:
 	var cell: float = ground["cell_m"]
 	var heights: PackedFloat32Array = ground["heights"]
 	var n: int = ground["n"]
-	var half: Vector2 = _terrain.terrain_world_size * 0.5
+	var half: Vector2 = ground["half"]
+	var span: float = ground["span"]
 	var tile_samples := maxi(1, roundi(64.0 / cell))
-	var draws := {}
+	var draws: Dictionary = ground["draws"]
 	for j in n:
 		for i in n:
 			var xz := origin + Vector2(i, j) * GROUND_STEP_M
-			var key: Vector2i = _terrain.patch_key_at(xz)
-			if not draws.has(key):
-				draws[key] = _terrain.drawn_ground(key)
-			var draw: Dictionary = draws[key]
 			var from_edge := xz + half
+			var draw: Dictionary = draws[Vector2i(floori(from_edge.x / span), floori(from_edge.y / span))]
 			var cells: bool = draw["cells"]
 			if cells and (draw["graded"] as Array).has(Vector2i(floori(from_edge.x / 64.0), floori(from_edge.y / 64.0))):
 				continue
@@ -993,18 +1176,6 @@ static func _corners(base: PackedFloat32Array, first: Vector2i, size: Vector2i, 
 	var next := (at.y + step) * size.x
 	return [base[row + at.x], base[row + at.x + step], base[next + at.x], base[next + at.x + step],
 		(g - Vector2(cell)) / float(step)]
-
-## Stamps tiles until the frame's budget runs out; true when the chunk is done.
-func _step(build: Dictionary, started: int) -> bool:
-	var per_side := int(CHUNK_M / 12.0)
-	var total := per_side * per_side
-	while build["tile"] < total:
-		if Time.get_ticks_usec() - started >= _frame_budget_us:
-			return false
-		var t: int = build["tile"]
-		build["tile"] = t + 1
-		_stamp_tile(build, Vector2i(t % per_side, t / per_side))
-	return true
 
 func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 	var origin: Vector2 = build["origin"]
@@ -1089,24 +1260,43 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 					continue
 				y = _height_at(build, xz)
 			var basis := Basis(Vector3.UP, yaw + turn * PI / 2.0).scaled(Vector3.ONE * sizes[i])
-			var on_slab := false
 			if _loose_stone[model[i]] == 1:
-				var top: float = _sim.get_slab_height(xz)
-				if top > y:
-					# On slabs only the full stone draws. Let its existing 33–36 m
-					# fade finish without replacing it with a dark reduced dot.
-					if keys[0] != _models[model[i]]:
-						continue
-					var bounds := _mesh(_models[model[i]]).get_aabb()
-					var reach := maxf(0.1, bounds.size.x * sizes[i] * 0.5)
-					var dx: float = _sim.get_slab_height(xz + Vector2(reach, 0.0)) - _sim.get_slab_height(xz - Vector2(reach, 0.0))
-					var dz: float = _sim.get_slab_height(xz + Vector2(0.0, reach)) - _sim.get_slab_height(xz - Vector2(0.0, reach))
-					basis = Basis(Quaternion(Vector3.UP, Vector3(-dx, 2.0 * reach, -dz).normalized())) * basis
-					y = maxf(y, top - bounds.end.y * sizes[i] * 0.32)
-					on_slab = true
-			if not on_slab and _lies_flat[model[i]] == 1:
+				# Its slab is the simulation's to know: _settle_stones, on the main thread.
+				(build["stones"] as Array).append([cell, model[i], keys, xz, y, basis, sizes[i]])
+				continue
+			if _lies_flat[model[i]] == 1:
 				basis = _ground_tilt(build, xz) * basis
-			_place(build, cell, model[i], keys, Transform3D(basis, Vector3(xz.x, y, xz.y)), on_slab)
+			_place(build, cell, model[i], keys, Transform3D(basis, Vector3(xz.x, y, xz.y)))
+
+# Stands the loose stones on their slab, or on the ground where there is none, and packs their
+# groups, which hold nothing else. O(stones).
+func _settle_stones(build: Dictionary) -> void:
+	for stone: Array in build["stones"]:
+		var index: int = stone[1]
+		var keys: Array = stone[2]
+		var xz: Vector2 = stone[3]
+		var y: float = stone[4]
+		var basis: Basis = stone[5]
+		var size: float = stone[6]
+		var top: float = _sim.get_slab_height(xz)
+		var on_slab := top > y
+		if on_slab:
+			# On slabs only the full stone draws. Let its existing 33–36 m
+			# fade finish without replacing it with a dark reduced dot.
+			if keys[0] != _models[index]:
+				continue
+			var bounds: AABB = _bounds[_models[index]]
+			var reach := maxf(0.1, bounds.size.x * size * 0.5)
+			var dx: float = _sim.get_slab_height(xz + Vector2(reach, 0.0)) - _sim.get_slab_height(xz - Vector2(reach, 0.0))
+			var dz: float = _sim.get_slab_height(xz + Vector2(0.0, reach)) - _sim.get_slab_height(xz - Vector2(0.0, reach))
+			basis = Basis(Quaternion(Vector3.UP, Vector3(-dx, 2.0 * reach, -dz).normalized())) * basis
+			y = maxf(y, top - bounds.end.y * size * 0.32)
+		elif _lies_flat[index] == 1:
+			basis = _ground_tilt(build, xz) * basis
+		_place(build, stone[0], index, keys, Transform3D(basis, Vector3(xz.x, y, xz.y)), on_slab)
+	for group: String in build["transforms"]:
+		if not build["packed"].has(group):
+			_pack_group(build, group)
 
 # Adds one plant of model `index` at `at` to each of its level `keys` in tile `cell`'s groups.
 func _place(build: Dictionary, cell: Vector2i, index: int, keys: Array, at: Transform3D, full_only := false) -> void:
@@ -1196,18 +1386,14 @@ func _level_end_m(key: String) -> float:
 	return IMPOSTOR_SWITCH_M if _impostor_layers.has(key.trim_suffix("_lod1")) else 0.0
 
 # The chunk's impostors: one MultiMesh over every model, the array layer in its custom data.
-func _impostor_draw(list: Array, layers: Array, material: ShaderMaterial = null,
+func _impostor_draw(count: int, buffer: PackedFloat32Array, material: ShaderMaterial = null,
 		quad: QuadMesh = null) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
 	mm.mesh = quad if quad != null else _impostor_quad
-	mm.instance_count = list.size()
-	for i in list.size():
-		mm.set_instance_transform(i, list[i])
-		# An array layer, or a whole custom datum (a patch's layer and slope).
-		mm.set_instance_custom_data(i, layers[i] if layers[i] is Color
-			else Color(layers[i], 0.0, 0.0, 0.0))
+	mm.instance_count = count
+	mm.buffer = buffer
 	var draw := MultiMeshInstance3D.new()
 	draw.multimesh = mm
 	draw.material_override = material if material != null else _impostor_material
@@ -1220,29 +1406,28 @@ func _finish(build: Dictionary) -> void:
 	var node := Node3D.new()
 	node.name = "Chunk_%d_%d" % [key.x, key.y]
 	var count := 0
-	var transforms: Dictionary = build["transforms"]
+	_settle_stones(build)
 	var ranged: Array[RangedDraw] = []
 	var level: int = build["level"]
 	var nearest: float = 0.0 if level == 0 else BANDS_M[level - 1]
-	for group: String in transforms:
-		var list: Array = transforms[group]
+	for group: String in build["transforms"]:
+		var packed: Dictionary = build["packed"][group]
 		var name := group.get_slice("#", 0)
 		if name == IMPOSTOR_KEY or name == WATER_IMPOSTOR_KEY:
-			var cards := _impostor_draw(list, build[name],
+			var cards := _impostor_draw(packed["count"], packed["buffer"],
 				_water_impostor_material if name == WATER_IMPOSTOR_KEY else null)
 			if nearest >= IMPOSTOR_SWITCH_M:
 				cards.set_instance_shader_parameter(&"floor_hold", true)
 			node.add_child(cards)
-			count += list.size()
+			count += int(packed["count"])
 			continue
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = true
 		mm.mesh = _mesh(name)
-		mm.instance_count = list.size()
-		for i in list.size():
-			mm.set_instance_transform(i, list[i])
-			mm.set_instance_color(i, Color.WHITE)
+		mm.instance_count = packed["count"]
+		mm.custom_aabb = packed["bounds"]
+		mm.buffer = packed["buffer"]
 		var draw := RangedDraw.new()
 		draw.multimesh = mm
 		# A tile's draw of a level that ends hides once every plant in it lies past the end. The
@@ -1252,16 +1437,10 @@ func _finish(build: Dictionary) -> void:
 			draw.set_instance_shader_parameter(&"floor_hold", true)
 		var end_m := _level_end_m(name)
 		if end_m > 0.0:
-			var centre := mm.get_aabb().get_center()
-			var radius := 0.0
-			var roots := AABB((list[0] as Transform3D).origin, Vector3.ZERO)
-			for at: Transform3D in list:
-				radius = maxf(radius, at.origin.distance_to(centre))
-				roots = roots.expand(at.origin)
-			draw.roots = roots
+			draw.roots = packed["roots"]
 			draw.end_squared = end_m * end_m
 			ranged.append(draw)
-			draw.visibility_range_end = end_m + radius
+			draw.visibility_range_end = end_m + float(packed["radius"])
 		var sway := _sway_height(name)
 		if sway > 0.0:
 			draw.set_instance_shader_parameter(&"floor_sway_height_m", sway)
@@ -1270,8 +1449,8 @@ func _finish(build: Dictionary) -> void:
 			if not name.ends_with("_lod1") and SHADOW_FORMS.has(form) \
 			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(draw)
-		count += list.size()
-	var duff := _add_duff(build, node)
+		count += int(packed["count"])
+	var duff := _add_duff(build["duff"], node)
 	var chunk: Chunk = _chunks.get(key)
 	if chunk == null:
 		chunk = Chunk.new()
@@ -1305,18 +1484,10 @@ func _finish(build: Dictionary) -> void:
 	chunk.level = level
 	chunk.individuals = nearest < PATCH_SWITCH_M
 	_refresh_parent(key)
-	# After duff and placement consume the cover, reuse the lattice for grass.
-	# Reserve zero for chunks which have not streamed in yet.
-	var mask: PackedByteArray = build["cover"]
-	var open: PackedByteArray = build["ground"]["open"]
 	var side: int = build["n"]
-	for j in side - 1:
-		for i in side - 1:
-			var k := j * side + i
-			mask[k] = 255 if _touches_slab(open, k, side) else clampi(mask[k], 1, 254)
 	chunk.previous_cover = chunk.cover if chunk.outgoing != null and not chunk.stale_cover else null
 	chunk.stale_cover = false
-	chunk.cover = Image.create_from_data(side, side, false, Image.FORMAT_R8, mask)
+	chunk.cover = Image.create_from_data(side, side, false, Image.FORMAT_R8, build["mask"])
 	chunk.ground_revision = build["ground_revision"]
 	chunk.wet = build["wet"]
 	chunk.biome_generation = build["biome_generation"]
@@ -1394,10 +1565,23 @@ func _impostor_sway(model_index: int) -> float:
 
 # The duff under the floor: GROUND_STEP_M cells over the cover lattice, the colour of the set at
 # each vertex, dithered out with the cover so its edge frays like the plants'.
-func _add_duff(build: Dictionary, node: Node3D) -> MeshInstance3D:
-	var n: int = build["n"]
-	if n < 2:
+func _add_duff(arrays: Array, node: Node3D) -> MeshInstance3D:
+	if arrays.is_empty():
 		return null
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var draw := MeshInstance3D.new()
+	draw.mesh = mesh
+	draw.material_override = _duff_material()
+	draw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(draw)
+	return draw
+
+# Its surface arrays, on the worker; empty where no cell has cover. O(n^2).
+func _duff_arrays(build: Dictionary) -> Array:
+	var n: int = build["n"]
+	if n < 2 or (build["biome"] as Dictionary).is_empty():
+		return []
 	var cover: PackedByteArray = build["cover"]
 	var heights: PackedFloat32Array = build["ground"]["heights"]
 	var margin: PackedByteArray = build["ground"]["margin"]
@@ -1427,14 +1611,7 @@ func _add_duff(build: Dictionary, node: Node3D) -> MeshInstance3D:
 				surface.set_uv(Vector2(colours[2].r, colours[2].g))
 				surface.set_uv2(Vector2(colours[2].b, maxf(SET_NAMES.find(set_name), 0.0)))
 				surface.add_vertex(Vector3(xz.x, heights[idx] + 0.01, xz.y))
-	if not any:
-		return null
-	var draw := MeshInstance3D.new()
-	draw.mesh = surface.commit()
-	draw.material_override = _duff_material()
-	draw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	node.add_child(draw)
-	return draw
+	return surface.commit_to_arrays() if any else []
 
 func _duff(xz: Vector2, colours: Array) -> Color:
 	var noise := 0.5 + 0.5 * sin(xz.x * 7.1 + sin(xz.y * 5.3) * 2.0) * cos(xz.y * 6.7 + sin(xz.x * 4.1) * 2.0)
@@ -1718,8 +1895,9 @@ func _far_wanted(eye: Vector2, height: float) -> Dictionary:
 			if _far[key].outgoing != null:
 				_far[key].outgoing.queue_free()
 			_far.erase(key)
-	if not _far_building.is_empty() and not wanted.has(_far_building["key"]):
-		_far_building = {}
+	for job in _jobs:
+		if job.far and not wanted.has(job.key):
+			job.stale = true
 	return wanted
 
 # The nearest wanted far chunk not built for the current biome map, or an unwanted key.
@@ -1728,6 +1906,8 @@ func _next_far(wanted: Dictionary) -> Vector2i:
 	var best_d := INF
 	for key: Vector2i in wanted:
 		if _far.has(key) and (_far[key].revision == _stamp or _far[key].get("progress", FADE_STEPS) < FADE_STEPS):
+			continue
+		if _under_way(key, true):
 			continue
 		var d := float(wanted[key])
 		if _far.has(key):
@@ -1750,32 +1930,28 @@ func _begin_far(key: Vector2i) -> Dictionary:
 	var wet: bool = biome.get("wet", false)
 	var build := {"key": key, "origin": origin, "ground": ground, "biome": biome,
 		"field": _sim.get_vegetation_floor_field(origin, FAR_CHUNK_M), "n": int(ground.get("n", 0)),
-		"step": FAR_STEP_M, "row": 0, "transforms": [], "layers": [], "revision": _stamp,
+		"step": FAR_STEP_M, "transforms": [], "layers": [], "revision": _stamp,
 		"water_transforms": [], "water_layers": [], "wet": wet,
 		"ground_revision": _ground_revision(origin, FAR_CHUNK_M, wet),
 		"biome_generation": _biome_generation(origin, FAR_CHUNK_M)}
 	if wet and _far_water_material != null:
 		build["plants"] = _plant_grid(origin, FAR_CHUNK_M)
-	var n: int = build["n"]
-	var cover := PackedByteArray()
-	cover.resize(2 * n * n)
-	build["cover"] = cover
-	if n == 0 or biome.is_empty():
-		build["row"] = 1 << 20
 	return build
 
 # The cover lattice's rows first (FAR_STEP_M, as a near chunk's cover at GROUND_STEP_M), then the
 # patch cells' rows, then, over a field with a bed, the water lattice's rows.
-func _step_far(build: Dictionary, started: int) -> bool:
+# On a worker thread, under _lay's rule.
+func _lay_far(build: Dictionary) -> void:
 	var n: int = build["n"]
+	var cover := PackedByteArray()
+	cover.resize(2 * n * n)
+	build["cover"] = cover
+	if n == 0 or (build["biome"] as Dictionary).is_empty():
+		return
 	var cells := int(FAR_CHUNK_M / PATCH_STEP_M)
 	var water_rows := int(FAR_CHUNK_M / FAR_WATER_STEP_M) \
 		if _bed_in(build, build["origin"], FAR_CHUNK_M) else 0
-	while build["row"] < n + cells + water_rows:
-		if Time.get_ticks_usec() - started >= _frame_budget_us:
-			return false
-		var j: int = build["row"]
-		build["row"] = j + 1
+	for j in n + cells + water_rows:
 		if j < n:
 			_far_cover_row(build, j)
 		elif j < n + cells:
@@ -1783,7 +1959,8 @@ func _step_far(build: Dictionary, started: int) -> bool:
 				_place_patch(build, Vector2i(i, j - n))
 		else:
 			_far_water_row(build, j - n - cells)
-	return true
+	build["buffer"] = _buffer(build["transforms"], build["layers"])
+	build["water_buffer"] = _buffer(build["water_transforms"], build["water_layers"])
 
 # One row of the far water lattice (FAR_WATER_STEP_M): at each point, moved by its hash, a reed's
 # impostor where the reed density passes the hash, else a lily's where the lily density does.
@@ -1901,12 +2078,12 @@ func _finish_far(build: Dictionary, distance_m: float) -> void:
 		var origin: Vector2 = build["origin"]
 		material.set_shader_parameter("patch_cover_bounds", Vector4(origin.x - 0.5 * FAR_STEP_M,
 			origin.y - 0.5 * FAR_STEP_M, n * FAR_STEP_M, n * FAR_STEP_M))
-		node = _impostor_draw(list, build["layers"], material, _patch_quad)
+		node = _impostor_draw(list.size(), build["buffer"], material, _patch_quad)
 	var land := node
 	var water_draw: MultiMeshInstance3D
 	var water_list: Array = build["water_transforms"]
 	if not water_list.is_empty():
-		var water := _impostor_draw(water_list, build["water_layers"], _far_water_material)
+		var water := _impostor_draw(water_list.size(), build["water_buffer"], _far_water_material)
 		water_draw = water
 		if node == null:
 			node = water
