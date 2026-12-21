@@ -84,7 +84,7 @@ const FOLIAGE_ALPHA_RECTS := [
 
 # Share of its baked albedo an impostor keeps, conifer first, so that it renders to the near
 # level's luminance. Fitted over the poses of vegetation_level_match_test.gd.
-const IMPOSTOR_RADIANCE_MATCH := [1.135, 1.093]
+const IMPOSTOR_RADIANCE_MATCH := [1.060, 1.093]
 # Volume response of an impostor, conifer first, as (lift gain, wrap floor, wrap gain); see
 # vegetation_impostor.gdshader. Fitted with the radiance match above over the same poses, on
 # the authored trees. Crown normals already turn upward toward the tip.

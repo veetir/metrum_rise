@@ -480,8 +480,9 @@ rebaked impostors within the lighting tolerance. The 45–55 m detail and
 The spruce catalogue now cycles through a 21 m forest cone, a broad 14 m
 open-grown tree and a 12.5 m young tree. Each has 796 reduced triangles.
 Paired hanging and outward sprays follow dipping limbs with lifted tips.
-The new bake needs a conifer radiance multiplier of 1.135. Separate pine
-brushes keep gaps between needle groups.
+Mature pines carry their top brushes on seven short forks. Two lateral tufts
+below each terminal fan fill gaps along the shoots. With both conifers rebaked
+the conifer radiance multiplier is 1.060.
 Birch and aspen vary exposure along a shoot so the shading survives filtering.
 For each tree impostor view the baker checks all seven corrected mip levels.
 A filtered sample can reach the alpha cutoff only if at least one contributing
