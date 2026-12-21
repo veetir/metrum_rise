@@ -18,6 +18,7 @@ uniform float sun_curve = 0.12;
 // The weather's coverage as SceneLighting last applied it. A material parameter rather than the
 // weather_clouds global, because only a material change refreshes the radiance cubemap.
 uniform float cloud_cover = 0.45;
+uniform vec4 rain_air; // Linear horizon radiance and rain intensity.
 // The disks are placed explicitly rather than read from LIGHT0 so that disk brightness and
 // key-light energy can disagree. A sun on the horizon has to stay visible long after it has
 // stopped being a useful key light, and the moon is not a Godot light at all.
@@ -149,5 +150,8 @@ void sky() {
 		vec4 clouds = cloud_mean_cover(EYEDIR);
 		base_color = mix(base_color, clouds.rgb, clouds.a) * radiance_scale;
 	}
-	COLOR = base_color;
+	// The compositor loses optical depth at grazing angles. Keep the
+	// same rain-lit air behind the horizon, including in the water sky.
+	COLOR = mix(base_color, rain_air.rgb * (AT_CUBEMAP_PASS ? radiance_scale : 1.0),
+		rain_air.w * (1.0 - smoothstep(0.0, 0.16, EYEDIR.y)));
 }

@@ -138,6 +138,7 @@ var _sky_applied_elevation_deg := INF
 var _sky_applied_azimuth_deg := INF
 var _sky_applied_coverage := INF
 var _sky_applied_haze := INF
+var _sky_applied_rain := INF
 
 ## Shadow range in effect, in metres. `METRUM_SHADOW_FAR` replaces the authored range, so a
 ## probe can separate the two discontinuities that sit near each other in a forest view: the
@@ -312,11 +313,28 @@ func _apply_day_cycle() -> void:
 		air = _simulation.get_weather_air(_preview_day)
 	DayCycleConfig.sample_into(_current_day_fraction(), _day_sample, _current_day(),
 		DayCycleConfig.MIDSUMMER, air.y)
+	# Rain screens the distant air and cools the underside, leaving the
+	# incident light on the landscape separate from the storm ceiling.
+	if air.x > 0.0:
+		_apply_rain_light(_day_sample, air.x)
 	_apply_key_light(_day_sample)
 	_apply_environment_palette(_day_sample)
 	_apply_shader_globals(_day_sample)
 	_apply_weather_globals(_day_sample, air)
-	_apply_sky_palette(_day_sample)
+	_apply_sky_palette(_day_sample, air.x)
+
+func _apply_rain_light(sample: DayCycleConfig.Sample, rain: float) -> void:
+	var horizon := sample.sky_horizon.srgb_to_linear()
+	var scattered := Color(0.23, 0.28, 0.32) * horizon.get_luminance()
+	var screened := horizon.lerp(scattered, rain)
+	sample.sky_horizon = screened.linear_to_srgb()
+	sample.fog_color = (screened * 0.52).linear_to_srgb()
+	sample.fog_sun_scatter *= 1.0 - rain
+	var dusk := smoothstep(0.0, 7.0, sample.sun_elevation_deg) * (
+		1.0 - smoothstep(14.0, 30.0, sample.sun_elevation_deg))
+	var tint := Color.WHITE.lerp(Color(0.52, 0.75, 0.98), rain * dusk)
+	sample.cloud_shadow *= tint
+	sample.cloud_light *= tint
 
 ## Pins the rendered clock to an hour of day, or releases it back to the simulation clock
 ## when given a negative hour.
@@ -538,12 +556,13 @@ func _applied_cloud_coverage() -> float:
 		return (_simulation.get_weather_clouds() as Vector4).z
 	return FALLBACK_WEATHER_CLOUDS.z
 
-func _apply_sky_palette(sample: DayCycleConfig.Sample) -> void:
+func _apply_sky_palette(sample: DayCycleConfig.Sample, rain: float) -> void:
 	# The cubemap also carries the clouds' mean cover, so a weather change refreshes it too; drift
 	# never does, and a transition does in a few steps.
 	var coverage := _applied_cloud_coverage()
 	if (
 		absf(coverage - _sky_applied_coverage) < SKY_UPDATE_MIN_COVERAGE
+		and absf(rain - _sky_applied_rain) < SKY_UPDATE_MIN_COVERAGE
 		and absf(sample.haze - _sky_applied_haze) < 0.01
 		and absf(sample.sun_elevation_deg - _sky_applied_elevation_deg) < SKY_UPDATE_MIN_DEG
 		and absf(
@@ -557,9 +576,12 @@ func _apply_sky_palette(sample: DayCycleConfig.Sample) -> void:
 	_sky_applied_azimuth_deg = sample.sun_azimuth_deg
 	_sky_applied_coverage = coverage
 	_sky_applied_haze = sample.haze
+	_sky_applied_rain = rain
 	if _sky_material is ShaderMaterial:
 		var shader_sky := _sky_material as ShaderMaterial
 		shader_sky.set_shader_parameter("cloud_cover", coverage)
+		var horizon := sample.sky_horizon.srgb_to_linear()
+		shader_sky.set_shader_parameter("rain_air", Vector4(horizon.r, horizon.g, horizon.b, rain))
 		apply_atmosphere(shader_sky, sample)
 		shader_sky.set_shader_parameter("radiance_scale", sample.sky_radiance_scale)
 		shader_sky.set_shader_parameter("cloud_shadow_color", sample.cloud_shadow)

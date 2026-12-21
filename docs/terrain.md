@@ -25676,6 +25676,11 @@ and cloud shadow terms. These are artistic approximations. The per-frame
 work is constant, with no extra texture reads or march steps. Only choosing
 a look searches days (16 candidates in expectation for sunset).
 
+Rain attenuates and cools distant air in the sky, fog and cloud panorama.
+The underside at low sun receives less red light while diffuse ground return
+still lights the forest. The cubemap refresh gate tracks rain as well as cover
+because overcast and storm have the same coverage.
+
 ### Summer cloud lighting (RENDER-92)
 
 2026-12-21. The march and water panorama share three scattering orders. The
