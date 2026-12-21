@@ -240,7 +240,11 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 		return distant;
 	}
 	exit_m = min(exit_m, enter_m + MAX_PATH_M);
-	float step_m = (exit_m - enter_m) / float(steps);
+	// As the fine erosion fades out, the broad closed volumes need fewer
+	// samples. Vary the spacing continuously so a transition never snaps
+	// the entire ray to a different grid. Keep all six light samples.
+	float sample_count = float(steps) * (1.0 - 0.25 * deck);
+	float step_m = (exit_m - enter_m) / sample_count;
 	float lod = log2(max(step_m / SHAPE_TEXEL_M, 1.0));
 	bool fine = detail && enter_m < 18000.0;
 
@@ -272,8 +276,9 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 	vec3 scattered = vec3(0.0);
 	float weighted_distance = 0.0;
 	float weight = 0.0;
-	for (int i = 0; i < steps; i++) {
-		float t = enter_m + (float(i) + jitter) * step_m;
+	for (int i = 0; i < int(ceil(sample_count)); i++) {
+		float span = min(1.0, sample_count - float(i));
+		float t = enter_m + (float(i) + jitter * span) * step_m;
 		vec3 p = origin + eye * t;
 		if (p.y >= CLOUD_BASE_M + CLOUD_THICKNESS_M * ceiling) {
 			break;
@@ -295,7 +300,7 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 			vec3 transmission = exp(-light_depth * vec3(1.0, 0.5, 0.25));
 			luminance += sun_light * dot(phase, transmission);
 		}
-		float step_transmittance = exp(-sigma * step_m);
+		float step_transmittance = exp(-sigma * step_m * span);
 		// Energy-conserving integration of the luminance over the step.
 		scattered += transmittance * luminance * (1.0 - step_transmittance);
 		weighted_distance += transmittance * (1.0 - step_transmittance) * t;

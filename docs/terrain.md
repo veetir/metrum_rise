@@ -25685,6 +25685,9 @@ still lights the forest. The cubemap refresh gate tracks rain as well as cover
 because overcast and storm have the same coverage.
 
 View and sunlight rays skip empty space above the maximum crown height.
+As the fine erosion fades out, the view and panorama budgets decrease
+continuously from 48/24 to 36/18, integrating the fractional final step.
+Each sunlit sample keeps the same six light steps.
 The shadow texture is reusable only for identical shape texture, window,
 cloud and sun inputs. The comparison is constant time. A moving sun or
 drifting deck still incurs the full bake.
