@@ -109,10 +109,10 @@ func menu_toggle_zoning_overlay() -> void:
 
 ## Holds the rendered daylight at one hour of day, or follows the simulation clock again when
 ## `hour` is negative. The clock itself never stops: only the lighting is pinned.
-func menu_set_time_of_day(hour: float) -> void:
+func menu_set_time_of_day(hour: float, day_choice := "") -> void:
 	var lighting := get_node_or_null("SceneLighting")
 	if lighting:
-		lighting.pin_hour_of_day(hour)
+		lighting.pin_hour_of_day(hour, day_choice)
 
 ## Sets the weather to scenario `index` of [constant TopMenu.WEATHER_SCENARIOS] at once and
 ## holds it there: the weather schedule stops.

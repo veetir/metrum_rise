@@ -131,6 +131,7 @@ var _baked_shadow_window := Vector4.ZERO
 var _simulation: Node
 # Written in place every frame, so the per-frame lighting path allocates nothing.
 var _day_sample := DayCycleConfig.create_sample()
+var _preview_day := -1
 var _pinned_day_fraction := -1.0
 static var _sky_view: ImageTexture
 var _sky_applied_elevation_deg := INF
@@ -317,7 +318,10 @@ func _apply_day_cycle() -> void:
 ##
 ## This is the same override `METRUM_TIME_OF_DAY` sets at startup, exposed so local capture
 ## tooling can hold one lighting state without reloading the world for every hour.
-func pin_hour_of_day(hour: float) -> void:
+func pin_hour_of_day(hour: float, day_choice := "") -> void:
+	_preview_day = -1
+	if day_choice == "mist" and _simulation != null:
+		_preview_day = _simulation.get_mist_day()
 	_pinned_day_fraction = -1.0 if hour < 0.0 else fposmod(hour / 24.0, 1.0)
 	_apply_day_cycle()
 
@@ -337,6 +341,8 @@ func _current_day_fraction() -> float:
 
 # The moon's month counts simulation days; a scene with no simulation keeps day zero.
 func _current_day() -> int:
+	if _preview_day >= 0:
+		return _preview_day
 	if _simulation != null and _simulation.has_method("get_current_day"):
 		return int(_simulation.get_current_day())
 	return 0
@@ -419,7 +425,7 @@ func _apply_weather_globals(sample: DayCycleConfig.Sample) -> void:
 	var rain := 0.0
 	if simulated:
 		wind_direction = _simulation.get_weather_wind_direction()
-		high_clouds = _simulation.get_weather_high_clouds()
+		high_clouds = _simulation.get_weather_high_clouds(_preview_day)
 		rain = _simulation.get_weather_rain()
 	RenderingServer.global_shader_parameter_set("weather_wind_direction", wind_direction)
 	RenderingServer.global_shader_parameter_set("weather_rain", Vector4(rain, 0.0, 0.0, 0.0))

@@ -248,6 +248,11 @@ pub struct WeatherSample {
 }
 
 impl WeatherSample {
+    /// First preview day whose normal mist draw succeeds, independent of the current wind.
+    pub fn mist_day(&self) -> u32 {
+        (0..=u32::MAX).find(|&day| draw(self.seed, day, 6) < 0.4).unwrap()
+    }
+
     /// Lake mist strength before the morning light envelope, stable for a given day and wind.
     pub fn mist_strength(&self, day: u32) -> f32 {
         // Draw once logically per day, in a domain separate from schedule draws 0..5.
@@ -619,6 +624,7 @@ mod tests {
         let restored = WeatherState::from_record(state.record()).unwrap().sample();
         state.transition_to(WeatherScenario::Storm, 0.0);
         let storm = state.sample();
+        assert!(clear.mist_strength(storm.mist_day()) > 0.0);
         let mut misty = 0;
         for day in 1..=32 {
             let strength = clear.mist_strength(day);

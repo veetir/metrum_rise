@@ -411,6 +411,10 @@ know is refused (exit 2) before any build; the game's own arguments (`--asset-ed
 
 ### Stills
 
+A capture view may set `"look": "Golden Hour"` or any exact Tools > Looks
+label. It overrides the view weather and hour, and the weather holds until
+changed. Use one job hour for a sheet of looks to avoid repeating them.
+
 `stills shoot JOB` takes pictures through the game: no capture script, view script or sheet
 script is written by hand. A job file names the builds, the pack copy, the light and the scenes:
 

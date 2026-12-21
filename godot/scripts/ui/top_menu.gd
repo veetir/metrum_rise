@@ -63,15 +63,15 @@ enum ActionId {
 const WEATHER_SCENARIOS := ["Clear", "Fair Cumulus", "Overcast", "Storm", "Rain"]
 # Rain has no rendering in the game yet, so the menus hide it; its index and action IDs stay.
 const HIDDEN_RAIN_SCENARIO := 4
-# One-click looks: an hour from DayCycleConfig.PRESET_HOURS and a weather scenario index.
+# Label, hour preset, weather scenario and optional preview day selection.
 const LOOK_PRESETS := [
-	["Misty Lake Morning", "Morning", 0],
-	["Fair Summer Midday", "Midday", 1],
-	["Golden Afternoon", "Afternoon", 0],
-	["Overcast Morning", "Morning", 2],
-	["Storm at Dusk", "Evening", 3],
-	["Rainy Afternoon", "Afternoon", 4],
-	["Clear Night", "Midnight", 0],
+	["Misty Lake Morning", "Early Morning", 0, "mist"],
+	["Fair Summer Midday", "Midday", 1, ""],
+	["Golden Hour", "Golden Hour", 1, ""],
+	["Midsummer Sunset", "Sunset", 1, ""],
+	["Overcast Day", "Midday", 2, ""],
+	["Storm at Dusk", "Evening", 3, ""],
+	["Bright Summer Night", "Midnight", 0, ""],
 ]
 
 var scene_kind: String = SCENE_GAMEPLAY
@@ -409,9 +409,22 @@ func _build_time_of_day_menu(popup: PopupMenu) -> void:
 	popup.set_item_checked(0, true)
 	popup.id_pressed.connect(_on_tools_menu_pressed)
 
-func _select_time_of_day(id: int) -> void:
+## Apply a named look from either the menu or a still. Negative means unknown.
+static func apply_look(label: String, weather: Callable, pin: Callable) -> float:
+	for look: Array in LOOK_PRESETS:
+		if look[0] == label:
+			var hour: float = DayCycleConfig.PRESET_HOURS[look[1]]
+			weather.call(look[2])
+			pin.call(hour, look[3])
+			return hour
+	return -1.0
+
+func _check_time_of_day(id: int) -> void:
 	for index in range(_time_of_day_popup.item_count):
 		_time_of_day_popup.set_item_checked(index, _time_of_day_popup.get_item_id(index) == id)
+
+func _select_time_of_day(id: int) -> void:
+	_check_time_of_day(id)
 	if not _scene_root or not _scene_root.has_method("menu_set_time_of_day"):
 		return
 	if id == ActionId.TOOLS_TIME_OF_DAY_CYCLE:
@@ -451,8 +464,9 @@ func _on_tools_menu_pressed(id: int) -> void:
 	if id >= ActionId.TOOLS_LOOK_FIRST and id < ActionId.TOOLS_LOOK_FIRST + LOOK_PRESETS.size():
 		var look: Array = LOOK_PRESETS[id - ActionId.TOOLS_LOOK_FIRST]
 		var hour_index: int = DayCycleConfig.PRESET_HOURS.keys().find(look[1])
-		_select_time_of_day(ActionId.TOOLS_TIME_OF_DAY_FIRST + hour_index)
-		_set_weather(look[2])
+		_check_time_of_day(ActionId.TOOLS_TIME_OF_DAY_FIRST + hour_index)
+		apply_look(look[0], _scene_root.menu_set_weather, _scene_root.menu_set_time_of_day)
+		_sync_weather_automatic()
 		return
 	match id:
 		ActionId.TOOLS_OPEN_ASSET_EDITOR:

@@ -14,10 +14,13 @@ const FALLBACK_HOUR := 10.5
 
 ## Named hours the player can hold the rendered daylight at, in menu order.
 const PRESET_HOURS := {
+	"Early Morning": 4.5,
 	"Morning": 6.0,
 	"Midday": 12.0,
 	"Afternoon": 16.0,
 	"Evening": 19.5,
+	"Golden Hour": 20.25,
+	"Sunset": 21.3,
 	"Midnight": 0.0,
 }
 

@@ -25655,6 +25655,15 @@ Profiler trace shows runtime glTF parsing of those houses' embedded PNG textures
 `1.15 s` to `2.86 s` on the main thread, with no change to the loaders. Results:
 `benchmark-results/idle/suite/20-pr-*`.
 
+### Summer looks (RENDER-93)
+
+2026-12-21. Tools > Looks and stills share the same seven entries in
+`TopMenu.LOOK_PRESETS`. A selection holds a weather scenario and pins the
+rendered hour. Misty Lake Morning also previews the first day for this city's
+weather seed that passes the usual mist draw. Wind and the morning envelope
+still control density. Selecting another hour or resuming the cycle clears
+the preview day. Neither the simulation clock nor the save date moves.
+
 ### Summer cloud lighting (RENDER-92)
 
 2026-12-21. The march and water panorama share three scattering orders. The

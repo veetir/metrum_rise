@@ -242,18 +242,24 @@ impl SimulationNode {
         )
     }
 
+    /// Selects a misty weather day for the lighting preview without advancing the city.
+    #[func]
+    pub fn get_mist_day(&self) -> i64 {
+        i64::from(self.snapshot.read().unwrap().weather.mist_day())
+    }
+
     /// Returns high clouds and lake mist as `(origin_x_m, origin_z_m, cover, mist_strength)` from
     /// the same snapshot as the clock. The origin is added to a world position before the high
     /// layer's lookup; the layer drifts on its own, faster and veered wind.
     #[func]
-    pub fn get_weather_high_clouds(&self) -> Vector4 {
+    pub fn get_weather_high_clouds(&self, preview_day: i64) -> Vector4 {
         let snapshot = self.snapshot.read().unwrap();
         let weather = &snapshot.weather;
         Vector4::new(
             weather.high_origin_m[0],
             weather.high_origin_m[1],
             weather.high_cover,
-            weather.mist_strength(snapshot.current_day),
+            weather.mist_strength(u32::try_from(preview_day).unwrap_or(snapshot.current_day)),
         )
     }
 

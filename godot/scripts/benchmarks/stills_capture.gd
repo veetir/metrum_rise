@@ -13,6 +13,7 @@
 ## run of views shoots what streams in after a camera move (a view a few frames after a far one).
 ## A nested edit runs after settling, recording frames before a close visit and return.
 ## A view's `road`, `remove`, `brush` and `vegetation_near_m` edit the world before it is shot (`_view_edits`). A view's
+## A view may set `look` to a Tools > Looks label, overriding hour and weather.
 ## `weather` (a scenario index: 0 clear, 1 fair cumulus, 2 overcast, 3 storm, 4 rain) replaces the
 ## job's from that view on. A view's
 ## `measure` ([{name, rect: [x0, y0, x1, y1]}], fractions of the image) records each region's mean
@@ -31,6 +32,8 @@
 ## With `parcels` (job or shot) the parcel system's drawing (the parcels' fills and outlines) is
 ## shown as the zoning tool shows it, the tool itself off.
 extends SceneTree
+
+const TopMenu := preload("res://scripts/ui/top_menu.gd")
 
 # Frames over which each view's cost is averaged after its still.
 const COST_FRAMES := 30
@@ -122,9 +125,20 @@ func _shoot(shot: Dictionary) -> void:
 	grass.visible = with_grass
 	grass.set_process(with_grass)
 	_show_parcels(bool(shot.get("parcels", _job.get("parcels", false))))
+	# The capture scene strips Main, so bind the same two operations directly.
+	var pin := Callable(_scene.get_node("SceneLighting"), "pin_hour_of_day")
+	var weather := Callable(_sim, "set_weather_scenario").bind(0.0)
 	for hour in hours:
-		_scene.get_node("SceneLighting").pin_hour_of_day(float(hour))
 		for view: Dictionary in shot.get("views", []):
+			var capture_hour := float(hour)
+			if view.has("look"):
+				capture_hour = TopMenu.apply_look(view.look, weather, pin)
+				if capture_hour < 0.0:
+					_failed = true
+					push_error("STILLS: unknown look %s" % view.look)
+					continue
+			else:
+				pin.call(capture_hour)
 			await _view_edits(view)
 			_aim(view)
 			var variants: Array = [true]
@@ -157,7 +171,7 @@ func _shoot(shot: Dictionary) -> void:
 				var steps := int(view.get("zoom_steps", _job.get("zoom_steps", 0)))
 				if steps != 0:
 					await _zoom(out.path_join(label + "_zoom"), steps, view.get("cursor", [0.5, 0.5]))
-				records.append({"image": label + ".png", "view": view["name"], "hour": float(hour),
+				records.append({"image": label + ".png", "view": view["name"], "hour": capture_hour,
 					"textured": textured, "settled": settled, "saved": saved,
 					"camera": _vector(get_root().get_camera_3d().global_position), "cost": cost,
 					"measure": measured})
@@ -347,7 +361,7 @@ func _view_edits(view: Dictionary) -> void:
 		if not root.get_node("DebugConsole").set_visual_mode(str(mode), str(view["visual"][mode])):
 			_failed = true
 			push_error("STILLS: refused visual mode %s" % mode)
-	if view.has("weather"):
+	if view.has("weather") and not view.has("look"):
 		# Instant, so a view shoots the scenario settled; held until a later view changes it.
 		_sim.set_weather_scenario(int(view["weather"]), 0.0)
 	_paint_samples(view)

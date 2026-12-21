@@ -11,7 +11,9 @@ class SceneRoot extends Node:
 	var hours: Array = []
 	var weather: Array = []
 	var automatic := true
-	func menu_set_time_of_day(hour: float) -> void:
+	var day_choice := ""
+	func menu_set_time_of_day(hour: float, choice := "") -> void:
+		day_choice = choice
 		hours.append(hour)
 	func menu_set_weather(index: int) -> void:
 		weather.append(index)
@@ -68,6 +70,7 @@ func _run() -> void:
 		scene.hours.clear()
 		scene.weather.clear()
 		menu._on_tools_menu_pressed(TopMenu.ActionId.TOOLS_LOOK_FIRST + index)
+		_expect(scene.day_choice == look[3], "look must dispatch its day choice")
 		_expect(scene.hours == [DayCycleConfig.PRESET_HOURS[look[1]]], "look %s must pin its hour" % look[0])
 		_expect(scene.weather == [look[2]], "look %s must set its weather" % look[0])
 		var popup: PopupMenu = menu._time_of_day_popup
