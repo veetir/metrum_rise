@@ -313,23 +313,26 @@ func _apply_day_cycle() -> void:
 		air = _simulation.get_weather_air(_preview_day)
 	DayCycleConfig.sample_into(_current_day_fraction(), _day_sample, _current_day(),
 		DayCycleConfig.MIDSUMMER, air.y)
-	# Rain screens the distant air and cools the underside, leaving the
-	# incident light on the landscape separate from the storm ceiling.
-	if air.x > 0.0:
-		_apply_rain_light(_day_sample, air.x)
+	var clouds := FALLBACK_WEATHER_CLOUDS
+	if _simulation != null and _simulation.has_method("get_weather_clouds"):
+		clouds = _simulation.get_weather_clouds()
+	var deck := smoothstep(0.8, 1.0, clouds.z)
+	if deck > 0.0:
+		_apply_deck_light(_day_sample, deck, air.x)
 	_apply_key_light(_day_sample)
 	_apply_environment_palette(_day_sample)
 	_apply_shader_globals(_day_sample)
-	_apply_weather_globals(_day_sample, air)
-	_apply_sky_palette(_day_sample, air.x)
+	_apply_weather_globals(_day_sample, air, clouds, deck)
+	_apply_sky_palette(_day_sample, clouds.z, air.x, deck)
 
-func _apply_rain_light(sample: DayCycleConfig.Sample, rain: float) -> void:
+# A continuous roof screens distant air independently of the light on the ground.
+func _apply_deck_light(sample: DayCycleConfig.Sample, deck: float, rain: float) -> void:
 	var horizon := sample.sky_horizon.srgb_to_linear()
-	var scattered := Color(0.23, 0.28, 0.32) * horizon.get_luminance()
-	var screened := horizon.lerp(scattered, rain)
+	var scattered := Color(0.58, 0.62, 0.67).lerp(Color(0.23, 0.28, 0.32), rain) * horizon.get_luminance()
+	var screened := horizon.lerp(scattered, deck)
 	sample.sky_horizon = screened.linear_to_srgb()
 	sample.fog_color = (screened * 0.52).linear_to_srgb()
-	sample.fog_sun_scatter *= 1.0 - rain
+	sample.fog_sun_scatter *= 1.0 - deck
 	var dusk := smoothstep(0.0, 7.0, sample.sun_elevation_deg) * (
 		1.0 - smoothstep(14.0, 30.0, sample.sun_elevation_deg))
 	var tint := Color.WHITE.lerp(Color(0.52, 0.75, 0.98), rain * dusk)
@@ -429,14 +432,8 @@ func _apply_shader_globals(sample: DayCycleConfig.Sample) -> void:
 
 # Numeric globals only: writing them never dirties the sky's radiance map, so the clouds can
 # drift every frame for the cost of a few calls.
-func _apply_weather_globals(sample: DayCycleConfig.Sample, air: Vector3) -> void:
-	var clouds := FALLBACK_WEATHER_CLOUDS
+func _apply_weather_globals(sample: DayCycleConfig.Sample, air: Vector3, clouds: Vector4, deck: float) -> void:
 	var simulated := _simulation != null and _simulation.has_method("get_weather_clouds")
-	if simulated:
-		clouds = _simulation.get_weather_clouds()
-	# The march and the cubemap take the same attenuated sky fill under a
-	# closed deck. Preserve the authored contrast between lit and shaded cloud.
-	var deck := smoothstep(0.8, 1.0, clouds.z)
 	var fill := 1.0 - 0.18 * deck * smoothstep(0.0, 14.0, sample.sun_elevation_deg)
 	sample.cloud_shadow *= fill
 	sample.cloud_light *= fill
@@ -551,15 +548,8 @@ func _refresh_mist_map() -> void:
 	# Five scale heights above the highest lake, where the mist has thinned below a hundredth.
 	_mist_effect.ceiling = top + 5.0 * MIST_SCALE_HEIGHT_M
 
-func _applied_cloud_coverage() -> float:
-	if _simulation != null and _simulation.has_method("get_weather_clouds"):
-		return (_simulation.get_weather_clouds() as Vector4).z
-	return FALLBACK_WEATHER_CLOUDS.z
-
-func _apply_sky_palette(sample: DayCycleConfig.Sample, rain: float) -> void:
-	# The cubemap also carries the clouds' mean cover, so a weather change refreshes it too; drift
-	# never does, and a transition does in a few steps.
-	var coverage := _applied_cloud_coverage()
+func _apply_sky_palette(sample: DayCycleConfig.Sample, coverage: float, rain: float, deck: float) -> void:
+	# Drift never dirties the cubemap. Coverage and rain change in gated steps.
 	if (
 		absf(coverage - _sky_applied_coverage) < SKY_UPDATE_MIN_COVERAGE
 		and absf(rain - _sky_applied_rain) < SKY_UPDATE_MIN_COVERAGE
@@ -581,7 +571,7 @@ func _apply_sky_palette(sample: DayCycleConfig.Sample, rain: float) -> void:
 		var shader_sky := _sky_material as ShaderMaterial
 		shader_sky.set_shader_parameter("cloud_cover", coverage)
 		var horizon := sample.sky_horizon.srgb_to_linear()
-		shader_sky.set_shader_parameter("rain_air", Vector4(horizon.r, horizon.g, horizon.b, rain))
+		shader_sky.set_shader_parameter("deck_air", Vector4(horizon.r, horizon.g, horizon.b, deck))
 		apply_atmosphere(shader_sky, sample)
 		shader_sky.set_shader_parameter("radiance_scale", sample.sky_radiance_scale)
 		shader_sky.set_shader_parameter("cloud_shadow_color", sample.cloud_shadow)

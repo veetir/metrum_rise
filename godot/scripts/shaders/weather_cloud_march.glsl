@@ -145,7 +145,7 @@ float cloud_density(vec3 p, float lod, bool detail, vec3 regional) {
 	// Keep the shadow map's horizontal support and the same vertical slab.
 	float closed = smoothstep(0.8, 1.0, params.clouds.z);
 	float storm = smoothstep(2.5, 4.0, params.clouds.w);
-	float crown = mix(0.16, 0.62, presence * presence);
+	float crown = mix(0.19, 0.65, presence * presence);
 	float top = mix(crown, mix(0.54, 1.0, storm) * (0.65 + 0.35 * presence), closed);
 	if (height >= top) {
 		return 0.0;
@@ -160,12 +160,13 @@ float cloud_density(vec3 p, float lod, bool detail, vec3 regional) {
 		0.0, 1.0);
 	// Lift thin regions of the base. Broad folds expose brighter upper layers,
 	// with hanging lobes below the storm shelf. Erosion cannot pierce the core.
-	float base = (1.0 - shape) * mix(0.06, 0.14, closed)
-		+ closed * (1.0 - index) * mix(0.08, 0.22, storm);
+	float fold = smoothstep(0.24, 0.76, 0.6 * index + 0.4 * regional.x);
+	float base = (1.0 - shape) * mix(0.06, 0.17, closed)
+		+ closed * (1.0 - fold) * mix(0.15, 0.32, storm);
 	float rise = smoothstep(base, base + 0.13, height);
 	float dome = sqrt(max(0.0, 1.0 - height * height / (top * top)));
 	float local = presence * dome;
-	float broken = max(shape + local - 1.0, 0.0);
+	float broken = max(shape + local - 0.96, 0.0);
 	float layer = local * (0.32 + 0.68 * shape);
 	float density = mix(broken, layer, closed) * rise;
 	if (density <= 0.0 || !detail || closed >= 1.0) {
@@ -218,16 +219,19 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 	}
 	float enter_m = max((CLOUD_BASE_M - origin.y) / eye.y, 0.0);
 	float exit_m = (CLOUD_BASE_M + CLOUD_THICKNESS_M - origin.y) / eye.y;
-	// Under a continuous roof the distant air receives diffuse light. Let its
-	// tint converge to the open horizon at grazing angles, independently of
-	// the march limit. Broken clouds simply reveal the directional sky.
-	float grey = dot(haze_colour, vec3(0.2126, 0.7152, 0.0722));
-	float grazing = smoothstep(0.002, 0.09, eye.y);
-	vec3 diffuse = mix(haze_colour, vec3(grey), 0.85)
-		* mix(0.66, 0.28, params.high.w);
-	vec3 air = mix(haze_colour, diffuse, grazing);
-	float veil = deck * smoothstep(0.002, 0.035, eye.y);
-	vec4 distant = vec4(air * veil, 1.0 - veil);
+	// Below the resolved slab, project its distant edge on the same
+	// drifting regional field. Blend out before the actual march takes over.
+	vec4 distant = vec4(0.0, 0.0, 0.0, 1.0);
+	if (deck > 0.0 && eye.y < 0.25) {
+		float field = weather_region(origin.xz + eye.xz * 21000.0).x;
+		float fold = smoothstep(0.33, 0.67, field);
+		float edge = mix(0.115, 0.032, fold);
+		float shelf = smoothstep(0.0, edge, eye.y);
+		float value = mix(1.0, mix(0.90, 0.24, params.high.w), shelf);
+		value *= 1.0 - shelf * fold * 0.36;
+		float veil = deck * smoothstep(0.002, 0.025, eye.y);
+		distant = vec4(haze_colour * value * veil, 1.0 - veil);
+	}
 	float fade = smoothstep(0.0, mix(0.22, 0.25, deck), eye.y)
 		* (1.0 - smoothstep(12000.0, MAX_BASE_DISTANCE_M, enter_m));
 	if (fade <= 0.0) {
@@ -272,7 +276,7 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 		}
 		float sigma = density * sigma_scale;
 		float height = (p.y - CLOUD_BASE_M) / CLOUD_THICKNESS_M;
-		float sky_weight = smoothstep(0.0, 0.75, height);
+		float sky_weight = smoothstep(0.0, 0.75 - 0.23 * deck, height);
 		vec3 luminance = mix(ground + ambient * mix(0.29, 0.04, params.high.w), ambient, sky_weight);
 		// By moonlight sun_light is zero, so its six density samples are skipped; the branch is
 		// the same for every texel.

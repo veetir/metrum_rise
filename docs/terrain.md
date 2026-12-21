@@ -25673,10 +25673,13 @@ extends the existing 8 km cirrus sheet as the sun approaches the horizon.
 The sheet catches light above the surface haze and uses identical sampling
 in the view and reflected panorama. Solar glitter follows the existing ripple
 and cloud shadow terms. These are artistic approximations. The per-frame
-work is constant, with no extra texture reads or march steps. Only choosing
+work is constant, with no additional march steps. Only choosing
 a look searches days (16 candidates in expectation for sunset).
 
-Rain attenuates and cools distant air in the sky, fog and cloud panorama.
+Closed decks attenuate and cool distant air in the sky, fog and cloud panorama.
+A single additional regional field read per grazing closed-deck ray varies
+the unresolved edge beyond the march. The same field and body shape control
+folds in the resolved base. Fair domes fill more of their existing support.
 The underside at low sun receives less red light while diffuse ground return
 still lights the forest. The cubemap refresh gate tracks rain as well as cover
 because overcast and storm have the same coverage.
