@@ -743,7 +743,10 @@ Canopy trees, yard plants and rocks are Blender models: `tools/model_trees.py`,
 `tools/model_landscape.py` and `tools/model_flowers.py` author them, and `tools/prepare_tree_models.py` converts them into
 `godot/assets/models/vegetation/`. Generated ground cover (blueberry, lingonberry, grass, fern,
 prostrate juniper and a spruce sapling) is still procedural: crossed cards and thin lathes built
-at catalogue construction, linear in emitted vertices. Triangles are emitted clockwise from the
+at catalogue construction, linear in emitted vertices. Only the juniper and the sapling are still
+scattered through forests; since 2026-12-21 their leaves take the pack spruce's albedo (about 0.10
+linear luminance, from 0.21-0.26), because they stood as pale cut-outs on the modelled floor
+under sun, shade and overcast alike. Triangles are emitted clockwise from the
 front, which is what Godot treats as the front face; the lathe walks rings in increasing angle,
 so `_tri` reverses the order.
 Per-face vertex colours carry the crown shading. A MultiMesh instance colour multiplies

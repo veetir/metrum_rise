@@ -960,6 +960,14 @@ static func _foliage_cards(surface: SurfaceTool, centre: Vector3, crown_centre: 
 			surface.set_uv(uv_origin + local_uv * 0.5)
 			surface.add_vertex(position)
 
+## Leaf albedo of the two forms still scattered through forests, linear: the pack's own spruce
+## needles (trees.json leaf_mean) for the sapling, and the same level, bluer, for the juniper.
+## They stand on the modelled floor, whose plants keep 0.05-0.15; at twice the spruce's albedo
+## they drew as pale cut-outs at every hour.
+const JUNIPER_LEAF := Color(0.072, 0.118, 0.066)
+const SAPLING_LEAF := Color(0.058, 0.120, 0.046)
+const SAPLING_TIP_LEAF := Color(0.070, 0.140, 0.050)
+
 ## Four low ground-layer forms, spreading juniper and an airy spruce sapling.
 ## Fixed loops emit at most 64 triangles per variant, once at catalogue construction.
 static func _bush(variant: int) -> ArrayMesh:
@@ -1000,7 +1008,7 @@ static func _bush(variant: int) -> ArrayMesh:
 				_bush_stem(stems, radial * 0.04, at + axis.normalized() * 0.12,
 					Color(0.32, 0.23, 0.15), 0.24)
 				_foliage_cards(cards, at, Vector3.ZERO, radial, Vector3(0.20, 0.38, 0.15),
-					true, seed, Color(0.199, 0.261, 0.155), axis, 0.24)
+					true, seed, JUNIPER_LEAF, axis, 0.24)
 		5:
 			# A 24 mm stem and separated branch whorls, never a crown shell.
 			# Exact 8-bit endpoints (0 and 102/255); cards use the same 0.25/m gradient.
@@ -1017,10 +1025,10 @@ static func _bush(variant: int) -> ArrayMesh:
 						Color(0.30, 0.20, 0.12), 0.25)
 					_foliage_cards(cards, at, Vector3.UP * at.y - Vector3.UP * 0.1, radial,
 						Vector3(0.12, length, 0.09), true, seed,
-						Color(0.186, 0.237, 0.085), radial + Vector3.UP * 0.25, 0.25)
+						SAPLING_LEAF, radial + Vector3.UP * 0.25, 0.25)
 			_foliage_cards(cards, Vector3.UP * 1.40, Vector3.UP, Vector3.RIGHT,
 				Vector3(0.075, 0.20, 0.06), true, variant,
-				Color(0.18, 0.29, 0.11), Vector3.UP, 0.25)
+				SAPLING_TIP_LEAF, Vector3.UP, 0.25)
 	# Card-only plants need one surface. Append to the same mesh when a stem is present.
 	if variant >= 4:
 		mesh = _finish(stems, _wind_branch_material())

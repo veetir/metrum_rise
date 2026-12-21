@@ -513,6 +513,11 @@ func _check_meshes(meshes: Array) -> void:
 						# Ground plants bend from their own base: anchored at zero and never
 						# past the cap a bush is allowed, on every surface.
 						_check_sway_range(mesh, surface, 0.8)
+						# The forms the generator scatters stand among the modelled floor and the
+						# conifers, so their leaves keep to those albedos and never draw pale.
+						if variant in [4, 5] and material.shader == shared_cards.shader:
+							for color: Color in mesh.surface_get_arrays(surface)[Mesh.ARRAY_COLOR]:
+								assert(0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b < 0.18)
 				else:
 					assert(surfaces == 1 and mesh.surface_get_material(0) == shared)
 					_check_sway_weights(mesh, 0, 1.0, 1.0)
