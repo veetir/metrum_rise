@@ -82,32 +82,6 @@ static var air := SkyAtmosphere.new()
 # as daylight with the brightness turned down.
 const AMBIENT_DESATURATION := [0.65, 0.61, 0.50, 0.33, 0.21, 0.10, 0.02, 0.0, 0.0, 0.0]
 
-const CLOUD_SHADOW := [
-	Color(0.045, 0.055, 0.090),
-	Color(0.080, 0.100, 0.155),
-	Color(0.150, 0.165, 0.235),
-	Color(0.245, 0.230, 0.275),
-	Color(0.300, 0.265, 0.295),
-	Color(0.400, 0.360, 0.375),
-	Color(0.455, 0.440, 0.455),
-	Color(0.710, 0.730, 0.780),
-	Color(0.980, 1.090, 1.200),
-	Color(1.020, 1.140, 1.250),
-]
-
-const CLOUD_LIGHT := [
-	Color(0.100, 0.120, 0.180),
-	Color(0.160, 0.190, 0.270),
-	Color(0.290, 0.290, 0.370),
-	Color(0.480, 0.400, 0.410),
-	Color(0.590, 0.455, 0.420),
-	Color(0.800, 0.610, 0.490),
-	Color(0.880, 0.720, 0.580),
-	Color(1.300, 1.200, 1.110),
-	Color(1.700, 1.720, 1.760),
-	Color(1.720, 1.780, 1.840),
-]
-
 # Disk brightness is independent of how much the sun lights the ground, so a setting sun can
 # stay visible as a disk after it has stopped being a useful key light.
 const SUN_DISK_INTENSITY := [0.0, 0.0, 0.0, 0.22, 0.55, 1.05, 1.25, 1.38, 1.44, 1.45]
@@ -334,13 +308,13 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0, day_of_y
 	out.ambient_energy = 0.44
 	out.ambient_light_scale = Color(ambient.r / 0.112, ambient.g / 0.151, ambient.b / 0.151)
 	out.ambient_desaturation = _float_at(AMBIENT_DESATURATION, at)
-	out.cloud_shadow = _color_at(CLOUD_SHADOW, at).lerp(out.ambient_color * 1.25, 0.28 + 0.5 * civil)
-	out.cloud_light = _color_at(CLOUD_LIGHT, at).lerp(out.ambient_color * 1.45, civil)
-	var cloud_exposure := 1.0 - 0.27 * golden
-	out.cloud_shadow *= cloud_exposure
-	out.cloud_light *= cloud_exposure
 	var direct := air.direct(elevation) * Color(1.0, 1.0 - WARMTH, 1.0 - 2.0 * WARMTH)
 	var tint := (direct / maxf(direct.r, 0.001)).linear_to_srgb()
+
+	# Linear hemispheric fill and the exposed sunlit limit, shared with the sky cubemap.
+	var sky_fill := ambient * 6.0 + fill_color * 0.18
+	out.cloud_shadow = sky_fill.linear_to_srgb()
+	out.cloud_light = (sky_fill + direct * 3.2).linear_to_srgb()
 
 	out.sky_zenith.a = 1.0
 	out.sky_horizon.a = 1.0

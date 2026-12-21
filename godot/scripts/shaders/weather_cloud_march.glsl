@@ -176,6 +176,12 @@ float henyey_greenstein(float cos_angle, float g) {
 	return (1.0 - g2) / (4.0 * 3.14159265 * pow(1.0 + g2 - 2.0 * g * cos_angle, 1.5));
 }
 
+// Phase relative to isotropic. Each successive scatter broadens both lobes.
+float cloud_phase(float mu, float scale) {
+	return 12.5663706 * mix(henyey_greenstein(mu, -0.24 * scale),
+		henyey_greenstein(mu, 0.72 * scale), 0.78);
+}
+
 // Optical depth from `p` towards the sun, read from the body noise only.
 float sun_optical_depth(vec3 p, vec3 sun, float lod, vec3 regional) {
 	float depth = 0.0;
@@ -221,9 +227,8 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 
 	vec3 sun = normalize(params.sun.xyz);
 	float cos_angle = dot(eye, sun);
-	// Mostly isotropic, as multiple scattering makes a thick cloud, plus a forward lobe for the
-	// silver lining around a cloud in front of the sun.
-	float phase = 0.75 + 0.5 * henyey_greenstein(cos_angle, 0.6) * 4.0 * 3.14159265;
+	vec3 phase = vec3(cloud_phase(cos_angle, 1.0), 0.5 * cloud_phase(cos_angle, 0.5),
+		0.25 * cloud_phase(cos_angle, 0.25));
 	float sigma_scale = EXTINCTION_PER_M * params.clouds.w;
 	// A closed deck is lit from above, so it greys and a storm darkens.
 	vec3 neutral = vec3(dot(params.shade.rgb, vec3(0.2126, 0.7152, 0.0722)));
@@ -231,9 +236,12 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 	vec3 ambient = mix(params.shade.rgb, neutral, deck * 0.6)
 		* mix(1.0, 0.62, smoothstep(2.2, 4.0, params.clouds.w))
 		* mix(1.0, 0.65, params.high.w);
-	vec3 sun_light = max(params.light.rgb - params.shade.rgb, vec3(0.0)) * 3.0
+	vec3 sun_light = max(params.light.rgb - params.shade.rgb, vec3(0.0)) * 1.65
 		* mix(1.0, 0.35, deck) * params.sun.w;
 
+	// Lambertian ground return under the column, screened by the deck.
+	vec3 ground = (ambient + sun_light * max(sun.y, 0.0) * (1.0 - coverage))
+		* vec3(0.13, 0.15, 0.10);
 	float transmittance = 1.0;
 	vec3 scattered = vec3(0.0);
 	float weighted_distance = 0.0;
@@ -251,17 +259,15 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 		}
 		float sigma = density * sigma_scale;
 		float height = (p.y - CLOUD_BASE_M) / CLOUD_THICKNESS_M;
-		// A raining deck is dark underneath: its base is lit only through the whole deck above,
-		// thicker with water than the optical depth alone accounts for.
-		vec3 luminance = ambient * mix(mix(0.4, 0.18, params.high.w), 1.0, height);
+		float sky_weight = smoothstep(0.0, 0.75, height);
+		vec3 luminance = mix(ground + ambient * mix(0.26, 0.06, params.high.w), ambient, sky_weight);
 		// By moonlight sun_light is zero, so its six density samples are skipped; the branch is
 		// the same for every texel.
 		if (params.sun.w > 0.0) {
 			float light_depth = sun_optical_depth(p, sun, lod, regional) * sigma_scale;
-			// Beer towards the sun, with the powder term that darkens the sunlit skin's interior.
-			float beer = max(exp(-light_depth), exp(-light_depth * 0.25) * 0.7);
-			float powder = 1.0 - exp(-light_depth * 2.0);
-			luminance += sun_light * beer * mix(0.6, 1.0, powder) * phase;
+			// Three scattering orders reuse one optical path, halving extinction per order.
+			vec3 transmission = exp(-light_depth * vec3(1.0, 0.5, 0.25));
+			luminance += sun_light * dot(phase, transmission);
 		}
 		float step_transmittance = exp(-sigma * step_m);
 		// Energy-conserving integration of the luminance over the step.
