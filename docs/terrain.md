@@ -25692,6 +25692,16 @@ The shadow texture is reusable only for identical shape texture, window,
 cloud and sun inputs. The comparison is constant time. A moving sun or
 drifting deck still incurs the full bake.
 
+The 2026-12-21 locked Kuopio sky shoot at `77519f71a` compared 64 held
+views with the run 2 captures at `e6a1dc248`. Both used the release
+extension, default workers, Godot 4.7.2 Forward+ Metal on M2 Pro,
+1600 × 1000 and the high heath pack. Run `shoot_locked.sh` with
+`WT=$PWD`, `METRUM_VEGETATION_PACK` pointing to that pack, a fresh output
+directory and `sky-job.json`. Mean whole-frame time went from 18.713 to
+18.640 ms. The largest paired increase was 0.173 ms at Puijo tower in a
+23 h storm. These are 30-frame view means with a historical control.
+They do not bound individual frames or the cost during weather transitions.
+
 ### Summer cloud lighting (RENDER-92)
 
 2026-12-21. The march and water panorama share three scattering orders. The
