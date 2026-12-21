@@ -75,8 +75,8 @@ type Profile = [f64; 5];
 fn profile(scenario: WeatherScenario) -> Profile {
     match scenario {
         WeatherScenario::Clear => [2.0, 0.5, 0.08, 0.4, 0.3],
-        WeatherScenario::FairCumulus => [4.0, 1.5, 0.45, 1.2, 0.2],
-        WeatherScenario::Overcast => [6.0, 2.0, 1.0, 2.2, 0.6],
+        WeatherScenario::FairCumulus => [4.0, 1.5, 0.47, 1.05, 0.2],
+        WeatherScenario::Overcast => [6.0, 2.0, 1.0, 2.5, 0.6],
         WeatherScenario::Storm => [14.0, 5.0, 1.0, 4.0, 0.0],
         // Deep enough to rain at about 0.6 of a storm's intensity (RAIN_DEPTH).
         WeatherScenario::Rain => [7.0, 2.5, 1.0, 3.4, 0.0],
@@ -180,7 +180,7 @@ fn draw(seed: u32, event: u32, purpose: i32) -> f64 {
 const CLOUD_WIND_MULTIPLIER: f64 = 2.0;
 
 // Rain falls from a closed deck thicker than an overcast one: it begins at an optical depth
-// above Overcast's 2.2, so an overcast day stays dry, and is at full strength at Storm's 4.0.
+// above Overcast's 2.5, so an overcast day stays dry, and is at full strength at Storm's 4.0.
 // It therefore arrives and leaves with the deck that carries it, over the same transition.
 const RAIN_DEPTH: [f64; 2] = [2.6, 4.0];
 // The deck must be closed, or nearly, for rain: broken cloud at any depth stays dry.

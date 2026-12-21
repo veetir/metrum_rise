@@ -47,10 +47,10 @@ layout(rgba16f, set = 0, binding = 4) uniform restrict writeonly image2D output_
 // Must match weather_clouds.gdshaderinc and weather_cloud_field.gdshaderinc.
 const float CLOUD_BASE_M = 1500.0;
 const float CLOUD_THICKNESS_M = 1400.0;
-// One tile of the body noise: its coarsest Worley cells are 500 m across, so a cloud stacks
-// several billows; kilometre cells made each cloud one blob extruded upwards. The detail tile
+// One tile of the body noise: its coarsest Worley cells are 1 km across.
+// The weather map shapes the broad domes and the detail tile
 // erodes the edges into lobes of a few tens of metres. Both divide the 65536 m offset wrap.
-const float BODY_TILE_M = 2048.0;
+const float BODY_TILE_M = 4096.0;
 const float DETAIL_TILE_M = 512.0;
 // Extinction per metre of a cloud at density 1 and optical depth 1. Real cumulus is around
 // 0.05 per metre; this is lower so a cloud's edge reads soft rather than cut out.
@@ -141,13 +141,13 @@ float cloud_density(vec3 p, float lod, bool detail, vec3 regional) {
 	if (presence <= 0.01) {
 		return 0.0;
 	}
-	// Denser columns tower higher. The column's presence shrinks towards its top as a dome, so
-	// the noise is carved ever narrower with height: a flat base and rounded flanks, where
-	// carving by the column's presence alone extruded every cloud into straight walls.
-	float top = mix(0.2, 0.9, presence * presence);
-	float dome = sqrt(clamp(1.0 - (height / top) * (height / top), 0.0, 1.0));
-	float local = presence * dome * smoothstep(0.0, 0.06, height);
-	if (local <= 0.01) {
+	// Low fair domes, a continuous stratiform core and deeper convective columns.
+	// Keep the shadow map's horizontal support and the same vertical slab.
+	float closed = smoothstep(0.8, 1.0, params.clouds.z);
+	float storm = smoothstep(2.5, 4.0, params.clouds.w);
+	float crown = mix(0.16, 0.62, presence * presence);
+	float top = mix(crown, mix(0.54, 1.0, storm) * (0.65 + 0.35 * presence), closed);
+	if (height >= top) {
 		return 0.0;
 	}
 	vec3 noise_position = vec3(p.x + params.clouds.x, p.y, p.z + params.clouds.y);
@@ -158,9 +158,17 @@ float cloud_density(vec3 p, float lod, bool detail, vec3 regional) {
 	// percentile of the baked texture), which the coverage threshold never carved.
 	float shape = clamp(remap(remap(body.r, worley - 1.0, 1.0, 0.0, 1.0), 0.70, 0.96, 0.0, 1.0),
 		0.0, 1.0);
-	// Coverage carves the noise: thin columns keep only its peaks.
-	float density = clamp(remap(shape, 1.0 - local, 1.0, 0.0, 1.0), 0.0, 1.0) * local;
-	if (density <= 0.0 || !detail) {
+	// Lift thin regions of the base. Broad folds expose brighter upper layers,
+	// with hanging lobes below the storm shelf. Erosion cannot pierce the core.
+	float base = (1.0 - shape) * mix(0.06, 0.14, closed)
+		+ closed * (1.0 - index) * mix(0.08, 0.22, storm);
+	float rise = smoothstep(base, base + 0.13, height);
+	float dome = sqrt(max(0.0, 1.0 - height * height / (top * top)));
+	float local = presence * dome;
+	float broken = max(shape + local - 1.0, 0.0);
+	float layer = local * (0.32 + 0.68 * shape);
+	float density = mix(broken, layer, closed) * rise;
+	if (density <= 0.0 || !detail || closed >= 1.0) {
 		return density;
 	}
 	vec4 fine = shuffled_noise(noise_position, DETAIL_TILE_M, index);
@@ -168,7 +176,7 @@ float cloud_density(vec3 p, float lod, bool detail, vec3 regional) {
 		0.0, 1.0), 0.0, 1.0);
 	// Wispy at the base, billowy at the top.
 	erosion = mix(erosion, 1.0 - erosion, clamp(height * 4.0, 0.0, 1.0));
-	return clamp(remap(density, erosion * 0.5, 1.0, 0.0, 1.0), 0.0, 1.0);
+	return clamp(remap(density, erosion * 0.38 * (1.0 - closed), 1.0, 0.0, 1.0), 0.0, 1.0);
 }
 
 float henyey_greenstein(float cos_angle, float g) {
@@ -234,10 +242,10 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 	vec3 neutral = vec3(dot(params.shade.rgb, vec3(0.2126, 0.7152, 0.0722)));
 	// Rain clouds are darker still: water-laden, they absorb as well as scatter.
 	vec3 ambient = mix(params.shade.rgb, neutral, deck * 0.6)
-		* mix(1.0, 0.62, smoothstep(2.2, 4.0, params.clouds.w))
+		* mix(1.0, 0.24, smoothstep(2.5, 4.0, params.clouds.w))
 		* mix(1.0, 0.65, params.high.w);
 	vec3 sun_light = max(params.light.rgb - params.shade.rgb, vec3(0.0)) * 1.65
-		* mix(1.0, 0.35, deck) * params.sun.w;
+		* mix(1.0, 0.08, deck) * params.sun.w;
 
 	// Lambertian ground return under the column, screened by the deck.
 	vec3 ground = (ambient + sun_light * max(sun.y, 0.0) * (1.0 - coverage))
@@ -260,7 +268,7 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 		float sigma = density * sigma_scale;
 		float height = (p.y - CLOUD_BASE_M) / CLOUD_THICKNESS_M;
 		float sky_weight = smoothstep(0.0, 0.75, height);
-		vec3 luminance = mix(ground + ambient * mix(0.26, 0.06, params.high.w), ambient, sky_weight);
+		vec3 luminance = mix(ground + ambient * mix(0.29, 0.04, params.high.w), ambient, sky_weight);
 		// By moonlight sun_light is zero, so its six density samples are skipped; the branch is
 		// the same for every texel.
 		if (params.sun.w > 0.0) {
@@ -282,7 +290,7 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 	float opacity = 1.0 - transmittance;
 	float distance_m = weight > 0.0 ? weighted_distance / weight : enter_m;
 	float haze = 1.0 - exp(-distance_m / HAZE_DISTANCE_M);
-	scattered = mix(scattered, haze_colour * opacity, haze);
+	scattered = mix(scattered, haze_colour * opacity, haze * mix(1.0, 0.22, params.high.w));
 	return mix(vec4(band, 1.0 - deck * 0.85), vec4(scattered, transmittance), fade);
 }
 

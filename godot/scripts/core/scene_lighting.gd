@@ -23,7 +23,7 @@ const WeatherCloudShape := preload("res://scripts/renderers/weather_cloud_shape.
 const WeatherCloudEffect := preload("res://scripts/renderers/weather_cloud_effect.gd")
 const WeatherMistEffect := preload("res://scripts/renderers/weather_mist_effect.gd")
 # Weather for scenes with no simulation, such as the asset editor: settled fair cumulus, still.
-const FALLBACK_WEATHER_CLOUDS := Vector4(0.0, 0.0, 0.45, 1.2)
+const FALLBACK_WEATHER_CLOUDS := Vector4(0.0, 0.0, 0.47, 1.05)
 # Fair weather's authored wind direction (weather.rs), for scenes with no simulation.
 const FALLBACK_WIND_DIRECTION := Vector2(0.936329, 0.351123)
 # Height a cloud's mass casts its shadow from, the base plus a third of the thickness, and the

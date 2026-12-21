@@ -25664,6 +25664,12 @@ transmission and diffuse irradiance replace the cloud colour ramps. A height
 blend approximates ground return with fixed albedo and coverage screening below
 and diffuse sky above. Cost stays O(view steps × six light steps) per active ray.
 
+Fair coverage 0.47 and depth 1.05 give low domes with a soft, uneven base.
+As coverage closes from 0.8 to 1 the layer gains a continuous core and sheds
+fine erosion. Above overcast depth 2.5, thicker columns grow to the slab ceiling
+and their base folds deepen. Storm depth stays at 4. The shared horizontal map,
+shadow projection, schedule, scenario IDs and rain thresholds are unchanged.
+
 ### Summer atmosphere (RENDER-91)
 
 2026-12-21. The atmosphere supersedes the sky gradient and independent lighting curves
@@ -25734,7 +25740,7 @@ Weather, clouds and the night sky (`RENDER-16`, `RENDER-17`, `RENDER-20`, `RENDE
   and the volumetric march read the same map, so a shadow always lies under its cloud.
 - **How clouds look.** A `CompositorEffect` after the sky (`weather_cloud_effect.gd`) marches
   the layer at a quarter of the render size on each axis, between 1500 m and 2900 m, through a
-  128³ tiling Perlin-Worley noise baked once (2048 m body tile, 512 m detail). Under a closed
+  128³ tiling Perlin-Worley noise baked once (4096 m body tile, 512 m detail). Under a closed
   deck the weather map no longer hides that tile, and its repeats lined up into rows converging
   on the horizon; a smooth index field now shuffles the tile's placement every few hundred metres
   and blends the two neighbouring placements (Quilez's technique 3), at no measurable cost
@@ -25791,7 +25797,7 @@ Weather, clouds and the night sky (`RENDER-16`, `RENDER-17`, `RENDER-20`, `RENDE
   p50, the kuopio-city town view in fair weather `21.87` to `21.71 ms` (inside its noise).
 - **Rain** (`RENDER-23`, first part). Rain needs no state of its own: `WeatherSample::rain` is
   derived from the current deck, a smoothstep of coverage over `0.9-1.0` times a smoothstep of
-  optical depth over `2.6-4.0`. An overcast deck (depth 2.2) stays dry, a storm rains fully, the
+  optical depth over `2.6-4.0`. An overcast deck (depth 2.5) stays dry, a storm rains fully, the
   Rain scenario (index 4, appended so saved indices hold: a closed deck at depth 3.4, 7.4 m/s
   wind, 2-6 hours) at about 0.6 of it, which the schedule can reach; Tools > Weather and Tools >
   Looks hide it (and the "Rainy Afternoon" look) until rain renders. Rain arrives and leaves with the deck over the same transition, so saves and replays carry it
