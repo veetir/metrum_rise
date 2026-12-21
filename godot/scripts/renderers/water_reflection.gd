@@ -57,6 +57,10 @@ const RECT_EDGE_RAYS: Array[Vector2] = [Vector2(0.5, 1.0), Vector2(0.0, 0.5), Ve
 # Frames over which the scaffold batches' proxies are checked round robin
 # (water_reflection_sources.gd); a batch a few frames late only shows late in the reflection.
 const PROXY_SYNC_FRAMES := 10
+# How far from its camera a mirror draws the bedrock slabs. Water shows mostly what stands above a
+# bank, so a slab lying on far ground adds a pixel or two of grey there at most, while the far
+# patches' slabs were 0.73M triangles and 580 draws, 0.9 ms of a lakeside frame.
+const SLAB_RANGE_M := 500.0
 
 var _simulation: Node
 # The water renderer (water.gd), whose resident patches bound the screen region to reflect.
@@ -837,7 +841,11 @@ func _sync_slabs(key: Vector2i, node: MeshInstance3D, scenario: RID) -> void:
 		_drop_proxy(_slab_proxies, key)
 		return
 	var material := _proxy_material(slabs.material_override as ShaderMaterial)
+	var fresh := not _slab_proxies.has(key)
 	_sync_proxy(_slab_proxies, key, slabs, slabs.mesh.get_rid(), material, scenario)
+	if fresh:
+		RenderingServer.instance_geometry_set_visibility_range(_slab_proxies[key][0], 0.0, SLAB_RANGE_M,
+			0.0, 0.0, RenderingServer.VISIBILITY_RANGE_FADE_DISABLED)
 
 func _sync_proxy(
 	book: Dictionary, key: Vector2i, source: GeometryInstance3D, base: RID, material: Material, scenario: RID
