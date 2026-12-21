@@ -25684,6 +25684,11 @@ The underside at low sun receives less red light while diffuse ground return
 still lights the forest. The cubemap refresh gate tracks rain as well as cover
 because overcast and storm have the same coverage.
 
+View and sunlight rays skip empty space above the maximum crown height.
+The shadow texture is reusable only for identical shape texture, window,
+cloud and sun inputs. The comparison is constant time. A moving sun or
+drifting deck still incurs the full bake.
+
 ### Summer cloud lighting (RENDER-92)
 
 2026-12-21. The march and water panorama share three scattering orders. The

@@ -81,6 +81,10 @@ var _composite_colors: Array[RID] = []
 var _composite_depths: Array[RID] = []
 var _shadow_uniforms: Array[RDUniform] = []
 var _shape_rd: RID
+# Exact inputs of the retained shadow texture. A zero window has no bake.
+var _baked_window := Vector4.ZERO
+var _baked_clouds := Vector4.ZERO
+var _baked_sun := Vector4.ZERO
 # Ping-pong pairs: one is written each frame, the other read as history.
 var _view_textures: Array[RID] = [RID(), RID()]
 var _panorama_textures: Array[RID] = [RID(), RID()]
@@ -246,6 +250,7 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 			_set_texture(_panorama_uniforms[i][2], shape_rd, _linear_repeat)
 		_set_texture(_shadow_uniforms[0], shape_rd, _linear_repeat)
 		_shape_rd = shape_rd
+		_baked_window = Vector4.ZERO
 
 	var projection := scene.get_cam_projection()
 	var camera := scene.get_cam_transform()
@@ -301,7 +306,15 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 		_rd.compute_list_bind_uniform_set(list, composite_set, 0)
 		_rd.compute_list_set_push_constant(list, _composite_push, _composite_push.size())
 		_rd.compute_list_dispatch(list, ceili(size.x / float(GROUP)), ceili(size.y / float(GROUP)), 1)
-	if shadow_window.z > 0.0:
+	# A paused sky can still move across the snapped window. Only reuse
+	# transmission if every push constant and the shape texture agree.
+	var window := shadow_window
+	var field := clouds
+	var direction := sun
+	if window.z > 0.0 and (window != _baked_window or field != _baked_clouds or direction != _baked_sun):
+		_baked_window = window
+		_baked_clouds = field
+		_baked_sun = direction
 		_dispatch_shadow_bake(list)
 	_rd.compute_list_end()
 
@@ -320,9 +333,9 @@ func _dispatch_shadow_bake(list: int) -> void:
 	_rd.compute_list_bind_compute_pipeline(list, _shadow_pipeline)
 	var uniform_set := UniformSetCacheRD.get_cache(_shadow_shader, 0, _shadow_uniforms)
 	_rd.compute_list_bind_uniform_set(list, uniform_set, 0)
-	_pack_vec4(_shadow_push, 0, shadow_window.x, shadow_window.y, shadow_window.z, shadow_window.w)
-	_pack_vec4(_shadow_push, 16, clouds.x, clouds.y, clouds.z, clouds.w)
-	_pack_vec4(_shadow_push, 32, sun.x, sun.y, sun.z, 0.0)
+	_pack_vec4(_shadow_push, 0, _baked_window.x, _baked_window.y, _baked_window.z, _baked_window.w)
+	_pack_vec4(_shadow_push, 16, _baked_clouds.x, _baked_clouds.y, _baked_clouds.z, _baked_clouds.w)
+	_pack_vec4(_shadow_push, 32, _baked_sun.x, _baked_sun.y, _baked_sun.z, 0.0)
 	_rd.compute_list_set_push_constant(list, _shadow_push, _shadow_push.size())
 	_rd.compute_list_dispatch(list, SHADOW_TEXELS / GROUP, SHADOW_TEXELS / GROUP, 1)
 
