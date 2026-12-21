@@ -331,10 +331,6 @@ func _draw() -> void:
 			accent if hot else Color("8b8f95"))
 	draw_circle(centre, inner - 6.0 * ui, Color("0e0f12"))
 	draw_arc(centre, inner - 6.0 * ui, 0.0, TAU, 48, SLICE_EDGE, 1.0, true)
-	var hint := "C  CLOSE      1-%d  CHOOSE" % count
-	if _category >= 0:
-		hint += "      RIGHT CLICK / BACKSPACE  BACK"
-	_draw_centred(font, hint, Vector2(centre.x, size.y - 40.0 * ui), int(14.0 * ui), Color("6b6f75"))
 
 static func _direction(angle: float) -> Vector2:
 	return Vector2(sin(angle), -cos(angle))
