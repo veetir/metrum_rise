@@ -4,6 +4,7 @@ render_mode depth_prepass_alpha, shadows_disabled, cull_disabled;
 #include "res://scripts/shaders/weather_clouds.gdshaderinc"
 #include "res://scripts/shaders/weather_wind.gdshaderinc"
 #include "res://scripts/shaders/night_sky.gdshaderinc"
+#include "res://scripts/shaders/sky_atmosphere.gdshaderinc"
 #include "res://scripts/shaders/water_reflection.gdshaderinc"
 
 uniform sampler2D heightmap : repeat_disable, filter_linear; // Heights in metres.
@@ -36,6 +37,13 @@ global uniform int terrain_visual_debug_mode;
 global uniform vec3 scene_sun_direction;
 global uniform vec4 scene_sun_color : source_color;
 global uniform vec4 scene_sky_color : source_color;
+// The clear sky as the sky shader draws it (`_apply_water_sky` in scene_lighting.gd).
+global uniform sampler2D scene_sky_view : filter_linear, repeat_disable;
+// x: solar slice. y: saturation. z: haze. w: share of the sunset correction, 0 by day and night.
+global uniform vec4 scene_sky_state;
+// xyz: gain. w: share of the visible sky the radiance map keeps.
+global uniform vec4 scene_sky_gain;
+global uniform vec3 scene_sky_twilight;
 global uniform float scene_ambient_strength;
 // Water is lit normally, so it darkens with the environment on its own. This is used only to
 // scale the sun glitter, whose strength is otherwise a fixed constant: without it the moon lays
@@ -883,6 +891,18 @@ void fragment() {
 		EMISSION = (reflected_scene * reflection_weight
 			+ reflected_cloud.rgb * (1.0 - reflection_weight)) * fresnel_mix
 			+ reflected_stars * (1.0 - reflection_weight) * fresnel;
+		// The engine reflects a radiance map dimmed for leaves and roofs, while the clouds above come
+		// at full strength. At sunset that left the clear sky near black between glowing clouds, so
+		// the sky there is topped up to the weight the clouds take.
+		if (scene_sky_state.w > 0.0) {
+			float grazing = 1.0 - clamp(dot(base_view_normal, normalize(var_view_direction)), 0.0, 1.0);
+			float engine = scene_sky_gain.w * (0.02 + 0.98 * pow(grazing, 5.0));
+			vec3 clear_sky = sky_atmosphere(scene_sky_view, reflected_world, weather_sun.xyz,
+				scene_sky_state.x, scene_sky_gain.xyz, scene_sky_state.y, scene_sky_state.z,
+				scene_sky_twilight);
+			EMISSION += clear_sky * scene_sky_state.w * max(fresnel_mix - engine, 0.0)
+				* (1.0 - reflection_weight) * (1.0 - reflected_cloud.a);
+		}
 		// Near the horizon the reflected disk remains bright even as the
 		// ambient term fades. Keep breakup and cloud occlusion on the path.
 		float low_sun = smoothstep(0.0, 0.025, weather_sun.y)

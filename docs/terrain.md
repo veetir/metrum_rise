@@ -25732,6 +25732,16 @@ below four degrees, so trees facing the sun show it. Every change follows `after
 sun's height, which leave noon, storm at dusk and midnight as they were. `day_cycle_test.gd`
 holds the key light's change under 0.05 a minute, which bounds how strong a setting sun can be.
 
+**The lake at sunset (2026-12-22).** The lake was near black between glowing clouds. The clouds
+reach it from the panorama at full strength, but the clear sky only from the engine's radiance map,
+which holds 0.34 of the visible sky so that leaves and roofs do not turn blue. While `afterglow`
+lasts under a broken deck, `water.gdshader` tops the clear sky up to the same weight as the clouds.
+`sky_atmosphere.gdshaderinc` is the one clear-sky function; the sky shader feeds it from material
+parameters and the water from the `scene_sky_*` globals. The top-up is off at noon, at midnight and
+under a closed deck. After a jump in time the reflected clouds keep the old light at their edges
+for some seconds, because the panorama refreshes a quarter of its texels a frame into a long
+history; a clock that runs shows none of it.
+
 Closed decks attenuate and cool distant air in the sky, fog and cloud panorama.
 A single additional regional field read per grazing closed-deck ray varies
 the unresolved edge beyond the march. The same field and body shape control
