@@ -319,7 +319,8 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0,
 	var diffuse_fill := diffuse * Color(10.5, 7.1, 3.1) + bounce
 	# Diffuse return from the low, warm sky reaches the shaded forest too.
 	var rake := smoothstep(0.0, 6.0, elevation) * (1.0 - smoothstep(10.0, 18.0, elevation))
-	var ambient := diffuse_fill + Color(0.082, 0.054, 0.023) * rake + Color(0.024, 0.009, 0.012) * out.afterglow
+	var ambient := diffuse_fill + Color(0.104, 0.073, 0.034) * rake
+	ambient += Color(0.024, 0.009, 0.012) * out.afterglow
 	out.ambient_color = (ambient / 0.44).linear_to_srgb()
 	out.ambient_energy = 0.44
 	out.ambient_light_scale = Color(ambient.r / 0.112, ambient.g / 0.151, ambient.b / 0.151)

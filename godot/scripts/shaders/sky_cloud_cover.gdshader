@@ -58,11 +58,15 @@ vec3 atmosphere(vec3 eye) {
 	// The longer path at grazing angles reddens the solar aureole. Keep
 	// violet diffuse light off axis and the atlas blue at the zenith.
 	float forward = max(dot(eye, sun_disk_direction), 0.0);
-	float belt = haze * (1.0 - smoothstep(0.0, 0.65, eye.y));
-	float core = smoothstep(0.88, 1.0, forward);
-	vec3 scatter = mix(vec3(0.38, 0.065, 0.16), vec3(1.7, 0.18, 0.027), forward * forward);
-	scatter += vec3(2.8, 0.62, 0.045) * core * core;
-	sky = sky * (1.0 - belt * vec3(0.56, 1.38, 1.32)) + scatter * belt;
+	float sunset = 1.0 - smoothstep(0.035, 0.125, sun_disk_direction.y);
+	float belt = haze * (1.0 - smoothstep(0.0, mix(0.24, 0.58, sunset), eye.y));
+	float core = smoothstep(0.982, 1.0, forward);
+	float reach = forward * forward * (1.0 - smoothstep(0.02, 0.29, eye.y));
+	vec3 scatter = mix(vec3(0.25, 0.038, 0.13), vec3(1.7, 0.13, 0.015), reach);
+	scatter += vec3(3.2, 0.83, 0.08) * core * core;
+	// Keep the narrow aureole distinct from the darker copper sky around it.
+	vec3 extinction = mix(vec3(0.72, 0.83, 1.0), vec3(1.32, 1.64, 1.47), sunset);
+	sky = sky * max(vec3(0.025), 1.0 - belt * extinction) + scatter * belt;
 	return sky * (1.0 + min(eye.y, 0.0) * 0.65);
 }
 

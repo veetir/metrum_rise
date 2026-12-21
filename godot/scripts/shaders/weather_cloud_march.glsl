@@ -351,7 +351,7 @@ vec4 high_clouds(vec3 origin, vec3 eye, bool panorama) {
 	// than the surface beam. The same fibres and lighting enter the lake.
 	vec3 ice = mix(vec3(0.82, 0.12, 0.19), vec3(3.2, 0.58, 0.065),
 		smoothstep(0.35, 1.0, dot(eye, sun)));
-	colour = mix(colour, ice * (0.65 + 0.7 * fibre), params.horizon.w);
+	colour = mix(colour, ice * mix(1.2, 0.16, body * fibre), params.horizon.w);
 	return vec4(colour, opacity);
 }
 

@@ -887,7 +887,8 @@ void fragment() {
 		// ambient term fades. Keep breakup and cloud occlusion on the path.
 		float low_sun = smoothstep(0.0, 0.025, weather_sun.y)
 			* (1.0 - smoothstep(0.08, 0.22, weather_sun.y));
-		EMISSION += vec3(1.9, 0.49, 0.095) * low_sun * sun_specular;
+		EMISSION += vec3(3.2, 1.25, 0.28) * low_sun * sun_specular
+			* sun_specular * sun_specular * sun_specular;
 		final_color += scene_sun_color.rgb
 			* scene_ambient_light.rgb
 			* sun_specular
