@@ -25670,6 +25670,10 @@ fine erosion. Above overcast depth 2.5, thicker columns grow to the slab ceiling
 and their base folds deepen. Storm depth stays at 4. The shared horizontal map,
 shadow projection, schedule, scenario IDs and rain thresholds are unchanged.
 
+At grazing angles the view and panorama attenuate cloud opacity and premultiplied
+scatter together. A 12–45 km base-distance taper overlaps the elevation fade.
+The directional sky shows through as opacity vanishes.
+
 ### Summer atmosphere (RENDER-91)
 
 2026-12-21. The atmosphere supersedes the sky gradient and independent lighting curves

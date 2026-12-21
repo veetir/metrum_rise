@@ -218,15 +218,12 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 	}
 	float enter_m = max((CLOUD_BASE_M - origin.y) / eye.y, 0.0);
 	float exit_m = (CLOUD_BASE_M + CLOUD_THICKNESS_M - origin.y) / eye.y;
-	// Below the horizon fade the layer is only a haze band, as dense as the deck. The
-	// march fades into the band over the last fifth of its reach; a hard cut drew a stepped edge.
-	float fade = smoothstep(0.004, 0.04, eye.y)
-		* (1.0 - smoothstep(0.8 * MAX_BASE_DISTANCE_M, MAX_BASE_DISTANCE_M, enter_m));
-	// The band is the haze the far march converges to, so it meets the sky below and the march
-	// above without a seam; the deck's own shade drew a grey stripe at night and dusk.
-	vec3 band = haze_colour * deck * 0.85;
+	// Fade into the directional atmosphere already behind the layer. Start well
+	// before path truncation and taper to zero before the last base intersection.
+	float fade = smoothstep(0.0, mix(0.22, 0.14, deck), eye.y)
+		* (1.0 - smoothstep(12000.0, MAX_BASE_DISTANCE_M, enter_m));
 	if (fade <= 0.0) {
-		return vec4(band, 1.0 - deck * 0.85);
+		return vec4(0.0, 0.0, 0.0, 1.0);
 	}
 	exit_m = min(exit_m, enter_m + MAX_PATH_M);
 	float step_m = (exit_m - enter_m) / float(steps);
@@ -291,7 +288,8 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 	float distance_m = weight > 0.0 ? weighted_distance / weight : enter_m;
 	float haze = 1.0 - exp(-distance_m / HAZE_DISTANCE_M);
 	scattered = mix(scattered, haze_colour * opacity, haze * mix(1.0, 0.22, params.high.w));
-	return mix(vec4(band, 1.0 - deck * 0.85), vec4(scattered, transmittance), fade);
+	// Fade premultiplied scatter and opacity together for the view and panorama.
+	return vec4(scattered * fade, 1.0 - opacity * fade);
 }
 
 // Cirrus: a thin sheet of ice cloud far above the main layer, drawn as one translucent surface
