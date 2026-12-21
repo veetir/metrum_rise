@@ -433,7 +433,7 @@ func _apply_weather_globals(sample: DayCycleConfig.Sample) -> void:
 		Vector4(sun.x, sun.y, sun.z, sun_lit if simulated and cloud_shadows_allowed else 0.0)
 	)
 	_apply_cloud_shadow_window(clouds, sun, simulated)
-	_apply_mist(sample, clouds, wind, simulated)
+	_apply_mist(sample, wind, high_clouds.w)
 	if _cloud_effect != null:
 		_cloud_effect.clouds = clouds
 		_cloud_effect.high_clouds = high_clouds
@@ -471,19 +471,17 @@ func _apply_cloud_shadow_window(clouds: Vector4, sun: Vector3, simulated: bool) 
 			window = Vector4(corner.x, corner.y, 1.0 / side, 1.0)
 	_baked_shadow_window = window
 
-# Mist gathers on calm, clear mornings, when the ground cools under an open sky and the air is
-# still: a fair-weather breeze halves it, an overcast or stormy wind clears it, and a closed deck
-# that keeps the night warm thins it further.
-func _apply_mist(sample: DayCycleConfig.Sample, clouds: Vector4, wind: Vector4, simulated: bool) -> void:
+# The weather snapshot supplies this day's strength in the high layer's spare
+# channel. Use the same clock as the light, including a pinned preview hour.
+func _apply_mist(sample: DayCycleConfig.Sample, wind: Vector4, strength: float) -> void:
 	if _mist_effect == null:
 		return
-	if simulated:
-		_refresh_mist_map()
-	var hour := fposmod(_current_day_fraction(), 1.0) * 24.0
+	var hour := sample.day_fraction * 24.0
 	var envelope := (smoothstep(MIST_HOURS[0], MIST_HOURS[1], hour)
 		* (1.0 - smoothstep(MIST_HOURS[2], MIST_HOURS[3], hour)))
-	var calm := clampf(1.5 - wind.y, 0.0, 1.0) * (1.0 - 0.6 * smoothstep(0.6, 1.0, clouds.z))
-	var density := MIST_EXTINCTION_PER_M * envelope * calm if simulated else 0.0
+	var density := MIST_EXTINCTION_PER_M * envelope * strength
+	if density > 0.0:
+		_refresh_mist_map()
 	_mist_effect.density = density
 	_mist_effect.enabled = density > 0.0 and _mist_effect.map_texture != null
 	_mist_effect.scale_height = MIST_SCALE_HEIGHT_M

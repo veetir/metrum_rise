@@ -242,17 +242,18 @@ impl SimulationNode {
         )
     }
 
-    /// Returns the high cloud layer for this frame as `(origin_x_m, origin_z_m, cover, 0)`, from
+    /// Returns high clouds and lake mist as `(origin_x_m, origin_z_m, cover, mist_strength)` from
     /// the same snapshot as the clock. The origin is added to a world position before the high
     /// layer's lookup; the layer drifts on its own, faster and veered wind.
     #[func]
     pub fn get_weather_high_clouds(&self) -> Vector4 {
-        let weather = self.snapshot.read().unwrap().weather;
+        let snapshot = self.snapshot.read().unwrap();
+        let weather = &snapshot.weather;
         Vector4::new(
             weather.high_origin_m[0],
             weather.high_origin_m[1],
             weather.high_cover,
-            0.0,
+            weather.mist_strength(snapshot.current_day),
         )
     }
 

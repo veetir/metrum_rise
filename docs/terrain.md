@@ -25890,7 +25890,10 @@ Weather, clouds and the night sky (`RENDER-16`, `RENDER-17`, `RENDER-20`, `RENDE
     `13.28 -> 13.29 ms` unchanged. With the gust noise hashed per vertex the storm town had cost
     `0.8 ms`.
   - Rain is not modelled (`RENDER-23`).
-- **Lake mist** (`RENDER-19`). On calm, clear mornings mist gathers over the water from 02:00,
+- **Lake mist** (`RENDER-19`). On 40% of mornings in expectation, the weather seed
+  and day select lake mist independently of the automatic schedule (`RENDER-92`).
+  An O(1) hash needs no extra save state. The high cloud vector carries strength
+  in its spare channel. On selected calm days mist gathers over the water from 02:00,
   holds 05:00-07:00 and burns off by 10:00; a fair-weather breeze halves it, overcast or storm
   wind clears it, and a closed deck thins it further. Rust derives a mist map
   (`nodes/sim/render/mist.rs`): 32 m cells over the world, presence 1 over open water fading to 0

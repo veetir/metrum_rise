@@ -34,13 +34,13 @@ const SHADOW_TEXELS := 1024
 const GROUP := 8
 
 ## xy: world offset, z: coverage, w: optical depth, as the `weather_clouds` global.
-var clouds := Vector4(0.0, 0.0, 0.45, 1.2)
+var clouds := Vector4(0.0, 0.0, 0.47, 1.05)
 ## xyz: towards the sun, w: 1 by day, as the `weather_sun` global.
 var sun := Vector4(0.0, 1.0, 0.0, 1.0)
 var shade := Color(0.52, 0.58, 0.64)
 var light := Color(0.88, 0.91, 0.94)
 var horizon := Color(0.7, 0.8, 0.9)
-## High cloud layer: world X/Z offset of its lookup in xy, cover in z.
+## High cloud layer: world X/Z offset of its lookup in xy, cover in z. SceneLighting consumes mist in w.
 var high_clouds := Vector4.ZERO
 ## Rain intensity in [0, 1]: a raining deck's base darkens.
 var rain := 0.0
