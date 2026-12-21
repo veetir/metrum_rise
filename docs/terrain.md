@@ -468,8 +468,14 @@ vegetation pack, or none, grows the same plants in the same places.
 patches of light and dark on neighbouring sprays. Giving every card the same lighting
 normal removed them but flattened the crown. The vegetation pack now derives normals
 from each corner’s position in the crown with a smaller contribution from its branch.
-The reduced mesh evaluates the same field at its enlarged corners. Both levels keep
-the card count and trim width by 5%.
+The reduced mesh evaluates the same field at its enlarged corners. The first pass trimmed
+width by 5% at both levels.
+
+**2026-12-21, middle distance.** The next pass kept the full models and took
+two sprays per eight at alternating offsets, scaled by 1.80. Reduced card area
+fell 17–19%. A slight upward tilt on reduced broadleaf normals keeps the
+rebaked impostors within the lighting tolerance. The 45–55 m detail and
+150–200 m impostor transitions are unchanged.
 
 Staggered spruce shoots and separate pine brushes keep gaps between needle groups.
 Birch and aspen vary exposure along a shoot so the shading survives filtering.
