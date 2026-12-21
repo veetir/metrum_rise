@@ -11,6 +11,8 @@
 ## (the rounds' form: heights above the drawn ground at the eye's and target's plan points), or
 ## {name: "saved"} for the camera the save restored. A view's `settle_frames` overrides the job's, so a
 ## run of views shoots what streams in after a camera move (a view a few frames after a far one).
+## A view's `run_from` ({hour, hold, frames}) holds the clock at that hour for `hold` frames, then runs it into the view's own over
+## that many frames before settling, for what a jump leaves stale (the clouds' history, the radiance map).
 ## A nested edit runs after settling, recording frames before a close visit and return.
 ## A view's `road`, `remove`, `brush` and `vegetation_near_m` edit the world before it is shot (`_view_edits`). A view's
 ## A view may set `look` to a look label of the conditions wheel, overriding hour and weather.
@@ -141,6 +143,16 @@ func _shoot(shot: Dictionary) -> void:
 				pin.call(capture_hour)
 			await _view_edits(view)
 			_aim(view)
+			if view.has("run_from"):
+				var run: Dictionary = view["run_from"]
+				var from_hour := float(run["hour"])
+				var run_frames := int(run["frames"])
+				pin.call(from_hour)
+				for frame in int(run.get("hold", 0)):
+					await process_frame
+				for frame in run_frames + 1:
+					pin.call(lerpf(from_hour, capture_hour, float(frame) / float(run_frames)))
+					await process_frame
 			var variants: Array = [true]
 			if walls == "both" and _wall_material() != null:
 				variants = [true, false]
@@ -154,7 +166,11 @@ func _shoot(shot: Dictionary) -> void:
 				await RenderingServer.frame_post_draw
 				var label := str(view["name"])
 				if hours.size() > 1:
-					label += "_h%02d" % int(round(float(hour)))
+					label += "_h%02d" % int(hour)
+					# Two hours that differ only by minutes must not share a file.
+					var minutes := roundi(fposmod(float(hour), 1.0) * 60.0)
+					if minutes > 0:
+						label += "%02d" % minutes
 				if not textured and walls == "both":
 					label += "_plain"
 				var path := out.path_join(label + ".png")
