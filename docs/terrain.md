@@ -471,6 +471,14 @@ from each corner’s position in the crown with a smaller contribution from its 
 The reduced mesh evaluates the same field at its enlarged corners. Both levels keep
 the card count and trim width by 5%.
 
+Staggered spruce shoots and separate pine brushes keep gaps between needle groups.
+Birch and aspen vary exposure along a shoot so the shading survives filtering.
+For each tree impostor view the baker checks all seven corrected mip levels.
+A filtered sample can reach the alpha cutoff only if at least one contributing
+texel reaches it. The crop includes that texel’s bilinear footprint once the
+colour and shadow shaders add their 1.5 texel margin. Keep the baker and both
+shaders in sync if the margin, filtering or cutoff changes.
+
 Run `tools/rebake_impostors.sh --trees-only` in the vegetation repository after
 canopy edits. The game uses the existing impostor radiance and wrap uniforms to
 match those bakes. Check both lighting directions at the handover and at distance

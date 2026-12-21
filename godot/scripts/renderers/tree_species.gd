@@ -84,11 +84,11 @@ const FOLIAGE_ALPHA_RECTS := [
 
 # Share of its baked albedo an impostor keeps, conifer first, so that it renders to the near
 # level's luminance. Fitted over the poses of vegetation_level_match_test.gd.
-const IMPOSTOR_RADIANCE_MATCH := [1.122, 1.112]
+const IMPOSTOR_RADIANCE_MATCH := [1.096, 1.093]
 # Volume response of an impostor, conifer first, as (lift gain, wrap floor, wrap gain); see
 # vegetation_impostor.gdshader. Fitted with the radiance match above over the same poses, on
 # the authored trees. Crown normals already turn upward toward the tip.
-const IMPOSTOR_VOLUME := [Vector3(0.0, 0.0, 1.55), Vector3(0.0, 0.0, 0.95)]
+const IMPOSTOR_VOLUME := [Vector3(0.0, 0.0, 1.55), Vector3(0.0, 0.0, 1.60)]
 # One baked impostor per near variant, so a tree keeps its own shape across the handover. Four
 # shared forms stood in for 24 variants, and each tree changed into another as the camera closed.
 const IMPOSTOR_SPECIES_NAMES := ["conifer", "broadleaf"]
