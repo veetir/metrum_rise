@@ -462,6 +462,21 @@ vegetation pack, or none, grows the same plants in the same places.
   impostors), chosen against stills; hosting and pinning the packs (`tools/ci/content_packs.txt`)
   and fetching one for CI's Godot tests; refusing to remove the drawn pack while the game runs.
 
+## Individual trees — VEG-55
+
+**2026-12-21.** Flattening card occlusion or doubling the atlas resolution left the
+patches of light and dark on neighbouring sprays. Giving every card the same lighting
+normal removed them but flattened the crown. The vegetation pack now derives normals
+from each corner’s position in the crown with a smaller contribution from its branch.
+The reduced mesh evaluates the same field at its enlarged corners. Both levels keep
+the card count and trim width by 5%.
+
+Run `tools/rebake_impostors.sh --trees-only` in the vegetation repository after
+canopy edits. The game uses the existing impostor radiance and wrap uniforms to
+match those bakes. Check both lighting directions at the handover and at distance
+with `vegetation_level_match_test.gd`. Placement, wind, cloud shadows, alpha testing
+and the 512 px coverage-preserving mip chains retain their existing contracts.
+
 ## Forest floor detail by distance — VEG-43
 
 The 3D forest floor (`understory_floor.gd`) cost most of an eye-level forest frame. Counted from the
