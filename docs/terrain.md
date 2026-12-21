@@ -483,8 +483,13 @@ Paired hanging and outward sprays follow dipping limbs with lifted tips.
 The reduced spruce retains three pairs on long limbs, two on middle limbs
 and one near the leader. Broken lower stubs survive the detail transition.
 Mature pines carry their top brushes on seven short forks. Two lateral tufts
-below each terminal fan fill gaps along the shoots. With both conifers rebaked
-the conifer radiance multiplier is 1.060.
+below each terminal fan fill gaps along the shoots.
+
+The tree baker applies relative spray colour and the card shader’s 32 px
+depth term to visible samples before averaging. Keep the 0.55 depth weight
+in sync with `vegetation_wind_cards.gdshader`. The radiance multipliers
+for this bake are 1.025 for conifers and 1.188 for broadleaf trees.
+The impostor still samples the same albedo and normal atlases.
 Birch and aspen vary exposure along a shoot so the shading survives filtering.
 For each tree impostor view the baker checks all seven corrected mip levels.
 A filtered sample can reach the alpha cutoff only if at least one contributing
