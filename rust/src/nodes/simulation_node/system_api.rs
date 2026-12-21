@@ -263,11 +263,19 @@ impl SimulationNode {
         )
     }
 
-    /// Returns the rain intensity this frame in `[0, 1]`, from dry to a downpour. It follows the
-    /// cloud deck: rain falls only from a closed deck thicker than an overcast one.
+    /// Chooses a normal day with strong aerosol scattering and high cloud.
     #[func]
-    pub fn get_weather_rain(&self) -> f32 {
-        self.snapshot.read().unwrap().weather.rain
+    pub fn get_sunset_day(&self) -> i64 {
+        i64::from(self.snapshot.read().unwrap().weather.sunset_day())
+    }
+
+    /// Rain intensity, aerosol loading and high sheet potential for the rendered day.
+    #[func]
+    pub fn get_weather_air(&self, preview_day: i64) -> Vector3 {
+        let snapshot = self.snapshot.read().unwrap();
+        let day = u32::try_from(preview_day).unwrap_or(snapshot.current_day);
+        let [haze, ice] = snapshot.weather.sky_conditions(day);
+        Vector3::new(snapshot.weather.rain, haze, ice)
     }
 
     /// Returns the unit X/Z direction the wind blows towards this frame, from the same snapshot

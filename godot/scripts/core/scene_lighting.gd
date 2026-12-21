@@ -137,6 +137,7 @@ static var _sky_view: ImageTexture
 var _sky_applied_elevation_deg := INF
 var _sky_applied_azimuth_deg := INF
 var _sky_applied_coverage := INF
+var _sky_applied_haze := INF
 
 ## Shadow range in effect, in metres. `METRUM_SHADOW_FAR` replaces the authored range, so a
 ## probe can separate the two discontinuities that sit near each other in a forest view: the
@@ -306,11 +307,15 @@ func _process(delta: float) -> void:
 # Every write here is a single RenderingServer call that covers the whole world, so the cost
 # is a constant handful of calls per frame regardless of how many patches are resident.
 func _apply_day_cycle() -> void:
-	DayCycleConfig.sample_into(_current_day_fraction(), _day_sample, _current_day())
+	var air := Vector3.ZERO
+	if _simulation != null and _simulation.has_method("get_weather_air"):
+		air = _simulation.get_weather_air(_preview_day)
+	DayCycleConfig.sample_into(_current_day_fraction(), _day_sample, _current_day(),
+		DayCycleConfig.MIDSUMMER, air.y)
 	_apply_key_light(_day_sample)
 	_apply_environment_palette(_day_sample)
 	_apply_shader_globals(_day_sample)
-	_apply_weather_globals(_day_sample)
+	_apply_weather_globals(_day_sample, air)
 	_apply_sky_palette(_day_sample)
 
 ## Pins the rendered clock to an hour of day, or releases it back to the simulation clock
@@ -322,6 +327,8 @@ func pin_hour_of_day(hour: float, day_choice := "") -> void:
 	_preview_day = -1
 	if day_choice == "mist" and _simulation != null:
 		_preview_day = _simulation.get_mist_day()
+	elif day_choice == "sunset" and _simulation != null:
+		_preview_day = _simulation.get_sunset_day()
 	_pinned_day_fraction = -1.0 if hour < 0.0 else fposmod(hour / 24.0, 1.0)
 	_apply_day_cycle()
 
@@ -404,7 +411,7 @@ func _apply_shader_globals(sample: DayCycleConfig.Sample) -> void:
 
 # Numeric globals only: writing them never dirties the sky's radiance map, so the clouds can
 # drift every frame for the cost of a few calls.
-func _apply_weather_globals(sample: DayCycleConfig.Sample) -> void:
+func _apply_weather_globals(sample: DayCycleConfig.Sample, air: Vector3) -> void:
 	var clouds := FALLBACK_WEATHER_CLOUDS
 	var simulated := _simulation != null and _simulation.has_method("get_weather_clouds")
 	if simulated:
@@ -422,11 +429,13 @@ func _apply_weather_globals(sample: DayCycleConfig.Sample) -> void:
 	RenderingServer.global_shader_parameter_set("weather_wind", wind)
 	var wind_direction := FALLBACK_WIND_DIRECTION
 	var high_clouds := Vector4.ZERO
-	var rain := 0.0
+	var rain := air.x
 	if simulated:
 		wind_direction = _simulation.get_weather_wind_direction()
 		high_clouds = _simulation.get_weather_high_clouds(_preview_day)
-		rain = _simulation.get_weather_rain()
+		# A broken high sheet catches sunlight above the boundary layer.
+		var sheet := smoothstep(0.35, 0.9, air.z) * sample.afterglow * (1.0 - deck)
+		high_clouds.z = lerpf(high_clouds.z, 0.88, sheet)
 	RenderingServer.global_shader_parameter_set("weather_wind_direction", wind_direction)
 	RenderingServer.global_shader_parameter_set("weather_rain", Vector4(rain, 0.0, 0.0, 0.0))
 	var sun_lit := 0.0 if sample.is_moonlit else 1.0
@@ -443,6 +452,7 @@ func _apply_weather_globals(sample: DayCycleConfig.Sample) -> void:
 	if _cloud_effect != null:
 		_cloud_effect.clouds = clouds
 		_cloud_effect.high_clouds = high_clouds
+		_cloud_effect.afterglow = sample.afterglow * (1.0 - deck)
 		_cloud_effect.rain = rain
 		_cloud_effect.sun = Vector4(sun.x, sun.y, sun.z, sun_lit)
 		# The palette is sRGB, as the sky's source_color uniforms and the lights take it; the
@@ -534,6 +544,7 @@ func _apply_sky_palette(sample: DayCycleConfig.Sample) -> void:
 	var coverage := _applied_cloud_coverage()
 	if (
 		absf(coverage - _sky_applied_coverage) < SKY_UPDATE_MIN_COVERAGE
+		and absf(sample.haze - _sky_applied_haze) < 0.01
 		and absf(sample.sun_elevation_deg - _sky_applied_elevation_deg) < SKY_UPDATE_MIN_DEG
 		and absf(
 			angle_difference(
@@ -545,6 +556,7 @@ func _apply_sky_palette(sample: DayCycleConfig.Sample) -> void:
 	_sky_applied_elevation_deg = sample.sun_elevation_deg
 	_sky_applied_azimuth_deg = sample.sun_azimuth_deg
 	_sky_applied_coverage = coverage
+	_sky_applied_haze = sample.haze
 	if _sky_material is ShaderMaterial:
 		var shader_sky := _sky_material as ShaderMaterial
 		shader_sky.set_shader_parameter("cloud_cover", coverage)
@@ -648,6 +660,7 @@ static func apply_atmosphere(material: ShaderMaterial, sample: DayCycleConfig.Sa
 	material.set_shader_parameter("sky_view", _sky_view)
 	material.set_shader_parameter("solar_slice", DayCycleConfig.air.slice_coordinate(sample.sun_elevation_deg))
 	material.set_shader_parameter("sky_gain", sample.sky_gain)
+	material.set_shader_parameter("haze", sample.haze)
 	material.set_shader_parameter("sky_saturation", DayCycleConfig.SATURATION)
 	material.set_shader_parameter("twilight", sample.twilight)
 

@@ -248,9 +248,26 @@ pub struct WeatherSample {
 }
 
 impl WeatherSample {
+    /// Independent daily aerosol loading and high ice sheet potential, each in [0, 1).
+    pub fn sky_conditions(&self, day: u32) -> [f32; 2] {
+        [draw(self.seed, day, 7) as f32, draw(self.seed, day, 8) as f32]
+    }
+
+    /// First day combining hazy air with a broad high sheet.
+    pub fn sunset_day(&self) -> u32 {
+        (0..=u32::MAX)
+            .find(|&day| {
+                let [haze, ice] = self.sky_conditions(day);
+                haze >= 0.75 && ice >= 0.75
+            })
+            .unwrap()
+    }
+
     /// First preview day whose normal mist draw succeeds, independent of the current wind.
     pub fn mist_day(&self) -> u32 {
-        (0..=u32::MAX).find(|&day| draw(self.seed, day, 6) < 0.4).unwrap()
+        (0..=u32::MAX)
+            .find(|&day| draw(self.seed, day, 6) < 0.4)
+            .unwrap()
     }
 
     /// Lake mist strength before the morning light envelope, stable for a given day and wind.
@@ -615,6 +632,18 @@ fn smoothstep(edges: [f64; 2], value: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sky_conditions_replay_and_preview_uses_an_ordinary_day() {
+        let state = WeatherState::new(42);
+        let weather = state.sample();
+        let restored = WeatherState::from_record(state.record()).unwrap().sample();
+        let day = weather.sunset_day();
+        let conditions = weather.sky_conditions(day);
+        assert!(conditions.iter().all(|&x| x >= 0.75));
+        assert_eq!(conditions, restored.sky_conditions(day));
+        assert_ne!(conditions, weather.sky_conditions(day + 1));
+    }
 
     #[test]
     fn mist_varies_by_day_replays_after_load_and_clears_in_wind() {

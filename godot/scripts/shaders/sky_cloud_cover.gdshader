@@ -7,6 +7,7 @@ uniform sampler2D sky_view : filter_linear, repeat_disable;
 uniform float solar_slice;
 uniform vec3 sky_gain;
 uniform float sky_saturation;
+uniform float haze;
 uniform vec3 twilight;
 // Share of the visible sky the radiance cubemap keeps.
 uniform float radiance_scale = 1.0;
@@ -53,7 +54,16 @@ vec3 atmosphere(vec3 eye) {
 	vec3 light = mix(lower, upper, fract(solar_slice)) * sky_gain;
 	float grey = dot(light, vec3(0.2126, 0.7152, 0.0722));
 	vec3 sky_light = max(mix(vec3(grey), light, sky_saturation), light * 0.2);
-	return (sky_light + twilight * (1.0 - 0.55 * uv.y)) * (1.0 + min(eye.y, 0.0) * 0.65);
+	vec3 sky = sky_light + twilight * (1.0 - 0.55 * uv.y);
+	// The longer path at grazing angles reddens the solar aureole. Keep
+	// violet diffuse light off axis and the atlas blue at the zenith.
+	float forward = max(dot(eye, sun_disk_direction), 0.0);
+	float belt = haze * (1.0 - smoothstep(0.0, 0.65, eye.y));
+	float core = smoothstep(0.88, 1.0, forward);
+	vec3 scatter = mix(vec3(0.38, 0.065, 0.16), vec3(1.7, 0.18, 0.027), forward * forward);
+	scatter += vec3(2.8, 0.62, 0.045) * core * core;
+	sky = sky * (1.0 - belt * vec3(0.56, 1.38, 1.32)) + scatter * belt;
+	return sky * (1.0 + min(eye.y, 0.0) * 0.65);
 }
 
 vec3 add_disk(

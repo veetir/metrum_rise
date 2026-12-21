@@ -883,6 +883,11 @@ void fragment() {
 		EMISSION = (reflected_scene * reflection_weight
 			+ reflected_cloud.rgb * (1.0 - reflection_weight)) * fresnel_mix
 			+ reflected_stars * (1.0 - reflection_weight) * fresnel;
+		// Near the horizon the reflected disk remains bright even as the
+		// ambient term fades. Keep breakup and cloud occlusion on the path.
+		float low_sun = smoothstep(0.0, 0.025, weather_sun.y)
+			* (1.0 - smoothstep(0.08, 0.22, weather_sun.y));
+		EMISSION += vec3(1.9, 0.49, 0.095) * low_sun * sun_specular;
 		final_color += scene_sun_color.rgb
 			* scene_ambient_light.rgb
 			* sun_specular

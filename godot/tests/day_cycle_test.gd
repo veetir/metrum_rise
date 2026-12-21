@@ -22,7 +22,8 @@ func _initialize() -> void:
 	_test_solar_arc()
 	_test_determinism()
 	_test_key_light_never_shines_from_below()
-	_test_curve_is_continuous()
+	_test_curve_is_continuous(0.0)
+	_test_curve_is_continuous(1.0)
 	_test_night_is_dark_but_readable()
 	_test_moon_keeps_a_month()
 	_test_sky_turns_with_the_sun()
@@ -117,13 +118,13 @@ func _test_key_light_never_shines_from_below() -> void:
 			"the moonlit flag must match which body the key is following at step %d" % step
 		)
 
-func _test_curve_is_continuous() -> void:
+func _test_curve_is_continuous(aerosol: float) -> void:
 	var previous := DayCycleConfig.create_sample()
 	var current := DayCycleConfig.create_sample()
 	DayCycleConfig.sample_into(0.0, previous)
 	# Across midnight into the next day, as the clock carries the day number over.
 	for step in range(1, STEPS + 1):
-		DayCycleConfig.sample_into(float(step) / STEPS, current, int(step == STEPS))
+		DayCycleConfig.sample_into(float(step) / STEPS, current, int(step == STEPS), DayCycleConfig.MIDSUMMER, aerosol)
 		_expect(
 			absf(current.key_energy - previous.key_energy) <= MAX_ENERGY_STEP,
 			(
@@ -164,7 +165,7 @@ func _test_curve_is_continuous() -> void:
 					% [step, previous.key_direction.dot(current.key_direction)]
 				)
 			)
-		DayCycleConfig.sample_into(float(step) / STEPS, previous, int(step == STEPS))
+		DayCycleConfig.sample_into(float(step) / STEPS, previous, int(step == STEPS), DayCycleConfig.MIDSUMMER, aerosol)
 
 func _test_night_is_dark_but_readable() -> void:
 	var night := DayCycleConfig.create_sample()

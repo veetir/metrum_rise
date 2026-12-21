@@ -25664,6 +25664,18 @@ weather seed that passes the usual mist draw. Wind and the morning envelope
 still control density. Selecting another hour or resuming the cycle clears
 the preview day. Neither the simulation clock nor the save date moves.
 
+Golden Hour (20.25) and Midsummer Sunset (21.3) share a fair day with both
+daily draws in their upper quartiles. Ordinary days use the same draws from
+the saved seed, independent of the schedule. A capped slant optical depth
+adds aerosol extinction to the clear atlas and a directional scattering term
+to the lower sky. Diffuse ground return lifts shaded forest. A second draw
+extends the existing 8 km cirrus sheet as the sun approaches the horizon.
+The sheet catches light above the surface haze and uses identical sampling
+in the view and reflected panorama. Solar glitter follows the existing ripple
+and cloud shadow terms. These are artistic approximations. The per-frame
+work is constant, with no extra texture reads or march steps. Only choosing
+a look searches days (16 candidates in expectation for sunset).
+
 ### Summer cloud lighting (RENDER-92)
 
 2026-12-21. The march and water panorama share three scattering orders. The

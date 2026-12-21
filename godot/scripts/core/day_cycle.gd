@@ -137,6 +137,8 @@ class Sample:
 	## Sky dome colour at the horizon. Also the base for the nadir band.
 	var sky_horizon := Color.WHITE
 	## RGB exposure and twilight fill shared with the visible sky.
+	var haze := 0.0
+	var afterglow := 0.0
 	var sky_gain := Vector3.ONE
 	var twilight := Vector3.ZERO
 	## Share of the visible sky the radiance cubemap keeps for reflections.
@@ -272,7 +274,8 @@ static func create_sample() -> Sample:
 ##
 ## Pure and allocation-free: the same day and fraction always produce the same values, and
 ## nothing outside `out` is touched. Only the moon reads the day number.
-static func sample_into(day_fraction: float, out: Sample, day: int = 0, day_of_year: int = MIDSUMMER) -> void:
+static func sample_into(day_fraction: float, out: Sample, day: int = 0,
+		day_of_year: int = MIDSUMMER, aerosol := 0.0) -> void:
 	var fraction := fposmod(day_fraction, 1.0)
 	var position := solar_position_deg(fraction, day_of_year)
 	var elevation: float = position.x
@@ -288,6 +291,12 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0, day_of_y
 	# Exposure rises as the solar path through dense air lengthens. A blue
 	# diffuse floor carries civil twilight when direct scattering dies out.
 	var civil := smoothstep(-13.0, -5.0, elevation) * (1.0 - smoothstep(-4.0, 4.0, elevation))
+	# Extra slant optical depth above the atlas baseline. Cap the air mass
+	# near the tangent and let the elevated ice stay lit after ground sunset.
+	out.afterglow = smoothstep(-3.5, 0.5, elevation) * (1.0 - smoothstep(2.0, 7.0, elevation))
+	var low := smoothstep(-3.5, 0.0, elevation) * (1.0 - smoothstep(7.0, 15.0, elevation))
+	var depth := 0.036 * aerosol * low / maxf(out.sun_direction.y, 0.035)
+	out.haze = 1.0 - exp(-depth)
 	var exposure := EXPOSURE * (1.0 + 0.7 * (1.0 - smoothstep(-5.0, 16.0, elevation)))
 	# Ease off the AgX blue compensation at grazing angles. The solar
 	# meridian stays warm without tinting the opposite sky orange.
@@ -301,23 +310,31 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0, day_of_y
 	# Compress the forward peak for the omnidirectional haze and water tint.
 	var band := horizon * gain
 	var horizon_light := band / (Color.WHITE + band * 0.4) + fill_color
+	horizon_light = horizon_light.lerp(Color(1.05, 0.19, 0.08), out.haze)
 	out.sky_horizon = horizon_light.linear_to_srgb()
 	out.sky_radiance_scale = 0.34
 	out.fog_color = (horizon_light * 0.52).linear_to_srgb()
 	var diffuse := air.ambient(elevation)
 	var bounce := Color(0.009, 0.013, 0.023) + fill_color * 0.165
-	var ambient := diffuse * Color(10.5, 7.1, 3.1) + bounce
+	var diffuse_fill := diffuse * Color(10.5, 7.1, 3.1) + bounce
+	# Diffuse return from the low, warm sky reaches the shaded forest too.
+	var rake := smoothstep(0.0, 6.0, elevation) * (1.0 - smoothstep(10.0, 18.0, elevation))
+	var ambient := diffuse_fill + Color(0.082, 0.054, 0.023) * rake + Color(0.024, 0.009, 0.012) * out.afterglow
 	out.ambient_color = (ambient / 0.44).linear_to_srgb()
 	out.ambient_energy = 0.44
 	out.ambient_light_scale = Color(ambient.r / 0.112, ambient.g / 0.151, ambient.b / 0.151)
 	out.ambient_desaturation = _float_at(AMBIENT_DESATURATION, at)
 	var direct := air.direct(elevation) * Color(1.0, 1.0 - WARMTH, 1.0 - 2.0 * WARMTH)
+	direct *= Color(exp(-0.4 * depth), exp(-depth), exp(-1.6 * depth))
 	var tint := (direct / maxf(direct.r, 0.001)).linear_to_srgb()
 
 	# Linear hemispheric fill and the exposed sunlit limit, shared with the sky cubemap.
-	var sky_fill := ambient * 6.0 + fill_color * 0.18
+	var sky_fill := diffuse_fill * 6.0 + fill_color * 0.18
+	sky_fill = sky_fill.lerp(Color(0.25, 0.10, 0.21), out.haze * out.afterglow)
 	out.cloud_shadow = sky_fill.linear_to_srgb()
-	out.cloud_light = (sky_fill + direct * 3.2).linear_to_srgb()
+	# The cloud base sees a shorter path than the surface.
+	var underside := Color(0.93, 0.14, 0.055) * out.afterglow * out.haze
+	out.cloud_light = (sky_fill + direct * 3.2 + underside).linear_to_srgb()
 
 	out.sky_zenith.a = 1.0
 	out.sky_horizon.a = 1.0
@@ -329,8 +346,8 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0, day_of_y
 
 	var low_sun := 1.0 - smoothstep(0.0, LOW_SUN_FADE_END_DEG, elevation)
 	out.sun_disk_direction = out.sun_direction
-	out.sun_disk_color = tint
-	out.sun_disk_intensity = _float_at(SUN_DISK_INTENSITY, at)
+	out.sun_disk_color = tint.lerp(Color(1.0, 0.62, 0.25), out.afterglow)
+	out.sun_disk_intensity = _float_at(SUN_DISK_INTENSITY, at) * (1.0 + 8.0 * low)
 	out.fog_sun_scatter = lerpf(FOG_SUN_SCATTER_HIGH, FOG_SUN_SCATTER_LOW, low_sun)
 	out.sun_disk_deg = lerpf(SUN_DISK_DEG_HIGH, SUN_DISK_DEG_LOW, low_sun)
 	out.sun_halo_deg = lerpf(SUN_HALO_DEG_HIGH, SUN_HALO_DEG_LOW, low_sun)
@@ -353,7 +370,7 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0, day_of_y
 	out.moon_disk_intensity = MOON_DISK_INTENSITY * lerpf(MOON_DISK_DAY_SCALE, 1.0, night_gate)
 
 	var key_scale := smoothstep(0.0, 2.5, elevation) * direct.r / 0.95
-	var sun_energy := key_scale * SUN_ENERGY_PEAK
+	var sun_energy := key_scale * SUN_ENERGY_PEAK * (1.0 + 0.45 * rake)
 	var fill := key_scale * shadow_fill()
 	# RENDER-88. Distant forest uses the same relative fill as the plants
 	# it replaces, normalized to the open ground balance at full daylight.

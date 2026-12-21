@@ -31,7 +31,7 @@ layout(set = 0, binding = 0, std140) uniform Params {
 	vec4 sun;
 	vec4 shade;
 	vec4 light;
-	vec4 horizon;
+	vec4 horizon; // w: low sun illumination of the high sheet
 	// xy: target size. z: 1 if the history is usable. w: mode.
 	vec4 target;
 	// The high cloud layer. xy: world X/Z offset (its seeded origin minus its drift). z: cover.
@@ -347,6 +347,11 @@ vec4 high_clouds(vec3 origin, vec3 eye, bool panorama) {
 		* (1.0 + 0.25 * min(forward, 6.0) * params.sun.w);
 	float haze = 1.0 - exp(-t / (HAZE_DISTANCE_M * 2.0));
 	colour = mix(colour, params.horizon.rgb, haze);
+	// Sunlight reaching the ice above the aerosol layer survives longer
+	// than the surface beam. The same fibres and lighting enter the lake.
+	vec3 ice = mix(vec3(0.82, 0.12, 0.19), vec3(3.2, 0.58, 0.065),
+		smoothstep(0.35, 1.0, dot(eye, sun)));
+	colour = mix(colour, ice * (0.65 + 0.7 * fibre), params.horizon.w);
 	return vec4(colour, opacity);
 }
 

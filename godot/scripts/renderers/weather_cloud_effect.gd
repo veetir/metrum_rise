@@ -42,6 +42,7 @@ var light := Color(0.88, 0.91, 0.94)
 var horizon := Color(0.7, 0.8, 0.9)
 ## High cloud layer: world X/Z offset of its lookup in xy, cover in z. SceneLighting consumes mist in w.
 var high_clouds := Vector4.ZERO
+var afterglow := 0.0
 ## Rain intensity in [0, 1]: a raining deck's base darkens.
 var rain := 0.0
 ## The hemisphere the water reflects. Valid once the pass has run.
@@ -350,7 +351,7 @@ func _pack_params(data: PackedByteArray, inv_projection: Projection, rotation: P
 	_pack_vec4(data, 224, sun.x, sun.y, sun.z, sun.w)
 	_pack_vec4(data, 240, shade.r, shade.g, shade.b, 1.0)
 	_pack_vec4(data, 256, light.r, light.g, light.b, 1.0)
-	_pack_vec4(data, 272, horizon.r, horizon.g, horizon.b, 1.0)
+	_pack_vec4(data, 272, horizon.r, horizon.g, horizon.b, afterglow)
 	_pack_vec4(data, 288, target.x, target.y, 1.0 if history_valid else 0.0, mode)
 	_pack_vec4(data, 304, high_clouds.x, high_clouds.y, high_clouds.z, rain)
 

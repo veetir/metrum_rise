@@ -67,8 +67,8 @@ const HIDDEN_RAIN_SCENARIO := 4
 const LOOK_PRESETS := [
 	["Misty Lake Morning", "Early Morning", 0, "mist"],
 	["Fair Summer Midday", "Midday", 1, ""],
-	["Golden Hour", "Golden Hour", 1, ""],
-	["Midsummer Sunset", "Sunset", 1, ""],
+	["Golden Hour", "Golden Hour", 1, "sunset"],
+	["Midsummer Sunset", "Sunset", 1, "sunset"],
 	["Overcast Day", "Midday", 2, ""],
 	["Storm at Dusk", "Evening", 3, ""],
 	["Bright Summer Night", "Midnight", 0, ""],
