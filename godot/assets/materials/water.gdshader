@@ -887,8 +887,11 @@ void fragment() {
 		// ambient term fades. Keep breakup and cloud occlusion on the path.
 		float low_sun = smoothstep(0.0, 0.025, weather_sun.y)
 			* (1.0 - smoothstep(0.08, 0.22, weather_sun.y));
-		EMISSION += vec3(3.2, 1.25, 0.28) * low_sun * sun_specular
-			* sun_specular * sun_specular * sun_specular;
+		// Glancing rays tolerate much less crosswind slope than vertical
+		// spread. Measure lateral error on the actual reflected ripple ray.
+		float lateral = dot(reflected_world.xz, vec2(weather_sun.z, -weather_sun.x));
+		float path = 1.0 - smoothstep(0.0, 0.055, abs(lateral));
+		EMISSION += vec3(4.5, 1.85, 0.38) * low_sun * sun_specular * path;
 		final_color += scene_sun_color.rgb
 			* scene_ambient_light.rgb
 			* sun_specular
