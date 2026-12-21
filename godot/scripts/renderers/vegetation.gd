@@ -15,6 +15,7 @@ extends Node3D
 
 const TreeSpecies := preload("res://scripts/renderers/tree_species.gd")
 # The shadow caster band is bounded by the sun's own range.
+const GameSettings := preload("res://scripts/core/game_settings.gd")
 const SceneLightingConfig := preload("res://scripts/core/scene_lighting.gd")
 
 # Per-species draw ranges. Canopy trees use near meshes and impostors for the silhouette
@@ -212,8 +213,7 @@ func _sync_stream() -> void:
 		_stream_perf = perf
 		stream.set_perf_enabled(perf)
 	var viewport := get_viewport()
-	var fresh := viewport != null and (viewport.use_taa
-		or viewport.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2)
+	var fresh := viewport != null and GameSettings.draws_motion_vectors(viewport)
 	if fresh != _stream_fresh:
 		_stream_fresh = fresh
 		stream.set_vegetation_fresh_buffers(fresh)

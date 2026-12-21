@@ -13,7 +13,7 @@ const VegetationPack = preload("res://scripts/renderers/vegetation_pack.gd")
 signal dirty_changed(has_pending_changes: bool)
 
 const MAX_FPS_LABELS := ["Unlimited", "30", "60", "120", "144"]
-const RENDER_SCALE_LABELS := ["Native", "77% (FSR 2)", "67% (FSR 2)", "50% (FSR 2)"]
+const RENDER_SCALE_LABELS := ["Native", "77%", "67%", "50%"]
 const ON_OFF := ["Off", "On"]
 # Terrain memory choices in GameSettings.TERRAIN_MEMORY_CHOICES order; Automatic's label names
 # what it resolves to here.
@@ -48,7 +48,7 @@ func _build_ui() -> void:
 
 	add_child(OptionsRows.heading("Graphics"))
 	_add_choice("Render scale", GameSettings.KEY_RENDER_SCALE, RENDER_SCALE_LABELS,
-		"Renders the 3D view at a lower resolution and upscales it with FSR 2. The interface stays sharp.")
+		"Renders the 3D view at a lower resolution and upscales it. The interface stays sharp.")
 	_shadow_quality = _add_choice("Shadows", GameSettings.KEY_SHADOW_QUALITY, ["High", "Medium", "Low"],
 		"Medium keeps soft shadows but draws them in two cascades instead of four, so distant shadows are coarser.\nLow also makes them hard-edged.")
 	_add_choice("View distance", GameSettings.KEY_VIEW_DISTANCE, ["Full", "Reduced"],

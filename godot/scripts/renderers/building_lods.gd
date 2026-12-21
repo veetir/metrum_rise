@@ -203,8 +203,8 @@ func update(camera: Camera3D) -> bool:
 	if is_instance_valid(_sun) and _sun.shadow_enabled and _sun.visible:
 		shadow_direction = _sun.global_basis.z
 		shadow_distance = _sun.directional_shadow_max_distance
-	# Motion vectors (TAA, FSR 2) keep a buffer's previous upload: reused slots take fresh storage.
-	var fresh := viewport.use_taa or viewport.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2
+	# Motion vectors keep a buffer's previous upload: reused slots take fresh storage.
+	var fresh := GameSettings.draws_motion_vectors(viewport)
 	if fresh != _fresh:
 		_fresh = fresh
 		simulation_node.set_building_lod_fresh_buffers(fresh)

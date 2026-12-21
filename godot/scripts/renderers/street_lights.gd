@@ -13,6 +13,7 @@
 ## places the pool's lights.
 extends Node3D
 
+const GameSettings := preload("res://scripts/core/game_settings.gd")
 const SceneLighting := preload("res://scripts/core/scene_lighting.gd")
 const SHADER := preload("res://scripts/shaders/street_light.gdshader")
 const GLOW_SHADER := preload("res://scripts/shaders/street_light_glow.gdshader")
@@ -235,10 +236,10 @@ func set_chunk(key: Vector2i, origin: Vector3, lights: PackedFloat32Array) -> vo
 func begin_chunk(key: Vector2i, origin: Vector3, lights: PackedFloat32Array) -> void:
 	_set_kinds()
 	_attach_draw()
-	# Motion vectors (TAA, FSR 2) keep a buffer's previous upload: reused slots take fresh storage.
+	# Motion vectors keep a buffer's previous upload: reused slots take fresh storage.
 	var viewport := get_viewport() if is_inside_tree() else null
 	if viewport != null:
-		_book.set_fresh_buffers(viewport.use_taa or viewport.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2)
+		_book.set_fresh_buffers(GameSettings.draws_motion_vectors(viewport))
 	_book.begin_chunk(key, origin, lights)
 
 ## Makes chunk `key`'s next batches until `budget_us` has passed (one batch at least); true

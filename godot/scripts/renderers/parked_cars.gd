@@ -20,6 +20,7 @@
 ## only while a fence family is registered: without one there is no node and no call a frame.
 extends Node3D
 
+const GameSettings := preload("res://scripts/core/game_settings.gd")
 const VehicleResources := preload("res://scripts/renderers/vehicle_resources.gd")
 const LotFences := preload("res://scripts/renderers/lot_fences.gd")
 @onready var simulation_node: Node = $"../SimulationNode"
@@ -124,9 +125,9 @@ func apply_publication(payload: Dictionary) -> void:
 			_fences.reset_epoch()
 	if payload["full"]:
 		_full = false
-	# Motion vectors (TAA, FSR 2) keep a buffer's previous upload: reused slots take fresh storage.
+	# Motion vectors keep a buffer's previous upload: reused slots take fresh storage.
 	var viewport := get_viewport()
-	var fresh := viewport.use_taa or viewport.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2
+	var fresh := GameSettings.draws_motion_vectors(viewport)
 	if fresh != _fresh:
 		_fresh = fresh
 		_stream.set_parked_fresh_buffers(fresh)
