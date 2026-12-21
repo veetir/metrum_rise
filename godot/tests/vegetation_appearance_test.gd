@@ -475,9 +475,11 @@ func _check_meshes(meshes: Array) -> void:
 	for species in range(Species.SPECIES_COUNT):
 		assert(meshes[species].size() == Species.VARIANT_COUNTS[species])
 		var silhouettes := {}
+		var models := {}
 		for variant in range(meshes[species].size()):
 			var levels: Array = meshes[species][variant]
 			var bounds: AABB = levels[0].get_aabb()
+			models[levels[0]] = true
 			silhouettes[bounds] = true
 			if species == Species.BUSH and variant >= Species.GARDEN_FIRST_VARIANT \
 					and variant < Species.HEDGE_MODEL_FIRST_VARIANT:
