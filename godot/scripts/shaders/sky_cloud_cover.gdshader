@@ -56,6 +56,9 @@ vec3 atmosphere(vec3 eye) {
 	float grey = dot(light, vec3(0.2126, 0.7152, 0.0722));
 	vec3 sky_light = max(mix(vec3(grey), light, sky_saturation), light * 0.2);
 	vec3 sky = sky_light + twilight * (1.0 - 0.55 * uv.y);
+	if (haze == 0.0) {
+		return sky * (1.0 + min(eye.y, 0.0) * 0.65);
+	}
 	// The longer path at grazing angles reddens the solar aureole. Keep
 	// violet diffuse light off axis and the atlas blue at the zenith.
 	float forward = max(dot(eye, sun_disk_direction), 0.0);

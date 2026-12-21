@@ -130,9 +130,9 @@ vec4 shuffled_noise(vec3 position, float tile, float index) {
 }
 
 // Cloud density at a point, 0 to 1. `detail` adds the erosion read.
-float cloud_density(vec3 p, float lod, bool detail, vec3 regional) {
+float cloud_density(vec3 p, float lod, bool detail, vec3 regional, float ceiling) {
 	float height = (p.y - CLOUD_BASE_M) / CLOUD_THICKNESS_M;
-	if (height <= 0.0 || height >= 1.0) {
+	if (height <= 0.0 || height >= ceiling) {
 		return 0.0;
 	}
 	// Blurred to a few hundred metres: the map's own fine lobes, extruded upwards, fluted every
@@ -194,13 +194,13 @@ float cloud_phase(float mu, float scale) {
 }
 
 // Optical depth from `p` towards the sun, read from the body noise only.
-float sun_optical_depth(vec3 p, vec3 sun, float lod, vec3 regional) {
+float sun_optical_depth(vec3 p, vec3 sun, float lod, vec3 regional, float ceiling) {
 	float depth = 0.0;
 	float previous = 0.0;
 	const float DISTANCES[6] = float[](40.0, 110.0, 220.0, 380.0, 620.0, 1000.0);
 	for (int i = 0; i < 6; i++) {
 		float d = DISTANCES[i];
-		depth += cloud_density(p + sun * d, lod, false, regional) * (d - previous);
+		depth += cloud_density(p + sun * d, lod, false, regional, ceiling) * (d - previous);
 		previous = d;
 	}
 	return depth;
@@ -248,6 +248,10 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 	float cos_angle = dot(eye, sun);
 	vec3 phase = vec3(cloud_phase(cos_angle, 1.0), 0.5 * cloud_phase(cos_angle, 0.5),
 		0.25 * cloud_phase(cos_angle, 0.25));
+	// Both top profiles are monotone in presence. At presence one they
+	// bound all columns, so no higher sample can contribute. Retain the
+	// original step spacing, jitter and LOD below this bound.
+	float ceiling = mix(0.65, mix(0.54, 1.0, smoothstep(2.5, 4.0, params.clouds.w)), deck);
 	float sigma_scale = EXTINCTION_PER_M * params.clouds.w;
 	// A closed deck is lit from above, so it greys and a storm darkens.
 	vec3 neutral = vec3(dot(params.shade.rgb, vec3(0.2126, 0.7152, 0.0722)));
@@ -271,11 +275,11 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 	for (int i = 0; i < steps; i++) {
 		float t = enter_m + (float(i) + jitter) * step_m;
 		vec3 p = origin + eye * t;
-		if (p.y <= CLOUD_BASE_M || p.y >= CLOUD_BASE_M + CLOUD_THICKNESS_M) {
-			continue;
+		if (p.y >= CLOUD_BASE_M + CLOUD_THICKNESS_M * ceiling) {
+			break;
 		}
 		vec3 regional = weather_region(p.xz);
-		float density = cloud_density(p, lod, fine, regional);
+		float density = cloud_density(p, lod, fine, regional, ceiling);
 		if (density <= 0.0) {
 			continue;
 		}
@@ -286,7 +290,7 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 		// By moonlight sun_light is zero, so its six density samples are skipped; the branch is
 		// the same for every texel.
 		if (params.sun.w > 0.0) {
-			float light_depth = sun_optical_depth(p, sun, lod, regional) * sigma_scale;
+			float light_depth = sun_optical_depth(p, sun, lod, regional, ceiling) * sigma_scale;
 			// Three scattering orders reuse one optical path, halving extinction per order.
 			vec3 transmission = exp(-light_depth * vec3(1.0, 0.5, 0.25));
 			luminance += sun_light * dot(phase, transmission);
