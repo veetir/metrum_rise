@@ -114,7 +114,7 @@ func menu_set_time_of_day(hour: float, day_choice := "") -> void:
 	if lighting:
 		lighting.pin_hour_of_day(hour, day_choice)
 
-## Sets the weather to scenario `index` of [constant TopMenu.WEATHER_SCENARIOS] at once and
+## Sets the weather to scenario `index` of [constant ConditionsWheel.WEATHER_SCENARIOS] at once and
 ## holds it there: the weather schedule stops.
 func menu_set_weather(index: int) -> void:
 	var simulation := get_node_or_null("SimulationNode")

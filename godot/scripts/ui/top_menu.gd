@@ -10,7 +10,7 @@ const UIStyle = preload("res://scripts/ui/ui_style.gd")
 const EditorTheme = preload("res://scripts/ui/editor_theme.gd")
 const EconomyOverviewWindow = preload("res://scripts/ui/economy_overview.gd")
 const OptionsMenu = preload("res://scripts/ui/options_menu.gd")
-const DayCycleConfig = preload("res://scripts/core/day_cycle.gd")
+const ConditionsWheel = preload("res://scripts/ui/conditions_wheel.gd")
 const WindowResizeHandles = preload("res://scripts/ui/window_resize_handles.gd")
 const PauseMenu = preload("res://scripts/ui/pause_menu.gd")
 const SaveBrowser = preload("res://scripts/ui/save_browser.gd")
@@ -49,30 +49,7 @@ enum ActionId {
 	ASSET_RELOAD_PACKS = 50,
 	ASSET_IMPORT_MESH = 51,
 	ASSET_RESET_LAYOUT = 52,
-	TOOLS_TIME_OF_DAY_CYCLE = 80,
-	# One id per DayCycleConfig.PRESET_HOURS entry, in table order, so the menu never has to
-	# keep a hand-written enum in step with the hours themselves.
-	TOOLS_TIME_OF_DAY_FIRST = 81,
-	# One id per WEATHER_SCENARIOS entry, then one per LOOK_PRESETS entry, in table order.
-	TOOLS_WEATHER_AUTOMATIC = 89,
-	TOOLS_WEATHER_FIRST = 90,
-	TOOLS_LOOK_FIRST = 100,
 }
-
-# Labels in the order of the Rust WeatherScenario indices that set_weather_scenario takes.
-const WEATHER_SCENARIOS := ["Clear", "Fair Cumulus", "Overcast", "Storm", "Rain"]
-# Rain has no rendering in the game yet, so the menus hide it; its index and action IDs stay.
-const HIDDEN_RAIN_SCENARIO := 4
-# Label, hour preset, weather scenario and optional preview day selection.
-const LOOK_PRESETS := [
-	["Misty Lake Morning", "Early Morning", 0, "mist"],
-	["Fair Summer Midday", "Midday", 1, ""],
-	["Golden Hour", "Golden Hour", 1, "sunset"],
-	["Midsummer Sunset", "Sunset", 1, "sunset"],
-	["Overcast Day", "Midday", 2, ""],
-	["Storm at Dusk", "Evening", 3, ""],
-	["Bright Summer Night", "Midnight", 0, ""],
-]
 
 var scene_kind: String = SCENE_GAMEPLAY
 
@@ -83,8 +60,7 @@ var _shell: PanelContainer
 var _bar_margin: MarginContainer
 var _bar_row: HBoxContainer
 var _menu_bar: MenuBar
-var _time_of_day_popup: PopupMenu
-var _weather_popup: PopupMenu
+var _conditions_wheel: ConditionsWheel
 var _theme_switch: CheckButton
 var _theme_mode: String = EditorTheme.MODE_DARK
 var _syncing_theme_switch: bool = false
@@ -100,6 +76,8 @@ func _ready() -> void:
 	_build_menu_bar()
 	if scene_kind == SCENE_GAMEPLAY:
 		_build_pause_menu()
+		_conditions_wheel = ConditionsWheel.new(_scene_root, is_pause_menu_open)
+		add_child(_conditions_wheel)
 
 func _build_menu_bar() -> void:
 	var root := Control.new()
@@ -217,30 +195,8 @@ func _build_gameplay_menus(menu_bar: MenuBar) -> void:
 	city_popup.id_pressed.connect(_on_city_menu_pressed)
 
 	var tools_popup := _add_menu_popup(menu_bar, "Tools")
-	_time_of_day_popup = _create_popup_menu("Time of Day")
-	tools_popup.add_submenu_node_item("Time of Day", _time_of_day_popup)
-	_weather_popup = _create_popup_menu("Weather")
-	tools_popup.add_submenu_node_item("Weather", _weather_popup)
-	var looks_popup := _create_popup_menu("Looks")
-	tools_popup.add_submenu_node_item("Looks", looks_popup)
-	tools_popup.add_separator()
 	tools_popup.add_item("Open Asset Editor", ActionId.TOOLS_OPEN_ASSET_EDITOR)
 	tools_popup.id_pressed.connect(_on_tools_menu_pressed)
-	_build_time_of_day_menu(_time_of_day_popup)
-	# Automatic hands the weather to the seeded schedule; choosing a scenario holds that one.
-	_weather_popup.add_check_item("Automatic", ActionId.TOOLS_WEATHER_AUTOMATIC)
-	_weather_popup.add_separator()
-	for index in range(WEATHER_SCENARIOS.size()):
-		if index == HIDDEN_RAIN_SCENARIO:
-			continue
-		_weather_popup.add_item(WEATHER_SCENARIOS[index], ActionId.TOOLS_WEATHER_FIRST + index)
-	_weather_popup.id_pressed.connect(_on_tools_menu_pressed)
-	_weather_popup.about_to_popup.connect(_sync_weather_automatic)
-	for index in range(LOOK_PRESETS.size()):
-		if LOOK_PRESETS[index][2] == HIDDEN_RAIN_SCENARIO:
-			continue
-		looks_popup.add_item(LOOK_PRESETS[index][0], ActionId.TOOLS_LOOK_FIRST + index)
-	looks_popup.id_pressed.connect(_on_tools_menu_pressed)
 
 	var help_popup := _add_menu_popup(menu_bar, "Help")
 	help_popup.add_item("Keyboard Shortcuts", ActionId.HELP_SHORTCUTS)
@@ -396,78 +352,7 @@ func _on_city_menu_pressed(id: int) -> void:
 
 # The clock and the daylight are separate: pinning an hour holds the sky and the sun while the
 # simulation keeps running, so a player who dislikes night can keep the city moving through it.
-func _build_time_of_day_menu(popup: PopupMenu) -> void:
-	popup.add_radio_check_item("Follow Clock", ActionId.TOOLS_TIME_OF_DAY_CYCLE)
-	# The separator carries the distinction the labels no longer spell out: above it the light
-	# tracks the clock, below it the light is pinned to one hour.
-	popup.add_separator()
-	var labels: Array = DayCycleConfig.PRESET_HOURS.keys()
-	for index in range(labels.size()):
-		popup.add_radio_check_item(labels[index], ActionId.TOOLS_TIME_OF_DAY_FIRST + index)
-	# Checked directly rather than through _select_time_of_day: dispatching here would release
-	# a METRUM_TIME_OF_DAY pin the scene was deliberately started with.
-	popup.set_item_checked(0, true)
-	popup.id_pressed.connect(_on_tools_menu_pressed)
-
-## Apply a named look from either the menu or a still. Negative means unknown.
-static func apply_look(label: String, weather: Callable, pin: Callable) -> float:
-	for look: Array in LOOK_PRESETS:
-		if look[0] == label:
-			var hour: float = DayCycleConfig.PRESET_HOURS[look[1]]
-			weather.call(look[2])
-			pin.call(hour, look[3])
-			return hour
-	return -1.0
-
-func _check_time_of_day(id: int) -> void:
-	for index in range(_time_of_day_popup.item_count):
-		_time_of_day_popup.set_item_checked(index, _time_of_day_popup.get_item_id(index) == id)
-
-func _select_time_of_day(id: int) -> void:
-	_check_time_of_day(id)
-	if not _scene_root or not _scene_root.has_method("menu_set_time_of_day"):
-		return
-	if id == ActionId.TOOLS_TIME_OF_DAY_CYCLE:
-		_scene_root.menu_set_time_of_day(-1.0)
-		return
-	var hours: Array = DayCycleConfig.PRESET_HOURS.values()
-	_scene_root.menu_set_time_of_day(float(hours[id - ActionId.TOOLS_TIME_OF_DAY_FIRST]))
-
-# The weather switches at once: a blend advances on simulation time, so a paused city would
-# show nothing until it was resumed.
-func _set_weather(index: int) -> void:
-	if _scene_root and _scene_root.has_method("menu_set_weather"):
-		_scene_root.menu_set_weather(index)
-	_weather_popup.set_item_checked(_weather_popup.get_item_index(ActionId.TOOLS_WEATHER_AUTOMATIC), false)
-
-# Read when the menu opens: the schedule's state lives in Rust and loads with a save.
-func _sync_weather_automatic() -> void:
-	var automatic: bool = (_scene_root.menu_weather_automatic()
-		if _scene_root and _scene_root.has_method("menu_weather_automatic") else false)
-	_weather_popup.set_item_checked(_weather_popup.get_item_index(ActionId.TOOLS_WEATHER_AUTOMATIC), automatic)
-
 func _on_tools_menu_pressed(id: int) -> void:
-	var presets: int = DayCycleConfig.PRESET_HOURS.size()
-	if id >= ActionId.TOOLS_TIME_OF_DAY_CYCLE and id < ActionId.TOOLS_TIME_OF_DAY_FIRST + presets:
-		_select_time_of_day(id)
-		return
-	if id == ActionId.TOOLS_WEATHER_AUTOMATIC:
-		var index := _weather_popup.get_item_index(id)
-		var automatic := not _weather_popup.is_item_checked(index)
-		_weather_popup.set_item_checked(index, automatic)
-		if _scene_root and _scene_root.has_method("menu_set_weather_automatic"):
-			_scene_root.menu_set_weather_automatic(automatic)
-		return
-	if id >= ActionId.TOOLS_WEATHER_FIRST and id < ActionId.TOOLS_WEATHER_FIRST + WEATHER_SCENARIOS.size():
-		_set_weather(id - ActionId.TOOLS_WEATHER_FIRST)
-		return
-	if id >= ActionId.TOOLS_LOOK_FIRST and id < ActionId.TOOLS_LOOK_FIRST + LOOK_PRESETS.size():
-		var look: Array = LOOK_PRESETS[id - ActionId.TOOLS_LOOK_FIRST]
-		var hour_index: int = DayCycleConfig.PRESET_HOURS.keys().find(look[1])
-		_check_time_of_day(ActionId.TOOLS_TIME_OF_DAY_FIRST + hour_index)
-		apply_look(look[0], _scene_root.menu_set_weather, _scene_root.menu_set_time_of_day)
-		_sync_weather_automatic()
-		return
 	match id:
 		ActionId.TOOLS_OPEN_ASSET_EDITOR:
 			if _scene_root and _scene_root.has_method("menu_open_asset_editor"):
@@ -517,6 +402,7 @@ func _on_help_menu_pressed(id: int) -> void:
 					"O  Roundabout tool ([ and ] size)",
 					"Z  Zoning tool",
 					"V  Select tool",
+					"C  Conditions wheel: looks, time of day, weather",
 					"Y  Terrain shaping",
 					"Shift + wheel  Cycle terrain modes",
 					"Ctrl + wheel  Resize terrain brush",

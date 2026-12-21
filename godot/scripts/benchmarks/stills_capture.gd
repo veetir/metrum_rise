@@ -13,7 +13,7 @@
 ## run of views shoots what streams in after a camera move (a view a few frames after a far one).
 ## A nested edit runs after settling, recording frames before a close visit and return.
 ## A view's `road`, `remove`, `brush` and `vegetation_near_m` edit the world before it is shot (`_view_edits`). A view's
-## A view may set `look` to a Tools > Looks label, overriding hour and weather.
+## A view may set `look` to a look label of the conditions wheel, overriding hour and weather.
 ## `weather` (a scenario index: 0 clear, 1 fair cumulus, 2 overcast, 3 storm, 4 rain) replaces the
 ## job's from that view on. A view's
 ## `measure` ([{name, rect: [x0, y0, x1, y1]}], fractions of the image) records each region's mean
@@ -33,7 +33,7 @@
 ## shown as the zoning tool shows it, the tool itself off.
 extends SceneTree
 
-const TopMenu := preload("res://scripts/ui/top_menu.gd")
+const ConditionsWheel := preload("res://scripts/ui/conditions_wheel.gd")
 
 # Frames over which each view's cost is averaged after its still.
 const COST_FRAMES := 30
@@ -132,7 +132,7 @@ func _shoot(shot: Dictionary) -> void:
 		for view: Dictionary in shot.get("views", []):
 			var capture_hour := float(hour)
 			if view.has("look"):
-				capture_hour = TopMenu.apply_look(view.look, weather, pin)
+				capture_hour = ConditionsWheel.apply_look(view.look, weather, pin)
 				if capture_hour < 0.0:
 					_failed = true
 					push_error("STILLS: unknown look %s" % view.look)

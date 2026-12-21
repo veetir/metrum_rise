@@ -151,7 +151,7 @@ that hands the game over, and nothing of the screen after it.
 | File   | New Game, Save `[Ctrl+S]`, Load `[Ctrl+L]`, —, Options, —, Quit |
 | View   | Overlays submenu (None `[7]`, Pollution `[8]`, Noise `[9]`, Desirability `[0]`, Deposits `[-]`), — , Toggle Zoning Overlay |
 | City   | City Statistics *(window)*, Economy Overview *(window)*, Demand Overview *(window)* |
-| Tools  | Time of Day submenu, Weather submenu (Automatic, Clear, Fair Cumulus, Overcast, Storm), Looks submenu (an hour and a weather in one click), —, Open Asset Editor |
+| Tools  | Open Asset Editor |
 | Help   | Keyboard Shortcuts *(window)*, About |
 
 The menu bar owns global save/load/quit actions. These are currently handled as keyboard
@@ -238,6 +238,30 @@ in the pause menu it dismisses the leave confirmation, else resumes. Outside the
 nothing.
 
 It is not owned by `main_ui.gd`, because the editor scenes do not use the gameplay HUD.
+
+### Conditions wheel (`UI-20`)
+
+**Script:** `scripts/ui/conditions_wheel.gd`, a child of the top menu in gameplay only.
+
+C opens a ring of slices around the screen centre, in the manner of a buy menu, and closes it
+again; Esc also closes it. The outer ring holds Looks, Time and Weather, which open a ring of
+their items, and Live, which hands the light back to the clock and the weather back to the
+schedule in one pick. Live is drawn shorter and teal, as an action rather than a category. The
+pointer picks a slice by its direction from the centre alone, at any distance outside the hub; a
+number key picks a slice directly, a click or number on an item applies it and closes the wheel,
+and right click or Backspace goes back to the outer ring.
+
+- **Looks** are the seven summer looks (`RENDER-93`), each an hour, a weather and a preview day.
+- **Time** is Follow clock, then the `DayCycleConfig.PRESET_HOURS` in clock order from midnight.
+- **Weather** is Automatic, then every scenario but the hidden Rain.
+
+Each slice shows its name, the time for looks and hours, and a three-colour sky swatch; the hub
+is empty. A dim outline marks the current choice in each ring, and the outline on Live shows
+that both the clock and the schedule are in charge. The wheel holds no state of its own beyond
+those marks: choices go to the scene root's `menu_set_time_of_day`, `menu_set_weather` and
+`menu_set_weather_automatic`, and opening it reads `menu_weather_automatic`. While open it takes
+every key and mouse event before the city, except the polled WASD camera; it does not open
+while the pause menu is open or a text field has focus. `weather_menu_test` drives it.
 
 ### Options
 
