@@ -478,8 +478,10 @@ rebaked impostors within the lighting tolerance. The 45–55 m detail and
 150–200 m impostor transitions are unchanged.
 
 The spruce catalogue now cycles through a 21 m forest cone, a broad 14 m
-open-grown tree and a 12.5 m young tree. Each has 796 reduced triangles.
+open-grown tree and a 12.5 m young tree. Reduced meshes use 796–826 triangles.
 Paired hanging and outward sprays follow dipping limbs with lifted tips.
+The reduced spruce retains three pairs on long limbs, two on middle limbs
+and one near the leader. Broken lower stubs survive the detail transition.
 Mature pines carry their top brushes on seven short forks. Two lateral tufts
 below each terminal fan fill gaps along the shoots. With both conifers rebaked
 the conifer radiance multiplier is 1.060.
