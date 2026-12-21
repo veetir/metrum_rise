@@ -450,7 +450,7 @@ func _apply_weather_globals(sample: DayCycleConfig.Sample, air: Vector3, clouds:
 		high_clouds = _simulation.get_weather_high_clouds(_preview_day)
 		# A broken high sheet catches sunlight above the boundary layer.
 		var sheet := smoothstep(0.35, 0.9, air.z) * sample.afterglow * (1.0 - deck)
-		high_clouds.z = lerpf(high_clouds.z, 0.88, sheet)
+		high_clouds.z = lerpf(high_clouds.z, maxf(high_clouds.z, 0.50), sheet)
 	RenderingServer.global_shader_parameter_set("weather_wind_direction", wind_direction)
 	RenderingServer.global_shader_parameter_set("weather_rain", Vector4(rain, 0.0, 0.0, 0.0))
 	var sun_lit := 0.0 if sample.is_moonlit else 1.0

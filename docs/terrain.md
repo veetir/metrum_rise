@@ -25717,6 +25717,18 @@ and cloud shadow terms. These are artistic approximations. The per-frame
 work is constant, with no additional march steps. Only choosing
 a look searches days (16 candidates in expectation for sunset).
 
+**A calmer sunset (2026-12-21).** The first Midsummer Sunset drew magenta opposite the sun and
+copper over the whole lake. Three terms caused it. The cirrus sheet closed to 0.88 cover in one
+saturated pink at every bearing, the aerosol band climbed 35 degrees all round the sky with a
+violet scatter away from the sun, and the single horizon colour that fog, cloud haze and water
+share took the solar side's copper. Now the ice burns only near the sun and is a muted rose
+elsewhere at 0.50 cover or the day's own if that is higher, the band is tall and orange below the sun, low
+and faint across from it, and the shared horizon colour stays near the ring's mean. The haze
+also takes less of the light on the ground, which turns from pure red to amber and is stronger
+below four degrees, so trees facing the sun show it. Every change follows `afterglow` or the
+sun's height, which leave noon, storm at dusk and midnight as they were. `day_cycle_test.gd`
+holds the key light's change under 0.05 a minute, which bounds how strong a setting sun can be.
+
 Closed decks attenuate and cool distant air in the sky, fog and cloud panorama.
 A single additional regional field read per grazing closed-deck ray varies
 the unresolved edge beyond the march. The same field and body shape control

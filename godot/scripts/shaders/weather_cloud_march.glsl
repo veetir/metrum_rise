@@ -367,9 +367,11 @@ vec4 high_clouds(vec3 origin, vec3 eye, bool panorama) {
 	colour = mix(colour, params.horizon.rgb, haze);
 	// Sunlight reaching the ice above the aerosol layer survives longer
 	// than the surface beam. The same fibres and lighting enter the lake.
-	vec3 ice = mix(vec3(0.82, 0.12, 0.19), vec3(3.2, 0.58, 0.065),
-		smoothstep(0.35, 1.0, dot(eye, sun)));
-	colour = mix(colour, ice * mix(1.2, 0.16, body * fibre), params.horizon.w);
+	// Only the ice near the sun burns; across the sky it is a muted rose, and the thin parts
+	// keep the sky's own light rather than tinting it.
+	float near_sun = smoothstep(0.70, 1.0, dot(eye, sun));
+	vec3 ice = mix(vec3(0.40, 0.23, 0.25), vec3(2.2, 0.62, 0.14), near_sun);
+	colour = mix(colour, ice * mix(1.1, 0.45, body * fibre), params.horizon.w * 0.8);
 	return vec4(colour, opacity);
 }
 
