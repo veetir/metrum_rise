@@ -421,6 +421,9 @@ const float GRASS_HEIGHT_MEAN = 0.34;
 // it (grass.gdshader) apply the same factor, so the blades' window leaves no ring. `lod` is the
 // height photo's mip: the terrain lets the GPU choose, blade vertices pass a fixed one.
 float mown_pattern(vec2 xz, float care, float fullness, float lod) {
+	if (care <= 0.34) {
+		return 1.0;
+	}
 	vec2 rows = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8)) * xz;
 	float tips = textureLod(terrain_grass_height, rows * vec2(0.12, 0.065), lod).r;
 	float nap = clamp((tips - GRASS_HEIGHT_MEAN) * 1.6, -0.15, 0.17);

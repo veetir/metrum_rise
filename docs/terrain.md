@@ -279,6 +279,9 @@ is `GameSettings.GRASS_ENABLED`; there is no saved simulation state and no graph
   the sward's shade at its base to 1.14 at its tip; one that has shrunk with distance is exactly
   the ground's colour. Lit by two models before, the blades came out paler and yellower than the
   ground and read as specks from 30 m up; the near meadow is now the ground's deeper green.
+  Where granite, the lake bed or a solid forest floor replaces the turf's colour, the photo layers
+  and the floor picture under it are not read (`turf_hidden`, `covered`, 2026-12-22): `0.4-0.5 ms`
+  at the same two views, with the same picture.
 - **Even coverage (B).** Each meadow card stands on its own root, a cell's three on a
   low-discrepancy set (the R2 sequence from a per-cell start), each on its own angle; there is
   no clump. Height (0.27-0.48 m) and tone follow a 38 m patch field, the meadow variation's own,

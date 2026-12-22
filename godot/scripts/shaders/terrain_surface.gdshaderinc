@@ -1082,10 +1082,21 @@ void fragment() {
 #endif
 				understory_share *= wild_ground * weights.r * (1.0 - clearing);
 			}
-			// A fully opaque floor replaces the turf colour. Keep its normal tilt
-			// and all partial blends, including the last tufts at the forest edge.
-			float turf_mask = understory_share < 1.0 ? clamp(grass_detail_mask, 0.0, 1.0) : 0.0;
-			color = apply_grass_detail(color, var_world_pos, turf_mask);
+			// Granite, or the lake bed under LAKE_BED_DEPTH_M of water, replaces every colour below;
+			// a fully opaque floor replaces the turf's. Keep the normal tilt and all partial
+			// blends, including the last tufts at the forest edge.
+			float bed = 0.0;
+#ifndef TERRAIN_BACKDROP
+			bed = smoothstep(-0.05, LAKE_BED_DEPTH_M, terrain_bed_depth(var_water_uv, var_world_pos.y));
+#endif
+			bool covered = max(granite, bed) >= 1.0;
+			bool turf_hidden = covered || understory_share >= 0.999;
+			// The turf's twelve reads run in every lane of a quad where any lane shows it.
+			float turf_edge = quad_mixed(float(turf_hidden));
+			if (!turf_hidden || turf_edge > 0.0) {
+				color = apply_grass_detail(color, var_world_pos,
+					turf_hidden ? 0.0 : clamp(grass_detail_mask, 0.0, 1.0));
+			}
 			// The turf under and between the blades (`VEG-38`). The forest floor keeps a quarter of
 			// the meadow's blades (grass.gdshader), so a quarter of their shade.
 			vec2 turf_tilt;
@@ -1103,7 +1114,7 @@ void fragment() {
 			float lawn_fade = 1.0 - smoothstep(150.0, 240.0, var_view_distance_m);
 			float lawn_lod = log2(max(var_view_distance_m, 1.0) * 0.06);
 			color *= mix(1.0, mown_pattern(var_world_pos.xz, care, growth.b, max(lawn_lod, 0.0)), lawn_fade);
-			if (understory_share > 0.0) {
+			if (understory_share > 0.0 && !covered) {
 				int layer = weights.b > 0.0 ? UNDERSTORY_LAKESHORE_SET : (weights.g >= 1.0 ? 1 : 0);
 				vec3 understory_far = floor_material(layer, var_world_pos.xz, understory_dx, understory_dy);
 				if (weights.g > 0.0 && weights.g < 1.0) {
@@ -1146,8 +1157,7 @@ void fragment() {
 			// and the bank's lit colour showed through as a flat lime sheet on the water. The bed
 			// comes in over the first LAKE_BED_DEPTH_M of the water as drawn, the bank a damp
 			// margin 5 cm above the level (terrain_bed_depth).
-			color = mix(color, LAKE_BED_COLOR, smoothstep(-0.05, LAKE_BED_DEPTH_M,
-				terrain_bed_depth(var_water_uv, var_world_pos.y)));
+			color = mix(color, LAKE_BED_COLOR, bed);
 #endif
 			// Past the cascades there are no tree shadows left to supply it, and the floor of a
 			// closed stand returned to open-meadow brightness while the crowns standing on it kept
