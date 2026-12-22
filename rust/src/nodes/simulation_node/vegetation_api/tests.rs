@@ -2328,6 +2328,37 @@ fn the_floor_verge_grows_with_the_road() {
     assert!(closed_rows(street) < closed_rows(trunk));
 }
 
+// The floor lattice reads its points in blocks over the pool; each answers as a query of its own
+// does, across the blocks' edges and a road's graded banks.
+#[test]
+fn the_floor_lattice_equals_single_point_queries() {
+    let mut core = core();
+    let y = core.heightmap.sample_height_world(0.0, 0.0);
+    commit_vegetation_test_road(
+        &mut core,
+        [Vector3::new(-40.0, y, -31.0), Vector3::new(40.0, y, 23.0)],
+    );
+    core.prepare_site_queries();
+    let origin = Vector2::splat(-48.0);
+    let mut closed = 0;
+    for (span, step) in [(96.0, 1.5), (24.0, 1.0)] {
+        let lattice = super::floor_lattice(&core, origin, span, step);
+        for at in 0..lattice.n * lattice.n {
+            let p = origin + Vector2::new((at % lattice.n) as f32, (at / lattice.n) as f32) * step;
+            let (x, z) = (f64::from(p.x), f64::from(p.y));
+            let (height, class) = core.with_graded_surface(|surface, scratch| {
+                (surface.ground_height_at(x, z, scratch) as f32, surface.mask_at(x, z, scratch))
+            });
+            assert_eq!(lattice.heights[at].to_bits(), height.to_bits(), "{p}");
+            if matches!(class, GroundClass::Road) {
+                closed += 1;
+                assert_eq!(lattice.open[at], 0, "{p}");
+            }
+        }
+    }
+    assert!(closed > 0, "the road crosses the lattice");
+}
+
 // The floor lattice reports the visible water's depth and surface over a pond, for the shore's
 // water plants, and leaves every land point's ground and open flag as it was.
 #[test]

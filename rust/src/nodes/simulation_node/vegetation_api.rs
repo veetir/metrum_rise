@@ -332,7 +332,7 @@ impl SimulationNode {
     /// [`FLOOR_VERGE_M`]). Over water, `water_depth` and `water_level` (PackedFloat32Array) give the visible
     /// water's depth and its surface height at each point, 0 on land, so the shore's water
     /// plants stand in shallow water; water stays closed in `open`. Empty for a bad rect or over
-    /// 256 steps a side. O((n + 2k)^2) surface queries after one gather,
+    /// 256 steps a side. O((n + 2k)^2) surface queries, one gather an 8 m block over the pool,
     /// `k = ceil(6 m / step)` (the widest verge), then O(n^2 + r k^2) for the verge over the `r`
     /// road points; main thread, under the core lock.
     ///
@@ -1630,6 +1630,20 @@ struct FloorLattice {
     water_level: Vec<f32>,
 }
 
+// The side of the blocks [`floor_lattice`] reads its points in.
+const FLOOR_BLOCK_M: f32 = 8.0;
+
+// What one lattice point of [`floor_lattice`] reads: its index in the widened lattice, and in the
+// square itself where it lies inside.
+struct FloorPoint {
+    at: usize,
+    inner: Option<usize>,
+    blocked: bool,
+    verge_m: f32,
+    height: f32,
+    depth: f32,
+}
+
 fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> FloorLattice {
     let n = (span / step).round() as usize + 1;
     // The lattice widened by the widest verge's reach, so a road just outside the square still
@@ -1637,52 +1651,85 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
     let k = ((FLOOR_VERGE_MAX_M + built::RAMP_M) / step).ceil() as usize;
     let side = n + 2 * k;
     let corner = origin - Vector2::splat(k as f32 * step);
-    let mut heights = Vec::with_capacity(n * n);
-    let mut water_depth = Vec::with_capacity(n * n);
-    let mut water_level = Vec::with_capacity(n * n);
-    let mut blocked = Vec::with_capacity(side * side);
-    let mut road = Vec::with_capacity(side * side);
-    let mut pieces = Vec::new();
-    world.with_surface(|surface, scratch| {
-        let centre = origin + Vector2::splat(span * 0.5);
-        // Points outside the gather are still answered exactly, by their own query.
-        surface.gather_near(
-            f64::from(centre.x),
-            f64::from(centre.y),
-            f64::from(span) * 0.71 + f64::from(k as f32 * step) * 1.42 + 1.0,
-            scratch,
-        );
-        for j in 0..side {
-            for i in 0..side {
-                let p = corner + Vector2::new(i as f32 * step, j as f32 * step);
-                let (px, pz) = (f64::from(p.x), f64::from(p.y));
-                let class = surface.mask_near(px, pz, scratch);
-                let piece = world.roadbed().exposed_piece_at(p.x, p.y);
-                let on_road = matches!(class, GroundClass::Road) || piece.is_some();
-                let built = !matches!(class, GroundClass::Natural | GroundClass::Graded);
-                let inside = inside_world(world, p.x, p.y);
-                // Read only where it decides, as before: off pads, roads and the map's edge.
-                let depth = if built || on_road || !inside {
-                    0.0
-                } else {
-                    floor_water_depth(world, surface, scratch, p)
-                };
-                blocked.push(built || on_road || !inside || depth > 0.001 || world.field_covers(p));
-                road.push(if on_road {
-                    road_verge_m(world, piece, &mut pieces)
-                } else {
-                    0.0
-                });
-                if (k..k + n).contains(&i) && (k..k + n).contains(&j) {
-                    let ground = surface.ground_height_near(px, pz, scratch) as f32;
-                    heights.push(ground);
-                    let wet = depth > 0.001;
-                    water_depth.push(if wet { depth } else { 0.0 });
-                    water_level.push(if wet { ground + depth } else { 0.0 });
-                }
+    let mut heights = vec![0.0; n * n];
+    let mut water_depth = vec![0.0; n * n];
+    let mut water_level = vec![0.0; n * n];
+    let mut blocked = vec![false; side * side];
+    let mut road = vec![0.0; side * side];
+    // Each block of points gathers only the roads and sites around itself. One gather over the
+    // whole square made every point scan a town's every seam: 100-160 ms for a far chunk.
+    let block = ((FLOOR_BLOCK_M / step) as usize).max(1);
+    let blocks = side.div_ceil(block);
+    let read = |index: usize| {
+        let (left, top) = (index % blocks * block, index / blocks * block);
+        let points = (top..(top + block).min(side))
+            .flat_map(|j| (left..(left + block).min(side)).map(move |i| (i, j)));
+        let mut pieces = Vec::new();
+        world.with_surface(|surface, scratch| {
+            let half = (block - 1) as f32 * step * 0.5;
+            let centre =
+                corner + Vector2::new(left as f32, top as f32) * step + Vector2::splat(half);
+            // Points outside the gather are still answered exactly, by their own query.
+            surface.gather_near(
+                f64::from(centre.x),
+                f64::from(centre.y),
+                f64::from(half) + 1.0,
+                scratch,
+            );
+            points
+                .map(|(i, j)| {
+                    let p = corner + Vector2::new(i as f32 * step, j as f32 * step);
+                    let (px, pz) = (f64::from(p.x), f64::from(p.y));
+                    let class = surface.mask_near(px, pz, scratch);
+                    let piece = world.roadbed().exposed_piece_at(p.x, p.y);
+                    let on_road = matches!(class, GroundClass::Road) || piece.is_some();
+                    let built = !matches!(class, GroundClass::Natural | GroundClass::Graded);
+                    let inside = inside_world(world, p.x, p.y);
+                    // Read only where it decides: off pads, roads and the map's edge.
+                    let depth = if built || on_road || !inside {
+                        0.0
+                    } else {
+                        floor_water_depth(world, surface, scratch, p)
+                    };
+                    let inner = (k..k + n).contains(&i) && (k..k + n).contains(&j);
+                    FloorPoint {
+                        at: j * side + i,
+                        inner: inner.then(|| (j - k) * n + (i - k)),
+                        blocked: built
+                            || on_road
+                            || !inside
+                            || depth > 0.001
+                            || world.field_covers(p),
+                        verge_m: if on_road {
+                            road_verge_m(world, piece, &mut pieces)
+                        } else {
+                            0.0
+                        },
+                        height: if inner {
+                            surface.ground_height_near(px, pz, scratch) as f32
+                        } else {
+                            0.0
+                        },
+                        depth,
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    // The caller waits under the core lock, so the blocks share the pool.
+    let read: Vec<Vec<FloorPoint>> =
+        crate::thread_pools::install(|| (0..blocks * blocks).into_par_iter().map(read).collect());
+    for point in read.into_iter().flatten() {
+        blocked[point.at] = point.blocked;
+        road[point.at] = point.verge_m;
+        if let Some(inner) = point.inner {
+            heights[inner] = point.height;
+            if point.depth > 0.001 {
+                water_depth[inner] = point.depth;
+                water_level[inner] = point.height + point.depth;
             }
         }
-    });
+    }
     let (mut open, mut margin) = floor_open(&blocked, &road, n, k, step);
     built::apply_lots(world, origin, n, step, &mut open, &mut margin);
     // Keep the dry, verge-cleared locations for loose stones. No exposed

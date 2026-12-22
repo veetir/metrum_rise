@@ -147,6 +147,30 @@ Draw calls, triangles and batches were identical in 14 views of those towns. The
 first load still reads the packs and models once and is not in the table; it grows with the packs.
 The stills tool also loaded the packs twice more; it no longer does.
 
+## Forest floor ground reads (RENDER-97)
+
+Zooming into a town, or flying low over it, froze single frames for 100-200 ms. Each new chunk of the
+forest floor reads its ground once (`get_floor_ground`), and a 96 m chunk gathered every road and site
+edge of its square at once, then had each of its about 5,000 points scan them all, on the main thread
+under the simulation's lock. The per-frame build budget cannot interrupt one read.
+
+`floor_lattice` now reads its points in `FLOOR_BLOCK_M` (8 m) blocks over the thread pool, each with a
+gather around itself, and reads the water only where neither road, pad nor map edge decides already.
+Every value is the same bit for bit: a test holds the lattice to single point queries, and 1,700
+squares over a town save hashed equal before and after.
+
+Measured 2026-12-22 on an M2 Pro, release build, fullscreen at half render scale, a town save:
+
+| | Before | After |
+|---|---|---|
+| Slowest 96 m read | 159 ms | 1.2 ms |
+| Slowest 24 m read | 13.6 ms | 0.9 ms |
+| Zoom from 1400 m to 25 m, frames over 50 ms | 28 of 490 | 0 of 622 |
+| The 2-3 s after it, frames over 50 ms | 76 of 513 | 0 of 810 |
+| Flight at building height, frames over 50 ms | 77 of 3258 | 3 of 3633 |
+
+The three left are the first frames after the test moves the camera across the map in one step.
+
 ## Contact shadow (RENDER-95)
 
 Tried and taken out on 2026-12-22 for its cost. The engine's SSAO (radius 3 m, intensity 4.5) seated
