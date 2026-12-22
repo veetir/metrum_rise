@@ -417,6 +417,22 @@ func _test_ctrl_block() -> void:
 	_move(_screen(at), false, true)
 	await _settle_tool()
 	_expect(_same_curb(_tool.hover.get("curb", {}), block_curb), "Ctrl+Z undid the Ctrl click: the block is whole again")
+	# macOS sends a Ctrl+click as the right button: it zones the same, whichever way Ctrl goes up,
+	# and leaves the tool running
+	_tool.ctrl_click_is_right = true
+	_button(_screen(at), true, MOUSE_BUTTON_RIGHT, true)
+	await process_frame
+	_button(_screen(at), false, MOUSE_BUTTON_RIGHT, false)
+	await process_frame
+	_expect(_committed.size() == commits + 2 and int(_committed[-1].get("written", -1)) == int(by_ctrl.get("written", -2)), "a macOS Ctrl click zones what a Ctrl click does: %s" % [_committed[-1]])
+	_expect(_tool.active, "a macOS Ctrl click keeps the Zoning tool")
+	commits += 1
+	await _settle_outlines()
+	await _key(KEY_Z, true)
+	await _settle_undo()
+	await _settle_tool()
+	_move(_screen(at), false, true)
+	await _settle_tool()
 	# the Block control's click there zones what the Ctrl click zoned
 	await _ctrl(false)
 	await _click(controls.control_tile(1))
