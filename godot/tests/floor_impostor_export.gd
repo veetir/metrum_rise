@@ -3,8 +3,8 @@
 ## Exports the forest floor's reduced models, as the game builds them, with the layouts of its
 ## patches (understory_floor.gd patch_layouts) and of each set's first tile whole, for the ground
 ## under it, for the vegetation repository's floor impostor bake (tools/bake_floor_impostors.py
-## there), which places each layout's plants from the models. One argument: the JSON
-## file to write. Runs with Godot's headless dummy renderer; no gameplay scene.
+## there), which places each layout's plants from the models. Arguments: the JSON
+## file to write and, optionally, one for the group layouts (group_layouts). Runs with Godot's headless dummy renderer; no gameplay scene.
 extends SceneTree
 
 const Species = preload("res://scripts/renderers/tree_species.gd")
@@ -18,7 +18,7 @@ func _initialize() -> void:
 		quit(1)
 		return
 	var args := OS.get_cmdline_user_args()
-	if args.size() != 1:
+	if args.is_empty() or args.size() > 2:
 		quit(2)
 		return
 	var file := FileAccess.open(args[0], FileAccess.WRITE)
@@ -26,7 +26,18 @@ func _initialize() -> void:
 		quit(3)
 		return
 	file.store_string(source_json())
+	if args.size() == 2:
+		var groups := FileAccess.open(args[1], FileAccess.WRITE)
+		if groups == null:
+			quit(3)
+			return
+		groups.store_string(groups_json())
 	quit()
+
+## The layouts of the floor's groups (VEG-56), placed from source_json's meshes. Kept apart, so a
+## pack without groups keeps its source digest; the groups' digest is of both texts.
+static func groups_json() -> String:
+	return JSON.stringify(Floor.group_layouts(), "", true, true)
 
 ## Every impostor model's reduced mesh in layer order, the rocks' and logs' that the grounds
 ## place, and the patch and ground layouts: the bake places each layout's plants from these

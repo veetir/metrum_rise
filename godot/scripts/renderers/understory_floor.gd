@@ -144,6 +144,18 @@ const PATCH_SLOPE_SHARE_M := 2.5
 const PATCH_SLOPE_MOST := 3
 const PATCHES_PER_SET := 6
 const PATCH_SQUARES := [5, 10, 3, 12, 6, 9]
+# Groups (VEG-56): where the floor is the GROUP_SET alone, the patch level draws the tile's own
+# plants instead of a scattered patch: each GROUP_M square of the tile stamped there, baked as one
+# impostor and stood at the same place, turn and mirror (_place_group), so the handover swaps a
+# square's plants for a picture of the same plants. Decided per GROUP_BLOCK_M block, a whole number
+# of group and patch cells (_grouped); mixed blocks keep the patches.
+const TILE_M := 12.0
+const GROUP_M := 3.0
+const GROUP_BLOCK_M := 6.0
+const GROUP_SET := "mesic"
+const GROUP_FILE := "impostors/floor_groups.json"
+# A group's edge seed (INSTANCE_CUSTOM.w; a patch's lies under 1): no rounded or ragged rim.
+const GROUP_SEED := 2.0
 # Where the patches dissolve, as the scatter of a scanned-forest renderer draws its sub-2 m plants
 # to 220 m plus 130 m per metre of height, the last fifth dissolving: the floor's patches stand
 # under 0.4 m.
@@ -341,6 +353,8 @@ var _lily_models := PackedInt32Array()
 var _impostor_quad: QuadMesh
 ## Patch array layers per floor set; empty when the pack has no patch bake.
 var _patch_sets := {}
+## The first group's array layer; -1 when the pack has no group bake.
+var _group_first := -1
 var _patch_material: ShaderMaterial
 var _patch_quad: QuadMesh
 ## The floor seen from above per set, for the terrain (global understory_ground).
@@ -474,6 +488,39 @@ static func patch_layouts() -> Array:
 			layouts.append({"name": "%s_%d" % [set_name, k], "set": set_name,
 				"placements": placements})
 	return layouts
+
+## The floor's groups (VEG-56): every GROUP_M square of each GROUP_SET tile, an impostor layer each
+## in this order (tile, then square, row-major from the tile's -x, -z corner), as patch_layouts
+## gives them. A group stands where its tile's plants stand, so it draws the plants it replaces.
+static func group_layouts() -> Array:
+	var layouts := []
+	var side := int(TILE_M / GROUP_M)
+	var data = VegetationPack.json(TILE_DIR + GROUP_SET + ".json")
+	if data == null:
+		return layouts
+	for t in (data["tiles"] as Array).size():
+		var squares := []
+		for square in side * side:
+			squares.append([])
+		for p: Dictionary in (data["tiles"][t] as Dictionary)["placements"]:
+			if SHADOW_FORMS.has(String(p["name"]).get_slice("_", 0)):
+				continue
+			# Blender plane (x, y) to world (x, -y), as _pack_tiles.
+			var xz := Vector2(float(p["x"]), -float(p["y"]))
+			var cell := _tile_square(xz)
+			var centre := (Vector2(cell) + Vector2(0.5, 0.5)) * GROUP_M - Vector2.ONE * TILE_M * 0.5
+			(squares[cell.y * side + cell.x] as Array).append({"name": p["name"],
+				"x": xz.x - centre.x, "z": xz.y - centre.y,
+				"yaw": float(p["yaw"]), "size": float(p["size"])})
+		for square in side * side:
+			layouts.append({"name": "%s_%d_%02d" % [GROUP_SET, t, square], "set": GROUP_SET,
+				"placements": squares[square]})
+	return layouts
+
+# The GROUP_M square of its tile a tile-local point lies in.
+static func _tile_square(local: Vector2) -> Vector2i:
+	var last := int(TILE_M / GROUP_M) - 1
+	return Vector2i(((local + Vector2.ONE * TILE_M * 0.5) / GROUP_M).floor()).clampi(0, last)
 
 func _pack_tiles(data: Dictionary) -> Array:
 	var tiles := []
@@ -739,7 +786,7 @@ func _load_impostors() -> void:
 		var centre: Array = model["centre"]
 		data.set_pixel(64, row, Color(centre[0], centre[1], centre[2], model["size"]))
 		var cards := CARD_FORMS.has(String(layers[row]).get_slice("_", 0))
-		data.set_pixel(65, row, Color(0.0, 1.0, 1.0) if cards else Color(0.5, 0.92, 0.0))
+		data.set_pixel(65, row, Color(0.0, 1.0, 1.0, 8.0) if cards else Color(0.5, 0.92, 0.0, 8.0))
 	material.set_shader_parameter("layer_data", ImageTexture.create_from_image(data))
 	material.set_shader_parameter("floor_fade_in_m",
 		Vector2(IMPOSTOR_SWITCH_M - SWITCH_BAND_M, IMPOSTOR_SWITCH_M))
@@ -757,17 +804,31 @@ func _load_patches() -> void:
 	if _impostor_material == null or not FileAccess.file_exists(VegetationPack.path(PATCH_FILE)):
 		return
 	var metadata: Dictionary = VegetationPack.json(PATCH_FILE)
-	var layers: Array = metadata["layers"]
+	# Per array layer: its texture stem, its bake's bounds and views, and its layout.
+	var layers := []
 	var layouts := {}
 	for layout: Dictionary in patch_layouts():
 		layouts[layout["name"]] = layout
+	# The groups (VEG-56) replace their sets' patches: a mixed block scatters groups instead.
+	var grouped := _group_bake()
+	for patch: String in metadata["layers"]:
+		var layout: Dictionary = layouts.get(patch, {})
+		if not grouped.is_empty() and layout.get("set", "") == GROUP_SET:
+			continue
+		layers.append({"stem": "floor_patch_" + patch, "bake": metadata["patches"][patch],
+			"layout": layout})
+	if not grouped.is_empty():
+		_group_first = layers.size()
+	for layout: Dictionary in grouped.get("layouts", []):
+		layers.append({"stem": "floor_group_" + layout["name"],
+			"bake": grouped["groups"][layout["name"]], "layout": layout})
 	var material := ShaderMaterial.new()
 	material.shader = preload("res://scripts/shaders/floor_patch_impostor.gdshader")
 	for channel in ["albedo", "normal"]:
 		var images: Array[Image] = []
-		for patch: String in layers:
-			images.append(VegetationPack.texture("impostors/floor_patch_%s_%s.dds"
-				% [patch, channel]).get_image())
+		for entry: Dictionary in layers:
+			images.append(VegetationPack.texture("impostors/%s_%s.dds"
+				% [entry["stem"], channel]).get_image())
 		var array := Texture2DArray.new()
 		if array.create_from_images(images) != OK:
 			push_error("Understory floor: the floor patch %s array did not build" % channel)
@@ -775,21 +836,24 @@ func _load_patches() -> void:
 		material.set_shader_parameter(channel + "_atlas", array)
 	var data := Image.create(66, layers.size(), false, Image.FORMAT_RGBAF)
 	for row in layers.size():
-		var patch: Dictionary = metadata["patches"][layers[row]]
-		for view in 64:
+		var patch: Dictionary = layers[row]["bake"]
+		var views: int = patch["frame_bounds"].size()
+		for view in views:
 			var rect: Array = patch["frame_bounds"][view]
 			data.set_pixel(view, row, Color(rect[0], rect[1], rect[2], rect[3]))
 		var centre: Array = patch["centre"]
 		data.set_pixel(64, row, Color(centre[0], centre[1], centre[2], patch["size"]))
 		# The response of its plants' materials (see _load_impostors), by their share of cards.
-		var layout: Dictionary = layouts.get(layers[row], {})
+		var layout: Dictionary = layers[row]["layout"]
 		var placements: Array = layout.get("placements", [])
 		var cards := 0.0
 		for p: Dictionary in placements:
 			if CARD_FORMS.has(String(p["name"]).get_slice("_", 0)):
 				cards += 1.0
 		var share := cards / maxf(placements.size(), 1.0)
-		data.set_pixel(65, row, Color(0.5, 0.92, 0.0).lerp(Color(0.0, 1.0, 1.0), share))
+		var answer := Color(0.5, 0.92, 0.0).lerp(Color(0.0, 1.0, 1.0), share)
+		answer.a = sqrt(float(views))
+		data.set_pixel(65, row, answer)
 		(_patch_sets.get_or_add(layout.get("set", ""), []) as Array).append(row)
 	material.set_shader_parameter("layer_data", ImageTexture.create_from_image(data))
 	# Both sides choose the same lattice cell despite jittered roots.
@@ -826,6 +890,20 @@ func _load_patches() -> void:
 		push_error("Understory floor: the floor ground array did not build")
 		return
 	RenderingServer.global_shader_parameter_set(&"understory_ground", _ground)
+
+# The pack's group bake with its layouts, when every layer the tiles call for is there; else empty,
+# and the floor keeps its patches.
+func _group_bake() -> Dictionary:
+	if not FileAccess.file_exists(VegetationPack.path(GROUP_FILE)):
+		return {}
+	var metadata: Dictionary = VegetationPack.json(GROUP_FILE)
+	var layouts := group_layouts()
+	var names := layouts.map(func(layout: Dictionary) -> String: return layout["name"])
+	if names != metadata["layers"]:
+		push_error("Understory floor: the floor group bake does not match the tiles")
+		return {}
+	metadata["layouts"] = layouts
+	return metadata
 
 func _chunk_distance(key: Vector2i, eye: Vector2, height: float, size := CHUNK_M) -> float:
 	var lo := Vector2(key) * size
@@ -1092,12 +1170,12 @@ static func _grass_mask(build: Dictionary) -> PackedByteArray:
 
 # How the terrain draws each patch the chunk meets, read for _drape: "draws" by patch key.
 # O(patches the chunk meets).
-func _read_drawn(ground: Dictionary, origin: Vector2) -> void:
+func _read_drawn(ground: Dictionary, origin: Vector2, step_m := GROUND_STEP_M) -> void:
 	if not ground.has("base") or _terrain == null or not _terrain.has_method("drawn_ground"):
 		return
 	var draws := {}
 	var first: Vector2i = _terrain.patch_key_at(origin)
-	var last: Vector2i = _terrain.patch_key_at(origin + Vector2.ONE * (int(ground["n"]) - 1) * GROUND_STEP_M)
+	var last: Vector2i = _terrain.patch_key_at(origin + Vector2.ONE * (int(ground["n"]) - 1) * step_m)
 	for z in range(first.y, last.y + 1):
 		for x in range(first.x, last.x + 1):
 			var draw: Dictionary = _terrain.drawn_ground(Vector2i(x, z))
@@ -1112,8 +1190,9 @@ func _read_drawn(ground: Dictionary, origin: Vector2) -> void:
 # its patch's step, split on the diagonal its patch uses (terrain.gd drawn_ground); in a twisted
 # cell the two part by up to a quarter of the twist, enough to bury a hand-high carpet in one
 # triangle and float it over the other. A tile drawn by graded cells keeps the query's ground.
+# `samples` over 0 is the terrain cell to assume in place of the one drawn now.
 # Runs on a worker, over what _read_drawn read. O(n^2).
-static func _drape(ground: Dictionary, origin: Vector2) -> void:
+static func _drape(ground: Dictionary, origin: Vector2, step_m := GROUND_STEP_M, samples := 0) -> void:
 	if not ground.has("draws"):
 		return
 	var base: PackedFloat32Array = ground["base"]
@@ -1128,7 +1207,7 @@ static func _drape(ground: Dictionary, origin: Vector2) -> void:
 	var draws: Dictionary = ground["draws"]
 	for j in n:
 		for i in n:
-			var xz := origin + Vector2(i, j) * GROUND_STEP_M
+			var xz := origin + Vector2(i, j) * step_m
 			var from_edge := xz + half
 			var draw: Dictionary = draws[Vector2i(floori(from_edge.x / span), floori(from_edge.y / span))]
 			var cells: bool = draw["cells"]
@@ -1136,7 +1215,7 @@ static func _drape(ground: Dictionary, origin: Vector2) -> void:
 				continue
 			var g := from_edge / cell
 			var fine := _bilinear(base, first, size, g, 1)
-			var drawn := _triangle(base, first, size, g, clampi(int(draw["step"]), 1, tile_samples), cells)
+			var drawn := _triangle(base, first, size, g, clampi(samples if samples > 0 else int(draw["step"]), 1, tile_samples), cells)
 			if is_nan(fine) or is_nan(drawn):
 				continue
 			heights[j * n + i] += drawn - fine
@@ -1179,7 +1258,7 @@ static func _corners(base: PackedFloat32Array, first: Vector2i, size: Vector2i, 
 
 func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 	var origin: Vector2 = build["origin"]
-	var tile_m := 12.0
+	var tile_m := TILE_M
 	var tile_lo := origin + Vector2(cell) * tile_m
 	var tx := floori(tile_lo.x / tile_m)
 	var tz := floori(tile_lo.y / tile_m)
@@ -1315,11 +1394,14 @@ func _place(build: Dictionary, cell: Vector2i, index: int, keys: Array, at: Tran
 			group = "%s#%d,%d" % [key, cell.x, cell.y]
 		(transforms.get_or_add(group, []) as Array).append(at)
 		if key == IMPOSTOR_KEY or key == WATER_IMPOSTOR_KEY:
-			(build[key] as Array).append(_impostor_datum(index))
+			var datum := _impostor_datum(index)
+			if key == IMPOSTOR_KEY and _grouped(build, Vector2(at.origin.x, at.origin.z)):
+				datum.a = 1.0
+			(build[key] as Array).append(datum)
 
 # A plant's impostor custom data: its array layer; a lying mat's impostor lies on the ground too
 # (floor_impostor.gdshaderinc), a floating pad's lies on the water (2), and an upright plant's
-# bends (its height in z).
+# bends (its height in z). `a` is 1 where a group replaces it (_place).
 func _impostor_datum(index: int) -> Color:
 	return Color(_impostor_layers[_models[index]],
 		2.0 if _water_form[index] == 2 else float(_lies_flat[index]), _impostor_sway(index), 0.0)
@@ -1936,6 +2018,8 @@ func _begin_far(key: Vector2i) -> Dictionary:
 		"biome_generation": _biome_generation(origin, FAR_CHUNK_M)}
 	if wet and _far_water_material != null:
 		build["plants"] = _plant_grid(origin, FAR_CHUNK_M)
+	if _group_first >= 0:
+		_read_drawn(ground, origin, FAR_STEP_M)
 	return build
 
 # The cover lattice's rows first (FAR_STEP_M, as a near chunk's cover at GROUND_STEP_M), then the
@@ -1951,14 +2035,23 @@ func _lay_far(build: Dictionary) -> void:
 	var cells := int(FAR_CHUNK_M / PATCH_STEP_M)
 	var water_rows := int(FAR_CHUNK_M / FAR_WATER_STEP_M) \
 		if _bed_in(build, build["origin"], FAR_CHUNK_M) else 0
-	for j in n + cells + water_rows:
+	# Groups' rows follow, every GROUP_M; none without a group bake.
+	var group_cells := int(FAR_CHUNK_M / GROUP_M) if _group_first >= 0 else 0
+	for j in n + cells + water_rows + group_cells:
+		if j == n and _group_first >= 0:
+			# Groups do not overlap, so ground over them shows: they stand on the triangles the
+			# terrain draws, taken at its finest as the camera meets them at the handover.
+			_drape(build["ground"], build["origin"], FAR_STEP_M, 1)
 		if j < n:
 			_far_cover_row(build, j)
 		elif j < n + cells:
 			for i in cells:
 				_place_patch(build, Vector2i(i, j - n))
-		else:
+		elif j < n + cells + water_rows:
 			_far_water_row(build, j - n - cells)
+		else:
+			for i in group_cells:
+				_place_group(build, Vector2i(i, j - n - cells - water_rows))
 	build["buffer"] = _buffer(build["transforms"], build["layers"])
 	build["water_buffer"] = _buffer(build["water_transforms"], build["water_layers"])
 
@@ -2017,11 +2110,81 @@ func _far_cover_row(build: Dictionary, j: int) -> void:
 			if share > 0.0:
 				cover[2 * k] = int(share * _floor_share(build, xz) * 255.0)
 
+# Whether the GROUP_BLOCK_M block around a point draws groups: every GROUP_M lattice point of it lies
+# in the GROUP_SET alone, by the biome map, so near and far chunks agree. O(1), once a block a build.
+func _grouped(build: Dictionary, xz: Vector2) -> bool:
+	if _group_first < 0:
+		return false
+	var blocks: Dictionary = build.get_or_add("grouped", {})
+	var block := Vector2i((xz / GROUP_BLOCK_M).floor())
+	if not blocks.has(block):
+		var pure := true
+		for i in 9:
+			var weights := _floor_weights(build, Vector2(block) * GROUP_BLOCK_M
+				+ Vector2(i % 3, i / 3) * GROUP_BLOCK_M * 0.5)
+			pure = pure and weights.y == 0.0 and weights.z == 0.0
+		blocks[block] = pure
+	return blocks[block]
+
+# One GROUP_M cell in a grouped block: the group of the tile _stamp_tile stamps there, on the same
+# turn and mirror, sheared along the ground's slope so its plants stand upright at their plan
+# points on the hillside, as the near ones do. A mirrored tile turns each plant rather than
+# reflecting it; the group reflects them.
+func _place_group(build: Dictionary, cell: Vector2i) -> void:
+	var origin: Vector2 = build["origin"]
+	var xz := origin + (Vector2(cell) + Vector2(0.5, 0.5)) * GROUP_M
+	if not _grouped(build, xz) or not _cover_near(build, xz, GROUP_M * 0.5):
+		return
+	var tile := Vector2i((xz / TILE_M).floor())
+	var h := _hash(tile.x, tile.y)
+	var tiles: Array = _sets[GROUP_SET]
+	var turn := ((h >> 4) % 4) * PI / 2.0
+	var c := roundf(cos(turn))
+	var s := roundf(sin(turn))
+	var flip := -1.0 if ((h >> 6) & 1) == 1 else 1.0
+	# The tile's own x and z axes in the world (_stamp_tile's wx, wz).
+	var across := Vector2(c, -s) * flip
+	var along := Vector2(s, c)
+	var from_centre := xz - (Vector2(tile) + Vector2(0.5, 0.5)) * TILE_M
+	var square := _tile_square(Vector2(from_centre.dot(across), from_centre.dot(along)))
+	var side := int(TILE_M / GROUP_M)
+	var layer: int = _group_first + (h % tiles.size()) * side * side + square.y * side + square.x
+	# The square's heights on the cover lattice, FAR_STEP_M apart: the group lies on the plane
+	# through its centre at their slope, and comes nearer the camera by the most the ground rises
+	# over that plane, which else hid whole squares wherever the ground dips.
+	var y := _height_at(build, xz)
+	var heights := PackedFloat32Array()
+	for i in 9:
+		heights.append(_height_at(build, xz + Vector2(i % 3 - 1, i / 3 - 1) * FAR_STEP_M) - y)
+	var slope := Vector2(heights[5] - heights[3], heights[7] - heights[1]) / GROUP_M
+	var over := 0.0
+	for i in 9:
+		over = maxf(over, heights[i] - slope.dot(Vector2(i % 3 - 1, i / 3 - 1) * FAR_STEP_M))
+	(build["transforms"] as Array).append(Transform3D(Basis(
+		Vector3(across.x, slope.dot(across), across.y), Vector3.UP,
+		Vector3(along.x, slope.dot(along), along.y)), Vector3(xz.x, y, xz.y)))
+	(build["layers"] as Array).append(Color(layer, over, 0.0, GROUP_SEED))
+
+# Whether the far cover lattice has any floor within `reach` of a point.
+func _cover_near(build: Dictionary, xz: Vector2, reach: float) -> bool:
+	var n: int = build["n"]
+	var cover: PackedByteArray = build["cover"]
+	var origin: Vector2 = build["origin"]
+	var lo := ((xz - origin - Vector2.ONE * reach) / FAR_STEP_M).floor()
+	var hi := ((xz - origin + Vector2.ONE * reach) / FAR_STEP_M).ceil()
+	for j in range(clampi(int(lo.y), 0, n - 1), clampi(int(hi.y), 0, n - 1) + 1):
+		for i in range(clampi(int(lo.x), 0, n - 1), clampi(int(hi.x), 0, n - 1) + 1):
+			if cover[2 * (j * n + i)] > 0:
+				return true
+	return false
+
 # One PATCH_STEP_M cell: a patch of the set at a point moved from the cell's centre, wherever the
 # cover lattice within its reach has any; its variant, offset, turn and edge seed from the
 # cell's hash. The shader frays it by the lattice and rounds its edge.
 func _place_patch(build: Dictionary, cell: Vector2i) -> void:
 	var origin: Vector2 = build["origin"]
+	if _grouped(build, origin + (Vector2(cell) + Vector2(0.5, 0.5)) * PATCH_STEP_M):
+		return
 	var key := Vector2i(floori(origin.x / PATCH_STEP_M), floori(origin.y / PATCH_STEP_M)) + cell
 	var h := _hash(key.x, key.y)
 	var h2 := _hash(key.y + 7919, key.x - 104729)
@@ -2030,16 +2193,8 @@ func _place_patch(build: Dictionary, cell: Vector2i) -> void:
 	var layers: Array = _patch_sets.get(_set_at(build, xz), [])
 	if layers.is_empty():
 		return
-	var n: int = build["n"]
-	var cover: PackedByteArray = build["cover"]
 	var reach := PATCH_M * 0.5
-	var lo := ((xz - origin - Vector2.ONE * reach) / FAR_STEP_M).floor()
-	var hi := ((xz - origin + Vector2.ONE * reach) / FAR_STEP_M).ceil()
-	var any := false
-	for j in range(clampi(int(lo.y), 0, n - 1), clampi(int(hi.y), 0, n - 1) + 1):
-		for i in range(clampi(int(lo.x), 0, n - 1), clampi(int(hi.x), 0, n - 1) + 1):
-			any = any or cover[2 * (j * n + i)] > 0
-	if not any:
+	if not _cover_near(build, xz, reach):
 		return
 	# The ground's slope across the patch (height per metre along world x and z).
 	var slope := Vector2(_height_at(build, xz + Vector2(reach, 0.0)) - _height_at(build, xz - Vector2(reach, 0.0)),
