@@ -30,7 +30,8 @@ uniform sampler2DArray normal_atlas : filter_linear_mipmap, repeat_disable;
 // model's bounds centre (xyz) and the diameter its frames span (w), texel 65 its source material's
 // response: specular (x), roughness (y) and backlight (z), cards (0, 1, 1) and the opaque mats
 // (0.5, 0.92, 0), whose window material reflects the sky and transmits nothing; and the views along a side of its
-// grid (w), 0 for the 8 of every bake but the groups' 4.
+// grid (w), 0 for the 8 of every bake but the groups' 4. A plant's texel 66 holds the band, in metres,
+// over which its impostor takes over from its reduced model (xy).
 uniform sampler2D layer_data : filter_nearest, repeat_disable;
 // Wrap of the diffuse term by how far the baked normals under a texel disagree; see the trees'
 // volume_wrap_gain.
@@ -349,6 +350,11 @@ void vertex() {
 		keep = keep && floor_published(parent || handoff_cell_m > 0.0 ? root.xz : anchor);
 #endif
 	}
+#ifndef FLOOR_IMPOSTOR_FLAT
+	// Each layer takes over from its reduced model at its own distance.
+	keep = keep && (floor_hold || floor_fade_hash(root.xz)
+		>= floor_share(texelFetch(layer_data, ivec2(66, layer), 0).xy, view_distance_m));
+#endif
 	if (!keep) {
 		VERTEX = vec3(0.0);
 	}

@@ -526,12 +526,13 @@ tracing:
   show from its nearest point (its band), so a chunk that straddles a switch carries both. The opaque
   floor models have a material per level (`tree_species.gd` `_understory_materials`), sharing one
   atlas.
-- **Step 2, floor impostors (2026-12-14).** Past `IMPOSTOR_SWITCH_M` (24 m) each floor plant with
+- **Step 2, floor impostors (2026-12-14).** Past `IMPOSTOR_SWITCH_M` (36 m; litter and
+  duff past `LITTER_SWITCH_M`, 16 m) each floor plant with
   a reduced level, less rocks, bedrock and logs (61 models: `understory_floor.gd`
   `impostor_models`), draws a baked impostor: one camera-facing quad cropped to its views, three
   of the 8x8 hemi-octahedral views blended (`floor_impostor.gdshader`, sharing
   `vegetation_impostor.gdshaderinc`, whose `IMPOSTOR_FRAME_PX` the floor sets to 32). Its reduced
-  model hands over over 21-24 m by the same per-plant hash. A chunk draws all its impostors in
+  model hands over in the last 3 m by the same per-plant hash. A chunk draws all its impostors in
   one MultiMesh, the array layer in the custom data. The bake is the vegetation repository's
   `tools/bake_floor_impostors.py` over the game's `tests/floor_impostor_export.gd` (the reduced
   models as the game builds them), with the tree bake's rasterizer, which samples the shared floor

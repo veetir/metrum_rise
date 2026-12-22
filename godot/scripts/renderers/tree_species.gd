@@ -1136,14 +1136,14 @@ static func _rock(variant: int) -> ArrayMesh:
 ## as the rock material does. A model that fades (floor_fade.gdshaderinc) thins out with the
 ## carpet; a large one (bedrock, a log) keeps to its ring without thinning, because the ground it
 ## covers has no far colour of its own and showed through as the bedrock's square texels. Each
-## level has its own material, so a full model and its reduced one hand over by distance.
+## level of a `kind` has its own material, so a full model and its reduced one hand over by distance.
 ## Startup only: O(vertices) for the tangents.
-static func _understory_opaque(model: String, fades := true) -> ArrayMesh:
+static func _understory_opaque(model: String, kind := "fade") -> ArrayMesh:
 	if _form_meshes.has(model):
 		return _form_meshes[model]
 	if not VegetationPack.available():
 		return _no_pack_mesh()
-	var material_key := ("fade" if fades else "solid") + ("_lod1" if model.ends_with("_lod1") else "")
+	var material_key := kind + ("_lod1" if model.ends_with("_lod1") else "")
 	if _understory_source == null:
 		_understory_source = StandardMaterial3D.new()
 		_understory_source.vertex_color_use_as_albedo = true

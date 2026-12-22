@@ -116,8 +116,12 @@ const GROUND_STEP_M := 1.0
 const SMALL_SWITCH_M := 12.0
 const LARGE_SWITCH_M := 36.0
 const SWITCH_BAND_M := 3.0
-# Past this a plant with an impostor draws it instead of its reduced model.
-const IMPOSTOR_SWITCH_M := 24.0
+# Past this a plant with an impostor draws it instead of its reduced model: just short of the patch
+# switch, as a leafy plant's impostor nearer is a flat blob. The litter's switches at
+# LITTER_SWITCH_M: half the floor's reduced triangles, and specks that far off either way.
+const IMPOSTOR_SWITCH_M := 36.0
+const LITTER_SWITCH_M := 16.0
+const LITTER_FORMS := ["litter", "duff"]
 const IMPOSTOR_KEY := "@impostor"
 # A water form's impostor past the patch switch: no patch carries the water's plants (the patch
 # bake lays a set's land plants), so a lily or reed keeps its impostor to the ring's end, drawn
@@ -164,7 +168,7 @@ const FAR_CHUNK_M := 96.0
 const FAR_STEP_M := 1.5
 const PATCH_FILE := "impostors/floor_patches.json"
 # Chunk bands: a chunk whose nearest point lies beyond a switch draws no level that ends there.
-const BANDS_M := [SMALL_SWITCH_M, IMPOSTOR_SWITCH_M, LARGE_SWITCH_M, PATCH_SWITCH_M]
+const BANDS_M := [SMALL_SWITCH_M, LITTER_SWITCH_M, LARGE_SWITCH_M, PATCH_SWITCH_M]
 # Puts a rebuild that only drops hidden detail after every other near and far build.
 const TRIM_LAST_M := 1.0e6
 const REDUCED_M := 90.0
@@ -726,6 +730,10 @@ static func _band(d: float) -> int:
 static func _switch_m(name: String) -> float:
 	return LARGE_SWITCH_M if SHADOW_FORMS.has(name.get_slice("_", 0)) else SMALL_SWITCH_M
 
+# The plant's switch from reduced model to impostor, if it has one.
+static func _impostor_switch_m(name: String) -> float:
+	return LITTER_SWITCH_M if LITTER_FORMS.has(name.get_slice("_", 0)) else IMPOSTOR_SWITCH_M
+
 # The levels a plant draws in a chunk of `band`: the full model while the chunk's nearest point
 # lies inside its switch, the reduced one unless its impostor has taken over, and its impostor if
 # it has one.
@@ -751,7 +759,7 @@ func _level_keys(name: String, band: int) -> Array:
 	if nearest < _switch_m(name):
 		keys.append(name)
 	var impostor := _impostor_layers.has(name)
-	if not impostor or nearest < IMPOSTOR_SWITCH_M:
+	if not impostor or nearest < _impostor_switch_m(name):
 		keys.append(name + "_lod1")
 	if impostor:
 		keys.append(WATER_IMPOSTOR_KEY if water_kept else IMPOSTOR_KEY)
@@ -776,8 +784,9 @@ func _load_impostors() -> void:
 			return
 		material.set_shader_parameter(channel + "_atlas", array)
 	# Row per layer: 64 view rectangles, the bounds centre and diameter, and the source material's
-	# specular, roughness and backlight (floor_impostor.gdshader layer_data).
-	var data := Image.create(66, layers.size(), false, Image.FORMAT_RGBAF)
+	# specular, roughness and backlight, and the band it takes over in (floor_impostor.gdshader
+	# layer_data).
+	var data := Image.create(67, layers.size(), false, Image.FORMAT_RGBAF)
 	for row in layers.size():
 		var model: Dictionary = metadata["models"][layers[row]]
 		for view in 64:
@@ -787,9 +796,9 @@ func _load_impostors() -> void:
 		data.set_pixel(64, row, Color(centre[0], centre[1], centre[2], model["size"]))
 		var cards := CARD_FORMS.has(String(layers[row]).get_slice("_", 0))
 		data.set_pixel(65, row, Color(0.0, 1.0, 1.0, 8.0) if cards else Color(0.5, 0.92, 0.0, 8.0))
+		var switch := _impostor_switch_m(layers[row])
+		data.set_pixel(66, row, Color(switch - SWITCH_BAND_M, switch, 0.0))
 	material.set_shader_parameter("layer_data", ImageTexture.create_from_image(data))
-	material.set_shader_parameter("floor_fade_in_m",
-		Vector2(IMPOSTOR_SWITCH_M - SWITCH_BAND_M, IMPOSTOR_SWITCH_M))
 	material.set_shader_parameter("floor_fade_m", FLOOR_FADE_M)
 	_impostor_material = material
 	# The shader places the quad's corners; the mesh's size only bounds the plants for culling.
@@ -1465,7 +1474,7 @@ func _level_end_m(key: String) -> float:
 		return 0.0
 	if not key.ends_with("_lod1"):
 		return _switch_m(key)
-	return IMPOSTOR_SWITCH_M if _impostor_layers.has(key.trim_suffix("_lod1")) else 0.0
+	return _impostor_switch_m(key) if _impostor_layers.has(key.trim_suffix("_lod1")) else 0.0
 
 # The chunk's impostors: one MultiMesh over every model, the array layer in its custom data.
 func _impostor_draw(count: int, buffer: PackedFloat32Array, material: ShaderMaterial = null,
@@ -1603,7 +1612,9 @@ func _mesh(name: String) -> ArrayMesh:
 		mesh = TreeSpecies._authored_mesh(TreeSpecies.UNDERSTORY_MODEL_DIR, "understory.json",
 			name, TreeSpecies.SHRUB_SWAY_PER_M)
 	else:
-		mesh = TreeSpecies._understory_opaque(name, not SHADOW_FORMS.has(name.get_slice("_", 0)))
+		var form := name.get_slice("_", 0)
+		mesh = TreeSpecies._understory_opaque(name, "solid" if SHADOW_FORMS.has(form) \
+			else "litter" if LITTER_FORMS.has(form) else "fade")
 	# The floor's own materials, one per form (or opaque kind) and level: no other drawing shares
 	# them, and the models sharing one share their switch. A full model ends over its switch band
 	# and its reduced model starts there; a reduced rock or log keeps to the ring unthinned.
@@ -1623,8 +1634,9 @@ func _mesh(name: String) -> ArrayMesh:
 			continue
 		# A reduced model with an impostor ends where the impostor takes over.
 		var base := name.trim_suffix("_lod1")
-		material.set_shader_parameter("floor_fade_m", Vector2(IMPOSTOR_SWITCH_M - SWITCH_BAND_M,
-			IMPOSTOR_SWITCH_M) if _impostor_layers.has(base) else FLOOR_FADE_M)
+		var end := _impostor_switch_m(base)
+		material.set_shader_parameter("floor_fade_m", Vector2(end - SWITCH_BAND_M, end) \
+			if _impostor_layers.has(base) else FLOOR_FADE_M)
 	_meshes[name] = mesh
 	return mesh
 
