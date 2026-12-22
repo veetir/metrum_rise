@@ -48,71 +48,101 @@ func _drawn_surface() -> void:
 	var share := float(sunk) / total
 	_expect(absf(share - Floor.SUNK_SHARE) < 0.05, "sunk share %f" % share)
 
-# One shore tile of lilies and a reed stamped at band 0, where every level is drawn: each lily
-# level draws at the same instance, which floats or sinks as above; the lily's impostor lies on
-# the water (custom y 2) and keeps still, the reed's stands (custom y 0) and bends by its height.
+# The bed lattice stamped at band 0, where every level is drawn, first over a full lily cover and
+# then over a full reed bed: each level draws at the same instance; a lily floats or sinks as
+# above, its impostor lies on the water (custom y 2) and keeps still; a reed's stands (custom y 0)
+# and bends by its height. The far chunks' row stands the same plants at the same places.
 func _levels() -> void:
 	var floor_node: Node3D = Floor.new()
-	var placements := []
-	for k in 30:
-		placements.append({"name": "lily_0", "x": -5.5 + k * 0.37, "y": -4.0 + (k % 7) * 1.1,
-			"yaw": k * 0.7, "size": 1.0})
-	placements.append({"name": "reed_0", "x": 2.0, "y": 2.0, "yaw": 0.0, "size": 1.0})
-	floor_node._sets = {"lakeshore": floor_node._pack_tiles({"tiles": [{"placements": placements}]})}
-	floor_node._impostor_layers = {"lily_0": 0, "reed_0": 1}
+	for kind: Array in Floor.BED_MODELS:
+		var indices := PackedInt32Array()
+		for name: String in kind:
+			indices.append(floor_node._model_index(name))
+			floor_node._impostor_layers[name] = floor_node._impostor_layers.size()
+		floor_node._bed_models.append(indices)
+	var drawn := 5.0 + Floor.WATER_SURFACE_LIFT_M
+	for reed in [false, true]:
+		var build := _full_bed(reed)
+		floor_node._stamp_tile(build, Vector2i(0, 0))
+		var counts := {}
+		var transforms: Dictionary = build["transforms"]
+		for group: String in transforms:
+			var level := group.get_slice("#", 0)
+			for at: Transform3D in transforms[group]:
+				var form := level.get_slice("_", 0)
+				if form == "lily":
+					_expect(absf(at.origin.y - (drawn + Floor.FLOAT_M)) < 1e-3
+						or absf(at.origin.y - (drawn - Floor.SUNK_M)) < 1e-3, "a lily floats or sinks: %f" % at.origin.y)
+				elif Floor.WATER_FORMS.has(form):
+					_near(at.origin.y, 4.5, "%s roots on the bed" % level)
+				var full := level.trim_suffix("_lod1")
+				var per: Vector2i = counts.get(full, Vector2i.ZERO)
+				counts[full] = per + (Vector2i(0, 1) if level != full else Vector2i(1, 0))
+		var custom: Array = build[Floor.IMPOSTOR_KEY]
+		var total := 0
+		for name: String in counts:
+			if name == Floor.IMPOSTOR_KEY:
+				continue
+			var per: Vector2i = counts[name]
+			_expect(per.x == per.y, "%s draws at both levels alike: %s" % [name, per])
+			total += per.x
+		_expect(total > (60 if reed else 5), "the bed holds plants, got %d" % total)
+		if not reed:
+			_expect(total < 60, "a lily cover keeps open water, got %d of 100 points" % total)
+		_expect(custom.size() == total, "an impostor per plant, got %d of %d" % [custom.size(), total])
+		for datum: Color in custom:
+			var name: String = floor_node._impostor_layers.find_key(int(datum.r))
+			if name.begins_with("lily"):
+				_expect(datum.g == 2.0 and datum.b == 0.0, "a lily's impostor lies on the water, still: %s" % datum)
+			else:
+				_expect(datum.g == 0.0, "%s's impostor stands: %s" % [name, datum])
+				if VegetationPack.available():
+					_expect(datum.b > 1.0, "%s's impostor bends by its height: %s" % [name, datum])
+		# The far row at the same ground reads the same plants.
+		var far := []
+		for row in 10:
+			floor_node._far_water_row(build, row)
+		for at: Transform3D in build["water_transforms"]:
+			if at.origin.x < 11.4:
+				far.append(at.origin)
+		for at: Transform3D in transforms.get(Floor.IMPOSTOR_KEY, []):
+			if at.origin.x < 11.4:
+				_expect(far.has(at.origin), "the far level stands the near plant at %s" % at.origin)
+	floor_node.free()
+	_shader_rule()
+
+# The water's colour past the plants follows the same rule: its constants are the floor's.
+func _shader_rule() -> void:
+	var code := FileAccess.get_file_as_string("res://assets/materials/water.gdshader")
+	for constant: Array in [["float BED_STEP_M", Floor.BED_STEP_M], ["float BED_JITTER", Floor.BED_JITTER],
+			["float BED_CONTRAST", Floor.BED_CONTRAST], ["float BED_GRAIN", Floor.BED_GRAIN],
+			["float BED_RUSH_M", Floor.BED_RUSH_M], ["float BED_RUSH", Floor.BED_RUSH],
+			["float BED_SEDGE", Floor.BED_SEDGE],
+			["vec2 BED_NOISE_M", Floor.BED_NOISE_M], ["vec2 BED_NOISE_WEIGHTS", Floor.BED_NOISE_WEIGHTS],
+			["vec2 BED_FILL", Floor.BED_FILL], ["vec2 WATER_PLANT_TINT_M", Floor.PATCH_END_M]]:
+		var value: String = "vec2" + str(constant[1]) if constant[1] is Vector2 else str(constant[1])
+		_expect(code.contains("const %s = %s;" % [constant[0], value]), "water.gdshader's %s is %s" % constant)
+	# water_plant_hash, by hand in 32-bit arithmetic.
+	_near(Floor._bed_hash(0, 0), 53706.0 / 65535.0, "the lattice hash")
+	_expect(Floor._bed_hash(-3, 5) != Floor._bed_hash(3, 5), "the hash tells signs apart")
+
+# A tile of water 0.5 m deep at 5 m under a full reed bed or a full lily cover.
+func _full_bed(reed: bool) -> Dictionary:
 	var n := 25
-	# Packed arrays copy on assignment: build the bytes, then hand them over.
 	var bytes := PackedByteArray()
 	for j in 6:
 		for i in 6:
 			bytes.append_array(PackedByteArray([0, 0, 255, 7 if i == 0 else 11]))
-	var biome := {"world_bounds": Vector4(-8, -8, 48, 48), "width": 6, "height": 6, "bytes": bytes}
-	var build := {"origin": Vector2.ZERO, "n": n, "level": 0, "ground": _water_ground(n, 5.0, 0.5),
-		"biome": biome, "transforms": {}, Floor.IMPOSTOR_KEY: [], Floor.WATER_IMPOSTOR_KEY: []}
-	# A full reed bed and lily cover (get_water_plant_grid), so every water placement stands.
 	var full := PackedByteArray()
 	full.resize(36)
+	var none := full.duplicate()
 	full.fill(255)
-	build["plants"] = {"origin": Vector2(-8, -8), "texel_m": 8.0, "width": 6, "height": 6,
-		"reed": full, "lily": full}
-	floor_node._stamp_tile(build, Vector2i(0, 0))
-	var transforms: Dictionary = build["transforms"]
-	var drawn := 5.0 + Floor.WATER_SURFACE_LIFT_M
-	var heights := {}
-	for level: String in ["lily_0", "lily_0_lod1"]:
-		var ys := []
-		for group: String in transforms:
-			if group.get_slice("#", 0) == level:
-				for at: Transform3D in transforms[group]:
-					ys.append(snappedf(at.origin.y, 0.0001))
-		# A level's groups follow its own cells, so only the heights themselves compare.
-		ys.sort()
-		heights[level] = ys
-	# The impostors' transforms run parallel to their custom data.
-	var impostor_ys := []
-	var custom: Array = build[Floor.IMPOSTOR_KEY]
-	for k in custom.size():
-		if int((custom[k] as Color).r) == 0:
-			impostor_ys.append(snappedf((transforms[Floor.IMPOSTOR_KEY][k] as Transform3D).origin.y, 0.0001))
-	impostor_ys.sort()
-	var lilies: Array = heights["lily_0"]
-	_expect(lilies.size() == 30, "every lily drawn, got %d" % lilies.size())
-	_expect(heights["lily_0_lod1"] == lilies, "the reduced model at the full model's height")
-	_expect(impostor_ys == lilies, "the impostor at the full model's height")
-	for y: float in lilies:
-		_expect(absf(y - (drawn + Floor.FLOAT_M)) < 1e-3 or absf(y - (drawn - Floor.SUNK_M)) < 1e-3,
-			"a lily floats or sinks: %f" % y)
-	_expect(lilies.count(snappedf(drawn + Floor.FLOAT_M, 0.0001)) > lilies.size() / 2,
-		"most lilies float")
-	_expect(custom.size() == 31, "an impostor per plant, got %d" % custom.size())
-	for datum: Color in custom:
-		if int(datum.r) == 0:
-			_expect(datum.g == 2.0 and datum.b == 0.0, "a lily's impostor lies on the water, still: %s" % datum)
-		else:
-			_expect(datum.g == 0.0, "a reed's impostor stands: %s" % datum)
-			if VegetationPack.available():
-				_expect(datum.b > 1.5, "a reed's impostor bends by its height: %s" % datum)
-	floor_node.free()
+	return {"origin": Vector2.ZERO, "n": n, "level": 0, "ground": _water_ground(n, 5.0, 0.5),
+		"biome": {"world_bounds": Vector4(-8, -8, 48, 48), "width": 6, "height": 6, "bytes": bytes},
+		"transforms": {}, Floor.IMPOSTOR_KEY: [], Floor.WATER_IMPOSTOR_KEY: [],
+		"water_transforms": [], "water_layers": [],
+		"plants": {"origin": Vector2(-8, -8), "texel_m": 8.0, "width": 6, "height": 6,
+			"reed": full if reed else none, "lily": none if reed else full}}
 
 # The opaque floor material bends a plant by floor_sway_height_m, which the lakeshore's upright
 # forms set and the rest leave at 0; the impostor bends and floats in its own shader.
@@ -129,7 +159,7 @@ func _wind() -> void:
 		return
 	var floor_node: Node3D = Floor.new()
 	for model: String in ["shore_reed_0", "shore_reed_0_lod1", "shore_sedge_0", "shore_meadowsweet_0",
-			"shore_gale_0", "shore_willow_0", "reed_0"]:
+			"shore_gale_0", "shore_willow_0", "reed_0", "clubrush_0", "fensedge_0"]:
 		var height: float = floor_node._sway_height(model)
 		_expect(height > 0.5, "%s sways by its height, got %f" % [model, height])
 		var material := floor_node._mesh(model).surface_get_material(0) as ShaderMaterial

@@ -30063,45 +30063,33 @@ Väinölänniemi in patches from the waterline out, a 30-60 m patchy belt follow
 shores south of them, and none grows off the open sides of the islands.
 `$HOME/dev/metrum_rise-refs/adopt_2026-12-16/reeds/` holds the maps.
 
-The renderer (slice 5, 2026-12-16). The floor's water forms follow the field, a far level carries
-the beds to the patches' end, and the water takes their colour beyond:
-- near (to 88 m): a lakeshore tile's lily or reed stands where the field's lily or reed density
-  (bilinear between its 8 m texel centres) passes the placement's hash, in water at least
-  `0.05 m` deep; the lakeshore mask and the `1.2 m` depth limit are gone. The tiles hold about 20
-  reeds to 500 lilies on 144 m², a scatter, so a reed bed adds clumps of its own: one `reed_*`
-  clump (about 1.3 m across) on each point of a `1.5 m` lattice, moved by its hash, where the
-  reed density passes the hash (`_stamp_reeds`). A rooted form stands on the drawn bed, or
-  `0.5 m` under the surface where the bed lies deeper (`WATER_ROOT_M`): the field reads the
-  littoral bed, the importer's drops 1.5 m within 10 m, and a bed 50 m out stood drowned;
-- far (74-270 m): the far chunks lay the water impostors over the field's beds, which no patch
-  carries: on a `1.5 m` lattice, a reed's impostor at 1.2 times its size where the reed density
-  passes the point's hash, else a lily's at twice its size where the lily density does
-  (`_far_water_row`). Reeds keep their
-  bend height (custom `z`), lilies their float (custom `y = 2`) on the drawn surface. They fade in
-  over `FLOOR_FADE_M` (74-88 m) as the near chunks' water impostors fade out, plant by plant, and
-  dissolve over `PATCH_END_M` (216-270 m) with the land's patches. Only the far chunks whose
-  field has a bed walk the lattice: `O((96 / 1.5)²)` points a chunk, inside the frame budget;
+The renderer (slice 5, 2026-12-16; one lattice for every level, 2026-12-22). Every level and the
+water's far colour stand the same plants at the same points, so a bed keeps its shape from the
+shore to the overview:
+- the lattice: each point of a `1.2 m` world lattice (`BED_STEP_M`), moved by its hash, holds one
+  plant or none (`_bed_plant`, `_bed_kind`). The field's reed or lily density at the point, times
+  `BED_FILL`, must pass a stand noise (9 m and 3.2 m value noise) with a little grain per plant, so
+  beds are clumps with open water between. A broad stock noise (26 m) picks the species: common
+  reed or bottle sedge (`fensedge_*`) in a reed bed, lilies or club-rush (`clubrush_*`) in a lily
+  bed. The tiles' own lily and reed placements are skipped. A rooted form stands on the drawn bed,
+  or `0.5 m` under the surface where the bed lies deeper (`WATER_ROOT_M`);
+- near (to 88 m): `_stamp_bed` draws the full and reduced models and the water impostors
+  (`IMPOSTOR_SWITCH_M`). The standing forms' full models cast shadows (`WATER_SHADOW_FORMS`), and
+  their blades pass light (`WATER_PLANT_TRANSMISSION`). No crown shades them, so under cloud they
+  take the ground's ambient as the grass does (`floor_open_sky`);
+- far (74-270 m): `_far_water_row` lays the impostors at the same points. The water's impostors
+  draw their colour as painted, as the near models do, and from a lower cover (`WATER_ALPHA_CUT`),
+  as thin stems fill under half of a far texel;
 - past them: `water_plant_tint.gd` reads the field over a 4 km window around the camera
   (moved in 512 m steps; read again when the camera crosses one, or when the land cover epoch
   and the floor revision over the window and the field's 512 m reach move, at most every 30
-  frames) into two R8 globals, `water_reed_map` and `water_lily_map`, with
-  `water_plant_bounds`. `water.gdshader` makes the beds the water's colour over 40-200 m of view
-  distance, under the far impostors, which stand over it: reeds a summer canopy's yellow-green
-  (linear `0.066, 0.094, 0.026`, by the floor's greens), lilies a darker green; a reed stand
-  covers 72 % of the water, a lily cover 62 %, so the water's darkness shows through, and the
-  cover takes away the reflection, sky specular and gloss. A bed is not a wash of its density:
-  each point is plants or water, the plants where the density (read through a 4 m value-noise
-  warp, so the 8 m texels never show) passes a noise of 12 m stands, 6 x 2 m wind-combed streaks
-  and a 1.5 m stipple, centred under a half so a thin bed's share of plants is about its density,
-  as the impostors' hash gives. A half-dense bed is ragged stands with channels and pockets
-  between, a full one keeps a few pockets, and the same noise mottles the colour. A detail finer
-  than the pixel hands over to its mean and the threshold softens with it, so a far bed does not
-  shimmer and keeps its share. The window's last 256 m fade it out. One read is `O(window
-  texels)` (262,144) over the field's cached blocks, the missing ones built in parallel; the
-  shader adds two texture fetches and about 20 hashes a bed pixel.
-  Left (2026-12-17 stills): the pack's reed impostors and near reeds read tan from above, against
-  the green beds; at the 120 m view most of the main bay lies past the far level's 270 m, so
-  only its near rim carries impostors.
+  frames) into two R8 globals, `water_reed_map` and `water_lily_map`, with `water_plant_bounds`.
+  `water.gdshader` `water_plant_bed` runs the same rule on them and takes over where the
+  impostors dissolve (216-270 m): a disc for each plant while one is wider than a pixel, then the
+  beds' mean cover. Its `BED_*` constants and hash mirror `understory_floor.gd`;
+  `shore_float_wind_test.gd` compares them. The window's last 256 m fade it out.
+  Left (2026-12-22 stills): from about 40 m up the impostors, 32 texels a view, read as solid tufts.
+  The frame cost of the denser lattice and its shadows is unmeasured.
 - revisions: a chunk whose biome grid holds water keys its floor revision over the field's
   512 m reach, so a water edit within it rebuilds the chunk's beds.
 

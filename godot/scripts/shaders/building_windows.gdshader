@@ -34,6 +34,9 @@ uniform bool ao_uv2 = false;
 varying vec3 window_radiance;
 // After the material uniforms: its light() reads `specular`.
 #define STANDARD_LIGHT_DIFFUSE_BURLEY
+#ifdef WINDOW_FLOOR_FADE
+#define STANDARD_LIGHT_BACKLIGHT
+#endif
 #include "res://scripts/shaders/standard_light.gdshaderinc"
 #include "res://scripts/shaders/weather_rain.gdshaderinc"
 #include "res://scripts/shaders/water_reflection.gdshaderinc"
@@ -58,6 +61,13 @@ varying flat float draw_fade;
 // _finish): above 0 it bends in the wind as the grass does (floor_wind_bend); rocks, mats and
 // the floating lilies keep 0 and hold still.
 instance uniform float floor_sway_height_m = 0.0;
+// A plant of the lake's beds, which no crown shades: under a cloud it takes the ground's ambient,
+// as the grass does (scatter_plant.gdshaderinc open_sky).
+instance uniform bool floor_open_sky = false;
+uniform float ground_shadow_ambient = 0.5;
+// How much of a tree leaf's transmission (vegetation_backlight) a water plant's blade has.
+const float WATER_PLANT_TRANSMISSION = 3.0;
+global uniform vec4 scene_floor_ambient_light : source_color;
 #endif
 // A fence piece's tier only (window_materials.gd `create`'s `tier_band_m`, `PARCEL-13` round
 // P13w): the fence layer writes a chunk's pieces to every tier's batch, and each tier keeps the
@@ -207,6 +217,14 @@ void fragment() {
 	EMISSION = texture(texture_emission, emission_uv2 ? UV2 : UV).rgb * window_radiance;
 #endif
 	standard_light_cloud_sun = standard_light_cloud(VERTEX, INV_VIEW_MATRIX);
+#ifdef WINDOW_FLOOR_FADE
+	BACKLIGHT = vec3(0.0);
+	if (floor_open_sky) {
+		// Blades standing in open water let the sun through; the opaque floor under crowns does not.
+		BACKLIGHT = vegetation_backlight(base.rgb) * WATER_PLANT_TRANSMISSION;
+		IRRADIANCE = vec4(ground_shadow_ambient * scene_floor_ambient_light.rgb, 1.0 - standard_light_cloud_sun);
+	}
+#endif
 	if (!window_preview) {
 		EMISSION += ALBEDO * (1.0 - METALLIC) * mix(1.0, AO, AO_LIGHT_AFFECT) * street_lamp_surface(VERTEX, NORMAL, TANGENT, BINORMAL,
 			NORMAL_MAP, NORMAL_MAP_DEPTH, INV_VIEW_MATRIX, CAMERA_POSITION_WORLD);

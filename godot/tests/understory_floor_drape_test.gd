@@ -157,8 +157,8 @@ func _steep_patches() -> void:
 	floor_node.free()
 
 # Past the patch switch a land plant gives way to its set's patch, while the water's lilies and
-# reeds, which no patch carries, keep their impostor to the ring's end, and a far chunk's stamp
-# walks their placements with the rocks'.
+# reeds, which no patch carries, keep their impostor to the ring's end; the tiles' own water
+# placements are left to the bed lattice.
 func _water_kept() -> void:
 	var floor_node: Node3D = Floor.new()
 	var tiles: Array = floor_node._pack_tiles({"tiles": [{"placements": [
@@ -167,7 +167,7 @@ func _water_kept() -> void:
 		{"name": "shore_stone_0", "x": 2, "y": 0, "yaw": 0, "size": 1},
 		{"name": "reed_0", "x": 3, "y": 0, "yaw": 0, "size": 1},
 		{"name": "rock_0", "x": 4, "y": 0, "yaw": 0, "size": 1}]}]})
-	_expect(tiles[0]["kept"] == PackedInt32Array([1, 3, 4]), "kept past the patches: water forms and rocks, got %s" % tiles[0]["kept"])
+	_expect(tiles[0]["kept"] == PackedInt32Array([2]), "kept past the patches: the rocks; the bed lattice places the water forms, got %s" % tiles[0]["kept"])
 	floor_node._impostor_layers = {"shore_sedge_0": 0, "lily_0": 1, "reed_0": 2}
 	floor_node._patch_sets = {"lakeshore": [0]}
 	var far := Floor.BANDS_M.size()

@@ -11,8 +11,8 @@
 ## (sampled with a jitter of a few metres, so set borders interleave instead of following the
 ## texels), the ground is open and the stand is closed enough (a ramp, so the floor frays into
 ## meadow). Each 12 m cell picks a tile variant, a quarter turn and a mirror from a hash.
-## The shore's water forms (WATER_FORMS) stand instead in the water, where the water plant field
-## (get_water_plant_grid) has a bed, and the reed beds add clumps of their own (_stamp_reeds).
+## The water's plants (WATER_FORMS) stand on a lattice of their own over the water plant field's
+## beds (get_water_plant_grid), the same plants at every level (_bed_plant).
 ##
 ## Levels: each plant draws its full model out to its own switch distance (_switch_m: SMALL_SWITCH_M
 ## for the low cover, LARGE_SWITCH_M for rocks and logs) and its reduced model beyond, handing over
@@ -50,38 +50,50 @@ const CARD_FORMS := ["bilberry", "fern", "lingonberry", "heather", "crowberry", 
 	"labrador", "gale", "willow"]
 # Opaque forms large enough to be worth a shadow, in the full ring only.
 const SHADOW_FORMS := ["bedrock", "rock", "log"]
+# The lake's standing plants, whose full models also cast: a bed without its own shade reads flat.
+# building_windows.gdshader WATER_PLANT_TRANSMISSION.
+const WATER_TRANSMISSION := 3.0
+const WATER_SHADOW_FORMS := ["reed", "clubrush", "fensedge"]
 # Forms that lie along the ground and tilt with its slope. A slab set level on a hillside sank
 # its uphill half and lifted its downhill edge, showing the dark skirt meant to stay buried; a
 # low mat (lichen, moss, litter, duff) set level sank its uphill half the same way, leaving pale
 # ovals over bare ground on every hillside. Sphagnum stays level for its pools.
 const LIES_FLAT := ["bedrock", "log", "lichen", "moss", "drymoss", "litter", "duff"]
-# Forms that grow in the shore's water, not on land (VEG-47): they stand where the water plant
-# field (get_water_plant_grid, simulation/water/plants.rs) has a bed, a lily where the lily
-# density passes the placement's hash and a reed where the reed density does, in the shore set's
-# tiles, in water at least WATER_MIN_DEPTH_M deep. A floating form (SURFACE_FORMS) stands at the
-# water's surface, the others on its bed, or WATER_ROOT_M under the surface where the drawn bed
-# lies deeper: the field's beds follow a littoral bed, gentle in sheltered water, while the
-# importer's uncharted bed drops 1.5 m within 10 m of the shore and would drown a bed 50 m out.
-const WATER_FORMS := ["lily", "reed"]
+# The water's plants: each BED_STEP_M lattice point, moved up to BED_JITTER of a step by its hash,
+# holds one reed, lily, club-rush or sedge plant or none, chosen by _bed_kind from the field's densities
+# and the stand noise. The near chunks (_stamp_bed), the far ones (_far_water_row) and the water's
+# own colour past them (water.gdshader water_plant_bed) all read that one rule, so a bed keeps its
+# plants, its gaps and its outline from the shore to the highest view. A floating form
+# (SURFACE_FORMS) stands at the water's surface, the others on its bed, or WATER_ROOT_M under the
+# surface where the drawn bed lies deeper: the field's beds follow a littoral bed, gentle in
+# sheltered water, while the importer's uncharted bed drops 1.5 m within 10 m of the shore and
+# would drown a bed 50 m out.
+const WATER_FORMS := ["lily", "reed", "clubrush", "fensedge"]
 const SURFACE_FORMS := ["lily"]
 const WATER_MIN_DEPTH_M := 0.05
 const WATER_ROOT_M := 0.5
-# A reed bed's own clumps (_stamp_reeds): the shore tiles hold a few reeds among their lilies,
-# which left a bed a sparse scatter, so each REED_STEP_M lattice point in the water carries one
-# of REED_MODELS (a clump about 1.3 m across) where the reed density passes its hash, moved up to
-# REED_JITTER of a step from its point.
-const REED_STEP_M := 1.5
-const REED_JITTER := 0.4
-const REED_MODELS := ["reed_0", "reed_1"]
-# The far water level (_far_water_row): over the far chunks, FAR_WATER_STEP_M lattice points
-# carry a reed's impostor, FAR_REED_SCALE times its size for the denser near clumps, where the
-# reed density passes their hash and a lily's, FAR_LILY_SCALE times its size for the pads around
-# it, where the lily density does. They take over from the near chunks' water impostors plant by
-# plant over FLOOR_FADE_M and dissolve over PATCH_END_M, as the land's patches; the reed keeps
-# its bend height (custom z), the lily its float (custom y 2).
-const FAR_WATER_STEP_M := 1.5
-const FAR_REED_SCALE := 1.2
-const FAR_LILY_SCALE := 2.0
+# The baked cover from which a water impostor's texel draws (floor_impostor.gdshaderinc alpha_cut).
+const WATER_ALPHA_CUT := 0.16
+const BED_STEP_M := 1.2
+const BED_JITTER := 0.4
+# Per kind of _bed_kind: none, a reed clump (1.6 m across), a lily's pads (1.2 m), a club-rush
+# clump (1.4 m), a sedge tussock (1.4 m).
+const BED_MODELS := [[], ["reed_0", "reed_1"], ["lily_0", "lily_1", "lily_2", "lily_3"],
+	["clubrush_0", "clubrush_1"], ["fensedge_0", "fensedge_1"]]
+# The stand noise, metres a cell and weight: the broad one leaves channels between stands, the
+# fine one ragged edges; BED_GRAIN is each plant's own share. A bed holds a plant where its
+# density times its kind's BED_FILL passes them, so lilies keep to loose patches with open water
+# between while a full reed bed closes up.
+const BED_NOISE_M := Vector2(9.0, 3.2)
+const BED_NOISE_WEIGHTS := Vector2(0.62, 0.38)
+const BED_CONTRAST := 1.5
+const BED_GRAIN := 0.3
+const BED_FILL := Vector2(0.98, 0.56)
+# Where the noise of BED_RUSH_M cells passes BED_RUSH, a lily patch is a club-rush stand instead, and
+# where it is under BED_SEDGE the reed belt is a sedge fringe.
+const BED_RUSH_M := 26.0
+const BED_RUSH := 0.66
+const BED_SEDGE := 0.42
 # How far a water edit moves the field (plants.rs FETCH_REACH_M): a chunk with water keys its
 # revision over this much around it.
 const FIELD_REACH_M := 512.0
@@ -94,7 +106,7 @@ const FIELD_REACH_M := 512.0
 # water as a darker layer.
 const WATER_SURFACE_LIFT_M := 0.05
 const FLOAT_M := 0.025
-const SUNK_SHARE := 0.2
+const SUNK_SHARE := 0.06
 const SUNK_M := 0.04
 # Forms that bend in the wind as the grass does (vegetation_wind.gdshaderinc floor_wind_bend), by
 # their model name less its index: the lakeshore's upright plants. The heath's dwarf shrubs are
@@ -102,7 +114,7 @@ const SUNK_M := 0.04
 # forest floor's bilberry and fern sway already through their card material
 # (TreeSpecies.SHRUB_SWAY_PER_M). Lilies float and keep still.
 const SWAY_FORMS := ["shore_reed", "shore_sedge", "shore_meadowsweet", "shore_gale",
-	"shore_willow", "shore_green", "reed"]
+	"shore_willow", "shore_green", "reed", "clubrush", "fensedge"]
 # The span, either side, over which a lying form reads the ground's slope.
 const TILT_REACH_M := 1.5
 # Floor weights and the class-to-set mapping live in biome_api/floor.rs.
@@ -350,10 +362,8 @@ var _impostor_material: ShaderMaterial
 var _water_impostor_material: ShaderMaterial
 # The far chunks' water impostors (_far_water_row): fading in over FLOOR_FADE_M.
 var _far_water_material: ShaderMaterial
-# Model indices of REED_MODELS the tiles hold, and of the floating forms with an impostor (filled
-# on first use, _far_water_model).
-var _reed_models := PackedInt32Array()
-var _lily_models := PackedInt32Array()
+# BED_MODELS as model indices (_index_bed_models).
+var _bed_models: Array[PackedInt32Array] = []
 var _impostor_quad: QuadMesh
 ## Patch array layers per floor set; empty when the pack has no patch bake.
 var _patch_sets := {}
@@ -416,9 +426,7 @@ func _ready() -> void:
 			push_error("Understory floor: tile set %s did not load" % set_name)
 			continue
 		_sets[set_name] = _pack_tiles(data)
-	for name: String in REED_MODELS:
-		if _models.has(name):
-			_reed_models.append(_models.find(name))
+	_index_bed_models()
 	_load_impostors()
 	_load_patches()
 	# Menu pipeline templates do not import the floor GLBs or convert their
@@ -437,7 +445,6 @@ func _ready() -> void:
 	for index in _models.size():
 		if _impostor_layers.has(_models[index]):
 			_impostor_sway(index)
-	_far_water_model(2, 0)
 	mesh_warm_us = Time.get_ticks_usec() - started
 
 func _exit_tree() -> void:
@@ -457,6 +464,11 @@ static func impostor_models() -> PackedStringArray:
 		for tile: Dictionary in data["tiles"]:
 			for p: Dictionary in tile["placements"]:
 				names[p["name"]] = true
+	if not names.is_empty():
+		for kind: Array in BED_MODELS:
+			for name: String in kind:
+				if FileAccess.file_exists(VegetationPack.path(TreeSpecies.UNDERSTORY_MODEL_DIR + name + ".glb")):
+					names[name] = true
 	var models := PackedStringArray()
 	for name: String in names:
 		if not SHADOW_FORMS.has(name.get_slice("_", 0)):
@@ -537,14 +549,11 @@ func _pack_tiles(data: Dictionary) -> Array:
 		var kept := PackedInt32Array()
 		for p: Dictionary in tile["placements"]:
 			var name: String = p["name"]
-			var index := _models.find(name)
-			if index < 0:
-				index = _models.size()
-				_models.append(name)
-				_lies_flat.append(int(LIES_FLAT.has(name.get_slice("_", 0))))
-				_water_form.append(_water_kind(name))
-				_loose_stone.append(int(name.get_slice("_", 0) == "rock"))
-			if SHADOW_FORMS.has(name.get_slice("_", 0)) or _water_form[index] > 0:
+			# The bed lattice places the water's plants (_stamp_bed).
+			if _water_kind(name) > 0:
+				continue
+			var index := _model_index(name)
+			if SHADOW_FORMS.has(name.get_slice("_", 0)):
 				kept.append(model.size())
 			model.append(index)
 			# Blender plane (x, y) to world (x, -y).
@@ -552,10 +561,30 @@ func _pack_tiles(data: Dictionary) -> Array:
 			z.append(-float(p["y"]))
 			yaw.append(float(p["yaw"]))
 			size.append(float(p["size"]))
-		# "kept": the placements of rocks, bedrock, logs and water forms, all a chunk past the
-		# patches draws.
+		# "kept": the placements of rocks, bedrock and logs, all a chunk past the patches draws.
 		tiles.append({"model": model, "x": x, "z": z, "yaw": yaw, "size": size, "kept": kept})
 	return tiles
+
+# The index of a floor model, added on its first use.
+func _model_index(name: String) -> int:
+	var index := _models.find(name)
+	if index < 0:
+		index = _models.size()
+		_models.append(name)
+		_lies_flat.append(int(LIES_FLAT.has(name.get_slice("_", 0))))
+		_water_form.append(_water_kind(name))
+		_loose_stone.append(int(name.get_slice("_", 0) == "rock"))
+	return index
+
+# BED_MODELS as model indices, those the pack holds.
+func _index_bed_models() -> void:
+	_bed_models.clear()
+	for kind: Array in BED_MODELS:
+		var indices := PackedInt32Array()
+		for name: String in kind:
+			if FileAccess.file_exists(VegetationPack.path(TreeSpecies.UNDERSTORY_MODEL_DIR + name + ".glb")):
+				indices.append(_model_index(name))
+		_bed_models.append(indices)
 
 # Epochs and patch generations are local to one world. Keep the pack and its
 # meshes warm, but never let a previous world's draws stand in for this one.
@@ -795,7 +824,10 @@ func _load_impostors() -> void:
 		var centre: Array = model["centre"]
 		data.set_pixel(64, row, Color(centre[0], centre[1], centre[2], model["size"]))
 		var cards := CARD_FORMS.has(String(layers[row]).get_slice("_", 0))
-		data.set_pixel(65, row, Color(0.0, 1.0, 1.0, 8.0) if cards else Color(0.5, 0.92, 0.0, 8.0))
+		# The lake's blades pass the light their near models do (WATER_PLANT_TRANSMISSION).
+		var blades := WATER_FORMS.has(String(layers[row]).get_slice("_", 0))
+		data.set_pixel(65, row, Color(0.0, 1.0, 1.0, 8.0) if cards
+			else Color(0.5, 0.92, WATER_TRANSMISSION if blades else 0.0, 8.0))
 		var switch := _impostor_switch_m(layers[row])
 		data.set_pixel(66, row, Color(switch - SWITCH_BAND_M, switch, 0.0))
 	material.set_shader_parameter("layer_data", ImageTexture.create_from_image(data))
@@ -887,8 +919,12 @@ func _load_patches() -> void:
 	_far_water_material.set_shader_parameter("floor_fade_m", PATCH_END_M)
 	_impostor_material.set_shader_parameter("floor_fade_m", patch_band)
 	_impostor_material.set_shader_parameter("handoff_cell_m", PATCH_STEP_M)
-	_water_impostor_material.set_shader_parameter("handoff_cell_m", -FAR_WATER_STEP_M)
-	_far_water_material.set_shader_parameter("handoff_cell_m", -FAR_WATER_STEP_M)
+	for water: ShaderMaterial in [_water_impostor_material, _far_water_material]:
+		water.set_shader_parameter("open_sky_share", 1.0)
+		water.set_shader_parameter("alpha_cut", WATER_ALPHA_CUT)
+		water.set_shader_parameter("ground_shadow_ambient", TreeSpecies.SceneLightingConfig.GROUND_SHADOW_AMBIENT)
+	_water_impostor_material.set_shader_parameter("handoff_cell_m", -BED_STEP_M)
+	_far_water_material.set_shader_parameter("handoff_cell_m", -BED_STEP_M)
 	# The ground under the floor, one layer per set (terrain_surface.gdshaderinc
 	# understory_ground_detail).
 	var grounds: Array[Image] = []
@@ -1274,7 +1310,6 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 	var tile_centre := tile_lo + Vector2.ONE * tile_m * 0.5
 	# Which sets reach this tile: the jittered set at its corners and centre.
 	var present := {}
-	var shore_water := _bed_in(build, tile_lo, tile_m)
 	for corner in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1), Vector2(0.5, 0.5)]:
 		var weights := _floor_weights(build, tile_lo + corner * tile_m)
 		if weights.z > 0.0:
@@ -1290,10 +1325,8 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 	var ground_kind := _tile_ground(build, tile_lo, tile_m) if not present.is_empty() else 0
 	if ground_kind == 0:
 		present.clear()
-	if shore_water:
-		present["lakeshore"] = true
-	if shore_water:
-		_stamp_reeds(build, cell, tile_lo, tile_m)
+	if _bed_in(build, tile_lo, tile_m):
+		_stamp_bed(build, cell, tile_lo, tile_m)
 	if present.is_empty():
 		return
 	var h := _hash(tx, tz)
@@ -1303,7 +1336,7 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 	var c := cos(turn * PI / 2.0)
 	var s_ := sin(turn * PI / 2.0)
 	var band_keys := _band_keys(band)
-	# Past the patch switch only rocks, bedrock, logs and water forms draw: walk just those.
+	# Past the patch switch only rocks, bedrock and logs draw: walk just those.
 	var only_kept: bool = ground_kind == 2 or (band > 0
 		and BANDS_M[band - 1] >= PATCH_SWITCH_M and not _patch_sets.is_empty())
 	for set_name: String in present:
@@ -1331,24 +1364,13 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 			var wx := lx * c + zs[i] * s_
 			var wz := -lx * s_ + zs[i] * c
 			var xz := tile_centre + Vector2(wx, wz)
-			var y := 0.0
-			var water: int = _water_form[model[i]]
-			if water > 0:
-				# A water form takes its tile's placements as they are, where its bed's density
-				# passes the placement's hash.
-				if set_name != "lakeshore" or _random(xz) >= _bed_at(build, xz, water):
-					continue
-				y = _water_height(build["ground"], build["origin"], GROUND_STEP_M, xz, water == 2)
-				if is_nan(y):
-					continue
-			else:
-				var stone := _loose_stone[model[i]] == 1
-				var cover := _cover_at(build, xz, stone)
-				if cover <= 0.0 or _random(xz) >= cover or _set_at(build, xz) != set_name:
-					continue
-				y = _height_at(build, xz)
+			var stone := _loose_stone[model[i]] == 1
+			var cover := _cover_at(build, xz, stone)
+			if cover <= 0.0 or _random(xz) >= cover or _set_at(build, xz) != set_name:
+				continue
+			var y := _height_at(build, xz)
 			var basis := Basis(Vector3.UP, yaw + turn * PI / 2.0).scaled(Vector3.ONE * sizes[i])
-			if _loose_stone[model[i]] == 1:
+			if stone:
 				# Its slab is the simulation's to know: _settle_stones, on the main thread.
 				(build["stones"] as Array).append([cell, model[i], keys, xz, y, basis, sizes[i]])
 				continue
@@ -1415,37 +1437,71 @@ func _impostor_datum(index: int) -> Color:
 	return Color(_impostor_layers[_models[index]],
 		2.0 if _water_form[index] == 2 else float(_lies_flat[index]), _impostor_sway(index), 0.0)
 
-# A reed bed's own clumps in a tile (REED_STEP_M): at each lattice point, moved by its hash, one
-# of the reed models where the reed density passes the hash, standing as the tiles' reeds.
-# O(lattice points in the tile).
-func _stamp_reeds(build: Dictionary, cell: Vector2i, lo: Vector2, size: float) -> void:
-	if _reed_models.is_empty():
-		return
+# The bed lattice's plants in a tile. O(lattice points in the tile).
+func _stamp_bed(build: Dictionary, cell: Vector2i, lo: Vector2, size: float) -> void:
 	var band_keys := _band_keys(build["level"])
-	var first := Vector2i((lo / REED_STEP_M).round())
-	var steps := int(size / REED_STEP_M)
+	var first := Vector2i((lo / BED_STEP_M).round())
+	var steps := int(round(size / BED_STEP_M))
 	for j in steps:
 		for i in steps:
-			var point := first + Vector2i(i, j)
-			var h := _hash(point.x + 15485863, point.y - 32452843)
-			var xz := _lattice_point(point, REED_STEP_M, REED_JITTER, h)
-			if _unit(h) >= _bed_at(build, xz, 1):
+			var plant := _bed_plant(build, first + Vector2i(i, j), GROUND_STEP_M)
+			if plant.is_empty():
 				continue
-			var index := _reed_models[h % _reed_models.size()]
-			var keys: Array = band_keys[index]
-			if keys.is_empty():
-				continue
-			var y := _water_height(build["ground"], build["origin"], GROUND_STEP_M, xz, false)
-			if is_nan(y):
-				continue
-			var basis := Basis(Vector3.UP, _unit(h >> 7) * TAU) \
-				.scaled(Vector3.ONE * (0.85 + 0.3 * _unit(h >> 3)))
-			_place(build, cell, index, keys, Transform3D(basis, Vector3(xz.x, y, xz.y)))
+			var keys: Array = band_keys[plant[0]]
+			if not keys.is_empty():
+				_place(build, cell, plant[0], keys, plant[1])
 
-# Lattice point `point` of `step` moved up to `jitter` of a step by the hash `h`.
-static func _lattice_point(point: Vector2i, step: float, jitter: float, h: int) -> Vector2:
-	var shift := Vector2(_unit(h >> 11), _unit(h >> 17)) - Vector2(0.5, 0.5)
-	return (Vector2(point) + shift * 2.0 * jitter) * step
+# The plant at a lattice point as [model index, transform], or [] for open water. `step` is the
+# ground lattice's. The same at every level: its place, model, turn and size come from the point.
+func _bed_plant(build: Dictionary, point: Vector2i, step: float) -> Array:
+	var shift := Vector2(_bed_hash(point.x, point.y), _bed_hash(point.x + 7919, point.y)) - Vector2(0.5, 0.5)
+	var xz := (Vector2(point) + shift * 2.0 * BED_JITTER) * BED_STEP_M
+	var reed := _bed_at(build, xz, 1)
+	var lily := _bed_at(build, xz, 2)
+	if reed + lily <= 0.0:
+		return []
+	var grain := _bed_hash(point.x, point.y + 7919)
+	var kind := _bed_kind(reed, lily, xz, grain)
+	if kind == 0 or _bed_models.size() <= kind or _bed_models[kind].is_empty():
+		return []
+	var h := _hash(point.x, point.y)
+	var models := _bed_models[kind]
+	var index := models[(h >> 3) % models.size()]
+	var y := _water_height(build["ground"], build["origin"], step, xz, kind == 2)
+	if is_nan(y):
+		return []
+	var basis := Basis(Vector3.UP, _unit(h >> 7) * TAU).scaled(Vector3.ONE * (0.86 + 0.28 * _unit(h >> 5)))
+	return [index, Transform3D(basis, Vector3(xz.x, y, xz.y))]
+
+# What stands at a point of the beds: 0 open water, 1 a reed, 2 a lily, 3 a club-rush, 4 a sedge, from the
+# field's densities there and the plant's own `grain`, 0 to 1. water.gdshader water_plant_bed
+# holds the same rule: change both.
+static func _bed_kind(reed: float, lily: float, xz: Vector2, grain: float) -> int:
+	var stand := _bed_noise(xz / BED_NOISE_M.x) * BED_NOISE_WEIGHTS.x \
+		+ _bed_noise(xz / BED_NOISE_M.y + Vector2(37.0, 37.0)) * BED_NOISE_WEIGHTS.y
+	var bar := 0.5 + (stand - 0.5) * BED_CONTRAST + (grain - 0.5) * BED_GRAIN
+	var stock := _bed_noise(xz / BED_RUSH_M + Vector2(11.0, 11.0))
+	if reed * BED_FILL.x > bar:
+		return 4 if stock < BED_SEDGE else 1
+	if lily * BED_FILL.y > bar:
+		return 3 if stock > BED_RUSH else 2
+	return 0
+
+# water.gdshader water_plant_hash and water_plant_noise, bit for bit: an integer lattice hash, 0
+# to 1, in 32-bit arithmetic, and smooth value noise on it.
+static func _bed_hash(x: int, z: int) -> float:
+	var h := (((x & 0xffffffff) * 1664525) ^ ((z & 0xffffffff) * 1013904223 + 0x9e3779b9)) & 0xffffffff
+	h ^= h >> 16
+	h = (h * 0x7feb352d) & 0xffffffff
+	h ^= h >> 15
+	return float(h & 0xffff) / 65535.0
+
+static func _bed_noise(p: Vector2) -> float:
+	var c := Vector2i(p.floor())
+	var f := p - p.floor()
+	var u := f * f * (Vector2(3.0, 3.0) - 2.0 * f)
+	return lerpf(lerpf(_bed_hash(c.x, c.y), _bed_hash(c.x + 1, c.y), u.x),
+		lerpf(_bed_hash(c.x, c.y + 1), _bed_hash(c.x + 1, c.y + 1), u.x), u.y)
 
 # A hash's low bits as a share, 0 to 1.
 static func _unit(h: int) -> float:
@@ -1536,8 +1592,10 @@ func _finish(build: Dictionary) -> void:
 		if sway > 0.0:
 			draw.set_instance_shader_parameter(&"floor_sway_height_m", sway)
 		var form := name.get_slice("_", 0)
+		if WATER_FORMS.has(form):
+			draw.set_instance_shader_parameter(&"floor_open_sky", true)
 		draw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON \
-			if not name.ends_with("_lod1") and SHADOW_FORMS.has(form) \
+			if not name.ends_with("_lod1") and (SHADOW_FORMS.has(form) or WATER_SHADOW_FORMS.has(form)) \
 			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		node.add_child(draw)
 		count += int(packed["count"])
@@ -2045,7 +2103,7 @@ func _lay_far(build: Dictionary) -> void:
 	if n == 0 or (build["biome"] as Dictionary).is_empty():
 		return
 	var cells := int(FAR_CHUNK_M / PATCH_STEP_M)
-	var water_rows := int(FAR_CHUNK_M / FAR_WATER_STEP_M) \
+	var water_rows := int(round(FAR_CHUNK_M / BED_STEP_M)) \
 		if _bed_in(build, build["origin"], FAR_CHUNK_M) else 0
 	# Groups' rows follow, every GROUP_M; none without a group bake.
 	var group_cells := int(FAR_CHUNK_M / GROUP_M) if _group_first >= 0 else 0
@@ -2067,45 +2125,17 @@ func _lay_far(build: Dictionary) -> void:
 	build["buffer"] = _buffer(build["transforms"], build["layers"])
 	build["water_buffer"] = _buffer(build["water_transforms"], build["water_layers"])
 
-# One row of the far water lattice (FAR_WATER_STEP_M): at each point, moved by its hash, a reed's
-# impostor where the reed density passes the hash, else a lily's where the lily density does.
-# O(points in the row).
+# One row of the bed lattice over a far chunk, each plant as its impostor. O(points in the row).
 func _far_water_row(build: Dictionary, row: int) -> void:
-	var origin: Vector2 = build["origin"]
-	var first := Vector2i((origin / FAR_WATER_STEP_M).round())
+	var first := Vector2i(((build["origin"] as Vector2) / BED_STEP_M).round())
 	var transforms: Array = build["water_transforms"]
 	var layers: Array = build["water_layers"]
-	for i in int(FAR_CHUNK_M / FAR_WATER_STEP_M):
-		var point := first + Vector2i(i, row)
-		var h := _hash(point.x - 49979687, point.y + 67867967)
-		var xz := _lattice_point(point, FAR_WATER_STEP_M, REED_JITTER, h)
-		var water := 1 if _unit(h) < _bed_at(build, xz, 1) else \
-			(2 if _unit(h >> 5) < _bed_at(build, xz, 2) else 0)
-		if water == 0:
+	for i in int(round(FAR_CHUNK_M / BED_STEP_M)):
+		var plant := _bed_plant(build, first + Vector2i(i, row), FAR_STEP_M)
+		if plant.is_empty() or not _impostor_layers.has(_models[plant[0]]):
 			continue
-		var y := _water_height(build["ground"], origin, FAR_STEP_M, xz, water == 2)
-		var index := _far_water_model(water, h)
-		if is_nan(y) or index < 0:
-			continue
-		var scale := (0.85 + 0.3 * _unit(h >> 3)) \
-			* (FAR_LILY_SCALE if water == 2 else FAR_REED_SCALE)
-		transforms.append(Transform3D(Basis(Vector3.UP, _unit(h >> 7) * TAU).scaled(Vector3.ONE * scale),
-			Vector3(xz.x, y, xz.y)))
-		layers.append(_impostor_datum(index))
-
-# The model a far water point draws, by its hash: a reed model for a rooted one, else a lily of
-# those the tiles hold that have an impostor; -1 when none has.
-func _far_water_model(water: int, h: int) -> int:
-	if water == 1:
-		if _reed_models.is_empty():
-			return -1
-		var reed := _reed_models[h % _reed_models.size()]
-		return reed if _impostor_layers.has(_models[reed]) else -1
-	if _lily_models.is_empty():
-		for index in _models.size():
-			if _water_form[index] == 2 and _impostor_layers.has(_models[index]):
-				_lily_models.append(index)
-	return _lily_models[h % _lily_models.size()] if not _lily_models.is_empty() else -1
+		transforms.append(plant[1])
+		layers.append(_impostor_datum(plant[0]))
 
 func _far_cover_row(build: Dictionary, j: int) -> void:
 	var n: int = build["n"]

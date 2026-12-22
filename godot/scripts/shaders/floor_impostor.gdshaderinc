@@ -36,6 +36,14 @@ uniform sampler2D layer_data : filter_nearest, repeat_disable;
 // Wrap of the diffuse term by how far the baked normals under a texel disagree; see the trees'
 // volume_wrap_gain.
 uniform float volume_wrap_gain = 1.0;
+// How far a plant in the open takes the ground's ambient under a cloud, as the grass does
+// (scatter_plant.gdshaderinc open_sky): 1 on the water's plants, which no crown shades.
+uniform float open_sky_share = 0.0;
+// The baked cover a texel draws from. Thin stems and small pads fill under half of a far texel, so
+// the water's plants cut lower, or a bed would thin to specks as the camera draws back.
+uniform float alpha_cut = 0.4;
+uniform float ground_shadow_ambient = 0.5;
+global uniform vec4 scene_floor_ambient_light : source_color;
 // The height, in the plant's own frame, below which a quad corner would stand in the ground.
 const float FOOT_Y = 0.02;
 // Metres a quad laid on the ground (a patch, or a low mat's impostor) stands nearer along the
@@ -423,7 +431,8 @@ void fragment() {
 	float spread = 1.0 - clamp(length(n), 0.0, 1.0);
 	NORMAL = normalize(normal_to_view * normalize(n + vec3(0.0, 0.0001, 0.0)));
 	vec3 answer = response.xyz;
-	vec3 colour = mix(foliage_colour(albedo.rgb), albedo.rgb, response.w);
+	// The near models of the lake's plants (building_windows.gdshader) draw their colour as painted.
+	vec3 colour = mix(foliage_colour(albedo.rgb), albedo.rgb, max(response.w, open_sky_share));
 #ifdef FLOOR_IMPOSTOR_FLAT
 	if (cell2.z < 8.0) {
 		// A group's bake keeps the share of leaves under each texel (the normal's alpha): the
@@ -435,11 +444,14 @@ void fragment() {
 #endif
 	ALBEDO = colour * canopy_light;
 	BACKLIGHT = vegetation_backlight(albedo.rgb) * canopy_light * answer.z;
+	if (open_sky_share > 0.0) {
+		IRRADIANCE = vec4(ground_shadow_ambient * scene_floor_ambient_light.rgb, open_sky_share * (1.0 - cloud_sun));
+	}
 	ROUGHNESS = answer.y;
 	SPECULAR = answer.x;
 	volume_wrap = clamp(volume_wrap_gain * spread, 0.0, 1.0);
 	ALPHA = albedo.a;
-	ALPHA_SCISSOR_THRESHOLD = 0.4;
+	ALPHA_SCISSOR_THRESHOLD = alpha_cut;
 	// The zoning overlay and brush footprint the ground and grass draw: the floor covers the
 	// ground, so it carries them too.
 	if (vegetation_brush_enabled) {

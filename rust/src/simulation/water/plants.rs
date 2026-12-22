@@ -84,21 +84,21 @@ const WIND_BIAS: f32 = 0.5;
 
 // Depth bands, metres: (zero below, full from, full to, zero past). Reeds stand on the bed from
 // the waterline to 1.3 m and are densest in 0.1-0.9 m (a sheltered bed reaches 0.1 m 10 m out);
-// yellow and white water lilies root from about 0.3 m to 2.2 m, so on a sheltered bed they start
-// 25 m out, right behind the reed belt. From 0.6 m they first stood 60 m out, past an empty
+// yellow and white water lilies root from about 0.2 m to 2.2 m, so on a sheltered bed they start
+// 15 m out, right behind the reed belt. From 0.6 m they first stood 60 m out, past an empty
 // band behind the reeds, and most bays showed no lilies at all.
 const REED_DEPTH_M: [f32; 4] = [0.0, 0.1, 0.9, 1.3];
-const LILY_DEPTH_M: [f32; 4] = [0.25, 0.45, 1.8, 2.2];
+const LILY_DEPTH_M: [f32; 4] = [0.15, 0.30, 1.8, 2.2];
 // The littoral profile's bed slope (depth per metre out) by exposure: the first below the first
 // exposure, the importer's synthetic slope (`tools/dem_water.py`, 0.15) past the second.
 const LITTORAL_SLOPE: (f32, f32) = (0.01, 0.15);
 const LITTORAL_EXPOSURE: (f32, f32) = (0.40, 0.70);
 // Distance out from the shore, metres: full to the first, none past the second. Lilies keep to
-// a fringe 50-90 m wide where the water stays shallow: with lilies from 0.25 m, a 110-150 m reach
+// a fringe 35-75 m wide where the water stays shallow: with lilies from 0.25 m, a 110-150 m reach
 // filled half of a sheltered pond with pads and left little open water to read as a lake. Reeds
 // keep to a belt along the bank: a reach as wide as the lilies' filled a sheltered pond with reed
 // bed from shore to shore, its open water left as gaps between beds (`VEG-51`).
-const SHORE_REACH_M: (f32, f32) = (50.0, 90.0);
+const SHORE_REACH_M: (f32, f32) = (35.0, 75.0);
 const REED_SHORE_M: (f32, f32) = (12.0, 32.0);
 // Exposure: full shelter below the first, none past the second. On Kuopio a closed bay reads
 // about 0.2-0.4, the water within 150 m of a shore has its median at 0.5, and a point or the
@@ -113,9 +113,10 @@ const REED_SALT: u32 = 0x5eed_0047;
 const LILY_SALT: u32 = 0x1117_0047;
 // A sample's bed value is its suitability times (lift + noise); the bed starts at EDGE.0 and is
 // full by EDGE.1, so its edge is about one sample wide. The lift sets how much of the best
-// water a bed covers: about two thirds for reeds, a little less for lilies.
+// water a bed covers: about two thirds for reeds, under half for lilies, whose
+// patches the renderer thins further (understory_floor.gd BED_FILL).
 const REED_LIFT: f32 = 0.1;
-const LILY_LIFT: f32 = 0.1;
+const LILY_LIFT: f32 = 0.0;
 const EDGE: (f32, f32) = (0.5, 0.58);
 
 /// One block's densities, row-major over its samples: `reed` and `lily`, 0 none to 255 full.
