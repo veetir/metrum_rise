@@ -154,6 +154,11 @@ const SWITCH_BAND_M := 3.0
 # LITTER_SWITCH_M: half the floor's reduced triangles, and specks that far off either way.
 const IMPOSTOR_SWITCH_M := 36.0
 const LITTER_SWITCH_M := 16.0
+# The bank's plants switch nearer, as the strip holds many: to the reduced model, and its thin
+# blades, whose impostor keeps their cover (STEM_M), to that.
+const SHORE_SWITCH_M := 8.0
+const SHORE_BLADE_SWITCH_M := 24.0
+const SHORE_BLADES := ["shore_sedge", "shore_green", "shore_reed"]
 const LITTER_FORMS := ["litter", "duff"]
 const IMPOSTOR_KEY := "@impostor"
 # A water form's impostor past the patch switch: no patch carries the water's plants (the patch
@@ -250,8 +255,9 @@ const DUFF := {
 	# Lakeshore: the far colour is its plants seen from 120 m at noon on an open island (VEG-51),
 	# and the terrain draws it unlifted under crowns too (terrain_surface.gdshaderinc); the
 	# earlier one, 0.047 0.069 0.017, drew a shore-only island near-black from afar.
-	# Near: moss, seedlings and old straw, not bare soil: the strip's thin edge meets the meadow.
-	"lakeshore": [Color(0.066, 0.088, 0.018), Color(0.140, 0.160, 0.044), Color(0.108, 0.140, 0.036)],
+	# Near: moss and seedlings a little darker than the meadow's ground once _duff has greyed them,
+	# so no brown band parts the strip from the meadow.
+	"lakeshore": [Color(0.110, 0.190, 0.008), Color(0.185, 0.315, 0.012), Color(0.108, 0.140, 0.036)],
 }
 const FAR_BAND_M := Vector2(15.0, 45.0)
 
@@ -779,11 +785,18 @@ static func _band(d: float) -> int:
 
 # The plant's switch from full to reduced model.
 static func _switch_m(name: String) -> float:
+	if name.begins_with("shore_"):
+		return SHORE_SWITCH_M
 	return LARGE_SWITCH_M if SHADOW_FORMS.has(name.get_slice("_", 0)) else SMALL_SWITCH_M
 
 # The plant's switch from reduced model to impostor, if it has one.
 static func _impostor_switch_m(name: String) -> float:
+	if _shore_blade(name):
+		return SHORE_BLADE_SWITCH_M
 	return LITTER_SWITCH_M if LITTER_FORMS.has(name.get_slice("_", 0)) else IMPOSTOR_SWITCH_M
+
+static func _shore_blade(name: String) -> bool:
+	return SHORE_BLADES.has("_".join(name.split("_").slice(0, 2)))
 
 # The levels a plant draws in a chunk of `band`: the full model while the chunk's nearest point
 # lies inside its switch, the reduced one unless its impostor has taken over, and its impostor if
@@ -851,7 +864,7 @@ func _load_impostors() -> void:
 		data.set_pixel(65, row, Color(0.0, 1.0, 1.0, 8.0) if cards
 			else Color(0.5, 0.92, WATER_TRANSMISSION if blades else 0.0, 8.0))
 		var switch := _impostor_switch_m(layers[row])
-		var stems := WATER_SHADOW_FORMS.has(String(layers[row]).get_slice("_", 0))
+		var stems := WATER_SHADOW_FORMS.has(String(layers[row]).get_slice("_", 0)) or _shore_blade(layers[row])
 		data.set_pixel(66, row, Color(switch - SWITCH_BAND_M, switch, 1.0 if stems else 0.0))
 	material.set_shader_parameter("layer_data", ImageTexture.create_from_image(data))
 	material.set_shader_parameter("floor_fade_m", FLOOR_FADE_M)

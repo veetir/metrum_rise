@@ -30173,8 +30173,8 @@ built as the water plants are, from photographs of Finnish shores:
   count is no multiple of three, picks by hash as before.
 - The lakeshore tiles no longer hold reeds and lilies. The game never stood them on land, but the far
   patches and the ground bake drew them there.
-- The near duff is moss and old straw, not dark soil, which had shown as a brown rim where the strip
-  thins out against the meadow.
+- The near duff is green moss and seedlings a little darker than the meadow's ground, not dark soil,
+  which had shown as a brown band between the strip and the meadow.
 - The bank ended on the biome grid's half value, one smooth contour with no plant across it. Its edge
   is now a ramp over the 8 m from water to meadow, moved by noise at two scales (`_shore_share`,
   and `understory_shore_share` for the terrain and the grass), so the strip is thick, thin or open
@@ -30186,11 +30186,12 @@ built as the water plants are, from photographs of Finnish shores:
 - The bank was lit as the opaque forest floor: no light through the blades, and its colour muted
   twice. It now answers light as the lake's plants do at every distance (`OPEN_FORMS`), and its far
   colour is greener to match.
-- A 12 m tile's land plants cost 192-208 thousand triangles in full and 64-70 thousand reduced;
-  before, 257 and 88 thousand. The strip covers more ground, so five shore views draw 0.3-3.7 %
-  more triangles in all.
-- Left: brown soil still shows in places behind the strip and beside stones, and shrubs read
-  weakly from a standing height.
+- Shrubs and herbs stand together in two or three clumps a tile, so they read from across the water.
+- A 12 m tile's land plants cost 165-178 thousand triangles in full and 52-57 thousand reduced;
+  before, 257 and 88 thousand. They also switch nearer: to the reduced model at 8 m, and the thin
+  blades to their impostor at 24 m (`SHORE_SWITCH_M`, `SHORE_BLADE_SWITCH_M`). Five shore views draw
+  0.3-2.9 % more triangles in all than before, as plants now fill ground that was bare, most of all
+  beside the rock slabs; two views over open water draw the same.
 
 Far stems (`VEG-47`, 2026-12-23). Reed, club-rush and sedge beds stood as solid blocks past 36 m and
 thinned to stems as the camera came near. A texel of their 32 px views holds a share of stems, and
