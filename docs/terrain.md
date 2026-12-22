@@ -757,6 +757,7 @@ missing shadow are the cards'.
 | Form | Height | Triangles by level |
 |---|---:|---:|
 | spruce sapling: leader shoot, six yearly whorls with bare stem between, 14.5 mm needles | `1.6 m` | `358 / 134 / 46` |
+| juniper: eight uneven limbs that lie out and turn up, blue-green | `0.95 m` | `410 / 158 / 48` |
 
 Triangles are emitted clockwise from the
 front, which is what Godot treats as the front face; the lathe walks rings in increasing angle,
