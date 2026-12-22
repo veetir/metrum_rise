@@ -79,9 +79,10 @@ const ROCK_RANGE_M := 420.0
 # needed that. Rust already takes an arbitrary origin and span in get_decorative_tree_patch,
 # so the finer grid costs no simulation change: a sub-patch key divides back to its owning
 # terrain key for both staleness questions, which leaves invalidation terrain-coarse and so
-# conservative. Subdividing raises the distant instance count by its square, which is the
-# cost this buys the near band's area reduction with.
-const PATCH_SUBDIVISION := 4
+# conservative. Subdividing raises the fine tier's instance count by its square, which is the
+# cost this buys the near band's area reduction with: at 8 a 64 m patch, whose trees draw far
+# less often from a level their own distance does not show (docs/terrain.md, "The 64 m grid").
+const PATCH_SUBDIVISION := 8
 
 ## Whether a patch casts. A canopy tree casts from its branched level within
 ## TreeSpecies.TREE_SHADOW_HANDOVER_M of the camera and from its impostor's silhouette, faced to

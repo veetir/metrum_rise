@@ -762,7 +762,7 @@ away are narrower than three pixels at 720p and still alias.
 
 The scatter runs on two grids. A terrain block with any part of it inside `_fine_tier_radius()`
 (the longer of the near canopy and the understory) is carried as `PATCH_SUBDIVISION` squared
-sub-patches of `127.5 m`; every block beyond it stays one `510 m` terrain patch. Only the near
+sub-patches of `64 m`; every block beyond it stays one `510 m` terrain patch. Only the near
 canopy and the understory have bands narrower than a terrain patch, so only they need the fine
 grid. Everything past the near band draws one distant crown mesh that distance picks per patch,
 which needs no band at all. A patch key therefore carries the grid divisor it belongs to:
@@ -1340,7 +1340,28 @@ median the frame tracks the GPU within `0.4 ms` at both subdivisions.
 **Subdivision 8 is therefore not taken.** `PATCH_SUBDIVISION` stays at 4. Taking the `10 ms`
 needs the sweep made incremental, so that crossing a cell costs the difference between two
 residency sets instead of a fresh construction of the whole one. That is real work and it is
-not a constant change.
+not a constant change. (Taken on 2026-12-22, after that work: see the next section.)
+
+### The 64 m grid (2026-12-22)
+
+`RENDER-32-F` moved the residency to Rust and made it incremental, which was the condition
+above, so `PATCH_SUBDIVISION` is now 8. Measured on an M2 Pro, full screen at 3456 x 2168 with
+the temporal upscaler at half scale, the same trees in both columns:
+
+| view | grid 4 | grid 8 | triangles | draws |
+|---|---:|---:|---:|---:|
+| forest hill, still | `30.8`-`31.3 ms` | `28.9 ms` | `-2.46 M` | `+1180` |
+| lakeside, still | `30.0 ms` | `29.1 ms` | `-1.38 M` | `+668` |
+| forest hill, pan at 24 m/s, median (two runs) | `30.0`, `30.0` | `28.3`, `28.1` | | |
+| forest hill, pan, frames over 33.3 ms | 11, 16 | 11, 10 | | |
+| forest hill, zoom from 150 m, median | `29.7`, `30.1` | `28.4`, `28.3` | | |
+| forest hill, zoom, frames over 33.3 ms | 16, 22 | 24, 27 | | |
+| lakeside, pan and zoom, frames over 33.3 ms | 1, 2, 0, 0 | 0, 0, 0, 1 | | |
+
+The saving is trees that a 128 m patch submitted at a level their own distance hides. The cost
+is draws, and a few more long frames in the zoom, where the 95th percentile rises by about 3 ms
+while the 99th falls. A grid of 6 saved about a fifth of it. The forest hill holds 2,108 pool slots
+against 1,194 to 1,331, so the pool's limit doubled to 6,144.
 
 ### The level match test clears the cloud deck (2026-10-29)
 
