@@ -201,23 +201,25 @@ impl SimulationNode {
         self.biome_map().installed_revision() as i64
     }
 
-    /// Changes exactly when the biome brush or an undo changed a sample in the `span` metre
-    /// square at `origin` (`VEG-53`), also inside a stroke; -1 for a bad rect. O(generation
-    /// blocks under the square), from the render snapshot without the core lock.
+    /// Changes when the biome brush or an undo changed a sample in the `span` metre square at
+    /// `origin` (`VEG-53`) or within a beach's reach of it (`VEG-58`), also inside a stroke; -1
+    /// for a bad rect. O(generation blocks under the square), from the render snapshot without the core lock.
     #[func]
     pub fn get_biome_generation(&self, origin: Vector2, span: f32) -> i64 {
         if !origin.is_finite() || !span.is_finite() || span <= 0.0 {
             return -1;
         }
-        self.biome_map()
-            .generation_over((origin.x, origin.y), (origin.x + span, origin.y + span))
-            as i64
+        let pad = crate::simulation::biome::beach::REACH_M;
+        self.biome_map().generation_over(
+            (origin.x - pad, origin.y - pad),
+            (origin.x + span + pad, origin.y + span + pad),
+        ) as i64
     }
 }
 
-// Include the bracketing samples and the forest kernel on their far side.
+// Include the bracketing samples, the forest kernel on their far side and a beach's reach.
 fn patch_generation(map: &BiomeMap, bounds: Vector4) -> u64 {
-    let pad = map.cell_m() + 8.0;
+    let pad = map.cell_m() + crate::simulation::biome::beach::REACH_M;
     map.generation_over(
         (bounds.x - pad, bounds.y - pad),
         (bounds.x + bounds.z + pad, bounds.y + bounds.w + pad),
@@ -248,7 +250,7 @@ impl SimulationNode {
 
     // The current map from the render snapshot, so no query waits for the core; the core's own
     // before the first snapshot.
-    fn biome_map(&self) -> Arc<BiomeMap> {
+    pub(super) fn biome_map(&self) -> Arc<BiomeMap> {
         let published = self.snapshot.read().unwrap().biome_map.clone();
         published.unwrap_or_else(|| Arc::clone(&self.lock_core().biome_map))
     }

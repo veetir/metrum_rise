@@ -146,5 +146,5 @@ func _check_brush(simulation: SimulationNode, debug: RefCounted, samples: int) -
 	_expect(int(simulation.paint_biome(centre, 20.0, 11, 2, true).get("refusal", 0)) == 1,
 		"water is not a class to paint")
 	var colors: PackedColorArray = simulation.get_biome_debug_colors()
-	_expect(colors.size() == 14 and colors[ROCKY].is_equal_approx(Color8(143, 143, 153)),
+	_expect(colors.size() == 15 and colors[ROCKY].is_equal_approx(Color8(143, 143, 153)),
 		"the brush's colours are the biome view's")

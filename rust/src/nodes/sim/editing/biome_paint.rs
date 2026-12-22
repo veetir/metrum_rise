@@ -281,12 +281,13 @@ impl SimCore {
         let Some([min_x, min_z, max_x, max_z]) = bounds else {
             return;
         };
-        let cell = self.biome_map.cell_m();
+        // A beach's sand carries on past the samples written (`VEG-58`).
+        let reach = self.biome_map.cell_m().max(crate::simulation::biome::beach::REACH_M);
         // Counted as the biome's, so the forest floor's ground check leaves them to its biome
         // check, which rebuilds only the chunks the stroke reached (`VEG-53`).
         for key in self.vegetation_patches_over((
-            Vector2::new(min_x - cell, min_z - cell),
-            Vector2::new(max_x + cell, max_z + cell),
+            Vector2::new(min_x - reach, min_z - reach),
+            Vector2::new(max_x + reach, max_z + reach),
         )) {
             self.vegetation_edits.bump_patch_for_biome(key);
         }

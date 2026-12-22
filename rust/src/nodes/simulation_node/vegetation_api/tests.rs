@@ -2208,6 +2208,37 @@ fn a_patch_biome_texture_matches_sample_grid_on_the_land_cover_texels() {
     assert!(bytes.iter().any(|&b| b != bytes[0]));
 }
 
+// `VEG-58`: a painted beach takes the reeds and lilies off the water beside it and no others.
+#[test]
+fn a_beach_clears_the_water_plants_beside_it_only() {
+    use crate::simulation::biome::{Biome, BiomeMap};
+    let core = super::super::tests::vegetation_test_core(Default::default());
+    let mut map = BiomeMap::from_world_config(&core.config);
+    let bounds = Vector4::new(-64.0, -64.0, 128.0, 128.0);
+    let full = || (vec![200u8; 256], vec![90u8; 256]);
+    let (mut reed, mut lily) = full();
+    let sand = beach_water(&map, bounds, 16, &mut reed, &mut lily);
+    assert_eq!((reed, lily), full(), "no beach");
+    assert_eq!(sand, [0; 256]);
+    let (w, h) = map.grid_dimensions();
+    // Water everywhere but a beach west of x = -48.
+    let dense: Vec<u8> = (0..w * h)
+        .map(|i| match map.sample_position(i % w, i / w).0 < -48.0 {
+            true => Biome::Beach as u8,
+            false => Biome::Water as u8,
+        })
+        .collect();
+    map.replace_from_dense(&dense).unwrap();
+    let (mut reed, mut lily) = full();
+    let sand = beach_water(&map, bounds, 16, &mut reed, &mut lily);
+    assert!(sand.chunks(16).all(|row| row[0] > 200 && row[8..] == [0; 8]));
+    for row in reed.chunks(16).chain(lily.chunks(16)) {
+        assert_eq!(row[..3], [0, 0, 0], "beside the beach");
+        assert_eq!(row[8..], [row[15]; 8], "open water keeps its beds");
+        assert!(row[15] > 0);
+    }
+}
+
 // `VEG-53`: the CPU biome grid on a world without imported biomes gives the rules' classes (an
 // independent `resolve_biome_map` with no authored layer), each byte `sample_grid`'s primary at
 // its texel's centre; over a patch's texture it is that texture, texel for texel.

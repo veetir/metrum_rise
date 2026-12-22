@@ -233,6 +233,8 @@ impl ExposureInputs<'_> {
         };
 
         match class {
+            // Sand covers the rock.
+            Biome::Beach => 0.0,
             // Open grassland shows rock only where a bank or a point carries it to the water.
             Biome::Meadow | Biome::Lawn | Biome::KeptLawn => shore.max(islet),
             // Sorted gravel: half the shore, and real faces.

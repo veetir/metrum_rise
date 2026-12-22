@@ -106,11 +106,16 @@ const fn named(
 
 impl Biome {
     /// Whether the class is forest on a world whose land cover is [`LandCover::Surveyed`]:
-    /// everything but fields and meadows, open mire and water. A clearcut is young forest.
+    /// everything but fields and meadows, open mire, beaches and water. A clearcut is young forest.
     pub(crate) fn surveyed_forest(self) -> bool {
         !matches!(
             self,
-            Biome::Meadow | Biome::Lawn | Biome::KeptLawn | Biome::OpenMire | Biome::Water
+            Biome::Meadow
+                | Biome::Lawn
+                | Biome::KeptLawn
+                | Biome::OpenMire
+                | Biome::Beach
+                | Biome::Water
         )
     }
 }
@@ -118,7 +123,7 @@ impl Biome {
 /// Whether a candidate at `biome` stands in a forest: the stand field's verdict `in_stand` or
 /// the map's, by the world's land cover.
 pub(crate) fn forested(land_cover: LandCover, biome: Biome, in_stand: bool) -> bool {
-    if matches!(biome, Biome::Lawn | Biome::KeptLawn) {
+    if matches!(biome, Biome::Lawn | Biome::KeptLawn | Biome::Beach) {
         return false;
     }
     match land_cover {
@@ -150,6 +155,10 @@ impl VegetationGenerator {
         if biome == Biome::OpenMire {
             return named(0.03, 0.20, 0.0, 0.40, [1.0, 0.0, 0.0]);
         }
+        // Bare sand: what stands on a beach the player planted.
+        if biome == Biome::Beach {
+            return named(0.0, 0.0, 0.0, 1.0, [1.0, 0.0, 0.0]);
+        }
         if !forested {
             return generic(false);
         }
@@ -166,7 +175,7 @@ impl VegetationGenerator {
                 },
                 ..generic(true)
             },
-            Biome::Lawn | Biome::KeptLawn => generic(false),
+            Biome::Lawn | Biome::KeptLawn | Biome::Beach => generic(false),
             Biome::MesicForest | Biome::Meadow | Biome::Water | Biome::OpenMire => generic(true),
             // Lehto: birch, spruce and aspen (40 / 40 / 20), no pine; a dense shrub layer.
             Biome::HerbRichForest => named(
