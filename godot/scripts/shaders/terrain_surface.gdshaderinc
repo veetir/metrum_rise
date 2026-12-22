@@ -404,7 +404,7 @@ vec3 terrain_debug_lod_color(float lod_step) {
 // in understory_floor.gd.
 const vec3 UNDERSTORY_FAR_COLORS[7] = vec3[7](vec3(0.05, 0.07, 0.025), vec3(0.165, 0.165, 0.122),
 	vec3(0.125, 0.134, 0.122), vec3(0.10, 0.15, 0.028), vec3(0.122, 0.168, 0.044),
-	vec3(0.044, 0.073, 0.016), vec3(0.108, 0.147, 0.074));
+	vec3(0.044, 0.073, 0.016), vec3(0.108, 0.140, 0.036));
 #include "res://scripts/shaders/understory_ground.gdshaderinc"
 vec3 floor_material(int layer, vec2 xz, vec2 dx, vec2 dy) {
 	return foliage_colour(UNDERSTORY_FAR_COLORS[layer])
@@ -1072,7 +1072,8 @@ void fragment() {
 			float open_share = max(weights.g, weights.b);
 #else
 			float crowns = understory_stand(land_cover_texel);
-			float open_share = understory_open_share(land_cover_texel);
+			// The bank stands in the open: no crowns gate it (understory_floor.gd _lay).
+			float open_share = max(understory_open_share(land_cover_texel), weights.b);
 #endif
 			if (weights.r > 0.0) {
 				understory_share = understory_ground_share(var_world_pos.xz, crowns, open_share);
