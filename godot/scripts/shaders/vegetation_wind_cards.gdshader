@@ -98,7 +98,8 @@ void fragment() {
 	ROUGHNESS = 1.0;
 	SPECULAR = leaf_specular;
 	BACKLIGHT = vegetation_backlight(leaf_colour) * canopy_light;
-	float threshold = vegetation_dither_threshold(FRAGCOORD.xy);
+	float threshold = vegetation_dither_threshold(
+		vegetation_dither_pixel(FRAGCOORD.xy, PROJECTION_MATRIX, VIEWPORT_SIZE));
 	ALPHA = threshold >= dither.x && threshold < dither.y ? leaf.a : 0.0;
 	ALPHA_SCISSOR_THRESHOLD = 0.4;
 	if (terrain_brush_enabled) {

@@ -111,7 +111,8 @@ void fragment() {
 	// none, and does not switch it off for the leaves beside it.
 	BACKLIGHT = vegetation_backlight(ALBEDO);
 #ifdef GARDEN_CUTOUT
-	float threshold = vegetation_dither_threshold(FRAGCOORD.xy);
+	float threshold = vegetation_dither_threshold(
+		vegetation_dither_pixel(FRAGCOORD.xy, PROJECTION_MATRIX, VIEWPORT_SIZE));
 	ALPHA = threshold >= garden_keeps.x && threshold < garden_keeps.y ? albedo.a : 0.0;
 	ALPHA_SCISSOR_THRESHOLD = alpha_cutoff;
 #endif

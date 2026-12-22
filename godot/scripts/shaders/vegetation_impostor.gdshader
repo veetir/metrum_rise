@@ -211,8 +211,9 @@ void fragment() {
 	volume_wrap = clamp(volume_wrap_floor + volume_wrap_gain * spread, 0.0, 1.0);
 	// The far fade drops the pixels whose threshold is under its share, the same threshold the
 	// handover keeps below its own, so the two never compete for one pixel.
-	ALPHA = vegetation_crossfade_keeps(FRAGCOORD.xy, cell2_layer_fade.w, true)
-		&& !vegetation_crossfade_keeps(FRAGCOORD.xy, tint_far.w, true) ? albedo.a : 0.0;
+	vec2 dither_pixel = vegetation_dither_pixel(FRAGCOORD.xy, PROJECTION_MATRIX, VIEWPORT_SIZE);
+	ALPHA = vegetation_crossfade_keeps(dither_pixel, cell2_layer_fade.w, true)
+		&& !vegetation_crossfade_keeps(dither_pixel, tint_far.w, true) ? albedo.a : 0.0;
 	ALPHA_SCISSOR_THRESHOLD = 0.4;
 }
 

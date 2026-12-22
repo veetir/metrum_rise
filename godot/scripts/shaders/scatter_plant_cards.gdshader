@@ -22,7 +22,8 @@ void fragment() {
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 	BACKLIGHT = vegetation_backlight(COLOR.rgb) * canopy_light;
-	float threshold = vegetation_dither_threshold(FRAGCOORD.xy);
+	float threshold = vegetation_dither_threshold(
+		vegetation_dither_pixel(FRAGCOORD.xy, PROJECTION_MATRIX, VIEWPORT_SIZE));
 	ALPHA = threshold >= keeps.x && threshold < keeps.y ? leaf.a : 0.0;
 	ALPHA_SCISSOR_THRESHOLD = 0.4;
 	if (terrain_brush_enabled) {

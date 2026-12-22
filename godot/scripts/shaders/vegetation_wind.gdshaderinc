@@ -21,6 +21,16 @@ float vegetation_dither_threshold(vec2 pixel) {
 	return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
 }
 
+// The pixel a fragment takes its dither threshold from. With a temporal upscaler the engine moves
+// the projection by part of a pixel each frame (PROJECTION_MATRIX[2].xy, in clip units); the
+// pattern moves with it, so the upscaler averages a handover to its share. A pattern fixed to the
+// screen gave it the same holes every frame, and a tree handing over against the sky showed them as
+// a grid. Without the movement the pattern stays put. All passes of a frame share the projection.
+vec2 vegetation_dither_pixel(vec2 pixel, mat4 projection, vec2 viewport_size) {
+	vec2 moved = projection[2].xy * viewport_size;
+	return pixel + floor(64.0 * fract(moved * vec2(13.731, 17.317) + 0.5));
+}
+
 // Whether one pixel of one representation survives the handover. The branched level keeps the
 // pixels whose threshold is at or above the impostor share and the impostor keeps the rest, so
 // together they cover each pixel once.
