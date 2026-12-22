@@ -13,6 +13,9 @@
 ## run of views shoots what streams in after a camera move (a view a few frames after a far one).
 ## A view's `run_from` ({hour, hold, frames}) holds the clock at that hour for `hold` frames, then runs it into the view's own over
 ## that many frames before settling, for what a jump leaves stale (the clouds' history, the radiance map).
+## A view's `run_s` runs the simulation at normal speed for that many seconds after settling, then pauses it again:
+## the wind clock, and the waves, sway and gusts it drives, stand still while paused, so a run of one camera with
+## `run_s` shows how the water moves.
 ## A nested edit runs after settling, recording frames before a close visit and return.
 ## A view's `road`, `remove`, `brush` and `vegetation_near_m` edit the world before it is shot (`_view_edits`). A view's
 ## A view may set `look` to a look label of the conditions wheel, overriding hour and weather.
@@ -163,6 +166,8 @@ func _shoot(shot: Dictionary) -> void:
 				if material != null and walls != "textured":
 					material.set_shader_parameter(&"textured", textured)
 				var settled := await _settle(int(view.get("settle_frames", _job.get("settle_frames", 60))))
+				if view.has("run_s"):
+					await _run_for(float(view["run_s"]))
 				await RenderingServer.frame_post_draw
 				var label := str(view["name"])
 				if hours.size() > 1:
@@ -438,6 +443,16 @@ func _settle(frames: int) -> bool:
 	for frame in frames:
 		await process_frame
 	return stable >= 3
+
+# The simulation at normal speed for `seconds`, then paused again as the load left it.
+func _run_for(seconds: float) -> void:
+	_sim.set_simulation_speed(1.0)
+	var until := Time.get_ticks_msec() + int(seconds * 1000.0)
+	while Time.get_ticks_msec() < until:
+		await process_frame
+	_sim.set_simulation_speed(0.0)
+	for frame in 2:
+		await process_frame
 
 # The parcels' drawing shown or hidden, as the zoning tool's `_show_land_paint` shows it.
 func _show_parcels(on: bool) -> void:

@@ -161,6 +161,22 @@ weather_cloud_reflection={
 "type": "sampler2D",
 "value": ""
 }
+weather_cloud_reflection_soft={
+"type": "sampler2D",
+"value": ""
+}
+water_wave_map={
+"type": "sampler2D",
+"value": ""
+}
+water_exposure_map={
+"type": "sampler2D",
+"value": ""
+}
+water_exposure_bounds={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
 water_reed_map={
 "type": "sampler2D",
 "value": ""

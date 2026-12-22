@@ -3151,7 +3151,7 @@ reopening requires a current reproduction, not an assumption that the old geomet
   less terrain bleed and restrained
   physical Fresnel from the level surface: dark looking down, reflective at grazing angles. It
   reflects the shore and trees through a screen-space march, the engine reflects the sky and
-  sun, and analytic wind ripples, faded by pixel footprint, move the surface (`WATER-03`). Scene lighting / shadow policy is
+  sun, and wind waves, faded by pixel footprint, move the surface (`WATER-03`, `RENDER-94`). Scene lighting / shadow policy is
   centralized through the Godot rendering bridge. Gameplay and WorldEditor now
   share a continuous procedural hemisphere sky with no literal horizon seam and a sun driven by
   that same directional light. Volumetric clouds drift with a saved Rust weather state, cast

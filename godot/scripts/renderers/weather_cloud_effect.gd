@@ -23,6 +23,7 @@ const NOISE_SHADER := preload("res://scripts/shaders/weather_cloud_noise.glsl")
 const MARCH_SHADER := preload("res://scripts/shaders/weather_cloud_march.glsl")
 const COMPOSITE_SHADER := preload("res://scripts/shaders/weather_cloud_composite.glsl")
 const SHADOW_SHADER := preload("res://scripts/shaders/weather_cloud_shadow_map.glsl")
+const SOFTEN_SHADER := preload("res://scripts/shaders/weather_cloud_soften.glsl")
 const WeatherCloudShape := preload("res://scripts/renderers/weather_cloud_shape.gd")
 
 const NOISE_TEXELS := 128
@@ -30,6 +31,10 @@ const NOISE_TEXELS := 128
 const VIEW_DIVISOR := 4
 # The reflection panorama's side. Each frame marches a quarter of it (weather_cloud_march.glsl).
 const PANORAMA_TEXELS := 512
+# The soft panorama's side, and the frames between its bakes: it shows only blurred, and the clouds
+# cross one of its texels in several seconds.
+const SOFT_TEXELS := 128
+const SOFT_FRAMES := 4
 const SHADOW_TEXELS := 1024
 const GROUP := 8
 
@@ -47,6 +52,8 @@ var afterglow := 0.0
 var rain := 0.0
 ## The hemisphere the water reflects. Valid once the pass has run.
 var reflection_texture := Texture2DRD.new()
+## The panorama blurred for ruffled water (`weather_cloud_reflection_soft`).
+var soft_texture := Texture2DRD.new()
 ## Window of the deck to bake the sun transmission over this frame: xy its corner's world X/Z,
 ## z metres per texel (0 skips the bake), w the separation of the reference receiver below the
 ## shadow-casting height. Written by [SceneLighting].
@@ -89,6 +96,10 @@ var _baked_sun := Vector4.ZERO
 var _view_textures: Array[RID] = [RID(), RID()]
 var _panorama_textures: Array[RID] = [RID(), RID()]
 var _reflection_rd: RID
+var _soften_shader: RID
+var _soften_pipeline: RID
+var _soft_rd: RID
+var _soften_uniforms: Array[RDUniform] = []
 var _view_size := Vector2i.ZERO
 var _frame := 0
 var _view_history_valid := false
@@ -108,10 +119,11 @@ func _notification(what: int) -> void:
 	if what != NOTIFICATION_PREDELETE or _rd == null:
 		return
 	reflection_texture.texture_rd_rid = RID()
+	soft_texture.texture_rd_rid = RID()
 	shadow_texture.texture_rd_rid = RID()
-	_free_on_render_thread(_rd, _view_textures + _panorama_textures + [_reflection_rd, _shadow_rd,
+	_free_on_render_thread(_rd, _view_textures + _panorama_textures + [_reflection_rd, _soft_rd, _shadow_rd,
 		_noise_texture, _linear_repeat, _linear_clamp, _nearest_clamp, _view_params,
-		_panorama_params, _noise_shader, _march_shader, _composite_shader, _shadow_shader])
+		_panorama_params, _noise_shader, _march_shader, _composite_shader, _shadow_shader, _soften_shader])
 
 # Frees RenderingDevice resources on the render thread, which RenderingDevice requires. A static
 # function on the script, so a free queued from a destroyed effect does not call into it.
@@ -138,6 +150,8 @@ func _initialize() -> void:
 	_composite_pipeline = _rd.compute_pipeline_create(_composite_shader)
 	_shadow_shader = _rd.shader_create_from_spirv(SHADOW_SHADER.get_spirv())
 	_shadow_pipeline = _rd.compute_pipeline_create(_shadow_shader)
+	_soften_shader = _rd.shader_create_from_spirv(SOFTEN_SHADER.get_spirv())
+	_soften_pipeline = _rd.compute_pipeline_create(_soften_shader)
 	_linear_repeat = _create_sampler(RenderingDevice.SAMPLER_REPEAT_MODE_REPEAT, true)
 	_linear_clamp = _create_sampler(RenderingDevice.SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE, true)
 	_nearest_clamp = _create_sampler(RenderingDevice.SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE, false)
@@ -152,6 +166,9 @@ func _initialize() -> void:
 		_panorama_textures[i] = _create_cloud_texture(Vector2i(PANORAMA_TEXELS, PANORAMA_TEXELS))
 	_reflection_rd = _create_cloud_texture(Vector2i(PANORAMA_TEXELS, PANORAMA_TEXELS))
 	reflection_texture.texture_rd_rid = _reflection_rd
+	_soft_rd = _create_cloud_texture(Vector2i(SOFT_TEXELS, SOFT_TEXELS))
+	soft_texture.texture_rd_rid = _soft_rd
+	_soften_uniforms = [_sampler_uniform(0, _linear_clamp, _reflection_rd), _image_uniform(1, _soft_rd)]
 	var shadow_format := RDTextureFormat.new()
 	shadow_format.format = RenderingDevice.DATA_FORMAT_R16_SFLOAT
 	shadow_format.width = SHADOW_TEXELS
@@ -323,6 +340,13 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 	var panorama_size := Vector3(PANORAMA_TEXELS, PANORAMA_TEXELS, 1)
 	_rd.texture_copy(_panorama_textures[write], _reflection_rd, Vector3.ZERO, Vector3.ZERO,
 		panorama_size, 0, 0, 0, 0)
+	if _frame % SOFT_FRAMES == 0 or not _panorama_history_valid:
+		var soften := _rd.compute_list_begin()
+		_rd.compute_list_bind_compute_pipeline(soften, _soften_pipeline)
+		_rd.compute_list_bind_uniform_set(soften,
+			UniformSetCacheRD.get_cache(_soften_shader, 0, _soften_uniforms), 0)
+		_rd.compute_list_dispatch(soften, SOFT_TEXELS / GROUP, SOFT_TEXELS / GROUP, 1)
+		_rd.compute_list_end()
 	var view_rotation := Projection(Transform3D(camera.basis.inverse(), Vector3.ZERO))
 	_previous_view_projection = projection * view_rotation
 	_view_history_valid = true

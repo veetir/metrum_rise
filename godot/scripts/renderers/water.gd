@@ -20,13 +20,15 @@ const SceneLightingConfig := preload("res://scripts/core/scene_lighting.gd")
 const PerfDebug := preload("res://scripts/core/perf_debug.gd")
 const RenderDebug := preload("res://scripts/renderers/render_debug.gd")
 const WaterReflection := preload("res://scripts/renderers/water_reflection.gd")
+const WaterWaves := preload("res://scripts/renderers/water_waves.gd")
 const WaterPlantTint := preload("res://scripts/renderers/water_plant_tint.gd")
 const TerrainRenderer := preload("res://scripts/renderers/terrain.gd")
 const PipelineTemplate := preload("res://scripts/renderers/pipeline_template.gd")
 const BORDER_CURTAIN_SHADER := preload("res://scripts/renderers/water_border.gdshader")
-const SHORE_SOFTNESS_M := 0.26
-const SHORE_FOAM_BAND_M := 0.18
-const SHALLOW_WATER_COLOR := Color(0.07, 0.19, 0.24, 0.80)
+const SHORE_SOFTNESS_M := 0.16
+const SHORE_FOAM_BAND_M := 0.07
+# Thin humic water is weak tea over a dark bed. A blue here drew a bright rim along every shore.
+const SHALLOW_WATER_COLOR := Color(0.135, 0.125, 0.085, 0.40)
 # Boreal lakes are humic and dark. A pale lake reads as a pool and shrinks the sense of
 # distance across it; the dark surface also lets the shoreline read as an edge. Seen from above,
 # where water reflects 2% of the sky, the lake is this colour: near-black (0.018, 0.066, 0.092)
@@ -39,13 +41,10 @@ const WATER_DEEP_COLOR_DEPTH_M := 1.8
 const WATER_VISIBILITY_M := 1.2
 const WATER_FRESNEL_STRENGTH := 1.0
 const WATER_FRESNEL_POWER := 5.0
-const WATER_WAVE_COLOR_STRENGTH := 0.052
-const WATER_WAVE_ROUGHNESS_STRENGTH := 0.024
-const WATER_WAVE_NORMAL_STRENGTH := 0.42
 # The engine's own specular now draws the sun glint on the up-facing surface; at full strength
 # this broad path spread it into a white blotch.
 const WATER_SUN_GLITTER_STRENGTH := 0.1
-const WATER_REFRACTION_STRENGTH := 0.010
+const WATER_REFRACTION_STRENGTH := 0.06
 const WATER_REFRACTION_MIX := 0.13
 const WATER_DISPLAY_SURFACE_SMOOTHING := 0.94
 const WATER_DISPLAY_SURFACE_BLEND_RADIUS_TEXELS := 1.0
@@ -195,6 +194,11 @@ var _water_debug_border_rebuilds: int = 0
 
 func _ready() -> void:
 	rebuild_from_simulation_state()
+	# The waves and the lakes' shelter from the wind (`RENDER-94`).
+	var waves := WaterWaves.new()
+	waves.name = "WaterWaves"
+	waves.simulation_node = simulation_node
+	add_child(waves)
 	# The reed beds' tint past the floor's water plants (`VEG-47`).
 	var tint := WaterPlantTint.new()
 	tint.name = "WaterPlantTint"
@@ -482,9 +486,6 @@ func _create_patch(key: Vector2i, initial_lod_step: int, allow_async: bool = tru
 	material.set_shader_parameter("water_visibility_m", WATER_VISIBILITY_M)
 	material.set_shader_parameter("water_fresnel_strength", WATER_FRESNEL_STRENGTH)
 	material.set_shader_parameter("water_fresnel_power", WATER_FRESNEL_POWER)
-	material.set_shader_parameter("water_wave_color_strength", WATER_WAVE_COLOR_STRENGTH)
-	material.set_shader_parameter("water_wave_roughness_strength", WATER_WAVE_ROUGHNESS_STRENGTH)
-	material.set_shader_parameter("water_wave_normal_strength", WATER_WAVE_NORMAL_STRENGTH)
 	material.set_shader_parameter("water_sun_glitter_strength", WATER_SUN_GLITTER_STRENGTH)
 	material.set_shader_parameter("water_refraction_strength", WATER_REFRACTION_STRENGTH)
 	material.set_shader_parameter("water_refraction_mix", WATER_REFRACTION_MIX)
