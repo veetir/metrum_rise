@@ -80,7 +80,6 @@ func run():
 	_check_impostors(vegetation)
 	_check_canopy_forms(vegetation.meshes)
 	_check_meshes(vegetation.meshes)
-	_check_atlas_cells()
 	for key in [Vector3i(0,0,1), Vector3i(1,0,1), Vector3i(0,1,1), Vector3i(1,1,1)]:
 		_upload(vegetation, key, SPAN)
 	await process_frame
@@ -469,32 +468,33 @@ func _check_canopy_forms(meshes: Array) -> void:
 
 func _check_meshes(meshes: Array) -> void:
 	var shared: Material = meshes[Species.ROCK][0][0].surface_get_material(0)
-	var shared_wind: Material = Species._wind_branch_material()
-	var shared_cards: Material = Species._foliage_material()
+	var wind_shader: Shader = preload("res://scripts/shaders/vegetation_wind.gdshader")
+	var cards_shader: Shader = preload("res://scripts/shaders/vegetation_wind_cards.gdshader")
 	# One cloud-lit stone material for every rock: the tile, its normal map and the vertex colour.
 	assert(shared is ShaderMaterial)
 	var rock_code: String = shared.shader.code
 	assert(rock_code.contains("#define WINDOW_VERTEX_COLOR") and rock_code.contains("#define WINDOW_NORMAL"))
 	assert(shared.get_shader_parameter("texture_albedo") != null)
-	assert(shared_wind != shared_cards)
-	assert(shared_wind.shader == preload("res://scripts/shaders/vegetation_wind.gdshader"))
-	assert(shared_cards.shader == preload("res://scripts/shaders/vegetation_wind_cards.gdshader"))
 	# Source contracts only: the dummy renderer cannot compile shaders or prove pass routing.
-	var card_code: String = shared_cards.shader.code
+	var card_code: String = cards_shader.code
 	assert(card_code.contains("render_mode world_vertex_coords, cull_disabled;"))
 	assert(card_code.contains("? leaf.a : 0.0;"))
 	assert(card_code.contains("ALPHA_SCISSOR_THRESHOLD = 0.4;"))
-	for code in [shared_wind.shader.code, card_code]:
+	for code in [wind_shader.code, card_code]:
 		for forbidden in ["blend_", "depth_draw_", "depth_prepass_alpha", "depth_test_",
 			"unshaded", "ambient_light_disabled", "ALPHA_HASH", "alpha_to_coverage"]:
 			assert(not code.contains(forbidden))
-	assert(not shared_wind.shader.code.contains("ALPHA"))
+	assert(not wind_shader.code.contains("ALPHA"))
 	for species in range(Species.SPECIES_COUNT):
 		assert(meshes[species].size() == Species.VARIANT_COUNTS[species])
 		var silhouettes := {}
 		var models := {}
 		for variant in range(meshes[species].size()):
 			var levels: Array = meshes[species][variant]
+			if species == Species.BUSH and variant < Species.SCATTER_FIRST_VARIANT:
+				# A retired ground form: its slot stays and draws nothing.
+				assert(levels.size() == 1 and levels[0].get_surface_count() == 0)
+				continue
 			var bounds: AABB = levels[0].get_aabb()
 			models[levels[0]] = true
 			silhouettes[bounds] = true
@@ -519,25 +519,18 @@ func _check_meshes(meshes: Array) -> void:
 						var material: ShaderMaterial = mesh.surface_get_material(surface)
 						assert(bool(material.get_shader_parameter("reduced_level"))
 							== (level == 1 or surface >= 2))
-						assert(material.shader in [shared_wind.shader, shared_cards.shader])
+						assert(material.shader in [wind_shader, cards_shader])
 						# Vertex colour alpha is the sway weight, never opacity.
 						_check_sway_range(mesh, surface, 1.0)
 				elif species == Species.BUSH:
-					# The understory is a catalogue of different ground plants, so its
-					# surfaces are per-variant: a dwarf shrub mat is cards alone, a grass tuft
-					# is blades alone, and only the woody forms carry a stem surface and cards.
+					# A yard plant has wood and leaf cards, or one of them alone.
 					assert(surfaces == 1 or surfaces == 2)
 					for surface in range(surfaces):
 						var material: ShaderMaterial = mesh.surface_get_material(surface)
-						assert(material.shader in [shared_wind.shader, shared_cards.shader])
+						assert(material.shader in [wind_shader, cards_shader])
 						# Ground plants bend from their own base: anchored at zero and never
 						# past the cap a bush is allowed, on every surface.
 						_check_sway_range(mesh, surface, 0.8)
-						# The forms the generator scatters stand among the modelled floor and the
-						# conifers, so their leaves keep to those albedos and never draw pale.
-						if variant in [4, 5] and material.shader == shared_cards.shader:
-							for color: Color in mesh.surface_get_arrays(surface)[Mesh.ARRAY_COLOR]:
-								assert(0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b < 0.18)
 				else:
 					assert(surfaces == 1 and mesh.surface_get_material(0) == shared)
 					_check_sway_weights(mesh, 0, 1.0, 1.0)
@@ -545,10 +538,12 @@ func _check_meshes(meshes: Array) -> void:
 		# kind's further models keep its bounds, so that any one joins any other, and differ only
 		# inside them.
 		if species >= Species.BUSH:
-			assert(models.size() == Species.VARIANT_COUNTS[species])
+			var drawn: int = Species.VARIANT_COUNTS[species] \
+				- (Species.SCATTER_FIRST_VARIANT if species == Species.BUSH else 0)
+			assert(models.size() == drawn)
 			var shared_bounds: int = Species.VARIANT_COUNTS[species] - Species.HEDGE_MODEL_FIRST_VARIANT \
 				if species == Species.BUSH else 0
-			assert(silhouettes.size() == Species.VARIANT_COUNTS[species] - shared_bounds)
+			assert(silhouettes.size() == drawn - shared_bounds)
 
 ## A pack's scattered juniper or sapling: the merged levels, the last alone and the two last, whose
 ## ranges meet, so a plant draws one level at every distance outside a switch's dissolve.
@@ -603,61 +598,6 @@ func _check_sway_range(mesh: ArrayMesh, surface: int, cap: float) -> void:
 		lowest = minf(lowest, color.a)
 		highest = maxf(highest, color.a)
 	assert(lowest >= 0.0 and highest <= cap + 0.001 and highest > 0.0)
-
-## The broadleaf and conifer card cells retain their crop and topology.
-func _check_atlas_cells() -> void:
-	var texture: Texture2D = Species._foliage_material().get_shader_parameter("foliage_mask")
-	assert(texture.resource_path == "res://assets/textures/vegetation/foliage_atlas.dds")
-	# Atlas resolution is a tuning decision, so assert the shape rather than the number:
-	# square, a power of two, and four cells that leave at least 128 px per cluster.
-	var size := texture.get_width()
-	assert(texture.get_height() == size and size >= 256 and size & (size - 1) == 0)
-	var image := texture.get_image()
-	# A chain that stops short of 1x1 leaves the smallest mip to the driver.
-	var levels := 0
-	var probe := size
-	while probe > 1:
-		probe /= 2
-		levels += 1
-	assert(image.has_mipmaps() and image.get_mipmap_count() == levels)
-	# The native DDS loader must retain every authored byte, including corrected alpha.
-	assert(image.get_data() == FileAccess.get_file_as_bytes(texture.resource_path).slice(128))
-	var axis := (Vector3.UP + Vector3.RIGHT * 0.35).normalized()
-	for conifer in [false, true]:
-		for seed in [0, 1, 2, 3, -1]:
-			var surface := SurfaceTool.new()
-			surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-			Species._foliage_cards(surface, Vector3.UP, Vector3.ZERO,
-				Vector3.RIGHT, Vector3.ONE, conifer, seed, Color(0.2, 0.3, 0.1), axis, 0.2)
-			var arrays := surface.commit().surface_get_arrays(0)
-			var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
-			assert(uvs.size() == 18)
-			var origin := Vector2(0.0, 1.0 if conifer else 0.0) * 0.5
-			var quadrant := int(origin.x * 2.0) + int(origin.y * 2.0) * 2
-			var trim: Rect2 = Species.FOLIAGE_ALPHA_RECTS[quadrant]
-			var corners := [origin + Vector2(trim.position.x, trim.end.y) * 0.5,
-				origin + trim.end * 0.5, origin + Vector2(trim.end.x, trim.position.y) * 0.5,
-				origin + trim.position * 0.5]
-			# The baked rect is only worth trusting if it still matches the atlas it was
-			# measured from, so it is checked against the alpha threshold itself.
-			var cell := Vector2i(origin * size)
-			var found := Rect2i()
-			for y in range(size / 2):
-				for x in range(size / 2):
-					if image.get_pixel(cell.x + x, cell.y + y).a >= 0.4:
-						var pixel := Rect2i(x, y, 1, 1)
-						found = pixel if not found.has_area() else found.merge(pixel)
-			assert(Rect2(found) == Rect2(trim.position * (size / 2), trim.size * (size / 2)))
-			var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-			var top := Vector3.UP + axis
-			var bottom := Vector3.UP - axis * (0.5 if conifer else 0.72)
-			for vertex in range(18):
-				assert(uvs[vertex] == corners[[0, 2, 1, 0, 3, 2][vertex % 6]])
-				# The crop is one affine map, so a corner must sit where its own UV says.
-				var uv := (uvs[vertex] - origin) * 2.0
-				var radial := Vector3.RIGHT.cross(axis).normalized().rotated(axis,
-					Species._noise(seed, 307) * PI + float(vertex / 6) * PI / 3.0)
-				assert(positions[vertex].is_equal_approx(top.lerp(bottom, uv.y) + radial * (2.0 * uv.x - 1.0)))
 
 ## [species, variant, origin, tint] of every near instance the product draws for `data` at the
 ## origin, decoded from the near buffers: transform rows, then the tint.

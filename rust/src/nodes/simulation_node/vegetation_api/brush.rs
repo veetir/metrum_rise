@@ -25,8 +25,10 @@ const SAMPLE_SALT: u32 = 0x5A3;
 const PINE_OR_BIRCH: &[u8] = &[0, 1, 3, 4, 6, 7, 9, 10];
 const SPRUCE_OR_ASPEN: &[u8] = &[2, 5, 8, 11];
 
-// Landscape plants are bush variants past the six the generator scatters; tree_species.gd
-// lists them in LANDSCAPE_FORMS in this order. They are only ever planted by name.
+// The wild juniper and the spruce sapling (`vegetation_product::SCATTER_VARIANTS`).
+const SCATTERED: &[u8] = &[4, 5];
+// Landscape plants are the bush variants past those; tree_species.gd lists them in
+// LANDSCAPE_FORMS in this order. They are only ever planted by name.
 const LILAC: &[u8] = &[6];
 const SPIREA: &[u8] = &[7];
 const ROSE: &[u8] = &[8];
@@ -94,11 +96,12 @@ pub(super) struct BrushPreset {
 // so the dropdown is free to list them in whatever order reads best. The first four are the
 // species the brush offered before presets existed and keep their old numbers.
 pub(super) const PRESETS: &[BrushPreset] = &[
-    // 0 Conifer, 1 Broadleaf, 2 Bush, 3 Rock: one species, and the mesh inside it still left
-    // to the appearance seed. The brush does not offer the first two, because a conifer whose
-    // mesh the seed picks is only an unnamed two-to-one mix of pine and spruce and the mixes
-    // below write their ratios down. They stay here because they are what the generator plants
-    // and therefore what a repaint of a cleared cell has to match to collapse back to no edit.
+    // 0 Conifer, 1 Broadleaf, 3 Rock: one species, and the mesh inside it still left to the
+    // appearance seed. 2 is the juniper and sapling the forest scatters, which the brush does not
+    // offer. Nor does it offer the first two, because a conifer whose mesh the seed picks is
+    // only an unnamed two-to-one mix of pine and spruce and the mixes below write their ratios
+    // down. They stay here because they are what the generator plants and therefore what a
+    // repaint of a cleared cell has to match to collapse back to no edit.
     BrushPreset {
         accept: 0.36,
         scale: DEFAULT_SCALE,
@@ -123,7 +126,7 @@ pub(super) const PRESETS: &[BrushPreset] = &[
         mix: &[MixEntry {
             weight: 1,
             species: 2,
-            variants: &[],
+            variants: SCATTERED,
         }],
     },
     BrushPreset {

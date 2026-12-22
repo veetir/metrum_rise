@@ -34,6 +34,8 @@ const POINT_REFUSALS := {
 # nameable, "conifer" is only an unnamed two-to-one mix of them, and a mix belongs in a mix
 # preset where its ratio is written down.
 #
+# Preset 2, the scattered juniper and sapling, is absent too: the forest plants those itself.
+#
 # "group" is the terrain menu's category the option is listed under (`terrain_panel.gd`), and
 # "detail" the tooltip line a mix gets, saying what it plants.
 #
@@ -54,7 +56,6 @@ const BRUSH_OPTIONS := [
 	{"label": "Cotoneaster", "preset": 14, "group": "shrubs", "ground": true},
 	{"label": "Mountain pine", "preset": 15, "group": "shrubs", "ground": true},
 	{"label": "Juniper", "preset": 16, "group": "shrubs", "ground": true},
-	{"label": "Bush", "preset": 2, "group": "shrubs", "ground": true},
 	{"label": "Peony", "preset": 20, "group": "flowers", "ground": true},
 	{"label": "Lupine", "preset": 21, "group": "flowers", "ground": true},
 	{"label": "Phlox", "preset": 22, "group": "flowers", "ground": true},

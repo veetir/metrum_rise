@@ -71,17 +71,6 @@ const TREE_SHADOW_HANDOVER_M := 60.0
 # vegetation_impostor_shadow.gdshader.
 const TREE_SHADOW_BLEND_M := 150.0
 
-# Understory cards sample the shared foliage_atlas.dds. Its mip 0, alpha >= 102/255 (0.4),
-# measured 2026-09-26, has these half-open pixel bounds within each 256x256 cell: (11,24)-(233,230),
-# (12,5)-(251,234), (24,5)-(250,234), (8,38)-(249,250).
-# UV and position use the SAME affine crop, retaining the opaque content's size/location.
-const FOLIAGE_ALPHA_RECTS := [
-	Rect2(11.0/256.0, 24.0/256.0, 222.0/256.0, 206.0/256.0),
-	Rect2(12.0/256.0, 5.0/256.0, 239.0/256.0, 229.0/256.0),
-	Rect2(24.0/256.0, 5.0/256.0, 226.0/256.0, 229.0/256.0),
-	Rect2(8.0/256.0, 38.0/256.0, 241.0/256.0, 212.0/256.0),
-]
-
 # Share of its baked albedo an impostor keeps, conifer first, so that it renders to the near
 # level's luminance. Fitted over the poses of vegetation_level_match_test.gd.
 const IMPOSTOR_RADIANCE_MATCH := [1.025, 1.188]
@@ -93,9 +82,6 @@ const IMPOSTOR_VOLUME := [Vector3(0.0, 0.0, 1.55), Vector3(0.0, 0.0, 1.60)]
 # shared forms stood in for 24 variants, and each tree changed into another as the camera closed.
 const IMPOSTOR_SPECIES_NAMES := ["conifer", "broadleaf"]
 
-static var _wind_material: ShaderMaterial
-static var _card_material: ShaderMaterial
-static var _card_texture: Texture2D
 
 # The art and the tools these comments name (tools/model_trees.py and the rest) live in the
 # vegetation repository, which builds the vegetation packs (VEG-54).
@@ -184,8 +170,9 @@ const GARDEN_FADE := 1.2
 static var _garden_meshes: Dictionary = {}
 static var _garden_materials: Dictionary = {}
 static var _garden_material_list: Array[ShaderMaterial] = []
+static var _scatter_reported := false
 # The junipers and spruce saplings scattered through forests, from tools/model_saplings.py: bush
-# variants SCATTER_FIRST_VARIANT on, three levels each. A pack without them draws _bush's cards.
+# variants SCATTER_FIRST_VARIANT on, three levels each. A pack without them draws none.
 const SAPLING_MODEL_DIR := "saplings/"
 const SCATTER_FIRST_VARIANT := 4
 const SCATTER_FORMS: Array[String] = ["wild_juniper", "sapling"]
@@ -195,7 +182,6 @@ const SCATTER_FORMS: Array[String] = ["wild_juniper", "sapling"]
 const SAPLING_SWITCH_M: Array[float] = [40.0, 120.0]
 const SCATTER_FADE := 1.2
 const SCATTER_SWAY_PER_M := 0.25
-static var _scatter_reported := false
 # Granite boulders from tools/model_landscape.py, on one tiled stone texture.
 const ROCK_MODEL_DIR := "rocks/"
 # The forest floor from tools/model_understory.py. Card plants (bilberry, fern) convert like the
@@ -247,7 +233,9 @@ static func build_meshes() -> Array:
 					if has_scatter_model(variant):
 						variants[variant] = _scatter_meshes(variant)
 						continue
-					variants[variant] = [_bush(variant) if variant < LANDSCAPE_FIRST_VARIANT
+					# The ground forms below SCATTER_FIRST_VARIANT are retired: their slots stay, so
+					# every later variant keeps its number, and draw nothing.
+					variants[variant] = [_no_pack_mesh() if variant < LANDSCAPE_FIRST_VARIANT
 						else _landscape_plant(variant)]
 				ROCK:
 					variants[variant] = [_rock(variant)]
@@ -516,7 +504,7 @@ static func report_scatter_fallback() -> void:
 		if not has_scatter_model(variant):
 			missing.append(SCATTER_FORMS[variant - SCATTER_FIRST_VARIANT])
 	if not missing.is_empty():
-		print("Vegetation pack has no models for %s: drawing the simple cards" % " or ".join(missing))
+		print("Vegetation pack has no models for %s: they are not drawn" % " or ".join(missing))
 
 ## garden.json of one garden directory (GARDEN_MODEL_DIR, or a test's fixture), parsed once.
 static func garden_info(directory: String) -> Dictionary:
@@ -881,7 +869,7 @@ static func apply_far_canopy(material: ShaderMaterial) -> void:
 ## Moves the handover of every tree material to end on `end_m`. The renderer calls this with its
 ## own near range, so a probe override moves the shaders with the patch ranges.
 static func set_crossfade(end_m: float) -> void:
-	for material in [_wind_material, _card_material, _impostor_materials[0], _impostor_materials[1]] \
+	for material in [_impostor_materials[0], _impostor_materials[1]] \
 			+ _canopy_materials + _garden_material_list:
 		if material != null:
 			_apply_crossfade(material, end_m)
@@ -899,132 +887,6 @@ static func set_detail(begin_m: float) -> void:
 static func _apply_detail(material: ShaderMaterial, begin_m: float) -> void:
 	material.set_shader_parameter("tree_detail_begin_m", begin_m)
 	material.set_shader_parameter("tree_detail_end_m", begin_m + TREE_DETAIL_FADE_M)
-
-# Understory and rocks are procedural: ragged radius profiles and crossed cards.
-
-## Deterministic value in [0,1) from two integers. Cosmetic only; never feeds simulation.
-static func _noise(a: int, b: int) -> float:
-	var h := a * 374761393 + b * 668265263
-	h = (h ^ (h >> 13)) * 1274126177
-	return float((h ^ (h >> 16)) & 0xFFFFFF) / 16777216.0
-
-## Builds a lathe from `profile` entries of (height_m, radius_m), ordered base upward.
-static func _lathe(
-	surface: SurfaceTool,
-	profile: PackedVector2Array,
-	segments: int,
-	color: Color,
-	ragged: float,
-	seed_offset: int,
-	shade: float = 0.0,
-	weights: PackedFloat32Array = PackedFloat32Array()
-) -> void:
-	# Flat shading: the existing art is faceted, and smooth normals on a ragged lathe read
-	# as a melted blob rather than as foliage.
-	surface.set_smooth_group(-1)
-	var radii: Array[PackedFloat32Array] = []
-	for ring in range(profile.size()):
-		var row := PackedFloat32Array()
-		for segment in range(segments):
-			var jitter := (_noise(ring + seed_offset, segment) - 0.5) * 2.0 * ragged
-			row.append(maxf(profile[ring].y * (1.0 + jitter), 0.0))
-		radii.append(row)
-	# A profile that does not close to a point leaves an open end, which reads as a hollow
-	# ring from above. Cap both ends with a fan whenever they still have radius.
-	for end_ring in [0, profile.size() - 1]:
-		if profile[end_ring].y <= 0.02:
-			continue
-		var cap_color := color
-		if not weights.is_empty():
-			cap_color.a = weights[end_ring]
-		var centre := Vector3(0.0, profile[end_ring].x, 0.0)
-		for segment in range(segments):
-			var next_segment := (segment + 1) % segments
-			var a0 := TAU * float(segment) / float(segments)
-			var a1 := TAU * float(next_segment) / float(segments)
-			var rim_a := Vector3(
-				cos(a0) * radii[end_ring][segment],
-				profile[end_ring].x,
-				sin(a0) * radii[end_ring][segment]
-			)
-			var rim_b := Vector3(
-				cos(a1) * radii[end_ring][next_segment],
-				profile[end_ring].x,
-				sin(a1) * radii[end_ring][next_segment]
-			)
-			# Wind the base cap the other way so both caps face outward.
-			if end_ring == 0:
-				_tri(surface, cap_color, centre, rim_b, rim_a)
-			else:
-				_tri(surface, cap_color, centre, rim_a, rim_b)
-	for ring in range(profile.size() - 1):
-		var y0 := profile[ring].x
-		var y1 := profile[ring + 1].x
-		for segment in range(segments):
-			var next_segment := (segment + 1) % segments
-			var a0 := TAU * float(segment) / float(segments)
-			var a1 := TAU * float(next_segment) / float(segments)
-			var lower_a := Vector3(cos(a0) * radii[ring][segment], y0, sin(a0) * radii[ring][segment])
-			var lower_b := Vector3(cos(a1) * radii[ring][next_segment], y0, sin(a1) * radii[ring][next_segment])
-			var upper_a := Vector3(
-				cos(a0) * radii[ring + 1][segment], y1, sin(a0) * radii[ring + 1][segment]
-			)
-			var upper_b := Vector3(
-				cos(a1) * radii[ring + 1][next_segment], y1, sin(a1) * radii[ring + 1][next_segment]
-			)
-			# Degenerate rings appear where a profile closes to a point, so skip zero-area
-			# triangles rather than emitting normals that cannot be computed.
-			if not (lower_a.is_equal_approx(lower_b) and upper_a.is_equal_approx(upper_b)):
-				# Per-face shade. A crown of one flat colour reads as a solid object; real
-				# foliage is a mass of differently lit surfaces.
-				var face := color.lerp(
-					color * 1.35, _noise(ring * 31 + seed_offset, segment * 7) * shade
-				)
-				if weights.is_empty():
-					_tri(surface, face, lower_a, upper_a, upper_b)
-					_tri(surface, face, lower_a, upper_b, lower_b)
-				else:
-					_weighted_tri(surface, face, lower_a, upper_a, upper_b,
-						Vector3(weights[ring], weights[ring + 1], weights[ring + 1]))
-					_weighted_tri(surface, face, lower_a, upper_b, lower_b,
-						Vector3(weights[ring], weights[ring + 1], weights[ring]))
-
-static func _tri(surface: SurfaceTool, color: Color, a: Vector3, b: Vector3, c: Vector3) -> void:
-	# Godot treats clockwise-from-the-front as the front face. The lathe walks rings in
-	# increasing angle, which is counter-clockwise seen from outside, so the order is
-	# reversed here. Emitted the other way every surface is inside out: back-face culling
-	# then leaves only the far inner wall, and a small dome reads as a hollow ring.
-	for vertex in [a, c, b]:
-		surface.set_color(color)
-		surface.add_vertex(vertex)
-
-# Same winding as _tri; only alpha varies between vertices, preserving face RGB.
-static func _weighted_tri(surface: SurfaceTool, color: Color,
-	a: Vector3, b: Vector3, c: Vector3, weights: Vector3) -> void:
-	color.a = weights.x
-	surface.set_color(color)
-	surface.add_vertex(a)
-	color.a = weights.z
-	surface.set_color(color)
-	surface.add_vertex(c)
-	color.a = weights.y
-	surface.set_color(color)
-	surface.add_vertex(b)
-
-static func _finish(surface: SurfaceTool, material: Material) -> ArrayMesh:
-	surface.generate_normals()
-	surface.set_material(material)
-	# Primitive expansion duplicates shared vertices. Restore indexing for vertex-cache reuse.
-	surface.index()
-	return surface.commit()
-
-static func _wind_branch_material() -> ShaderMaterial:
-	if _wind_material == null:
-		_wind_material = ShaderMaterial.new()
-		_wind_material.shader = preload("res://scripts/shaders/vegetation_wind.gdshader")
-		_apply_canopy_shading(_wind_material)
-		_apply_wind_visibility(_wind_material)
-	return _wind_material
 
 ## Ties the canopy shading ramp to the distance trees stop receiving cast shadows. The term
 ## replaces the darkening those shadows stop supplying, so both use one pair of distances.
@@ -1052,197 +914,6 @@ static func _apply_canopy_shading(material: ShaderMaterial) -> void:
 	material.set_shader_parameter("tree_receive_begin_m", receive_end - TREE_RECEIVE_FADE_M)
 	material.set_shader_parameter("tree_receive_end_m", receive_end)
 	material.set_shader_parameter("canopy_shade", SceneLightingConfig.canopy_shade_strength())
-
-## One cached atlas serves every card; DDS retains the baked coverage-corrected mips.
-static func _foliage_material() -> ShaderMaterial:
-	if _card_material == null:
-		if _card_texture == null:
-			_card_texture = load("res://assets/textures/vegetation/foliage_atlas.dds")
-		_card_material = ShaderMaterial.new()
-		_card_material.shader = preload("res://scripts/shaders/vegetation_wind_cards.gdshader")
-		_card_material.set_shader_parameter("foliage_mask", _card_texture)
-		_apply_canopy_shading(_card_material)
-		_apply_wind_visibility(_card_material)
-	return _card_material
-
-## Three crossed quads share a tilted growth axis, lit as a cluster facing out of `crown_centre`.
-## Colour is per plant; sway grows with height above the plant's base at `sway_per_m`.
-static func _foliage_cards(surface: SurfaceTool, centre: Vector3, crown_centre: Vector3,
-	direction: Vector3, size: Vector3, conifer: bool, seed: int, color: Color,
-	growth_axis: Vector3, sway_per_m: float) -> void:
-	var along := Vector3(direction.x, 0.0, direction.z).normalized()
-	var axis := growth_axis.normalized()
-	var right := along.cross(axis).normalized()
-	var normal := (centre - crown_centre).normalized()
-	var phase := _noise(seed, 307) * PI
-	# Top left broadleaf cell, bottom left spruce frond.
-	var uv_origin := Vector2(0.0, 0.5 if conifer else 0.0)
-	var trim: Rect2 = FOLIAGE_ALPHA_RECTS[2 if conifer else 0]
-	var local_uvs := [Vector2(trim.position.x, trim.end.y), trim.end,
-		Vector2(trim.end.x, trim.position.y), trim.position]
-	for plane in range(3):
-		var radial := right.rotated(axis, phase + float(plane) * PI / 3.0)
-		var half_width := lerpf(size.x, size.z, float(plane) / 2.0)
-		var bottom := centre - axis * size.y * (0.50 if conifer else 0.72)
-		var top := centre + axis * size.y
-		var face := color.lerp(color * 1.35, _noise(seed + plane, 271) * 0.60)
-		surface.set_normal(normal)
-		for vertex in [0, 2, 1, 0, 3, 2]:
-			var local_uv: Vector2 = local_uvs[vertex]
-			var position := top.lerp(bottom, local_uv.y) + radial * half_width * (2.0 * local_uv.x - 1.0)
-			# Ground shoots bend from their base.
-			position.y = maxf(position.y, 0.0)
-			face.a = clampf(position.y * sway_per_m, 0.0, 0.8)
-			surface.set_color(face)
-			surface.set_uv(uv_origin + local_uv * 0.5)
-			surface.add_vertex(position)
-
-## Leaf albedo of the two forms still scattered through forests, linear: the pack's own spruce
-## needles (trees.json leaf_mean) for the sapling, and the same level, bluer, for the juniper.
-## They stand on the modelled floor, whose plants keep 0.05-0.15; at twice the spruce's albedo
-## they drew as pale cut-outs at every hour.
-const JUNIPER_LEAF := Color(0.072, 0.118, 0.066)
-const SAPLING_LEAF := Color(0.058, 0.120, 0.046)
-const SAPLING_TIP_LEAF := Color(0.070, 0.140, 0.050)
-
-## Four low ground-layer forms, spreading juniper and an airy spruce sapling.
-## Fixed loops emit at most 64 triangles per variant, once at catalogue construction.
-static func _bush(variant: int) -> ArrayMesh:
-	if variant == 2:
-		return _bush_grass(variant)
-	if variant == 3:
-		return _bush_fern(variant)
-	var cards := SurfaceTool.new()
-	cards.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var stems := SurfaceTool.new()
-	stems.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var phase := _noise(variant, 211) * TAU
-	var mesh: ArrayMesh
-	match variant:
-		0, 1:
-			# Blueberry and lingonberry: scattered overlapping lobes, no trunk or apex.
-			# Oblique shoots expose leaf surfaces from above as well as at eye level.
-			var count := 6 + variant
-			var color := Color(0.246, 0.294, 0.090) if variant == 0 else Color(0.26, 0.30, 0.105)
-			for shoot in range(count):
-				var seed := variant * 149 + shoot * 11
-				var angle := phase + float(shoot) * 2.39996323
-				var radial := Vector3(cos(angle), 0, sin(angle))
-				var reach := sqrt(float(shoot) / float(count)) * (0.42 if variant == 0 else 0.36)
-				var at := radial * reach + Vector3.UP * lerpf(0.06, 0.09, _noise(seed, 227))
-				var size := Vector3(0.17, lerpf(0.08, 0.12, _noise(seed, 229)), 0.14)
-				_foliage_cards(cards, at, Vector3.DOWN * 0.15, radial, size, false, seed,
-					color, radial * 0.8 + Vector3.UP, 0.16)
-		4:
-			# Prostrate juniper: uneven, outward-growing sprays through the whole volume.
-			for shoot in range(7):
-				var seed := variant * 149 + shoot * 11
-				var angle := phase + float(shoot) * 2.39996323
-				var radial := Vector3(cos(angle), 0, sin(angle))
-				var at := radial * lerpf(0.08, 0.42, _noise(seed, 227))
-				at.y = lerpf(0.15, 0.36, _noise(seed, 229))
-				var axis := radial * 0.9 + Vector3.UP * lerpf(0.35, 1.2, _noise(seed, 233))
-				_bush_stem(stems, radial * 0.04, at + axis.normalized() * 0.12,
-					Color(0.32, 0.23, 0.15), 0.24)
-				_foliage_cards(cards, at, Vector3.ZERO, radial, Vector3(0.20, 0.38, 0.15),
-					true, seed, JUNIPER_LEAF, axis, 0.24)
-		5:
-			# A 24 mm stem and separated branch whorls, never a crown shell.
-			# Exact 8-bit endpoints (0 and 102/255); cards use the same 0.25/m gradient.
-			_lathe(stems, PackedVector2Array([Vector2(0, 0.012), Vector2(1.6, 0.003)]),
-				5, Color(0.30, 0.20, 0.12), 0.0, variant, 0.0, PackedFloat32Array([0.0, 0.4]))
-			for whorl in range(3):
-				for branch in range(2):
-					var seed := variant * 149 + whorl * 23 + branch * 11
-					var angle := phase + float(whorl) * 2.39996323 + float(branch) * PI
-					var radial := Vector3(cos(angle), 0, sin(angle))
-					var length := (0.36 - float(whorl) * 0.08) * lerpf(0.9, 1.1, _noise(seed, 227))
-					var at := radial * length * 0.48 + Vector3.UP * (0.30 + float(whorl) * 0.40)
-					_bush_stem(stems, Vector3.UP * at.y, at + radial * length * 0.3,
-						Color(0.30, 0.20, 0.12), 0.25)
-					_foliage_cards(cards, at, Vector3.UP * at.y - Vector3.UP * 0.1, radial,
-						Vector3(0.12, length, 0.09), true, seed,
-						SAPLING_LEAF, radial + Vector3.UP * 0.25, 0.25)
-			_foliage_cards(cards, Vector3.UP * 1.40, Vector3.UP, Vector3.RIGHT,
-				Vector3(0.075, 0.20, 0.06), true, variant,
-				SAPLING_TIP_LEAF, Vector3.UP, 0.25)
-	# Card-only plants need one surface. Append to the same mesh when a stem is present.
-	if variant >= 4:
-		mesh = _finish(stems, _wind_branch_material())
-	cards.set_material(_foliage_material())
-	cards.index()
-	return cards.commit(mesh)
-
-## Two-sided tapered stem ribbon, narrow enough to remain support rather than silhouette.
-static func _bush_stem(surface: SurfaceTool, start: Vector3, end: Vector3,
-	color: Color, sway_per_m: float) -> void:
-	surface.set_smooth_group(-1)
-	var across := (end - start).cross(Vector3.UP).normalized() * 0.006
-	var weights := Vector3(start.y, start.y, end.y) * sway_per_m
-	_weighted_tri(surface, color, start - across, start + across, end, weights)
-	_weighted_tri(surface, color, start + across, start - across, end, weights)
-
-## Eight bent, tapered blades with open gaps; reversed faces share the opaque material.
-static func _bush_grass(variant: int) -> ArrayMesh:
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	surface.set_smooth_group(-1)
-	for blade in range(8):
-		var seed := variant * 149 + blade * 11
-		var angle := _noise(variant, 211) * TAU + float(blade) * 2.39996323
-		var radial := Vector3(cos(angle), 0, sin(angle))
-		var across := radial.cross(Vector3.UP) * lerpf(0.012, 0.022, _noise(seed, 233))
-		var height := lerpf(0.34, 0.65, _noise(seed, 227))
-		var root := radial * 0.035
-		var bend := radial * 0.16 + Vector3.UP * height * 0.78
-		var tip := radial * lerpf(0.24, 0.40, _noise(seed, 229)) + Vector3.UP * height
-		var color := Color(0.292, 0.328, 0.116).lerp(Color(0.46, 0.40, 0.22), _noise(seed, 239))
-		var vertices := [root - across, root + across, bend - across * 0.55, bend + across * 0.55, tip]
-		for triangle in [Vector3i(0, 2, 3), Vector3i(0, 3, 1), Vector3i(2, 4, 3)]:
-			var a: Vector3 = vertices[triangle.x]
-			var b: Vector3 = vertices[triangle.y]
-			var c: Vector3 = vertices[triangle.z]
-			_weighted_tri(surface, color, a, b, c, Vector3(a.y, b.y, c.y) * 0.2)
-			_weighted_tri(surface, color, a, c, b, Vector3(a.y, c.y, b.y) * 0.2)
-	return _finish(surface, _wind_branch_material())
-
-## Three arching fronds with six narrow leaflet pairs each, within 48 triangles.
-static func _bush_fern(variant: int) -> ArrayMesh:
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	surface.set_smooth_group(-1)
-	var leaves := SurfaceTool.new()
-	leaves.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# A solid texel in the atlas's central conifer twig lets the existing two-sided
-	# material render geometric leaflets without doubling triangles for their backs.
-	leaves.set_uv(Vector2(0.25, 0.78125))
-	for frond in range(3):
-		var seed := variant * 149 + frond * 11
-		var angle := _noise(variant, 211) * TAU + float(frond) * TAU / 3.0 + (_noise(seed, 227) - 0.5) * 0.4
-		var radial := Vector3(cos(angle), 0, sin(angle))
-		var across := radial.cross(Vector3.UP)
-		var height := lerpf(0.45, 0.60, _noise(seed, 229))
-		var bend := radial * 0.40 + Vector3.UP * height
-		var tip := radial * 0.68 + Vector3.UP * height * 0.72
-		_bush_stem(surface, Vector3.ZERO, bend, Color(0.30, 0.27, 0.12), 0.20)
-		_bush_stem(surface, bend, tip, Color(0.30, 0.27, 0.12), 0.20)
-		leaves.set_normal((radial * 0.3 + Vector3.UP).normalized())
-		for pair in range(6):
-			var t := float(pair + 1) / 6.5
-			var at := bend * (t * 1.5) if t <= 2.0 / 3.0 else bend.lerp(tip, (t - 2.0 / 3.0) * 3.0)
-			var along := bend.normalized() if t <= 2.0 / 3.0 else (tip - bend).normalized()
-			var width := lerpf(0.19, 0.07, t)
-			var color := Color(0.291, 0.339, 0.099) * lerpf(0.94, 1.12, _noise(seed, 239 + pair))
-			for side in [-1.0, 1.0]:
-				# Leaflets share the bent rachis and spread in its plane, including overhead.
-				var a := at - along * 0.012
-				var b: Vector3 = at + across * width * side + along * 0.08 - Vector3.UP * 0.025
-				var c := at + along * 0.035
-				_weighted_tri(leaves, color, a, b, c, Vector3(a.y, b.y, c.y) * 0.20)
-	var mesh := _finish(surface, _wind_branch_material())
-	leaves.set_material(_foliage_material())
-	leaves.index()
-	return leaves.commit(mesh)
 
 ## A stone or floor tile with mipmaps. These import without them, so past a few metres every pixel
 ## point-sampled the full tile: the albedo shimmered and the normals came out as noise, much of it

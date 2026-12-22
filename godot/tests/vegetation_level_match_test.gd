@@ -126,7 +126,10 @@ func _crown_color(holder: Node3D) -> Vector3:
 func _check_card_backfaces(camera: Camera3D) -> void:
 	# Reversing a card's winding must not reverse its authored volume lighting.
 	# An opaque mask and zero sway isolate that contract from atlas filtering and TIME.
-	var material: ShaderMaterial = Species._foliage_material().duplicate()
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://scripts/shaders/vegetation_wind_cards.gdshader")
+	Species._apply_canopy_shading(material)
+	Species._apply_wind_visibility(material)
 	var mask := Image.create(1, 1, false, Image.FORMAT_RGBA8)
 	mask.fill(Color.WHITE)
 	material.set_shader_parameter("foliage_mask", ImageTexture.create_from_image(mask))

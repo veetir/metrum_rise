@@ -5,6 +5,15 @@
 use super::*;
 use crate::nodes::camera_node::CameraNode;
 
+// What the player reads when a save held plants the game no longer has.
+fn retired_plants_notice(count: usize) -> String {
+    match count {
+        0 => String::new(),
+        1 => "1 bush in this save is no longer in the game and was removed".into(),
+        n => format!("{n} bushes in this save are no longer in the game and were removed"),
+    }
+}
+
 #[godot_api(secondary)]
 impl SimulationNode {
     /// Resets the runtime to a new blank authored world with the given terrain settings.
@@ -42,6 +51,13 @@ impl SimulationNode {
     #[func]
     pub fn get_world_load_error(&self) -> GString {
         GString::from(self.world_load_error.as_str())
+    }
+
+    /// One line on what the last [`Self::load_game`] left out of the save, for the UI to show
+    /// once the world is up; empty when it left out nothing, and once taken.
+    #[func]
+    pub fn take_world_load_notice(&mut self) -> GString {
+        GString::from(std::mem::take(&mut self.world_load_notice).as_str())
     }
 
     // Logs a refused world replacement and keeps its message for `get_world_load_error`.
@@ -94,6 +110,8 @@ impl SimulationNode {
         match result {
             Ok(camera_state) => {
                 self.world_load_error.clear();
+                let retired = self.lock_core().vegetation_edits.retired_on_load;
+                self.world_load_notice = retired_plants_notice(retired);
                 self.clear_runtime_render_async_jobs();
                 self.refresh_snapshot_from_core();
                 if let (Some(state), Some(mut camera)) = (camera_state, self.active_game_camera()) {

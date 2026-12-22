@@ -286,6 +286,10 @@ func _await_world_ready() -> void:
 		terrain_node.set_load_settling(false)
 	_world_ready = true
 	world_ready.emit()
+	var left_out := str(simulation_node.take_world_load_notice()) \
+		if simulation_node.has_method("take_world_load_notice") else ""
+	if undo_notice and not left_out.is_empty():
+		undo_notice.show_line(left_out)
 
 # The preload's units (`UI-15`, the stream node's counts): the shown fraction never goes back (the
 # keep rectangle can shrink while the view's water meshes arrive) and stays below 1 until the

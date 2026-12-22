@@ -6,7 +6,7 @@ use super::*;
 use crate::simulation::buildings::allocator::yard::{self, YardEvent};
 use crate::simulation::buildings::allocator::{LandId, LandKind};
 use crate::simulation::vegetation::edits::{CanopyKind, VARIANT_COUNTS, canopy_model, garden_member};
-use brush::{BrushPreset, DEFAULT_SCALE, HEDGE_LOW_PRESET, LANDSCAPE_FIRST_VARIANT, PlantClass};
+use brush::{BrushPreset, DEFAULT_SCALE, HEDGE_LOW_PRESET, PlantClass};
 
 /// Read-only inputs to hedge planning, supplied by the live world or an isolated flat lot.
 /// Cell lookup retains the vegetation store's existing expected O(1) index.
@@ -259,13 +259,8 @@ pub(super) fn plan_add_pick(
     let seed = pick as i32;
     let (species, mut variant) = preset.plant(seed, 0, PICK_SALT);
     if variant == VARIANT_FROM_SEED {
-        // Pin even generator-style presets. Bushes can only draw the generated ground cover
-        // forms here. Named landscape forms belong exclusively to their own presets.
-        let count = if species == SPECIES_BUSH as u8 {
-            LANDSCAPE_FIRST_VARIANT
-        } else {
-            VARIANT_COUNTS[species as usize]
-        };
+        // Pin even generator-style presets; every bush preset names its own forms.
+        let count = VARIANT_COUNTS[species as usize];
         variant = (hash(seed, 0, PICK_SALT.wrapping_add(9)) % u32::from(count)) as u8 + 1;
     }
     let step = size_step.clamp(0, LAST_SIZE_STEP);
