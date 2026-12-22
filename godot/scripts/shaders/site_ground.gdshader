@@ -31,7 +31,7 @@ void vertex() {
 
 void fragment() {
 	cloud_sun = weather_cloud_sun(world_pos);
-	IRRADIANCE = vec4(0.0, 0.0, 0.0, 1.0);
+	IRRADIANCE = vec4(clamp(ground_shadow_ambient, 0.0, 1.0) * scene_floor_ambient_light.rgb, 1.0);
 	RADIANCE = vec4(0.0, 0.0, 0.0, 1.0);
 	float macro_mask = macro_variation(world_pos.xz);
 	vec3 color = terrain_surface_color(world_pos.y, macro_mask, 0.0);
@@ -51,7 +51,6 @@ void fragment() {
 	float site_roughness = 0.96;
 	weather_wet_surface(weather_wetness(normalize(world_normal).y), 1.0, color, site_roughness);
 	ALBEDO = color;
-	EMISSION = color * clamp(ground_shadow_ambient, 0.0, 1.0) * scene_floor_ambient_light.rgb;
 	ROUGHNESS = site_roughness;
 	SPECULAR = 0.08;
 	NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(turf_tilt.x, 0.0, turf_tilt.y, 0.0)).xyz);

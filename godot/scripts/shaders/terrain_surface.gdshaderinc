@@ -1365,8 +1365,10 @@ void fragment() {
 			weather_wet_surface(weather_wetness((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y), 1.0,
 				color, ground_roughness);
 			ALBEDO = color;
-			EMISSION = color * clamp(ground_shadow_ambient, 0.0, 1.0) * floor_sky
-				* scene_floor_ambient_light.rgb * mix(1.0, UNDERSTORY_FAR_AMBIENT, understory_share);
+			// The ambient floor goes in as the engine's ambient, which multiplies it by ALBEDO and by
+			// the contact shadow; emitted, no contact shadow reached the ground.
+			IRRADIANCE = vec4(clamp(ground_shadow_ambient, 0.0, 1.0) * floor_sky
+				* scene_floor_ambient_light.rgb * mix(1.0, UNDERSTORY_FAR_AMBIENT, understory_share), 1.0);
 			var_understory_share = understory_share;
 			ROUGHNESS = ground_roughness;
 			SPECULAR = 0.08;

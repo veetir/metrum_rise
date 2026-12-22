@@ -448,10 +448,10 @@ void fragment() {
 	ALBEDO = color;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
-	IRRADIANCE = vec4(0.0, 0.0, 0.0, 1.0);
+	// The ground's ambient floor, under the contact shadow as the ground's is.
+	IRRADIANCE = vec4(ground_shadow_ambient * scene_floor_ambient_light.rgb
+		* mix(1.0, canopy_floor_sky_transmission, 1.0 - pow(1.0 - forest_cover, 2.0)), 1.0);
 	RADIANCE = vec4(0.0, 0.0, 0.0, 1.0);
-	EMISSION = color * ground_shadow_ambient * scene_floor_ambient_light.rgb
-		* mix(1.0, canopy_floor_sky_transmission, 1.0 - pow(1.0 - forest_cover, 2.0));
 	grass_cloud_sun = weather_cloud_sun((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
 	if (vegetation_brush_enabled) {
 		// The root is constant along each blade. Fragment position gives the edge a derivative.

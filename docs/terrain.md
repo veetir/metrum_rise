@@ -120,6 +120,16 @@ reuses the dawn fixture and selects the road or yard for measurement through
 `road-refactor.before` or `site-refactor.before`; all other command flags above remain the
 same.
 
+## Contact shadow (RENDER-95)
+
+Where things meet, a wall on its yard or a rock on the forest floor, the engine's SSAO darkens the
+ambient and `SSAO_LIGHT_AFFECT` of the direct light (`SSAO_*` in `scene_lighting.gd`, 2026-12-22).
+The terrain, grass and site ground used to emit their ambient floor, which SSAO cannot reach. They
+now hand the same amount to the engine as `IRRADIANCE`: stills with SSAO off match the emitted
+floor. Intensity was chosen from paired stills of a street, a forest floor and a lake: 1.6 was
+invisible, 3 faint, 6 drew a halo round pale walls. The water's mirror keeps SSAO off. The frame
+cost is unmeasured.
+
 ## Shadow fill — RENDER-86
 
 Measured 2026-12-15 from overhead stills of the rock heath: a shadow kept 0.09-0.12 of the
