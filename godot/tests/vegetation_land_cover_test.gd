@@ -61,7 +61,11 @@ func _run() -> void:
 	for key in keys:
 		var material := ShaderMaterial.new()
 		material.shader = TerrainScript.TERRAIN_SHADER
-		terrain.patches[key] = {"material": material, "land_cover": {}, "spare_land_cover": {}}
+		# As a built patch: its node and the empty cover it draws until its own lands.
+		var node := MeshInstance3D.new()
+		terrain.add_child(node)
+		terrain.patches[key] = {"key": key, "node": node, "material": material,
+			"land_cover": terrain._empty_land_cover_stage(), "spare_land_cover": {}}
 	# A patch without a current land cover asks for it and stages nothing until it lands.
 	_expect(terrain._stage_patch_land_cover(keys[0], terrain.patches[keys[0]]).is_empty(), "a stale land cover must wait for its job")
 	_expect(await _settle(terrain, simulation), "initial coverage must land")
