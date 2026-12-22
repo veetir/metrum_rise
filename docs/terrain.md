@@ -1359,15 +1359,18 @@ the temporal upscaler at half scale, the same trees in both columns:
 |---|---:|---:|---:|---:|
 | forest hill, still | `30.8`-`31.3 ms` | `28.9 ms` | `-2.46 M` | `+1180` |
 | lakeside, still | `30.0 ms` | `29.1 ms` | `-1.38 M` | `+668` |
-| forest hill, pan at 24 m/s, median (two runs) | `30.0`, `30.0` | `28.3`, `28.1` | | |
-| forest hill, pan, frames over 33.3 ms | 11, 16 | 11, 10 | | |
-| forest hill, zoom from 150 m, median | `29.7`, `30.1` | `28.4`, `28.3` | | |
-| forest hill, zoom, frames over 33.3 ms | 16, 22 | 24, 27 | | |
-| lakeside, pan and zoom, frames over 33.3 ms | 1, 2, 0, 0 | 0, 0, 0, 1 | | |
+| forest hill, pan at 24 m/s, median (two runs) | `31.4`, `31.6` | `30.0`, `30.0` | | |
+| forest hill, pan, frames over 33.3 ms | 59 of 234, 68 of 244 | 21, 27 of 263 | | |
+| forest hill, zoom from 150 m, median | `28.0`, `27.9` | `27.3`, `27.3` | | |
+| forest hill, zoom, frames over 33.3 ms | 5, 5 of 290 | 15, 17 of 295 | | |
+| lakeside, pan, median | `30.7`, `30.8` | `29.8`, `29.8` | | |
+| lakeside, zoom, median | `27.8`, `27.8` | `27.4`, `27.6` | | |
 
 The saving is trees that a 128 m patch submitted at a level their own distance hides. The cost
-is draws, and a few more long frames in the zoom, where the 95th percentile rises by about 3 ms
-while the 99th falls. A grid of 6 saved about a fifth of it. The forest hill holds 2,108 pool slots
+is draws, and a few more long frames in the forest zoom, where the 95th percentile rises by one to
+two milliseconds. A timing driver that moves `CameraNode` itself measures none of this: the
+stream follows the position that node publishes from its own moves, so the paths run on a plain
+`Camera3D`. A grid of 6 saved about a fifth of it. The forest hill holds 2,108 pool slots
 against 1,194 to 1,331, so the pool's limit doubled to 6,144.
 
 ### The level match test clears the cloud deck (2026-10-29)

@@ -246,7 +246,7 @@ The graded ground's material edges and road seams no longer flicker from frame t
 (`RENDER-38`, fixed 2026-11-12): their shading is defined at the edges, which keeps the 30k
 city's stills byte-identical run to run again, at the control's GPU and frame time.
 
-Graded terrain now stays visible with FSR 2 (any render scale below Native, on every platform):
+Graded terrain now stays visible with a temporal upscaler (any render scale below Native, on every platform):
 complete cell-buffer publication fixes `TERRAIN-10`, reproduced and verified under Metal,
 Vulkan/MoltenVK and Linux Vulkan, without slowing streaming or setup
 ([terrain renderer contract](terrain.md#godot-tile-renderer)).
@@ -2745,7 +2745,7 @@ reopening requires a current reproduction, not an assumption that the old geomet
   vertices took dry terrain height. Water now stays flat at its level and terrain forms the
   shoreline. See [`terrain.md`](terrain.md).
 
-- Options → Graphics gains V-Sync, Show FPS (top-right readout), Max FPS, Render scale (FSR 2),
+- Options → Graphics gains V-Sync, Show FPS (top-right readout), Max FPS, Render scale (MetalFX temporal where the GPU has it, else FSR 2),
   Shadows and View distance, applied live and persisted in `user://settings.cfg`. They replace
   the `METRUM_GFX` preset environment variable and its F8-F11 hotkeys. Low shadows, reduced view
   distance and 67% render scale together take the Kuopio overview from `11.8` to `8.8 ms` on an
