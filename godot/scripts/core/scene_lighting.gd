@@ -134,6 +134,8 @@ var _day_sample := DayCycleConfig.create_sample()
 var _preview_day := -1
 var _pinned_day_fraction := -1.0
 static var _sky_view: ImageTexture
+# Whether the lakes hold `_sky_view`: it never changes, so it is bound once.
+static var _water_sky_bound := false
 var _sky_applied_elevation_deg := INF
 var _sky_applied_azimuth_deg := INF
 var _sky_applied_coverage := INF
@@ -488,7 +490,10 @@ func _apply_water_sky(sample: DayCycleConfig.Sample, share: float) -> void:
 		sample.haze, share))
 	if share <= 0.0:
 		return
-	RenderingServer.global_shader_parameter_set("scene_sky_view", _sky_view_texture())
+	# Setting a texture global rebuilds every material that reads it, so not every frame.
+	if not _water_sky_bound:
+		_water_sky_bound = true
+		RenderingServer.global_shader_parameter_set("scene_sky_view", _sky_view_texture())
 	RenderingServer.global_shader_parameter_set("scene_sky_gain", Vector4(
 		sample.sky_gain.x, sample.sky_gain.y, sample.sky_gain.z, sample.sky_radiance_scale))
 	RenderingServer.global_shader_parameter_set("scene_sky_twilight", sample.twilight)
