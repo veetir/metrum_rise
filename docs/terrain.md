@@ -122,13 +122,11 @@ same.
 
 ## Contact shadow (RENDER-95)
 
-Where things meet, a wall on its yard or a rock on the forest floor, the engine's SSAO darkens the
-ambient and `SSAO_LIGHT_AFFECT` of the direct light (`SSAO_*` in `scene_lighting.gd`, 2026-12-22).
-The terrain, grass and site ground used to emit their ambient floor, which SSAO cannot reach. They
-now hand the same amount to the engine as `IRRADIANCE`: stills with SSAO off match the emitted
-floor. Intensity was chosen from paired stills of a street, a forest floor and a lake: 1.6 was
-invisible, 3 faint, 6 drew a halo round pale walls. The water's mirror keeps SSAO off. The frame
-cost is unmeasured.
+Tried and taken out on 2026-12-22 for its cost. The engine's SSAO (radius 3 m, intensity 4.5) seated
+houses and hedges on the ground, but took 1.8 ms of a 30.5-30.9 ms frame on an M2 Pro, fullscreen at
+half render scale, and put pans over 33.3 ms. Its lowest quality saved only 0.14 ms of that.
+The terrain, grass and site ground hand their ambient floor to the engine as `IRRADIANCE` since
+then, where they used to emit it: the same picture, and an occlusion pass can reach it.
 
 ## Shadow fill — RENDER-86
 
@@ -30130,7 +30128,7 @@ shore to the overview:
   beds' mean cover. Its `BED_*` constants and hash mirror `understory_floor.gd`;
   `shore_float_wind_test.gd` compares them. The window's last 256 m fade it out.
   Left (2026-12-22 stills): from about 40 m up the impostors, 32 texels a view, read as solid tufts.
-  The frame cost of the denser lattice and its shadows is unmeasured.
+  The denser lattice and its shadows cost no measurable frame time at a lake and a forest shore.
 - revisions: a chunk whose biome grid holds water keys its floor revision over the field's
   512 m reach, so a water edit within it rebuilds the chunk's beds.
 
