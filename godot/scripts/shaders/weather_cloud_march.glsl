@@ -135,8 +135,8 @@ float fair_crown() {
 	return mix(0.16, 0.52, smoothstep(0.0, 0.47, params.clouds.z));
 }
 
-// Cloud density at a point, 0 to 1. `detail` adds the erosion read.
-float cloud_density(vec3 p, float lod, bool detail, vec3 regional, float ceiling) {
+// Cloud density at a point, 0 to 1. `detail` adds the erosion read; `gain` steepens the edge.
+float cloud_density(vec3 p, float lod, bool detail, vec3 regional, float ceiling, float gain) {
 	float height = (p.y - CLOUD_BASE_M) / CLOUD_THICKNESS_M;
 	if (height <= 0.0 || height >= ceiling) {
 		return 0.0;
@@ -185,7 +185,6 @@ float cloud_density(vec3 p, float lod, bool detail, vec3 regional, float ceiling
 	float layer = local * (0.32 + 0.68 * shape);
 	float density = mix(broken, layer, closed);
 	// The steepening comes after the erosion, which needs the soft edge to bite into.
-	float gain = mix(2.6, 1.0, closed);
 	if (density <= 0.0 || !detail || closed >= 1.0) {
 		return min(density * gain, 1.0) * rise;
 	}
@@ -209,14 +208,17 @@ float cloud_phase(float mu, float scale) {
 		henyey_greenstein(mu, 0.72 * scale), 0.78);
 }
 
-// Optical depth from `p` towards the sun, read from the body noise only.
-float sun_optical_depth(vec3 p, vec3 sun, float lod, vec3 regional, float ceiling) {
+// Optical depth from `p` towards the sun, read from the body noise only. Its `gain`
+// is lower than the view's: a low sun's path runs along the flat base, and at full density that
+// was opaque to every scattering order, which left the undersides a flat grey.
+float sun_optical_depth(vec3 p, vec3 sun, float lod, vec3 regional, float ceiling,
+		float gain) {
 	float depth = 0.0;
 	float previous = 0.0;
 	const float DISTANCES[6] = float[](40.0, 110.0, 220.0, 380.0, 620.0, 1000.0);
 	for (int i = 0; i < 6; i++) {
 		float d = DISTANCES[i];
-		depth += cloud_density(p + sun * d, lod, false, regional, ceiling) * (d - previous);
+		depth += cloud_density(p + sun * d, lod, false, regional, ceiling, gain) * (d - previous);
 		previous = d;
 	}
 	return depth;
@@ -272,6 +274,8 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 	// bound all columns, so no higher sample can contribute. Retain the
 	// original step spacing, jitter and LOD below this bound.
 	float ceiling = mix(fair_crown(), mix(0.54, 1.0, smoothstep(2.5, 4.0, params.clouds.w)), deck);
+	float gain = mix(2.6, 1.0, deck);
+	float sun_gain = mix(1.4, 1.0, deck);
 	float sigma_scale = EXTINCTION_PER_M * params.clouds.w;
 	// A closed deck is lit from above, so it greys and a storm darkens.
 	vec3 neutral = vec3(dot(params.shade.rgb, vec3(0.2126, 0.7152, 0.0722)));
@@ -300,7 +304,7 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 			break;
 		}
 		vec3 regional = weather_region(p.xz);
-		float density = cloud_density(p, lod, fine, regional, ceiling);
+		float density = cloud_density(p, lod, fine, regional, ceiling, gain);
 		if (density <= 0.0) {
 			continue;
 		}
@@ -311,10 +315,15 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 		// By moonlight sun_light is zero, so its six density samples are skipped; the branch is
 		// the same for every texel.
 		if (params.sun.w > 0.0) {
-			float light_depth = sun_optical_depth(p, sun, lod, regional, ceiling) * sigma_scale;
+			float light_depth = sun_optical_depth(p, sun, lod, regional, ceiling, sun_gain)
+				* sigma_scale;
 			// Three scattering orders reuse one optical path, halving extinction per order.
 			vec3 transmission = exp(-light_depth * vec3(1.0, 0.5, 0.25));
-			luminance += sun_light * dot(phase, transmission);
+			// Light scattered many times diffuses through, falling with depth rather than
+			// exponentially, and has lost its direction. It fills the shaded side with the sun's
+			// colour; a closed deck has its own balance.
+			float diffused = 0.6 * (1.0 - deck) * (1.0 - transmission.z) / (1.0 + 0.3 * light_depth);
+			luminance += sun_light * (dot(phase, transmission) + diffused);
 		}
 		float step_transmittance = exp(-sigma * step_m * span);
 		// Energy-conserving integration of the luminance over the step.

@@ -25847,6 +25847,12 @@ in clear; the frame time is not measured. Closed decks keep their shape. In the 
 clouds' opacity follows their ground shadow more closely (correlation 0.68 to 0.80). The shadow
 is cast from a fifth of the way up the slab instead of 0.3, as the mass now sits lower.
 
+At a low sun the light's path runs sideways through that flat base, and at the view's density no
+scattering order survived it, so evening undersides were flat grey slabs. The path to the sun now
+takes a gentler edge (gain 1.4 against the view's 2.6), and light scattered many times is a term
+that falls with depth as `1 / (1 + 0.3 depth)` rather than exponentially, in the sun's colour. It
+reuses the optical depth already read; closed decks do not take it.
+
 ### Summer looks (RENDER-93)
 
 2026-12-21. Tools > Looks and stills share the same seven entries in
