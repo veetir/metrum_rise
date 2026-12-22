@@ -284,6 +284,11 @@ void vertex() {
 		forest_cover *= 1.0 - mown;
 		root_share *= mix(1.0, 0.43 + 0.57 * growth.b, meadow);
 		root_share = mix(root_share, 0.83 + 0.17 * care, mown) * (1.0 - growth.a * 0.67);
+		// No grass on a beach (VEG-58); at its back the blades thin out in tufts over the sand.
+		float sand = 1.0 - textureLod(grass_care, land_uv, 0.0).a;
+		if (sand > 0.0) {
+			root_share *= 1.0 - smoothstep(0.26, 0.60, sand - 0.34 * (noise2d(xz * 0.9) - 0.5));
+		}
 		if (land.a < 0.10) floor_ground *= 1.0 - max(mown, margin);
 		keep = cell_random(cell, 347u + part_salt) >= floor_ground && natural > 0.99
 			// Dry where the water as drawn does not reach: the bilinear depth is above zero over
