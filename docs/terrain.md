@@ -754,6 +754,13 @@ levels merged in one mesh, switched per plant at 40 m and 120 m over a 1.2 times
 last or the last level per patch (`set_vegetation_scatter_detail`). Placement, ranges and the
 missing shadow are the cards'.
 
+In the open under a cloud both forms take the grass's ambient (`GROUND_SHADOW_AMBIENT` times
+`scene_floor_ambient_light`, over twice the environment ambient plants take) instead of the
+engine's: with the sun gone it is all their light, and they stood nearly black in a meadow lit by
+the other. The share is `1 - cloud sun`, and falls to nothing as the crown cover averaged over 40 m rises
+from `OPEN_COVER` to `FOREST_COVER`; their near batches carry that mean in the instance custom
+lane, where the trees carry their closure. Sunlit and forest plants keep their look.
+
 | Form | Height | Triangles by level |
 |---|---:|---:|
 | spruce sapling: leader shoot, six yearly whorls with bare stem between, 14.5 mm needles | `1.6 m` | `358 / 134 / 46` |

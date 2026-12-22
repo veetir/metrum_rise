@@ -12,11 +12,24 @@
 #include "res://scripts/shaders/terrain_stroke_change.gdshaderinc"
 
 const float SCATTER_FADE = 1.2;
+// Crown cover averaged over 40 m (the instance custom lane) at which a plant stops standing in
+// the open, and at which the crowns have taken all of the open's extra sky.
+const float OPEN_COVER = 0.05;
+const float FOREST_COVER = 0.20;
+
+// The ambient of the ground around the plant (SceneLighting.GROUND_SHADOW_AMBIENT), which grass
+// and terrain light themselves with; it is over twice the engine's own ambient.
+uniform float ground_shadow_ambient = 0.5;
+global uniform vec4 scene_floor_ambient_light : source_color;
 
 varying float canopy_light;
 varying float shadow_keep;
 varying flat vec2 keeps;
 varying flat float cloud_sun;
+// Ambient the plant takes in place of the engine's (rgb), and the share of it (a). Under a cloud
+// in the open the sky is its only light, as the grass's, so it takes the grass's ambient; in
+// sunlight and under crowns it keeps the engine's, which its colours are calibrated to.
+varying flat vec4 open_sky;
 
 void vertex() {
 	vec3 origin = MODEL_MATRIX[3].xyz;
@@ -30,6 +43,8 @@ void vertex() {
 	keeps = keeps.x <= 0.5 && 0.5 < keeps.y ? vec2(0.0, 2.0) : vec2(1.0);
 #endif
 	cloud_sun = vegetation_cloud_sun(origin);
+	open_sky = vec4(ground_shadow_ambient * scene_floor_ambient_light.rgb,
+		(1.0 - cloud_sun) * (1.0 - smoothstep(OPEN_COVER, FOREST_COVER, INSTANCE_CUSTOM.x)));
 	float gust;
 	VERTEX += vegetation_wind_offset(origin.xz, COLOR.a, weather_wind.x, distance_m, VIEWPORT_SIZE, gust);
 	canopy_light = vegetation_canopy_shade(origin.xz, distance_m, CANOPY_BASE_TOP_M);

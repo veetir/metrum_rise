@@ -12,6 +12,7 @@ void fragment() {
 	ALBEDO = foliage_colour(COLOR.rgb * texture(bark_albedo, UV).rgb / bark_mean) * canopy_light;
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
+	IRRADIANCE = open_sky;
 }
 
 void light() {
