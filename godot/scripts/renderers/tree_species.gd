@@ -499,6 +499,7 @@ static func _scatter_material_pair(form: String, info: Dictionary) -> Array:
 		cards.set_shader_parameter("leaf_mean", Vector3(info.leaf_mean[0], info.leaf_mean[1], info.leaf_mean[2]))
 		cards.set_shader_parameter("leaf_depth_mean", info.leaf_depth_mean)
 		for material in [wood, cards]:
+			material.set_shader_parameter("ground_shadow_ambient", SceneLightingConfig.GROUND_SHADOW_AMBIENT)
 			_apply_canopy_shading(material)
 			_apply_wind_visibility(material)
 			_canopy_materials.append(material)

@@ -21,6 +21,7 @@ void fragment() {
 		/ leaf_mean);
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
+	IRRADIANCE = open_sky;
 	BACKLIGHT = vegetation_backlight(COLOR.rgb) * canopy_light;
 	float threshold = vegetation_dither_threshold(
 		vegetation_dither_pixel(FRAGCOORD.xy, PROJECTION_MATRIX, VIEWPORT_SIZE));

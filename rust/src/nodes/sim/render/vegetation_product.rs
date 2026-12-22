@@ -6,9 +6,9 @@
 //! share the resulting transform.
 //!
 //! A batch is one `MultiMesh` of the patch: the near level of one species variant (transform,
-//! tint and, for canopy trees, the stand closure), the distant impostors of one canopy species
-//! (transform, then the variant layer with the stand closure and the tint), its shadow caster
-//! (the same buffer), the distant boxes of one hedge kind, or a garden tree member's far tier
+//! tint and, for canopy trees, saplings and junipers, the stand closure), the distant impostors of
+//! one canopy species (transform, then the variant layer with the stand closure and the tint), its
+//! shadow caster (the same buffer), the distant boxes of one hedge kind, or a garden tree member's far tier
 //! (its near batch's buffer, `VEG-41` round V41b). Each batch carries its bounds and
 //! its visibility range: the shared bounds every level of one canopy species measures its range
 //! from, which `_share_patch_bounds` used to compute from the nodes.
@@ -331,7 +331,7 @@ struct Placed {
     // Basis rows and origin, in the MultiMesh row layout.
     rows: [f32; TRANSFORM_FLOATS],
     tint: [f32; 3],
-    // Stand closure, canopy only.
+    // Stand closure of a tree or mean crown cover of a sapling, where [`carries_closure`].
     closure: f64,
 }
 
@@ -522,8 +522,10 @@ fn place(inputs: &ProductInputs, garden_first: usize, placed: &mut Vec<Placed>) 
                 instance_tint(seed),
             )
         };
-        let closure = match (&cover, species < CANOPY_SPECIES) {
-            (Some(cover), true) => cover.closure(rows[3], rows[11]),
+        // A sapling carries the plain mean: its own ramp starts below a stand's gate.
+        let closure = match &cover {
+            Some(cover) if species < CANOPY_SPECIES => cover.closure(rows[3], rows[11]),
+            Some(cover) if carries_closure(species, variant) => cover.mean(rows[3], rows[11]),
             _ => 0.0,
         };
         placed.push(Placed {
@@ -543,6 +545,12 @@ pub(crate) fn scattered_bush_pin(x: f32, z: f32) -> Option<u8> {
     let seed = i64::from(hash_vector2(x, z));
     let variant = appearance_variant(BUSH, usize::MAX, seed);
     matches!(variant, 4 | 5).then_some(variant as u8 + 1)
+}
+
+// Whether a near instance carries the stand around it: a tree its closure, a sapling or juniper
+// the mean crown cover, which takes its open sky (scatter_plant.gdshaderinc).
+fn carries_closure(species: usize, variant: usize) -> bool {
+    species < CANOPY_SPECIES || (species == BUSH && SCATTER_VARIANTS.contains(&variant))
 }
 
 fn appearance_variant(species: usize, pinned_variant: usize, seed: i64) -> usize {
@@ -743,8 +751,14 @@ impl<'a> CoverSampler<'a> {
         }
     }
 
-    // O(1).
+    // The mean gated as a closed stand. O(1).
     fn closure(&self, x: f32, z: f32) -> f64 {
+        let c = self.mean(x, z);
+        c * smoothstep_f64(STAND_OPEN_COVER, STAND_CLOSED_COVER, c)
+    }
+
+    // Crown cover averaged over 40 m, 0 to 1. O(1).
+    fn mean(&self, x: f32, z: f32) -> f64 {
         let StandCover {
             bytes,
             width,
@@ -770,12 +784,11 @@ impl<'a> CoverSampler<'a> {
                 .get((row * width + column) as usize)
                 .map_or(0.0, |&b| f64::from(b))
         };
-        let c = lerp_f64(
+        lerp_f64(
             lerp_f64(byte(z0, x0), byte(z0, x1), fx),
             lerp_f64(byte(z1, x0), byte(z1, x1), fx),
             fz,
-        ) / 255.0;
-        c * smoothstep_f64(STAND_OPEN_COVER, STAND_CLOSED_COVER, c)
+        ) / 255.0
     }
 }
 
@@ -856,17 +869,17 @@ impl VegetationProduct {
         self.batches.push(batch);
     }
 
-    // One near variant: transform, tint and, for a canopy tree, its stand closure.
+    // One near variant: transform, tint and, where [`carries_closure`], its stand closure.
     fn push_near(&mut self, species: usize, variant: usize, members: &[u32], placed: &[Placed]) {
-        let canopy = species < CANOPY_SPECIES;
-        let stride = TRANSFORM_FLOATS + 4 + if canopy { 4 } else { 0 };
+        let closure = carries_closure(species, variant);
+        let stride = TRANSFORM_FLOATS + 4 + if closure { 4 } else { 0 };
         let mut buffer = self.next_buffer();
         buffer.reserve(members.len() * stride);
         for &index in members {
             let p = &placed[index as usize];
             buffer.extend_from_slice(&p.rows);
             buffer.extend_from_slice(&[p.tint[0], p.tint[1], p.tint[2], 1.0]);
-            if canopy {
+            if closure {
                 buffer.extend_from_slice(&[p.closure as f32, 0.0, 0.0, 0.0]);
             }
         }
@@ -877,7 +890,7 @@ impl VegetationProduct {
             proxy: false,
             count: members.len() as u32,
             colors: true,
-            custom: canopy,
+            custom: closure,
             buffer: self.buffer_count,
             mesh_bounds: Aabb::default(),
             shared_bounds: Aabb::default(),

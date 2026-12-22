@@ -463,3 +463,35 @@ fn scattered_bush_preserves_every_original_middle_layer_pick() {
     }
     assert!(seen.into_iter().all(|v| v));
 }
+
+#[test]
+fn saplings_and_junipers_carry_the_mean_crown_cover_around_them() {
+    // One plant under a closed stand and one in the open, per variant; the floor's own bushes
+    // take no lane.
+    let mut data = Vec::new();
+    for pin in [1.0f32, 5.0, 6.0] {
+        for x in [10.0, 90.0] {
+            data.extend_from_slice(&[x, 0.0, 10.0, 0.0, 1.0, BUSH as f32 + pin * 4.0]);
+        }
+    }
+    let bytes = [51u8, 51, 0, 0, 51, 51, 0, 0];
+    let mut input = inputs(&data, true);
+    input.cover = Some(StandCover {
+        bytes: &bytes,
+        width: 4,
+        height: 2,
+        bounds: [0.0, 0.0, 100.0, 50.0],
+    });
+    with_product(&input, &catalogue(), |product| {
+        for batch in product.batches.iter().filter(|b| b.species == BUSH as u8) {
+            let buffer = product.buffer(batch.buffer);
+            let scattered = SCATTER_VARIANTS.contains(&usize::from(batch.variant));
+            assert_eq!(batch.custom, scattered);
+            assert_eq!(buffer.len(), 2 * if scattered { 20 } else { 16 });
+            if scattered {
+                assert!((buffer[16] - 0.2).abs() < 1e-4 && buffer[36] == 0.0, "{} {}", buffer[16], buffer[36]);
+            }
+        }
+        assert_eq!(product.batches.iter().filter(|b| b.custom && b.species == BUSH as u8).count(), 2);
+    });
+}
