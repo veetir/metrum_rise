@@ -152,8 +152,8 @@ float weather_cloud_shadow(vec3 world_position, float footprint_m) {
 			|| world_position.y >= WEATHER_CLOUD_ALTITUDE_M) {
 		return 1.0;
 	}
-	// Cast from a third of the way up, where a typical cloud's mass sits.
-	float separation = WEATHER_CLOUD_ALTITUDE_M + WEATHER_CLOUD_THICKNESS_M * 0.3
+	// Cast from a fifth of the way up, where a typical cloud's mass sits.
+	float separation = WEATHER_CLOUD_ALTITUDE_M + WEATHER_CLOUD_THICKNESS_M * 0.2
 		- world_position.y;
 	vec2 p = world_position.xz + sun.xz * separation / sun.y;
 	float transmission;
