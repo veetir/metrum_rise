@@ -174,9 +174,13 @@ func run():
 			assert(main["visible"])
 			# Only the near band carries instance colours; see the renderer's distant level.
 			assert(batch["colors"] == (lod == 0))
-			# The distant level carries form and tint, and a near canopy tree its stand closure.
+			# The distant level carries form and tint, a near canopy tree its stand closure, and a
+			# scattered sapling or juniper the crown cover around it.
+			var scattered: bool = species == Species.BUSH \
+				and int(batch["variant"]) >= Species.SCATTER_FIRST_VARIANT \
+				and int(batch["variant"]) < Species.LANDSCAPE_FIRST_VARIANT
 			assert(batch["custom"] == (lod == 2 or (lod == 0
-				and (species == Species.CONIFER or species == Species.BROADLEAF))))
+				and (species == Species.CONIFER or species == Species.BROADLEAF or scattered))))
 			resident += int(batch["count"])
 			var variant: int = batch["variant"]
 			# The understory staggers its cutoff by variant. A canopy range reaches past the
