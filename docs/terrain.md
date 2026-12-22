@@ -240,7 +240,11 @@ is `GameSettings.GRASS_ENABLED`; there is no saved simulation state and no graph
   shader runs for every cell of the window whether its cards draw or not, and a 301-cell window
   cost `1.4-2.4 ms` everywhere, the overview included, where no blade was visible. A near layer
   of 0.5 m cells within 24 m, with its own hash salt, fades out over 14-22 m (`grass.gd`
-  `NEAR_*`). Integer world-cell hashes select roots, height and angle; crossing a camera cell
+  `NEAR_*`). Since 2026-12-22 the window submits only the cells in the box round what the camera
+  can see (`_view_extent`, 6 m wider; the whole window when the view holds the point straight
+  below), and the vertex shader drops a card outside the view (`card_in_view`) before its
+  mask and colour reads. The picture is the same. M2 Pro, 3456 x 2168 at half scale: Valkeinen
+  lake `29.20 -> 27.46 ms`, a forest lakeside `28.82 -> 28.12 ms`. Integer world-cell hashes select roots, height and angle; crossing a camera cell
   changes instance addresses, never a retained card's world position. Up to four MultiMeshes a
   layer bind the terrain patches the window touches. Boundary cells are submitted on both sides
   and a half-open world-root test chooses one patch, so cells do not duplicate or disappear at a

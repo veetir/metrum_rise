@@ -149,6 +149,25 @@ vec3 surface_at(vec2 patch_uv, vec2 height_uv) {
 			height_at(height_uv + vec2(0.0, texel.y)) - height_at(height_uv - vec2(0.0, texel.y))) / (2.0 * terrain_cell_m));
 }
 
+// Reach of a card from its root in metres: the tallest stem with its lean, or the widest fan.
+const float CARD_REACH_M = 3.0;
+// How far roads and sites may cut or raise the ground from the height read for this test.
+const float CARD_GRADE_M = 40.0;
+
+// Whether any of a card at `root` can lie in the view: a test against the frustum's four sides.
+bool card_in_view(vec3 root, mat4 view, mat4 projection) {
+	vec4 eye = view * vec4(root, 1.0);
+	mat4 rows = transpose(projection);
+	vec3 up = view[1].xyz;
+	for (int side = 0; side < 4; side++) {
+		vec4 plane = rows[3] + (side % 2 == 0 ? rows[side / 2] : -rows[side / 2]);
+		if (dot(plane, eye) < -CARD_REACH_M * length(plane.xyz) - CARD_GRADE_M * abs(dot(plane.xyz, up))) {
+			return false;
+		}
+	}
+	return true;
+}
+
 void vertex() {
 	ivec2 cell = ivec2(window_cell) + ivec2(INSTANCE_ID % window_columns, INSTANCE_ID / window_columns);
 	vec2 jitter = vec2(cell_random(cell, 17u), cell_random(cell, 71u)) - 0.5;
@@ -186,8 +205,11 @@ void vertex() {
 	}
 	// No meadow blade drops out with distance; each shrinks into the ground instead. Grain cells
 	// thin out over their own range.
+	// The window of cells runs all round the camera, so many cards stand beside or behind the view:
+	// they end here, before the reads that place, thin and colour a card.
 	bool keep = density > (even ? 0.0 : cell_random(cell, 113u))
-		&& all(greaterThanEqual(patch_uv, vec2(0.0))) && all(lessThan(patch_uv, vec2(1.0)));
+		&& all(greaterThanEqual(patch_uv, vec2(0.0))) && all(lessThan(patch_uv, vec2(1.0)))
+		&& card_in_view(root_position, VIEW_MATRIX, PROJECTION_MATRIX);
 	blade_near = density;
 	blade_tone = 0.5;
 	meadow = 0.0;

@@ -32,6 +32,8 @@ const NEAR_LAYER_SALT := 1
 const FAR_CELL_M := 2.0
 const FAR_RADIUS_M := 150.0
 const FAR_WINDOW_CELLS := 151
+# Kept round the cells the view can show: a card's own reach and the camera's move in a frame.
+const VIEW_MARGIN_M := 6.0
 const MASK_SIZE := 1024
 const PATCH_SLOTS := 4
 # Copy bindings, never images. Changes include water uploads, crown edits and pooled materials.
@@ -168,6 +170,7 @@ func _process(_delta: float) -> void:
 	var first_key := Vector2i(((center - Vector2.ONE * far_reach + world_size * 0.5) / span).floor())
 	var near_reach := sqrt(maxf(NEAR_RADIUS_M * NEAR_RADIUS_M - height * height, 0.0))
 	var near_half_cells := mini(int(ceil(near_reach / NEAR_CELL_M)), (NEAR_WINDOW_CELLS - 1) / 2)
+	var view := _view_extent(camera)
 	for slot in PATCH_SLOTS:
 		var key := first_key + Vector2i(slot % 2, slot / 2)
 		var patch: Dictionary = _terrain.patches.get(key, {})
@@ -207,31 +210,70 @@ func _process(_delta: float) -> void:
 		var outer_index := 2 * PATCH_SLOTS + slot
 		_set_binding(outer_index, &"far_radius_m", far_radius)
 		_place_layer(outer_index, source, terrain_material, patch_min, patch_size, mask_bounds,
-			center, FAR_CELL_M, far_half)
+			center, FAR_CELL_M, far_half, view, far_reach)
 		if _draws[slot].visible:
 			_place_layer(slot, source, terrain_material, patch_min, patch_size, mask_bounds,
-				center, CELL_M, half_cells)
+				center, CELL_M, half_cells, view, reach)
 		if _near_draws[slot].visible:
 			_place_layer(PATCH_SLOTS + slot, source, terrain_material, patch_min, patch_size,
-				mask_bounds, center, NEAR_CELL_M, near_half_cells)
+				mask_bounds, center, NEAR_CELL_M, near_half_cells, view, near_reach)
+
+# The box, in ground directions times a layer's reach, around what `camera` can see of the ground
+# about it: x and y (world x and z) from -1 to 1. The window runs all round the camera, and a cell
+# outside the view costs its vertices all the same. The whole box where the view holds the point
+# straight below or above, whose corners' directions do not bound it.
+static func _view_extent(camera: Camera3D) -> Rect2:
+	var whole := Rect2(-1.0, -1.0, 2.0, 2.0)
+	if camera.projection != Camera3D.PROJECTION_PERSPECTIVE:
+		return whole
+	var size := camera.get_viewport().get_visible_rect().size
+	var forward := -camera.global_basis.z
+	var heading := Vector2(forward.x, forward.z)
+	if heading.length_squared() < 1.0e-4:
+		return whole
+	heading = heading.normalized()
+	var left := 0.0
+	var right := 0.0
+	for corner: Vector2 in [Vector2.ZERO, Vector2(size.x, 0.0), Vector2(0.0, size.y), size]:
+		var ray := camera.project_ray_normal(corner)
+		var along := Vector2(ray.x, ray.z)
+		# A corner past the vertical, or near it, may put the point straight below in the view.
+		if along.dot(heading) <= 0.05:
+			return whole
+		var turn := heading.angle_to(along)
+		left = minf(left, turn)
+		right = maxf(right, turn)
+	# Between the two outermost directions the reach is a full circle's: an axis inside the wedge
+	# reaches its end, the others their nearest edge's.
+	var box := Rect2(Vector2.ZERO, Vector2.ZERO).expand(heading.rotated(left)).expand(heading.rotated(right))
+	for axis: Vector2 in [Vector2.RIGHT, Vector2.DOWN, Vector2.LEFT, Vector2.UP]:
+		var turn := heading.angle_to(axis)
+		if turn >= left and turn <= right:
+			box = box.expand(axis)
+	return box
 
 # Binds one layer's draw (index into _draws then _near_draws and _far_draws) to the part of its window over a
 # patch. Both patches submit a cell straddling their seam; the shader's half-open root test
 # chooses exactly one owner after jitter, so crossing a seam cannot move a card.
 func _place_layer(
 	index: int, source: MeshInstance3D, terrain_material: ShaderMaterial, patch_min: Vector2,
-	patch_size: Vector2, mask_bounds: Vector4, center: Vector2, cell_m: float, half_cells: int
+	patch_size: Vector2, mask_bounds: Vector4, center: Vector2, cell_m: float, half_cells: int,
+	view: Rect2, reach: float
 ) -> void:
 	var draw := _draw_at(index)
 	var first_cell := Vector2i((center / cell_m).floor()) - Vector2i(half_cells, half_cells)
 	var end_cell := first_cell + Vector2i(2 * half_cells + 1, 2 * half_cells + 1)
+	var snapped_center := Vector2(first_cell + Vector2i(half_cells, half_cells)) * cell_m
+	# The cells the view can show. The draw's place and the cells' identities stay the window's.
+	var margin := Vector2.ONE * (VIEW_MARGIN_M + cell_m)
+	first_cell = first_cell.max(Vector2i(((center + view.position * reach - margin) / cell_m).floor()))
+	end_cell = end_cell.min(Vector2i(((center + view.end * reach + margin) / cell_m).ceil()))
 	var begin := first_cell.max(Vector2i((patch_min / cell_m).floor()))
 	var end := end_cell.min(Vector2i(((patch_min + patch_size) / cell_m).ceil()))
 	var counts := (end - begin).max(Vector2i.ZERO)
 	draw.multimesh.visible_instance_count = counts.x * counts.y
 	if counts.x == 0 or counts.y == 0:
 		return
-	var snapped_center := Vector2(first_cell + Vector2i(half_cells, half_cells)) * cell_m
 	draw.position = Vector3(snapped_center.x, 0.0, snapped_center.y)
 	_set_binding(index, &"window_cell", Vector2(begin))
 	_set_binding(index, &"window_columns", counts.x)
