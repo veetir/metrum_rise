@@ -23133,7 +23133,7 @@ and it is not shaded like ground. The variant now takes `backdrop_water_color` a
 `DEEP_WATER_COLOR`, `WATER_FRESNEL_POWER` and `WATER_FRESNEL_STRENGTH`, the constants the water's
 materials take, so the two cannot drift apart. Where a cell lies under water the fragment draws the
 water's opaque terms as a far pixel of the real water draws them (`water.gdshader`): the deep colour
-times one minus the same Schlick Fresnel against the level surface (normal straight up), the engine's
+times one minus the same rough Fresnel (`water_waves.gdshaderinc`) against the level surface, the engine's
 sky ambient and sky reflection left to the engine (`IRRADIANCE` and `RADIANCE` not overridden, as the
 water leaves them; the ground's override them with its authored ambient floor), water's reflectance
 (`SPECULAR` 0.25) and the roughness of its unresolved ripples at the weather's sea state. `light()`
@@ -25218,18 +25218,17 @@ Current deterministic rules:
 - water rendering consumes the visible baseline water field and applies a dark Baltic-blue depth
   tint, reaching its deep-water palette by `3.5 m`; increased shallow opacity prevents submerged
   terrain from turning open water muddy, while shoreline foam, restrained Fresnel/sky response,
-  and procedural wave normals remain presentation only; the wave field uses rotated aperiodic
-  noise octaves with analytic gradients so high camera views do not expose periodic sine bands or
-  an axis-aligned sampling grid
+  and wave normals remain presentation only. The shallows are tea-brown, as humic lakes are; the
+  blue they had drew a bright rim along every shore (`RENDER-94`)
 - water reflection uses Schlick Fresnel with water's `0.02` reflectance from the level surface's
   world-up normal: dark in downward views, near-mirror at grazing angles. Patch triangles face
   away from a camera above them and the material disables culling, so Godot's flipped `NORMAL`
   had lit the lake as a downward-facing surface with Fresnel pinned at its maximum; the shader
   no longer derives lighting from the mesh normal. The engine's specular (`SPECULAR = 0.25`)
   reflects the sky and draws the sun glint; the custom glitter is a faint broadening only
-- five analytic deep-water ripples (`0.9-7.3 m`, around one wind direction, each at its own
-  phase speed) tilt the normal, gated into gusts by the shared gust field (`RENDER-18`) and faded once a wavelength nears
-  the pixel footprint so distant water does not shimmer; half their slope bends the reflection
+- the waves come from a tile redrawn each frame ([Lake waves](#lake-waves-render-94)), faded
+  into roughness as they near the pixel footprint so distant water does not shimmer; 0.6 of
+  their slope bends the reflection
   ray (`WATER-03`). Past a `0.25-1.2 m` footprint that bend hands over to blur of the same
   slope variance, and the blurred reflection is read with two taps stacked vertically: a ripple
   the pixel still shaded but could not resolve as a reflection had bent each pixel's ray onto a
@@ -25785,6 +25784,41 @@ Profiler trace shows runtime glTF parsing of those houses' embedded PNG textures
 `1.15 s` to `2.86 s` on the main thread, with no change to the loaders. Results:
 `benchmark-results/idle/suite/20-pr-*`.
 
+### Lake waves (RENDER-94)
+
+2026-12-22. The lakes had five sine ripples about ten times gentler than wind raises, so a big lake
+was a mirror in a storm and showed the same hatched lines everywhere. Now:
+
+- **Waves** (`water_waves.gd`, `water_wave_tile.gdshader`). One 256² half-float viewport holds the
+  slopes of two tiles, 57 m (waves of 2.2-12 m) and 9.1 m (0.32-2 m), up to 40 waves each, every
+  one crossing its tile a whole number of times and moving at its own deep-water speed. It is
+  redrawn once a frame the wind clock moves, so it stops while paused. Fixed candidates in every
+  direction are weighted by the cosine to the wind and redrawn at each 0.06 rad of turn: a wave
+  never turns, it grows or dies. The water reads the long tile twice, turned and rescaled, to hide
+  its period.
+- **Steepness** (`water_waves.gdshaderinc`, shared with the terrain backdrop's flat water). Cox and
+  Munk's mean square slope, `0.00512` per m/s of wind, at 0.48 of its deviation. Of the variance 24%
+  is always finer than a pixel; the tiles' part joins it as the footprint grows. What is not
+  resolved sets the engine's roughness, the mean Fresnel (Bruneton et al. 2010) and the spread of
+  every reflection.
+- **Shelter** (`water_exposure.gdshader`). One texel per 32 m water cell of `1 - exp(-fetch / 650 m)`,
+  the fetch averaged over five upwind directions, redrawn when the wind turns or the water changes.
+  A pond or lee shore keeps 0.3 of the open lake's slopes, so ponds stay near-mirrors.
+- **Gusts** (`water_ruffle()`). The shared gust field with two finer layers (64 and 32 m cells)
+  makes calm lanes and ruffled patches that drift with the wind.
+- **Reflections**. The mirror's read becomes five taps up and down once the waves spread it past
+  0.012 rad. Clouds come from a 128² panorama blurred by 0.06 rad (`weather_cloud_soften.glsl`,
+  every fourth frame) as the water roughens. Its clouds are dimmed to half: rough water mixes them
+  with the sky between, which the engine reflects from its dimmed radiance map, and at full
+  strength they turned the lake grey.
+- **Wave faces** turned to the eye reflect less and their backs more, most in a strong wind, whose
+  even sky otherwise reflects as a flat sheet.
+- **Shore and rain**. The last 2-10 cm of water drain off the bank and return, with a thin froth
+  only where the wind drives waves ashore. Rain draws rings within a footprint of 0.12 m.
+- **Cost**, not timed: per water pixel three tile reads, one shelter read and two or three gust
+  reads replace twelve hashes and five sine pairs; ruffled pixels add up to four mirror reads and
+  three small panorama reads. Per frame it adds the 256² tile pass.
+
 ### Summer looks (RENDER-93)
 
 2026-12-21. Tools > Looks and stills share the same seven entries in
@@ -26046,14 +26080,13 @@ Weather, clouds and the night sky (`RENDER-16`, `RENDER-17`, `RENDER-20`, `RENDE
   sway and ripple amplitude; and a gust field of 128 m cells carried at the wind's speed (half the
   clouds' drift), which bends trees by 0.6-1.4x and gates the ripples, so gusts cross a forest and
   a lake together. No shader reads `TIME`. Every sway and ripple frequency is rounded to a whole
-  number of cycles per 16,384 s clock wrap, and the broad water noise repeats every 64 cells with
-  its drift rounded to whole periods per wrap, so nothing jumps where the clock wraps. Since
+  number of cycles per 16,384 s clock wrap, so nothing jumps where the clock wraps. Since
   `RENDER-25` the wind turns with the weather: the gust field travels with the air's
   drift wherever it goes, trees, impostors and grass blades bend and lean along
   `weather_wind_direction`, and the ground's wind bands lie across
   whichever world axis the wind is nearer, crossfading within about ten degrees of the
   diagonal. Patterns laid across the whole world keep fixed directions: the trees' and blades'
-  sway phases and the water ripples, since turning a phase across a forest or a lake sweeps its
+  sway phases and the water's waves, since turning a phase across a forest or a lake sweeps its
   far side faster than the wind (a 50 degree turn over an in-game hour moves a ripple 5 km away
   hundreds of radians a second). The wind clock is saved; scenes without a simulation, such as
   the asset editor, run a local one.
@@ -26077,11 +26110,9 @@ Weather, clouds and the night sky (`RENDER-16`, `RENDER-17`, `RENDER-20`, `RENDE
     lean. Leaves turned by a gust show paler undersides: cards and impostors brighten or darken
     by up to 20% with the gust factor (`vegetation_gust_sheen`). A breeze takes none of this:
     its path is the authored one, gated and looked up as before.
-  - *Water*. The ripples take the wind uncapped and grow as the sea state to the 1.5, as a lake's
-    fetch-limited waves steepen with the wind (6.5x in a storm), and in a storm with the gust
-    factor, so gust patches cross the lake as rougher water between calmer lanes. The slope
-    variance of ripples too fine for the pixel is kept as roughness instead of dropped: `2 sigma`
-    widens the scene reflection's blur and `sqrt(sqrt(2) sigma)` sets the engine's roughness.
+  - *Water*. The waves take the wind uncapped ([Lake waves](#lake-waves-render-94)), and in a
+    storm the gust factor too, so gust patches cross the lake as rougher water between calmer
+    lanes.
     Whitecaps (Monahan-law foam caps in 4 m cells) were removed on 2026-10-07: the moving white
     blotches read as a fake texture on a lake.
   - Cost, release, M2 Pro, alternating, saved cameras, three rounds: storm town `21.65 ->

@@ -184,11 +184,6 @@ const float BACKDROP_SKIRT_M = 48.0;
 // WATER_FRESNEL_STRENGTH, the constants the water's materials take).
 uniform vec4 backdrop_water_color : source_color = vec4(0.018, 0.066, 0.092, 0.97);
 uniform vec2 backdrop_water_fresnel = vec2(5.0, 1.0);
-// The water's ripples once a pixel spans them all (water.gdshader's WATER_RIPPLES): their summed
-// slope variance at unit amplitude (half the steepnesses squared) and the mean of their gust gate
-// (0.35 to 1 over the gust field), giving the water's far roughness at the weather's sea state.
-const float BACKDROP_RIPPLE_VARIANCE = 0.0002615;
-const float BACKDROP_RIPPLE_GUST = 0.6;
 // water.gdshader's WATER_MAX_ALPHA: deep water's opacity once its absorption saturates.
 const float BACKDROP_WATER_MAX_ALPHA = 0.98;
 // 1 where the fragment is backdrop water: light() lights it as the water is lit.
@@ -202,6 +197,7 @@ varying float var_cloud_sun;
 #include "res://scripts/shaders/ground_grass.gdshaderinc"
 #include "res://scripts/shaders/weather_clouds.gdshaderinc"
 #include "res://scripts/shaders/weather_wind.gdshaderinc"
+#include "res://scripts/shaders/water_waves.gdshaderinc"
 #include "res://scripts/shaders/grass_wind.gdshaderinc"
 #include "res://scripts/shaders/weather_rain.gdshaderinc"
 #include "res://scripts/shaders/water_reflection.gdshaderinc"
@@ -1387,8 +1383,10 @@ void fragment() {
 			float backdrop_level = var_backdrop_level / max(var_backdrop_wet, 1e-6);
 			if (var_backdrop_wet > 0.0 && backdrop_level > h) {
 				vec3 up_view = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
-				float fresnel = 0.02 + 0.98 * pow(
-					1.0 - clamp(dot(up_view, normalize(-VERTEX)), 0.0, 1.0), backdrop_water_fresnel.x);
+				// The waves of open water in the mean gust, all finer than a far pixel.
+				float sigma = water_wave_sigma() * WATER_MEAN_RUFFLE;
+				float fresnel = water_rough_fresnel(dot(up_view, normalize(-VERTEX)),
+					backdrop_water_fresnel.x, sigma);
 				NORMAL = up_view;
 				float fresnel_mix = clamp(fresnel * backdrop_water_fresnel.y, 0.0, 1.0);
 				// The bed shows through the water's last share of opacity: deep water's absorption
@@ -1397,9 +1395,7 @@ void fragment() {
 				EMISSION = vec3(0.0);
 				IRRADIANCE = vec4(0.0);
 				RADIANCE = vec4(0.0);
-				float sea = clamp(weather_wind.y, 0.0, 4.0);
-				float sigma = sqrt(BACKDROP_RIPPLE_VARIANCE) * BACKDROP_RIPPLE_GUST * sea * sqrt(sea);
-				ROUGHNESS = clamp(max(0.08, sqrt(1.414 * sigma)), 0.05, 0.45);
+				ROUGHNESS = water_wave_roughness(sigma);
 				SPECULAR = 0.25;
 				backdrop_water = 1.0;
 			}

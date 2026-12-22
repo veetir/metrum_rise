@@ -295,6 +295,7 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if _cloud_effect != null:
 		RenderingServer.global_shader_parameter_set("weather_cloud_reflection", null)
+		RenderingServer.global_shader_parameter_set("weather_cloud_reflection_soft", null)
 		RenderingServer.global_shader_parameter_set("weather_cloud_shadow_map", null)
 		RenderingServer.global_shader_parameter_set("weather_cloud_shadow_window", Vector4.ZERO)
 
@@ -630,6 +631,9 @@ func _configure_environment(scene_root: Node) -> void:
 	world_environment.compositor = compositor
 	RenderingServer.global_shader_parameter_set(
 		"weather_cloud_reflection", _cloud_effect.reflection_texture
+	)
+	RenderingServer.global_shader_parameter_set(
+		"weather_cloud_reflection_soft", _cloud_effect.soft_texture
 	)
 	RenderingServer.global_shader_parameter_set(
 		"weather_cloud_shadow_map", _cloud_effect.shadow_texture

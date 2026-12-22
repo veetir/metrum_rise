@@ -2,10 +2,13 @@ shader_type spatial;
 render_mode depth_prepass_alpha, shadows_disabled, cull_disabled;
 
 #include "res://scripts/shaders/weather_clouds.gdshaderinc"
+#include "res://scripts/shaders/weather_cloud_soft.gdshaderinc"
 #include "res://scripts/shaders/weather_wind.gdshaderinc"
 #include "res://scripts/shaders/night_sky.gdshaderinc"
 #include "res://scripts/shaders/sky_atmosphere.gdshaderinc"
 #include "res://scripts/shaders/water_reflection.gdshaderinc"
+#include "res://scripts/shaders/water_waves.gdshaderinc"
+#include "res://scripts/shaders/weather_rain.gdshaderinc"
 
 uniform sampler2D heightmap : repeat_disable, filter_linear; // Heights in metres.
 // Debug view 3 shades terrain height in grey over a ramp of this many metres.
@@ -13,7 +16,7 @@ const float DEBUG_HEIGHT_RAMP_M = 20.0;
 uniform sampler2D watermap : repeat_disable, filter_linear;
 uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_linear_mipmap;
 uniform sampler2D depth_texture : hint_depth_texture, repeat_disable, filter_nearest;
-uniform vec4 shallow_water_color : source_color = vec4(0.10, 0.28, 0.40, 0.62);
+uniform vec4 shallow_water_color : source_color = vec4(0.135, 0.125, 0.085, 0.40);
 uniform vec4 deep_water_color : source_color = vec4(0.018, 0.09, 0.18, 0.90);
 uniform vec4 foam_color : source_color = vec4(0.76, 0.91, 0.96, 0.82);
 uniform vec4 sky_reflection_color : source_color = vec4(0.38, 0.56, 0.72, 1.0);
@@ -23,9 +26,6 @@ uniform float water_deep_color_depth_m = 3.5;
 uniform float water_visibility_m = 1.2;
 uniform float water_fresnel_strength = 0.46;
 uniform float water_fresnel_power = 2.8;
-uniform float water_wave_color_strength = 0.052;
-uniform float water_wave_roughness_strength = 0.024;
-uniform float water_wave_normal_strength = 0.42;
 uniform float water_ripple_strength = 1.0;
 uniform float water_sun_glitter_strength = 0.38;
 uniform float water_refraction_strength = 0.010;
@@ -181,155 +181,104 @@ float hash12(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
 }
 
-// The broad surface noise repeats every WATER_NOISE_PERIOD cells, so its drift, rounded to whole
-// periods per wrap of the wind clock, is continuous through the wrap. 64 cells of the coarsest
-// octave are 11.6 km, and the octaves are rotated against each other, so no repeat shows.
-const float WATER_NOISE_PERIOD = 64.0;
+// The wind's waves: two tiles of slopes, each tens of deep-water waves moving at their own speeds,
+// drawn once a frame (water_waves.gd, `RENDER-94`). RG: waves of 2-12 m, BA: 0.3-2 m, each of unit
+// variance.
+global uniform sampler2D water_wave_map : filter_linear, repeat_enable;
+// Each water cell's shelter from this wind, 0 to 1, over water_exposure_bounds (x, z origin, x, z
+// size): a pond among trees and a lake's lee side stay calm.
+global uniform sampler2D water_exposure_map : filter_linear, repeat_disable;
+global uniform vec4 water_exposure_bounds;
+// Must match TILE_M in water_waves.gd.
+const float WATER_LONG_TILE_M = 57.0;
+const float WATER_SHORT_TILE_M = 9.1;
+// The long tile is read twice, turned and at another scale, so its period never shows as rows.
+const vec2 WATER_LONG_TURN = vec2(0.9063, 0.4226);
+const float WATER_LONG_SCALE = 0.71;
+// Footprints over which a tile's waves hand over from shape to roughness, metres: they would only
+// alias into shimmer past it.
+const vec2 WATER_LONG_FADE_M = vec2(0.8, 4.0);
+const vec2 WATER_SHORT_FADE_M = vec2(0.10, 0.55);
+// Shares of the slope variance: the long tile, the short one, and ripples finer than either, which
+// are always roughness.
+const vec3 WATER_VARIANCE_SHARES = vec3(0.34, 0.42, 0.24);
 
-vec3 value_noise_field(vec2 p) {
-	vec2 cell = floor(p);
-	vec2 local = fract(p);
-	vec2 smooth_local = local * local * (3.0 - 2.0 * local);
-	vec2 smooth_derivative = 6.0 * local * (1.0 - local);
-	float n00 = hash12(mod(cell, WATER_NOISE_PERIOD));
-	float n10 = hash12(mod(cell + vec2(1.0, 0.0), WATER_NOISE_PERIOD));
-	float n01 = hash12(mod(cell + vec2(0.0, 1.0), WATER_NOISE_PERIOD));
-	float n11 = hash12(mod(cell + vec2(1.0, 1.0), WATER_NOISE_PERIOD));
-	float row_0 = mix(n00, n10, smooth_local.x);
-	float row_1 = mix(n01, n11, smooth_local.x);
-	return vec3(
-		mix(row_0, row_1, smooth_local.y),
-		mix(n10 - n00, n11 - n01, smooth_local.y) * smooth_derivative.x,
-		(row_1 - row_0) * smooth_derivative.y
-	);
-}
-
-vec3 water_noise_octave(
-	vec2 world_xz,
-	float scale,
-	vec2 axis,
-	vec2 drift,
-	vec2 offset
-) {
-	vec2 perpendicular = vec2(-axis.y, axis.x);
-	vec2 rotated_world = vec2(dot(world_xz, axis), dot(world_xz, perpendicular));
-	// Whole noise periods per wrap of the wind clock: a step of 1/256 cell per second.
-	float step = WATER_NOISE_PERIOD / WEATHER_WIND_PERIOD_S;
-	vec2 whole_drift = round(drift / step) * step;
-	vec3 field = value_noise_field(rotated_world * scale + whole_drift * weather_wind.x + offset);
-	vec2 world_gradient = (axis * field.y + perpendicular * field.z) * scale;
-	return vec3(field.x, world_gradient);
-}
-
-vec3 water_surface_field(vec2 world_xz) {
-	// Rotated, independently drifting octaves avoid exposing either the source
-	// value-noise cells or an infinite periodic wave train in high camera views.
-	vec3 octave_1 = water_noise_octave(
-		world_xz,
-		0.0055,
-		vec2(0.939693, 0.342020),
-		vec2(0.026, -0.018),
-		vec2(0.0)
-	);
-	vec3 octave_2 = water_noise_octave(
-		world_xz,
-		0.0117,
-		vec2(0.573576, -0.819152),
-		vec2(-0.021, 0.029),
-		vec2(17.4, -9.1)
-	);
-	vec3 octave_3 = water_noise_octave(
-		world_xz,
-		0.0240,
-		vec2(0.258819, 0.965926),
-		vec2(0.017, 0.013),
-		vec2(-31.7, 22.8)
-	);
-	vec3 combined = octave_1 * 0.58 + octave_2 * 0.29 + octave_3 * 0.13;
-	return vec3(combined.x, combined.yz * 7.5);
-}
-
-// Wind ripples: a few deep-water waves around one wind direction. Each moves at its own phase
-// speed, sqrt(g / k), so the pattern changes rather than sliding as one sheet, and fades out once
-// its wavelength nears the pixel footprint, where it would only alias into shimmer. A slow noise
-// field gates them into gusts, leaving calm patches that mirror the shore. The broad noise field
-// above is 40-180 m across and only shades the surface; it never read as waves.
-// The ripples keep this fixed direction while the weather turns the wind: turning a phase laid
-// across the whole lake would sweep its far side faster than the waves move. Whitecaps, which
-// are local, streak along weather_wind_direction.
-const vec2 WATER_WIND_DIRECTION = vec2(0.8, 0.6);
-// Wavelength (m), angle from the wind (rad), steepness (amplitude x wavenumber).
-const vec3 WATER_RIPPLES[5] = {
-	vec3(7.3, 0.0, 0.010),
-	vec3(4.1, 0.62, 0.011),
-	vec3(2.6, -0.55, 0.011),
-	vec3(1.55, 1.05, 0.010),
-	vec3(0.93, -0.9, 0.009)
-};
-
-// Wind speed over the authored fair-weather wind, as the ripples take it. Trees cap theirs at
-// WEATHER_WIND_MAX_STRENGTH because a crown swaying further reads as rubber; water has no such
-// limit, so a storm's 3.5 times reaches the waves.
-const float WATER_MAX_SEA_STATE = 4.0;
-
-float water_sea_state() {
-	return clamp(weather_wind.y, 0.0, WATER_MAX_SEA_STATE);
-}
-
-// `unresolved` returns the slope variance of the ripples too fine for the pixel, `total` that of
-// all of them. Dropping them
-// left a distant lake a mirror in any wind; their variance is roughness instead, which blurs the
-// reflections as real chop does (a slope deviation sigma spreads a reflection by about 2 sigma).
-vec2 water_ripple_slope(vec2 world_xz, float footprint_m, float gust, out float unresolved,
-		out float total) {
-	vec2 slope = vec2(0.0);
-	unresolved = 0.0;
-	total = 0.0;
-	for (int i = 0; i < 5; i++) {
-		vec3 ripple = WATER_RIPPLES[i];
-		float c = cos(ripple.y);
-		float s = sin(ripple.y);
-		vec2 direction = vec2(
-			WATER_WIND_DIRECTION.x * c - WATER_WIND_DIRECTION.y * s,
-			WATER_WIND_DIRECTION.x * s + WATER_WIND_DIRECTION.y * c
-		);
-		float wavenumber = TAU / ripple.x;
-		float phase = wavenumber * dot(direction, world_xz)
-			- weather_wind_omega(sqrt(9.81 * wavenumber)) * weather_wind.x + float(i) * 1.7;
-		float resolved = 1.0 - smoothstep(ripple.x * 0.1, ripple.x * 0.35, footprint_m);
-		slope += direction * (ripple.z * cos(phase) * resolved);
-		// cos^2 averages a half.
-		unresolved += 0.5 * ripple.z * ripple.z * (1.0 - resolved * resolved);
-		total += 0.5 * ripple.z * ripple.z;
+float water_exposure(vec2 world_xz) {
+	if (water_exposure_bounds.z <= 0.0) {
+		return 1.0;
 	}
-	// `gust` is the weather_gust() field that bends the trees, crossing the lake at the wind's speed.
-	// A lake's fetch-limited waves steepen as the wind rises, so they grow faster than it.
-	float sea = water_sea_state();
-	// A breeze's gusts only gate the ripples; a storm's gusts (weather_gust_factor) cross the
-	// lake as patches of rougher, darker water between calmer lulls.
+	return texture(water_exposure_map,
+		(world_xz - water_exposure_bounds.xy) / water_exposure_bounds.zw).r;
+}
+
+// The gusts on the water, a gain on the wave slopes: near 0.2 in a calm lane and up to 1.3 where a
+// gust ruffles it. `gust` is the weather_gust() field that bends the trees; two finer layers fray
+// its patches into cat's paws. Each drifts a whole number of lattice periods per wrap of the air.
+float water_ruffle(vec2 world_xz, float gust) {
+	float paws = weather_gust_layer((world_xz - 0.5 * weather_wind.zw) / 64.0 + vec2(31.0, 87.0));
+	float fine = weather_gust_layer((world_xz - 0.5 * weather_wind.zw) / 32.0 + vec2(153.0, 12.0));
+	float field = 0.45 * gust + 0.35 * paws + 0.20 * fine;
+	// A light air leaves most of the lake smooth; a fresh breeze leaves only lanes.
+	float calm = mix(0.36, 0.18, smoothstep(0.3, 1.6, weather_wind.y));
+	float ruffle = mix(0.2, 1.3, smoothstep(calm, calm + 0.46, field));
 	float storminess = weather_storminess();
-	float gusting = mix(0.35, 1.0, smoothstep(0.3, 0.75, gust));
-	if (storminess > 0.0) {
-		gusting = mix(gusting, weather_gust_factor(gust) / 1.2, storminess);
+	return mix(ruffle, max(ruffle, 0.7) * weather_gust_factor(gust) / 1.1, storminess * 0.7);
+}
+
+// Slope of the water at a point (dh/dx, dh/dz) for a slope deviation `sigma`; `unresolved` returns
+// the variance of the waves too fine for the pixel, `total` that of all of them.
+vec2 water_wave_slope(vec2 world_xz, float footprint_m, float sigma, float long_waves,
+		out float unresolved, out float total) {
+	float variance = sigma * sigma;
+	vec3 share = variance * WATER_VARIANCE_SHARES * vec3(long_waves, 1.0, 1.0);
+	float long_keep = 1.0 - smoothstep(WATER_LONG_FADE_M.x, WATER_LONG_FADE_M.y, footprint_m);
+	float short_keep = 1.0 - smoothstep(WATER_SHORT_FADE_M.x, WATER_SHORT_FADE_M.y, footprint_m);
+	vec2 slope = vec2(0.0);
+	if (long_keep > 0.0) {
+		vec2 t = WATER_LONG_TURN;
+		vec2 turned = vec2(t.x * world_xz.x + t.y * world_xz.y, t.x * world_xz.y - t.y * world_xz.x);
+		vec2 a = textureLod(water_wave_map, world_xz / WATER_LONG_TILE_M, 0.0).rg;
+		vec2 b = textureLod(water_wave_map,
+			turned / (WATER_LONG_TILE_M * WATER_LONG_SCALE) + 0.37, 0.0).rg;
+		b = vec2(t.x * b.x - t.y * b.y, t.x * b.y + t.y * b.x);
+		slope += (a + b) * 0.7071 * sqrt(share.x) * long_keep;
 	}
-	float amplitude = gusting * water_ripple_strength
-		* sea * sqrt(sea);
-	unresolved *= amplitude * amplitude;
-	total *= amplitude * amplitude;
-	return slope * amplitude;
+	if (short_keep > 0.0) {
+		slope += textureLod(water_wave_map, world_xz / WATER_SHORT_TILE_M, 0.0).ba
+			* sqrt(share.y) * short_keep;
+	}
+	total = share.x + share.y + share.z;
+	unresolved = share.x * (1.0 - long_keep * long_keep)
+		+ share.y * (1.0 - short_keep * short_keep) + share.z;
+	return slope;
+}
+
+// Rings raindrops make, as a slope: one drop at a time in each cell of a lattice, its ring growing
+// and dying over its cell's own second, never past the cell's edge. Runs on the wind clock, so it stops while paused.
+vec2 water_rain_rings(vec2 world_xz, float rain) {
+	vec2 slope = vec2(0.0);
+	for (int layer = 0; layer < 2; layer++) {
+		vec2 p = world_xz / 0.30 + float(layer) * vec2(0.5, 13.5);
+		vec2 cell = floor(p);
+		float clock = weather_wind.x * 1.25 + hash12(mod(cell, 512.0)) * 64.0;
+		float age = fract(clock);
+		vec2 seed = mod(cell + floor(mod(clock, 512.0)) * vec2(7.0, 3.0), 512.0);
+		if (hash12(seed + 3.1) > 0.7 * rain) {
+			continue;
+		}
+		vec2 centre = 0.3 + 0.4 * vec2(hash12(seed + 11.7), hash12(seed + 29.3));
+		vec2 away = fract(p) - centre;
+		float reach = length(away);
+		float from_ring = (reach - age * 0.25) / 0.022;
+		slope += away / max(reach, 0.001) * from_ring * exp(-from_ring * from_ring)
+			* (1.0 - age) * (1.0 - age);
+	}
+	return slope;
 }
 
 // View-space normal of the surface tilted by a world-space slope (dh/dx, dh/dz).
 vec3 water_view_normal(vec2 slope, mat4 view_matrix) {
 	return normalize((view_matrix * vec4(normalize(vec3(-slope.x, 1.0, -slope.y)), 0.0)).xyz);
-}
-
-vec3 water_world_normal(vec2 wave_slope) {
-	return normalize(vec3(
-		-wave_slope.x * water_wave_normal_strength * 2.6,
-		1.0,
-		-wave_slope.y * water_wave_normal_strength * 2.6
-	));
 }
 
 float water_sun_glitter(vec3 view_normal, float breakup) {
@@ -491,12 +440,21 @@ const float REFLECTION_PLANE_TOLERANCE_M = 0.5;
 // screen: a fixed 40 m bent the reflections of trees by the camera into zigzags.
 const float REFLECTION_BEND_VIEW_SHARE = 0.5;
 
+// Heights above the mirrored ray, in units of the reflection's angular spread, that ruffled water
+// gathers a reflection from, and their weights. Waves stretch a reflection up and down far more
+// than sideways, and mostly towards what stands higher: a low eye sees the wave faces turned
+// towards it.
+const float REFLECTION_SMEAR_AT[5] = {-0.4, 0.3, 1.0, 1.8, 2.8};
+const float REFLECTION_SMEAR_WEIGHT[5] = {0.17, 0.27, 0.26, 0.18, 0.12};
+// Spread below which one read is enough, radians.
+const float REFLECTION_SMEAR_MIN = 0.012;
+
 // Scene reflected at `world_pos` from the first or `second` mirror's pass, along `reflected`
 // (with ripples) rather than `reflected_flat` (the mirror's own). Alpha is the scene's coverage:
 // zero where the pass drew no scene (the sky), and less than one where the distance fade takes
 // the scene out (water_reflection_fog.glsl). The map is premultiplied by it; the colour comes
 // back straight, as the screen march returns it.
-vec4 water_planar_reflection(vec3 world_pos, vec3 reflected, vec3 reflected_flat,
+vec4 water_planar_read(vec3 world_pos, vec3 reflected, vec3 reflected_flat,
 		float view_distance_m, bool second) {
 	vec3 bent = world_pos
 		+ (reflected - reflected_flat) * view_distance_m * REFLECTION_BEND_VIEW_SHARE;
@@ -516,6 +474,23 @@ vec4 water_planar_reflection(vec3 world_pos, vec3 reflected, vec3 reflected_flat
 	uv = rect.xy + clamp(uv, half_texel, vec2(1.0) - half_texel) * rect.zw;
 	vec4 scene = second ? texture(water_reflection_map_2, uv) : texture(water_reflection_map, uv);
 	return vec4(scene.rgb / max(scene.a, 1.0e-4), scene.a * smoothstep(0.0, 0.02, min(edge.x, edge.y)));
+}
+
+// The planar reflection spread up and down by `spread` radians: the waves too fine to bend it.
+vec4 water_planar_reflection(vec3 world_pos, vec3 reflected, vec3 reflected_flat,
+		float view_distance_m, bool second, float spread) {
+	if (spread < REFLECTION_SMEAR_MIN) {
+		return water_planar_read(world_pos, reflected, reflected_flat, view_distance_m, second);
+	}
+	vec4 sum = vec4(0.0);
+	for (int i = 0; i < 5; i++) {
+		vec3 ray = reflected;
+		// A ray sent into the lake bounces up from the next wave.
+		ray.y = abs(ray.y + REFLECTION_SMEAR_AT[i] * spread);
+		vec4 tap = water_planar_read(world_pos, ray, reflected_flat, view_distance_m, second);
+		sum += vec4(tap.rgb * tap.a, tap.a) * REFLECTION_SMEAR_WEIGHT[i];
+	}
+	return vec4(sum.rgb / max(sum.a, 1.0e-4), sum.a);
 }
 
 float water_debug_patch_border(vec2 patch_uv) {
@@ -724,6 +699,31 @@ vec4 water_plant_bed(vec2 world_xz, float view_distance_m, float footprint_m) {
 
 #include "res://scripts/shaders/street_lamp_light.gdshaderinc"
 
+// Depth of water the lapping drains off the bank: in a calm, a unit of slope deviation more, and
+// at most, metres.
+const float WATER_LAP_CALM_M = 0.02;
+const float WATER_LAP_PER_SIGMA = 0.45;
+const float WATER_LAP_MAX_M = 0.10;
+// Share of the resolved waves' slope that bends the reflected ray. The mirror has no depth to
+// march, and the full bend chopped the reflected trees into columns.
+const float WATER_BEND_SHARE = 0.6;
+// Slope deviation of a pond in the lee of its trees, of the open lake's.
+const float WATER_SHELTERED_SHARE = 0.3;
+// Angular spread of a reflection per unit of slope deviation. A mirror turning by an angle turns
+// its ray by twice that; the shore and sky keep more of their shape, as calm water does.
+const float REFLECTION_SPREAD = 1.3;
+// Share of its brightness a cloud keeps in rough water, which mixes it with the sky between the
+// clouds: that comes from the engine's dimmed radiance map, and full clouds turned the lake grey.
+const float WATER_ROUGH_CLOUD = 0.5;
+// Share of the sky a unit of slope deviation scatters from water seen from above.
+const float WATER_RUFFLE_SCATTER = 0.25;
+// Share of the sky a raindrop's ring glints with, per unit of its slope.
+const float WATER_RING_LIGHT = 0.4;
+// How much darker a wave's face turned to the eye reflects, and its back lighter, per unit of
+// slope: in fair weather, and in a storm, whose even sky otherwise reflects as a flat sheet.
+const float WATER_FACE_CONTRAST = 1.0;
+const float WATER_FACE_CONTRAST_STORM = 4.5;
+
 void fragment() {
 	// Water column under this pixel: the flat surface minus the terrain below it. Shoreline cells
 	// are drawn whole at the water level, so this reaches zero exactly where the terrain meets the
@@ -743,18 +743,44 @@ void fragment() {
 	// Keep the water footprint, foam and mirror coverage on the lake contour.
 	float thickness = water_view_thickness(SCREEN_UV, VERTEX, INV_PROJECTION_MATRIX);
 	float depth_m = min(contour_depth_m, thickness);
-	float shore_mask = smoothstep(0.0, max(shore_softness_m, 0.001), contour_depth_m);
+	// Small waves lap at the shore: the last centimetres of water drain off the bank and come back,
+	// leaving it wet. The phase wanders along the shore, so it never breathes as one.
+	vec2 world_xz = var_world_pos.xz;
+	float exposure = water_exposure(world_xz);
+	float sea_sigma = water_wave_sigma() * mix(WATER_SHELTERED_SHARE, 1.0, exposure);
+	float lap = 0.0;
+	if (contour_depth_m < WATER_LAP_MAX_M) {
+		float wander = weather_gust_layer(world_xz / 9.0 + vec2(7.0, 211.0)) * TAU * 3.0;
+		lap = min(WATER_LAP_CALM_M + sea_sigma * WATER_LAP_PER_SIGMA, WATER_LAP_MAX_M)
+			* (0.5 + 0.5 * sin(weather_wind_omega(1.9) * weather_wind.x + wander));
+	}
+	float lapped = smoothstep(0.0, 0.03, contour_depth_m - lap);
+	float shore_mask = smoothstep(0.0, max(shore_softness_m, 0.001), contour_depth_m)
+		* mix(0.45, 1.0, lapped);
 	float depth_factor = smoothstep(0.12, max(water_deep_color_depth_m, 0.121), depth_m);
-	vec3 surface_field = water_surface_field(var_world_pos.xz);
-	float wave = surface_field.x;
-	float wave_signed = wave * 2.0 - 1.0;
-	vec2 wave_slope = surface_field.yz;
-	float footprint_m = length(fwidth(var_world_pos.xz));
-	float gust = weather_gust(var_world_pos.xz);
+	float footprint_m = length(fwidth(world_xz));
+	float gust = weather_gust(world_xz);
+	float ruffle = water_ruffle(world_xz, gust);
+	// Waves die in the shallows along a shore.
+	float shoaling = mix(0.35, 1.0, smoothstep(0.0, 0.9, contour_depth_m));
+	// A sheltered pond only ripples; long waves need the longer fetch.
+	float wave_sigma = sea_sigma * ruffle * shoaling * water_ripple_strength;
 	float chop_variance;
 	float ripple_variance;
-	vec2 ripple_slope = water_ripple_slope(var_world_pos.xz, footprint_m, gust, chop_variance,
-		ripple_variance);
+	vec2 ripple_slope = water_wave_slope(world_xz, footprint_m, wave_sigma,
+		smoothstep(0.05, 0.8, exposure), chop_variance, ripple_variance);
+	vec2 rings = vec2(0.0);
+	if (weather_rain.x > 0.0) {
+		float rings_keep = 1.0 - smoothstep(0.03, 0.12, footprint_m);
+		if (rings_keep > 0.0) {
+			rings = water_rain_rings(world_xz, weather_rain.x) * rings_keep;
+			ripple_slope += rings * 0.35;
+		}
+		// Past the rings a downpour still dulls the mirror.
+		float pocked = 0.055 * weather_rain.x;
+		chop_variance += pocked * pocked * (1.0 - rings_keep);
+		ripple_variance += pocked * pocked;
+	}
 	float chop_sigma = sqrt(chop_variance);
 	// A ripple a pixel still resolves for shading bends the reflection ray, but once the pixel
 	// spans a good part of its wavelength that bend lands on a different hit every few pixels
@@ -764,13 +790,15 @@ void fragment() {
 	float bend_keep = 1.0 - smoothstep(0.25, 1.2, footprint_m);
 	float reflection_sigma = sqrt(chop_variance
 		+ max(ripple_variance - chop_variance, 0.0) * (1.0 - bend_keep * bend_keep));
-	vec3 world_normal = water_world_normal(wave_slope);
-	float normal_debug_strength = clamp(length(wave_slope) * water_wave_normal_strength * 18.0, 0.0, 1.0);
+	vec3 world_normal = normalize(vec3(-ripple_slope.x, 1.0, -ripple_slope.y));
+	float normal_debug_strength = clamp(length(ripple_slope) * 5.0, 0.0, 1.0);
 	vec3 depth_tint = mix(shallow_water_color.rgb, deep_water_color.rgb, depth_factor);
-	depth_tint *= 1.0 + wave_signed * water_wave_color_strength;
-	float shore_foam = (1.0 - smoothstep(0.0, max(shore_foam_band_m, 0.001), contour_depth_m))
-		* shore_mask;
-	float foam_amount = clamp(shore_foam * 0.16, 0.0, 0.34);
+	// Froth along the lapping edge, only where the wind drives waves onto the shore.
+	float edge_m = contour_depth_m - lap;
+	float shore_foam = smoothstep(0.0, 0.02, edge_m)
+		* (1.0 - smoothstep(0.02, max(shore_foam_band_m, 0.021), edge_m))
+		* smoothstep(0.07, 0.2, sea_sigma);
+	float foam_amount = clamp(shore_foam * 0.30, 0.0, 0.34);
 	// Light from the bed decays with the water it crosses; the colour ramp alone capped opacity
 	// below one, so tree shadows on the bed showed through even deep water.
 	float absorbed = 1.0 - exp(-thickness / max(water_visibility_m, 0.01));
@@ -783,15 +811,22 @@ void fragment() {
 	// camera above them, and with culling disabled Godot flips NORMAL on back faces, so the lake
 	// was lit as a surface facing down, with no sun and Fresnel pinned at its grazing maximum.
 	vec3 base_view_normal = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
-	NORMAL = water_view_normal(wave_slope * water_wave_normal_strength + ripple_slope, VIEW_MATRIX);
-	// Schlick with water's 0.02 reflectance straight down.
-	float fresnel = 0.02 + 0.98 * pow(
-		1.0 - clamp(dot(base_view_normal, normalize(var_view_direction)), 0.0, 1.0),
-		water_fresnel_power
-	);
+	vec3 to_eye = normalize(var_view_direction);
+	float eye_sine = clamp(dot(base_view_normal, to_eye), 0.02, 1.0);
+	// The waves too fine for the pixel are seen mostly by the faces turned to the eye: their mean
+	// tilt towards it, up to about their deviation at a grazing view.
+	float facing_tilt = min(reflection_sigma * reflection_sigma / eye_sine, 0.8 * reflection_sigma);
+	vec3 eye_world = (INV_VIEW_MATRIX * vec4(to_eye, 0.0)).xyz;
+	vec2 eye_flat = eye_world.xz / max(length(eye_world.xz), 0.001);
+	NORMAL = water_view_normal(ripple_slope - eye_flat * facing_tilt * 0.5, VIEW_MATRIX);
+	// The resolved waves catch the sky or show the lake's body by the way each face turns; the
+	// finer ones by their mean.
+	float fresnel = water_rough_fresnel(
+		max(dot(water_view_normal(ripple_slope, VIEW_MATRIX), to_eye), 0.02),
+		water_fresnel_power, chop_sigma);
 	float fresnel_mix = clamp(fresnel * water_fresnel_strength, 0.0, 1.0);
 	// The glitter is the sun's own reflection, so a cloud over the water puts it out.
-	float sun_specular = water_sun_glitter(NORMAL, wave)
+	float sun_specular = water_sun_glitter(NORMAL, ruffle)
 		* shore_mask
 		* (0.40 + depth_factor * 0.60)
 		* weather_cloud_sun(var_world_pos);
@@ -828,7 +863,7 @@ void fragment() {
 
 		vec3 final_color = mix(depth_tint, foam_color.rgb, foam_amount);
 		float shallow_refraction = (1.0 - depth_factor) * shore_mask * (1.0 - absorbed);
-		vec2 refraction_offset = wave_slope * water_refraction_strength * shallow_refraction;
+		vec2 refraction_offset = ripple_slope * water_refraction_strength * shallow_refraction;
 		vec3 refracted_scene = texture(screen_texture, clamp(SCREEN_UV + refraction_offset, vec2(0.001), vec2(0.999))).rgb;
 		final_color = mix(
 			final_color,
@@ -841,10 +876,7 @@ void fragment() {
 		float reflection_weight = 0.0;
 		vec3 reflected_scene = vec3(0.0);
 		vec4 reflected_cloud = vec4(0.0);
-		// Half the ripple slope: the full bend chopped reflected trees into columns.
-		vec3 ripple_normal = water_view_normal(
-			(wave_slope * water_wave_normal_strength * 0.25 + ripple_slope * bend_keep) * 0.5,
-			VIEW_MATRIX);
+		vec3 ripple_normal = water_view_normal(ripple_slope * bend_keep * WATER_BEND_SHARE, VIEW_MATRIX);
 		// Steep views skip the scene march, fading it out rather than cutting it: a hard cut drew
 		// a circle around the camera inside which nothing was reflected.
 		float scene_reflection_fade = smoothstep(0.03, 0.06, fresnel_mix);
@@ -859,7 +891,7 @@ void fragment() {
 			vec4 planar = water_planar_reflection(var_world_pos,
 				normalize((INV_VIEW_MATRIX * vec4(reflect(normalize(VERTEX), ripple_normal), 0.0)).xyz),
 				reflect(to_surface, vec3(0.0, 1.0, 0.0)), var_view_distance_m,
-				second_offset < first_offset);
+				second_offset < first_offset, REFLECTION_SPREAD * reflection_sigma);
 			reflected_scene = planar.rgb;
 			reflection_weight = planar.a;
 		} else if (scene_reflection_fade > 0.0) {
@@ -876,10 +908,14 @@ void fragment() {
 		// outside the branch, where it is defined.
 		vec3 reflected_world = normalize(
 			(INV_VIEW_MATRIX * vec4(reflect(normalize(VERTEX), ripple_normal), 0.0)).xyz);
-		float star_pixel = length(fwidth(reflected_world));
+		float star_pixel = length(fwidth(reflected_world)) + 2.0 * reflection_sigma;
+		reflected_world.y = max(abs(reflected_world.y), 0.004) + facing_tilt;
+		reflected_world = normalize(reflected_world);
 		vec3 reflected_stars = vec3(0.0);
 		if (reflection_weight < 0.99) {
-			reflected_cloud = weather_cloud_reflected(reflected_world);
+			reflected_cloud = weather_cloud_reflected_spread(reflected_world,
+				REFLECTION_SPREAD * reflection_sigma);
+			reflected_cloud *= mix(1.0, WATER_ROUGH_CLOUD, smoothstep(0.01, 0.08, reflection_sigma));
 			reflected_stars = night_sky_baked(reflected_world, star_pixel)
 				* (1.0 - reflected_cloud.a);
 		}
@@ -891,11 +927,14 @@ void fragment() {
 		EMISSION = (reflected_scene * reflection_weight
 			+ reflected_cloud.rgb * (1.0 - reflection_weight)) * fresnel_mix
 			+ reflected_stars * (1.0 - reflection_weight) * fresnel;
+		EMISSION *= 1.0 + clamp(dot(ripple_slope, eye_flat)
+			* mix(WATER_FACE_CONTRAST, WATER_FACE_CONTRAST_STORM, smoothstep(1.0, 2.0, weather_wind.y)),
+			-0.65, 0.9);
 		// The engine reflects a radiance map dimmed for leaves and roofs, while the clouds above come
 		// at full strength. At sunset that left the clear sky near black between glowing clouds, so
 		// the sky there is topped up to the weight the clouds take.
 		if (scene_sky_state.w > 0.0) {
-			float grazing = 1.0 - clamp(dot(base_view_normal, normalize(var_view_direction)), 0.0, 1.0);
+			float grazing = 1.0 - eye_sine;
 			float engine = scene_sky_gain.w * (0.02 + 0.98 * pow(grazing, 5.0));
 			vec3 clear_sky = sky_atmosphere(scene_sky_view, reflected_world, weather_sun.xyz,
 				scene_sky_state.x, scene_sky_gain.xyz, scene_sky_state.y, scene_sky_state.z,
@@ -910,23 +949,23 @@ void fragment() {
 		// Glancing rays tolerate much less crosswind slope than vertical
 		// spread. Measure lateral error on the actual reflected ripple ray.
 		float lateral = dot(reflected_world.xz, vec2(weather_sun.z, -weather_sun.x));
-		float path = 1.0 - smoothstep(0.0, 0.055, abs(lateral));
+		float path = 1.0 - smoothstep(0.0, 0.055 + reflection_sigma, abs(lateral));
 		EMISSION += vec3(4.5, 1.85, 0.38) * low_sun * sun_specular * path;
 		final_color += scene_sun_color.rgb
 			* scene_ambient_light.rgb
 			* sun_specular
 			* water_sun_glitter_strength;
-		float topdown_ripple = smoothstep(0.48, 0.86, wave)
-			* normal_debug_strength
-			* (1.0 - fresnel_mix * 0.35)
-			* 0.07;
-		final_color = mix(final_color, sky_reflection, topdown_ripple);
+		// From above, where little is reflected, a ruffled patch still scatters more of the sky than
+		// a calm lane.
+		final_color = mix(final_color, sky_reflection,
+			clamp(wave_sigma * WATER_RUFFLE_SCATTER, 0.0, 0.12) * (1.0 - fresnel_mix));
+		// The far side of a ring glints; its slope alone vanished looking down.
+		EMISSION += sky_reflection * scene_ambient_light.rgb * shore_mask
+			* max(dot(rings, eye_flat), 0.0) * WATER_RING_LIGHT;
 		ALBEDO = final_color;
 		// A reflection is light leaving the surface, not the lake bed seen through it.
 		ALPHA = min(mix(final_alpha, 1.0, fresnel_mix * shore_mask), WATER_MAX_ALPHA);
-		// The unresolved chop as GGX roughness: alpha = sqrt(2) sigma, roughness = sqrt(alpha).
-		ROUGHNESS = clamp(max(0.08 + normal_debug_strength * water_wave_roughness_strength,
-			sqrt(1.414 * chop_sigma)), 0.05, 0.45);
+		ROUGHNESS = water_wave_roughness(chop_sigma);
 		// The engine's own specular reflects the sky; where the scene is reflected instead, it
 		// would lay that sky over the reflected shore and wash it out.
 		// 0.25 is Godot's encoding of water's 0.02 reflectance; the engine applies its own
