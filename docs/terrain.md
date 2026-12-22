@@ -608,6 +608,9 @@ tracing:
   brown soil and the groups 6 %, as they stand nearer along the view than the soil sheet that hides
   the lowest mats near the camera, and the blend of three views closes their gaps. The mesic soil was
   darkened from a mauve brown to litter brown so the two differ less; the groups still look softer.
+  The hand-over runs over `32`-`40 m` instead of `24`-`40 m` (`PATCH_BAND_M` 8): nearer than that a
+  few neighbouring groups showed as a flat green strip among the plants. It costs 0.1-0.2 ms on the
+  M2 Pro, panning and zooming fullscreen over a forest hill.
 - **Textured ground behind the cover (2026-12-14).** The terrain's far floor colour was one
   tuned colour per set. The bake now also renders each set's first tile top-down over 12 m
   at 512 px (with its neighbours' wrap, so it tiles), fills its few bare texels with the mean,

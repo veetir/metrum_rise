@@ -131,7 +131,7 @@ const IMPOSTOR_FILE := "impostors/floor_impostors.json"
 # Past this a plant gives way to its patch (rocks and logs excepted), handing over by distance
 # over the last PATCH_BAND_M before it.
 const PATCH_SWITCH_M := 40.0
-const PATCH_BAND_M := 16.0
+const PATCH_BAND_M := 8.0
 # A patch: a PATCH_M square of a tile's plants. PATCHES_PER_SET squares of each set, at
 # PATCH_SQUARES of the tile's 4 x 4 (row-major from the tile's -x, -z corner), from its tiles in
 # turn: spread over the tiles so the patches differ.
