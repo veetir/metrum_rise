@@ -1051,7 +1051,9 @@ void fragment() {
 			ROUGHNESS = 1.0;
 			SPECULAR = PAVING_SPECULAR;
 		} else {
-			vec4 growth = grass_growth(var_world_pos.xz, cover_uv, land_cover_world_bounds.zw);
+			float tall_shade;
+			vec4 growth = grass_growth(var_world_pos.xz, cover_uv, land_cover_world_bounds.zw,
+				weather_sun.xyz, tall_shade);
 			float care = growth.r * grass_detail_mask;
 			// Follow the feathered cut where the hard forest exclusion ends.
 			float clearing = smoothstep(0.02, 0.32, care);
@@ -1109,9 +1111,9 @@ void fragment() {
 			vec3 luminance_weights = vec3(0.2126, 0.7152, 0.0722);
 			forest_floor *= dot(color, luminance_weights) / dot(forest_floor, luminance_weights);
 			color = mix(color, forest_floor, floor_cover);
-			color = mix(color, cared_turf(color, growth), grass_detail_mask * (1.0 - floor_cover));
+			color = mix(color, cared_turf(color, growth, tall_shade, var_view_distance_m), grass_detail_mask * (1.0 - floor_cover));
 			// The mown pattern (ground_grass) carries a lawn from above; it fades with the turf.
-			float lawn_fade = 1.0 - smoothstep(150.0, 240.0, var_view_distance_m);
+			float lawn_fade = 1.0 - smoothstep(260.0, 420.0, var_view_distance_m);
 			float lawn_lod = log2(max(var_view_distance_m, 1.0) * 0.06);
 			color *= mix(1.0, mown_pattern(var_world_pos.xz, care, growth.b, max(lawn_lod, 0.0)), lawn_fade);
 			if (understory_share > 0.0 && !covered) {
