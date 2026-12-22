@@ -128,7 +128,14 @@ pub const GARDEN_MEMBERS: &[GardenMember] = &[
 /// This mirrors `TreeSpecies.VARIANT_COUNTS` on the Godot side, which owns the meshes
 /// themselves. Bush variants past the sixth are named landscape plants that only a brush pin
 /// selects, the garden plants last. The simulation uses the counts to bound a pin.
-pub const VARIANT_COUNTS: [u8; 4] = [12, 12, GARDEN_FIRST_VARIANT + GARDEN_MEMBERS.len() as u8, 6];
+pub const VARIANT_COUNTS: [u8; 4] = [12, 15, GARDEN_FIRST_VARIANT + GARDEN_MEMBERS.len() as u8, 6];
+
+/// Variants the appearance seed chooses among (`TreeSpecies.SEED_VARIANT_COUNTS`). The rest are
+/// planted only by a pin, so a new model never changes a plant that names none.
+pub const SEED_VARIANT_COUNTS: [u8; 4] = [12, 12, 6, 6];
+
+/// The grey alder's first broadleaf variant: one variant per model, up to the species' count.
+pub(crate) const ALDER_FIRST_VARIANT: u8 = SEED_VARIANT_COUNTS[1];
 
 /// The imported garden member a biased bush pin names, if any (a reserved slot names none).
 pub fn garden_member(species: u8, variant: u8) -> Option<&'static GardenMember> {
@@ -158,6 +165,8 @@ pub(crate) enum CanopyKind {
     Birch,
     /// European aspen.
     Aspen,
+    /// Grey alder.
+    Alder,
 }
 
 // Full-level canopy AABB heights in metres, indexed by species, form, then model.
@@ -173,6 +182,9 @@ const CANOPY_MODEL_HEIGHTS_M: [[[f32; 3]; 2]; 2] = [
     ],
 ];
 
+// The grey alder's three models, mirrored and checked with the table above.
+const ALDER_MODEL_HEIGHTS_M: [f32; 3] = [11.170_15, 9.644_999, 13.766_99];
+
 /// Resolves a zero-based canopy variant to its full-level mesh height using `TreeSpecies.canopy_model`'s ordering.
 pub(crate) fn canopy_model_height_m(species: usize, variant: usize) -> Option<f32> {
     canopy_model(species, variant).map(|(_, height)| height)
@@ -183,6 +195,9 @@ pub(crate) fn canopy_model(species: usize, variant: usize) -> Option<(CanopyKind
     let forms = CANOPY_MODEL_HEIGHTS_M.get(species)?;
     if variant >= usize::from(VARIANT_COUNTS[species]) {
         return None;
+    }
+    if let Some(model) = variant.checked_sub(usize::from(SEED_VARIANT_COUNTS[species])) {
+        return Some((CanopyKind::Alder, ALDER_MODEL_HEIGHTS_M[model]));
     }
     let slot = variant % 3;
     let group = variant / 3;

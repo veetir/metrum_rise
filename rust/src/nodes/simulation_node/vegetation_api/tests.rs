@@ -487,6 +487,7 @@ fn vegetation_held_pick_canopy_bands_cover_every_preset_variant() {
         (8, 21),
         (9, 21),
         (10, 13),
+        (31, 3),
     ] {
         let mut seen = HashSet::new();
         let plan = |pick, step| {
@@ -498,6 +499,8 @@ fn vegetation_held_pick_canopy_bands_cover_every_preset_variant() {
             let conifer = plants[0].species == SPECIES_CONIFER as u8;
             let band: [f64; 5] = if conifer {
                 [4.0, 10.0, 16.0, 22.0, 28.0]
+            } else if option == 31 {
+                [4.0, 7.0, 10.0, 13.0, 16.0]
             } else {
                 [4.0, 9.0, 14.0, 19.0, 24.0]
             };
@@ -2106,18 +2109,20 @@ fn brush_variant_is_pine(variant: u8) -> bool {
 // nothing.
 #[test]
 fn canopy_mixes_pin_the_trees_they_name() {
-    let named = |conifer, spruce, aspen| CanopyMix::Named {
+    let named = |conifer, spruce, aspen, alder| CanopyMix::Named {
         conifer,
         spruce,
         aspen,
+        alder,
     };
     let cases = [
-        (named(1.0, 1.0, 0.0), CanopyKind::Spruce),
-        (named(1.0, 0.0, 0.0), CanopyKind::Pine),
-        (named(0.0, 0.0, 1.0), CanopyKind::Aspen),
-        (named(0.0, 0.0, 0.0), CanopyKind::Birch),
+        (named(1.0, 1.0, 0.0, 1.0), CanopyKind::Spruce, 4),
+        (named(1.0, 0.0, 0.0, 1.0), CanopyKind::Pine, 8),
+        (named(0.0, 0.0, 1.0, 0.0), CanopyKind::Aspen, 4),
+        (named(0.0, 0.0, 0.0, 0.0), CanopyKind::Birch, 8),
+        (named(0.0, 0.0, 1.0, 1.0), CanopyKind::Alder, 3),
     ];
-    for (mix, kind) in cases {
+    for (mix, kind, models) in cases {
         let mut variants = HashSet::new();
         for cell in 0..400 {
             let (species, pin) = canopy_tree(mix, cell % 20, cell / 20, 77);
@@ -2127,13 +2132,78 @@ fn canopy_mixes_pin_the_trees_they_name() {
             variants.insert(pin);
         }
         // Every model of the kind is drawn, not one repeated tree.
-        assert_eq!(variants.len(), if kind == CanopyKind::Pine || kind == CanopyKind::Birch { 8 } else { 4 });
+        assert_eq!(variants.len(), models);
     }
     for cell in 0..100 {
         let (species, pin) = canopy_tree(CanopyMix::Generic, cell, 3, 77);
         assert_eq!(pin, VARIANT_FROM_SEED);
         assert!(species == SPECIES_CONIFER || species == SPECIES_BROADLEAF);
     }
+}
+
+// The tree pick as it was before the grey alder, kept here word for word.
+fn canopy_tree_before_alder([conifer, spruce, aspen]: [f32; 3], cx: i32, cz: i32, salt: u32) -> (f32, u8) {
+    let is_conifer = unit(cx, cz, salt.wrapping_add(5)) < conifer;
+    let (species, second_share) = if is_conifer {
+        (SPECIES_CONIFER, spruce)
+    } else {
+        (SPECIES_BROADLEAF, aspen)
+    };
+    let slot = if unit(cx, cz, salt.wrapping_add(11)) < second_share {
+        2
+    } else {
+        hash(cx, cz, salt.wrapping_add(13)) % 2
+    };
+    let variant = (hash(cx, cz, salt.wrapping_add(12)) % 4) * 3 + slot;
+    (species, variant as u8 + 1)
+}
+
+// The grey alder changes no other seeded tree (`VEG-59`): on every biome a candidate is the tree it
+// was, or a broadleaf that turned alder at about its share; a pin-free tree draws the same model.
+#[test]
+fn grey_alder_leaves_every_other_seeded_tree_as_it_was() {
+    use crate::simulation::biome::{Biome, LandCover};
+    let generator = VegetationGenerator::default();
+    let open = generator.stand_profile(Biome::Meadow, LandCover::Surveyed, false);
+    let fringe = open.meadow_fringe(crate::simulation::biome::BiomeSample {
+        primary: Biome::Meadow,
+        secondary: Biome::MesicForest,
+        blend: 0.4,
+    });
+    let forests = Biome::ALL.map(|b| generator.stand_profile(b, LandCover::Surveyed, true).mix);
+    let mut with_alder = 0;
+    for mix in forests.into_iter().chain([fringe.mix]) {
+        let CanopyMix::Named {
+            conifer,
+            spruce,
+            aspen,
+            alder,
+        } = mix
+        else {
+            continue;
+        };
+        let (mut alders, mut broadleaves) = (0, 0);
+        for cell in 0..40_000 {
+            let (cx, cz) = (cell % 200 - 100, cell / 200 - 100);
+            let before = canopy_tree_before_alder([conifer, spruce, aspen], cx, cz, 0x51);
+            let now = canopy_tree(mix, cx, cz, 0x51);
+            broadleaves += u32::from(before.0 == SPECIES_BROADLEAF);
+            if now.1 > ALDER_FIRST_VARIANT {
+                assert_eq!((before.0, now.0), (SPECIES_BROADLEAF, SPECIES_BROADLEAF));
+                alders += 1;
+            } else {
+                assert_eq!(now, before, "{mix:?} at {cx}, {cz}");
+            }
+        }
+        if alder == 0.0 {
+            assert_eq!(alders, 0);
+        } else {
+            with_alder += 1;
+            let share = alders as f32 / broadleaves as f32;
+            assert!((share - alder).abs() < 0.02, "{mix:?}: {share}");
+        }
+    }
+    assert_eq!(with_alder, 6, "five biomes and the meadow edge");
 }
 
 // `VEG-03`: on a surveyed world the map decides forest and open land, whatever the stand field

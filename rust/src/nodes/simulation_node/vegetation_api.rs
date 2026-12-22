@@ -7,7 +7,8 @@ use crate::nodes::sim::core::VegetationEditUndo;
 use crate::simulation::network::roadbed::PieceId;
 use crate::simulation::terrain::graded::{GradedSurface, GroundClass, QueryScratch};
 use crate::simulation::vegetation::edits::{
-    AuthoredPlant as Plant, FIXED_LOOK, VARIANT_COUNTS, VARIANT_FROM_SEED, VegetationCell,
+    ALDER_FIRST_VARIANT, AuthoredPlant as Plant, FIXED_LOOK, SEED_VARIANT_COUNTS, VARIANT_COUNTS,
+    VARIANT_FROM_SEED, VegetationCell,
     VegetationLayer, canopy_model_height_m, pack_patch_key,
 };
 use crate::simulation::vegetation::site::{self, CanopyMix};
@@ -1442,12 +1443,13 @@ fn generated_candidate(
 
 // The canopy species and mesh pin of one candidate. The generic mix names a species and leaves
 // the modelled tree inside it to the renderer, which is what every scattered plant did before
-// the brush could pin one; a named mix pins pine, spruce, birch or aspen.
+// the brush could pin one; a named mix pins pine, spruce, birch, aspen or grey alder.
 fn canopy_tree(mix: CanopyMix, cx: i32, cz: i32, salt: u32) -> (f32, u8) {
     let CanopyMix::Named {
         conifer,
         spruce,
         aspen,
+        alder,
     } = mix
     else {
         let species = if hash(cx, cz, salt.wrapping_add(5)).is_multiple_of(2) {
@@ -1463,9 +1465,15 @@ fn canopy_tree(mix: CanopyMix, cx: i32, cz: i32, salt: u32) -> (f32, u8) {
     } else {
         (SPECIES_BROADLEAF, aspen)
     };
+    // Its own draw, on hashes nothing else reads: a stem it leaves alone stays the tree it was.
+    if !is_conifer && unit(cx, cz, salt.wrapping_add(14)) < alder {
+        let models = u32::from(VARIANT_COUNTS[species as usize] - ALDER_FIRST_VARIANT);
+        let model = hash(cx, cz, salt.wrapping_add(15)) % models;
+        return (species, ALDER_FIRST_VARIANT + model as u8 + 1);
+    }
     // Of every three variants the third is spruce (aspen) and the other two pine (birch); every
     // one is a tree the appearance seed may draw (`edits::canopy_model`).
-    let groups = u32::from(VARIANT_COUNTS[species as usize]) / 3;
+    let groups = u32::from(SEED_VARIANT_COUNTS[species as usize]) / 3;
     let slot = if unit(cx, cz, salt.wrapping_add(11)) < second_share {
         2
     } else {

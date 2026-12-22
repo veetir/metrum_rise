@@ -28,7 +28,7 @@ pub(crate) mod godot_math;
 mod tests;
 
 use crate::simulation::vegetation::edits::{AuthoredPlant, CanopyKind, FIXED_LOOK, canopy_model};
-use crate::simulation::vegetation::edits::VARIANT_COUNTS as PIN_COUNTS;
+use crate::simulation::vegetation::edits::{SEED_VARIANT_COUNTS, VARIANT_COUNTS as PIN_COUNTS};
 use godot_math::{Aabb, Basis, add3, basis_axis_angle, basis_columns, basis_mul, hash_int};
 use godot_math::{column_length_squared, hash_vector2, length3, lerp_f64, max_f64, max3, min3};
 use godot_math::{smoothstep_f64, sub3};
@@ -43,10 +43,7 @@ const SPECIES_COUNT: usize = 4;
 const CANOPY_SPECIES: usize = 2;
 /// Mesh variants per species (`TreeSpecies.VARIANT_COUNTS`): the pinnable ones (the garden plants
 /// included), then the bush's further hedge models, which only a module's position picks.
-pub(crate) const VARIANT_COUNTS: [usize; SPECIES_COUNT] = [12, 12, 32, 6];
-// Variants the appearance seed chooses among (`TreeSpecies.SEED_VARIANT_COUNTS`); the rest
-// only a brush pin plants.
-const SEED_VARIANT_COUNTS: [i64; SPECIES_COUNT] = [12, 12, 6, 6];
+pub(crate) const VARIANT_COUNTS: [usize; SPECIES_COUNT] = [12, 15, 32, 6];
 // Clipped hedge modules (`TreeSpecies.HEDGE_FIRST_VARIANT`, `HEDGE_VARIANTS`).
 const HEDGE_FIRST_VARIANT: usize = 12;
 const HEDGE_VARIANTS: usize = 3;
@@ -555,7 +552,7 @@ fn carries_closure(species: usize, variant: usize) -> bool {
 
 fn appearance_variant(species: usize, pinned_variant: usize, seed: i64) -> usize {
     if pinned_variant == usize::MAX {
-        (((seed >> 11) & 0xFFFF) % SEED_VARIANT_COUNTS[species]) as usize
+        (((seed >> 11) & 0xFFFF) % i64::from(SEED_VARIANT_COUNTS[species])) as usize
     } else {
         pinned_variant
     }
@@ -575,6 +572,7 @@ fn canopy_height_ratio(species: usize, variant: usize, height_scale: f64) -> f64
         CanopyKind::Birch | CanopyKind::Aspen => (24.0, 4.0),
         CanopyKind::Pine => (28.0, 4.0),
         CanopyKind::Spruce => (28.0, 7.0),
+        CanopyKind::Alder => (16.0, 4.0),
     };
     let height = f64::from(model_height) * height_scale;
     let excess = height - knee;

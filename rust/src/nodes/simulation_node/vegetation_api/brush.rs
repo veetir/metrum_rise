@@ -25,6 +25,8 @@ const SAMPLE_SALT: u32 = 0x5A3;
 const PINE_OR_BIRCH: &[u8] = &[0, 1, 3, 4, 6, 7, 9, 10];
 const SPRUCE_OR_ASPEN: &[u8] = &[2, 5, 8, 11];
 
+// The grey alder's models, `edits::ALDER_FIRST_VARIANT` on.
+const GREY_ALDER: &[u8] = &[12, 13, 14];
 // The wild juniper and the spruce sapling (`vegetation_product::SCATTER_VARIANTS`).
 const SCATTERED: &[u8] = &[4, 5];
 // Landscape plants are the bush variants past those; tree_species.gd lists them in
@@ -440,6 +442,16 @@ pub(super) const PRESETS: &[BrushPreset] = &[
             weight: 1,
             species: 2,
             variants: YOUNG_APPLE_TREE,
+        }],
+    },
+    // 31 Grey alder, a named tree like 4 to 7.
+    BrushPreset {
+        accept: 0.36,
+        scale: DEFAULT_SCALE,
+        mix: &[MixEntry {
+            weight: 1,
+            species: 1,
+            variants: GREY_ALDER,
         }],
     },
 ];

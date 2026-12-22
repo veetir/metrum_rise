@@ -5,7 +5,7 @@
 use super::*;
 use crate::simulation::buildings::allocator::yard::{self, YardEvent};
 use crate::simulation::buildings::allocator::{LandId, LandKind};
-use crate::simulation::vegetation::edits::{CanopyKind, VARIANT_COUNTS, canopy_model, garden_member};
+use crate::simulation::vegetation::edits::{CanopyKind, SEED_VARIANT_COUNTS, canopy_model, garden_member};
 use brush::{BrushPreset, DEFAULT_SCALE, HEDGE_LOW_PRESET, PlantClass};
 
 /// Read-only inputs to hedge planning, supplied by the live world or an isolated flat lot.
@@ -260,16 +260,20 @@ pub(super) fn plan_add_pick(
     let (species, mut variant) = preset.plant(seed, 0, PICK_SALT);
     if variant == VARIANT_FROM_SEED {
         // Pin even generator-style presets; every bush preset names its own forms.
-        let count = VARIANT_COUNTS[species as usize];
+        let count = SEED_VARIANT_COUNTS[species as usize];
         variant = (hash(seed, 0, PICK_SALT.wrapping_add(9)) % u32::from(count)) as u8 + 1;
     }
     let step = size_step.clamp(0, LAST_SIZE_STEP);
     let scale = if let Some((kind, mut model_height)) =
         canopy_model(usize::from(species), usize::from(variant - 1))
     {
-        // Pine and spruce share a band, as do birch and aspen.
+        // Pine and spruce share a band, as do birch and aspen; the low grey alder has its own.
         let conifer = species == SPECIES_CONIFER as u8;
-        let increment = if conifer { 6 } else { 5 };
+        let increment = match kind {
+            CanopyKind::Pine | CanopyKind::Spruce => 6,
+            CanopyKind::Birch | CanopyKind::Aspen => 5,
+            CanopyKind::Alder => 3,
+        };
         let height = (4 + step * increment) as f32;
         if kind == CanopyKind::Pine {
             let young_height = canopy_model_height_m(0, usize::from(YOUNG_PINE_PINS[0] - 1))

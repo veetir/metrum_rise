@@ -22,7 +22,7 @@ func _initialize() -> void:
 	var build_us := Time.get_ticks_usec() - start
 	var meshes := []
 	for species in [Species.CONIFER, Species.BROADLEAF]:
-		for variant in range(Species.VARIANT_COUNTS[species]):
+		for variant in range(Species.modelled_variants(species)):
 			for lod in range(catalogue[species][variant].size()):
 				# Runtime collapses distant variants to zero.
 				if lod >= 2 and variant > 0:
@@ -79,8 +79,8 @@ static func export_mesh(mesh: ArrayMesh, species: int, variant: int, lod: int) -
 ## Hash the exact full-precision JSON bytes, avoiding cross-language float formatting.
 static func impostor_source_json(catalogue: Array) -> String:
 	var sources := []
-	# Every variant, from the reduced level: that is the tree the impostor replaces at the switch.
+	# Every variant the pack models, from the reduced level: that is the tree the impostor replaces at the switch.
 	for species in [Species.CONIFER, Species.BROADLEAF]:
-		for variant in range(Species.VARIANT_COUNTS[species]):
+		for variant in range(Species.modelled_variants(species)):
 			sources.append(export_mesh(catalogue[species][variant][1], species, variant, 1))
 	return JSON.stringify(sources, "", true, true)

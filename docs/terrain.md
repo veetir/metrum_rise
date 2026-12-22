@@ -1419,6 +1419,7 @@ positive thereafter. Both width axes receive the height's reduction ratio.
 | --- | ---: | ---: | ---: | ---: |
 | Birch | 24 | 28 | 11.38–40.07 | 11.38–27.20 |
 | Aspen | 24 | 28 | 12.30–39.34 | 12.30–27.17 |
+| Grey alder (2026-12-22) | 16 | 20 | 5.93–23.05 | 5.93–18.55 |
 | Scots pine | 28 | 32 | 5.90–38.61 | 5.90–30.90 |
 | Norway spruce | 28 | 35 | 10.46–41.85 | 10.46–32.65 |
 
@@ -3504,7 +3505,7 @@ At the minimum planting radius, a translucent, shadowless ghost holds one plant 
 moves. Rust hashes the tool's 32-bit pick into the preset's species mix, pinned mesh and yaw.
 Changing the option or placing the plant advances the pick by a fixed odd stride. Up and Down
 start in the middle of five height steps for canopy trees. Birch and aspen use
-4, 9, 14, 19 and 24 m. Pine and spruce target 4, 10, 16, 22 and 28 m. Each pine pick
+4, 9, 14, 19 and 24 m, the grey alder 4, 7, 10, 13 and 16 m. Pine and spruce target 4, 10, 16, 22 and 28 m. Each pine pick
 selects a stable palette variant of the 9.6 m young model through 12.5 m and of the
 23.1 m mature model above that. Spruce keeps its pinned model across steps, so the 17 m
 model reaches 22.1 m at the top step. Rust divides the selected height by the mesh's
@@ -29599,19 +29600,19 @@ every class but meadow, open mire and water is forest and the stand field is not
 forest edges are the surveyed ones and the new-game coverage choice has no effect there (the
 density choice still sets the grid). Open mire is open either way.
 
-| Biome, in a forest | Canopy acceptance | Conifer share | Spruce of conifers | Aspen of broadleaves | Shrubs | Rocks | Height |
-|---|---|---|---|---|---|---|---|
-| mesic, meadow (generic) | 0.78 | 0.5 | renderer's choice | renderer's choice | 0.62 | 0.010 | 1 |
-| mesic on a surveyed world | 0.78 | 0.75 | 0.6 | 0.12 | 0.62 | 0.010 | 1 |
-| herb-rich | 0.78 | 0.40 | 1 | 1/3 | 0.75 | 0.010 | 1.05 |
-| dry heath | 0.66 | 0.95 | 3/95 | 0 | 0.35 | 0.015 | 0.90 |
-| rocky | 0.40 | 0.90 | 0.05 | 0.10 | 0.25 | 0.080 | 0.70 |
-| spruce mire | 0.70 | 0.75 | 0.85 | 0.05 | 0.55 | 0.002 | 0.90 |
-| pine mire | 0.42 | 0.94 | 2/94 | 0 | 0.45 | 0 | 0.55 |
-| lakeshore | 0.55 | 0.40 | 0.40 | 0.15 | 0.55 | 0.010 | 0.95 |
-| esker | 0.70 | 0.95 | 0 | 0 | 0.35 | 0.010 | 1 |
-| clearcut | 0.10 | 0.50 | 0.30 | 0.20 | 0.85 | 0.010 | 0.35 |
-| open mire (forest or not) | 0.03 | 1 | 0 | - | 0.20 | 0 | 0.40 |
+| Biome, in a forest | Canopy acceptance | Conifer share | Spruce of conifers | Alder of broadleaves | Aspen of the other broadleaves | Shrubs | Rocks | Height |
+|---|---|---|---|---|---|---|---|---|
+| mesic, meadow (generic) | 0.78 | 0.5 | renderer's choice | none | renderer's choice | 0.62 | 0.010 | 1 |
+| mesic on a surveyed world | 0.78 | 0.75 | 0.6 | 0.03 | 0.12 | 0.62 | 0.010 | 1 |
+| herb-rich | 0.78 | 0.40 | 1 | 0.20 | 1/3 | 0.75 | 0.010 | 1.05 |
+| dry heath | 0.66 | 0.95 | 3/95 | 0 | 0 | 0.35 | 0.015 | 0.90 |
+| rocky | 0.40 | 0.90 | 0.05 | 0 | 0.10 | 0.25 | 0.080 | 0.70 |
+| spruce mire | 0.70 | 0.75 | 0.85 | 0.10 | 0.05 | 0.55 | 0.002 | 0.90 |
+| pine mire | 0.42 | 0.94 | 2/94 | 0 | 0 | 0.45 | 0 | 0.55 |
+| lakeshore | 0.55 | 0.40 | 0.40 | 0.45 | 0.15 | 0.55 | 0.010 | 0.95 |
+| esker | 0.70 | 0.95 | 0 | 0 | 0 | 0.35 | 0.010 | 1 |
+| clearcut | 0.10 | 0.50 | 0.30 | 0.15 | 0.20 | 0.85 | 0.010 | 0.35 |
+| open mire (forest or not) | 0.03 | 1 | 0 | - | - | 0.20 | 0 | 0.40 |
 
 Outside a forest every other class keeps the open-country rates (canopy 0.06, shrubs 0.05,
 rocks 0.010) and the generic mix. The rock rates are set on the 4 m understory grid of the
@@ -29630,11 +29631,33 @@ not yet timed.
 
 The mixes of dry heath, esker, pine mire and herb-rich forest follow the ground concepts' art
 direction (pine / spruce / birch / aspen, percent): dry heath 92 / 3 / 5 / 0, esker 95 / 0 / 5 / 0,
-pine mire 92 / 2 / 6 / 0, herb-rich 0 / 40 / 40 / 20 (the concepts' grey alder is not a species
-in the game); `species_mixes_follow_the_ground_concepts` pins them. Mesic forest on a surveyed
-world (MT) keeps the generic rates but names a spruce-led mix, 30 / 45 / 22 / 3: at even odds of
+pine mire 92 / 2 / 6 / 0, herb-rich 0 / 40 / 40 / 20 with the grey alder below taken from its
+broadleaves; `species_mixes_follow_the_ground_concepts` pins them. Mesic forest on a surveyed
+world (MT) keeps the generic rates but names a spruce-led mix, 30 / 45 / 22 / 3 (one broadleaf in 33 a grey alder): at even odds of
 broadleaf a Kuopio forest read as a pale, rounded broadleaf canopy (`VEG-51`). A stand-field
 world's mesic stays generic, so blank worlds grow what they grew.
+
+**Grey alder (`VEG-59`, 2026-12-22).** The Finnish tree of shores, field edges and regrowth is a
+tree of its own: `CanopyKind::Alder`, broadleaf variants 12 to 14 (stored pins 13 to 15), one per
+model of the pack (`trees/alder_0` to `alder_2`, 9.6 to 13.8 m).
+
+- **Where.** `alder` is its share of a named mix's broadleaves (the table above), and 0.25 at a
+  meadow's edge toward forest (`meadow_fringe`). It has hashes of its own, drawn before the aspen's,
+  so a seeded stem either turns from birch or aspen to alder or stays the tree it was, model and
+  all; positions, sizes and conifers do not move. A mix without alder and the generic profile grow
+  what they grew (`grey_alder_leaves_every_other_seeded_tree_as_it_was`). A surveyed world saved
+  before it shows alders on its shores when loaded, since a seeded forest is not stored.
+- **Seeded looks.** The appearance seed still picks among twelve broadleaves
+  (`SEED_VARIANT_COUNTS`), so a plant without a pin never becomes an alder.
+- **Size.** It keeps its size up to 16 m and tapers toward 20 m; the held plant's steps are 4, 7,
+  10, 13 and 16 m. The Grey alder brush is preset 31. Its leaves keep the aspen's albedo share and
+  chroma.
+- **Saves.** The format is unchanged: a pin is a byte already, bounded by `VARIANT_COUNTS`. A
+  build from before the alder refuses a save with planted ones as an invalid plant.
+- **A pack without it** draws a birch scaled to the alder's height, near and far. The log and the
+  Vegetation option say so. The bake's digest covers the variants the pack models, so packs from
+  before it stay valid; a pack with the models but no bake keeps the birch only far away, which the
+  log says and `vegetation_appearance_test` refuses.
 
 Bedrock needs no placement of its own: the forest floor's rocky tiles carry the outcrops wherever
 the map says rocky forest, and the generator's boulders stay as they are.

@@ -398,7 +398,8 @@ func _check_impostors(vegetation: Node3D) -> void:
 			assert(texture.get_layers() == Species.VARIANT_COUNTS[species])
 			assert(texture.get_width() == 512 and texture.get_height() == 512 and texture.has_mipmaps())
 		for variant in range(Species.VARIANT_COUNTS[species]):
-			assert(metadata.forms.has(Species.impostor_form(species, variant)))
+			assert(variant >= Species.modelled_variants(species)
+				or metadata.forms.has(Species.impostor_form(species, variant)))
 			# Every brush pin overrides the seed, even in the distant placement path.
 			for near_band in [true, false]:
 				var product: Dictionary = SimulationNode.build_vegetation_product(
@@ -437,7 +438,10 @@ func _check_geometry_budget(counts: Array) -> void:
 		for variant in range(Species.VARIANT_COUNTS[species]):
 			var levels: Array = counts[species][variant]
 			if species < Species.BUSH:
-				assert(levels[0][1] <= 4000 and levels[1][1] <= 1000)
+				# A grey alder forks low, and every stem keeps its own tube in the reduced level:
+				# 1076 triangles at most, where a single stem stays under 1000.
+				assert(levels[0][1] <= 4000)
+				assert(levels[1][1] <= (1100 if Species.is_alder(species, variant) else 1000))
 				assert(levels[1][1] * 3 < levels[0][1])
 			elif species == Species.ROCK:
 				assert(levels[0][1] <= 600)
@@ -454,17 +458,25 @@ func _check_geometry_budget(counts: Array) -> void:
 				assert(levels[0][0] <= 160)
 
 ## Two of each three variants take the species' major form, and every variant of one form
-## cycles through its authored models.
+## cycles through its authored models. The grey alders past them have a model each.
 func _check_canopy_forms(meshes: Array) -> void:
 	for species in [Species.CONIFER, Species.BROADLEAF]:
 		var models := {}
 		for variant in range(Species.VARIANT_COUNTS[species]):
 			var model := Species.canopy_model(species, variant)
+			assert(Species.is_alder(species, variant) == (variant >= Species.SEED_VARIANT_COUNTS[species]))
+			if Species.is_alder(species, variant):
+				assert(model == "alder_%d" % (variant - Species.ALDER_FIRST_VARIANT))
+				var height: float = meshes[species][variant][0].get_aabb().size.y
+				assert(absf(height - Species.ALDER_HEIGHTS_M[variant - Species.ALDER_FIRST_VARIANT]) < 0.05)
+				models[model] = meshes[species][variant][0]
+				continue
 			assert(model.begins_with(Species.CANOPY_FORMS[species][1 if variant % 3 == 2 else 0] + "_"))
 			if models.has(model):
 				assert(meshes[species][variant][0] == models[model])
 			models[model] = meshes[species][variant][0]
-		assert(models.size() == Species.FORM_MODELS * 2)
+		assert(models.size() == Species.FORM_MODELS * 2
+			+ Species.VARIANT_COUNTS[species] - Species.SEED_VARIANT_COUNTS[species])
 
 func _check_meshes(meshes: Array) -> void:
 	var shared: Material = meshes[Species.ROCK][0][0].surface_get_material(0)
