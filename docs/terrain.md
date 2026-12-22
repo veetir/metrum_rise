@@ -25827,6 +25827,26 @@ was a mirror in a storm and showed the same hatched lines everywhere. Now:
   reads replace twelve hashes and five sine pairs; ruffled pixels add up to four mirror reads and
   three small panorama reads. Per frame it adds the 256² tile pass.
 
+### Clouds shaped like comets (RENDER-96)
+
+2026-12-22. White clouds with a head and a tail stood in clear and fair skies at every zoom up to
+8 km. They were the cirrus: its patches were read from the weather map stretched 4:1 and cut by a
+narrow threshold, so at the low cover of clear and fair weather only the peaks showed, each a
+bright stretched blob, and perspective fanned them out from one point. Above 1500 m the cumulus
+has faded, which left them alone. Now only the fibres are stretched and the veil that holds them
+is isotropic, blurred to about 2 km and ramped over a range twice as wide. It still takes two
+texture reads.
+
+The cumulus were upright scraps with no base, because the 3D noise had to be high at every height
+for cloud to form. Now the weather map nearly fills the column at the condensation level and the
+noise carves it upwards: flat bases, wider than tall. The tallest crown falls from 0.65 of the slab
+to 0.52 in fair weather and about 0.2 in clear, whose small clouds were upright drops, so a ray leaves it
+sooner, and points the noise cannot fill skip its reads. An offline copy of the march counts about
+a quarter fewer density evaluations and noise reads per sky ray in fair weather and two thirds fewer
+in clear; the frame time is not measured. Closed decks keep their shape. In the same copy the
+clouds' opacity follows their ground shadow more closely (correlation 0.68 to 0.80). The shadow
+is cast from a fifth of the way up the slab instead of 0.3, as the mass now sits lower.
+
 ### Summer looks (RENDER-93)
 
 2026-12-21. Tools > Looks and stills share the same seven entries in
@@ -26027,11 +26047,12 @@ Weather, clouds and the night sky (`RENDER-16`, `RENDER-17`, `RENDER-20`, `RENDE
   fully transparent at/above 8000 m and clouds return on descent; the 64² sampled ground-shadow
   image hashes identically at every altitude. Overview workload/timings are in
   [ui.md](ui.md#whole-map-zoom--cam-02). Stars and moon remain sky directions, not finite shells.
-- **High cloud** (`RENDER-25`). Above the cumulus a sheet of cirrus at 8 km is drawn in the
-  same march as one translucent surface (`high_clouds()` in `weather_cloud_march.glsl`): broad
-  patches carrying fine fibres, both read from the weather map stretched along the world
-  diagonal, opacity up to 0.6, lit mostly from the sun's side with a forward glow and hazed with
-  distance, so it reaches the water through the panorama too. It drifts on its own wind, the
+- **High cloud** (`RENDER-25`, reshaped by `RENDER-96`). Above the cumulus a sheet of cirrus at
+  8 km is drawn in the same march as one translucent surface (`high_clouds()` in
+  `weather_cloud_march.glsl`): a broad blurred veil says where the ice is, and fibres stretched
+  8:1 along the world diagonal texture it, bent by the veil read's regional field. Opacity is up
+  to 0.55, lit mostly from the sun's side with a forward glow and hazed with distance, so it
+  reaches the water through the panorama too. It drifts on its own wind, the
   low wind veered 35 degrees and four times as fast, which at its height still crosses the sky
   more slowly than the cumulus. Its streaks stay on the diagonal while the wind turns: every
   lookup period divides the 65,536 m wrap only on world-aligned or diagonal axes, and turning a

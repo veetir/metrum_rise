@@ -129,6 +129,12 @@ vec4 shuffled_noise(vec3 position, float tile, float index) {
 	return mix(a, b, smoothstep(0.15, 0.85, f - 0.1 * (b.r - a.r)));
 }
 
+// The tallest fair cloud as a share of the slab: flat puffs in a nearly clear sky, about 700 m of
+// cumulus in fair weather.
+float fair_crown() {
+	return mix(0.16, 0.52, smoothstep(0.0, 0.47, params.clouds.z));
+}
+
 // Cloud density at a point, 0 to 1. `detail` adds the erosion read.
 float cloud_density(vec3 p, float lod, bool detail, vec3 regional, float ceiling) {
 	float height = (p.y - CLOUD_BASE_M) / CLOUD_THICKNESS_M;
@@ -145,9 +151,20 @@ float cloud_density(vec3 p, float lod, bool detail, vec3 regional, float ceiling
 	// Keep the shadow map's horizontal support and the same vertical slab.
 	float closed = smoothstep(0.8, 1.0, params.clouds.z);
 	float storm = smoothstep(2.5, 4.0, params.clouds.w);
-	float crown = mix(0.19, 0.65, presence * presence);
+	// Round-shouldered, so a small cloud is a low dome rather than a spike.
+	float crown = mix(0.08, fair_crown(), presence * (2.0 - presence));
 	float top = mix(crown, mix(0.54, 1.0, storm) * (0.65 + 0.35 * presence), closed);
 	if (height >= top) {
+		return 0.0;
+	}
+	float dome = sqrt(max(0.0, 1.0 - height * height / (top * top)));
+	float local = presence * dome;
+	// Fair cloud condenses at one height: near the base the weather map alone nearly fills the
+	// column, so its floor is flat and as wide as its ground shadow, and higher up only the
+	// noise's peaks stand. Asking the noise for all of it left upright scraps with no base.
+	float carve = 0.7 + 0.65 * smoothstep(0.0, 0.42, height);
+	// The noise adds at most 0.9, so a point it cannot fill skips its reads.
+	if (closed <= 0.0 && 0.9 + local <= carve) {
 		return 0.0;
 	}
 	vec3 noise_position = vec3(p.x + params.clouds.x, p.y, p.z + params.clouds.y);
@@ -161,25 +178,24 @@ float cloud_density(vec3 p, float lod, bool detail, vec3 regional, float ceiling
 	// Lift thin regions of the base. Broad folds expose brighter upper layers,
 	// with hanging lobes below the storm shelf. Erosion cannot pierce the core.
 	float fold = smoothstep(0.24, 0.76, 0.6 * index + 0.4 * regional.x);
-	float base = (1.0 - shape) * mix(0.06, 0.17, closed)
+	float base = (1.0 - shape) * mix(0.02, 0.17, closed)
 		+ closed * (1.0 - fold) * mix(0.15, 0.32, storm);
-	float rise = smoothstep(base, base + 0.13, height);
-	float dome = sqrt(max(0.0, 1.0 - height * height / (top * top)));
-	float local = presence * dome;
-	// Taper the saturated centre too, so the top does not flatten where
-	// the weather field reaches full presence.
-	float broken = max(shape + local - 0.95 - 0.32 * height, 0.0);
+	float rise = smoothstep(base, base + mix(0.045, 0.13, closed), height);
+	float broken = max(0.9 * shape + local - carve, 0.0);
 	float layer = local * (0.32 + 0.68 * shape);
-	float density = mix(broken, layer, closed) * rise;
+	float density = mix(broken, layer, closed);
+	// The steepening comes after the erosion, which needs the soft edge to bite into.
+	float gain = mix(2.6, 1.0, closed);
 	if (density <= 0.0 || !detail || closed >= 1.0) {
-		return density;
+		return min(density * gain, 1.0) * rise;
 	}
 	vec4 fine = shuffled_noise(noise_position, DETAIL_TILE_M, index);
 	float erosion = clamp(remap(fine.g * 0.625 + fine.b * 0.25 + fine.a * 0.125, 0.50, 0.88,
 		0.0, 1.0), 0.0, 1.0);
 	// Wispy at the base, billowy at the top.
-	erosion = mix(erosion, 1.0 - erosion, clamp(height * 4.0, 0.0, 1.0));
-	return clamp(remap(density, erosion * 0.38 * (1.0 - closed), 1.0, 0.0, 1.0), 0.0, 1.0);
+	erosion = mix(erosion, 1.0 - erosion, clamp(height * 8.0, 0.0, 1.0));
+	density = max(remap(density, erosion * 0.6 * (1.0 - closed), 1.0, 0.0, 1.0), 0.0);
+	return min(density * gain, 1.0) * rise;
 }
 
 float henyey_greenstein(float cos_angle, float g) {
@@ -255,7 +271,7 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 	// Both top profiles are monotone in presence. At presence one they
 	// bound all columns, so no higher sample can contribute. Retain the
 	// original step spacing, jitter and LOD below this bound.
-	float ceiling = mix(0.65, mix(0.54, 1.0, smoothstep(2.5, 4.0, params.clouds.w)), deck);
+	float ceiling = mix(fair_crown(), mix(0.54, 1.0, smoothstep(2.5, 4.0, params.clouds.w)), deck);
 	float sigma_scale = EXTINCTION_PER_M * params.clouds.w;
 	// A closed deck is lit from above, so it greys and a storm darkens.
 	vec3 neutral = vec3(dot(params.shade.rgb, vec3(0.2126, 0.7152, 0.0722)));
@@ -319,20 +335,26 @@ vec4 march(vec3 origin, vec3 eye, int steps, float jitter, bool detail) {
 }
 
 // Cirrus: a thin sheet of ice cloud far above the main layer, drawn as one translucent surface
-// rather than marched. Its streaks are the weather map read stretched along the world diagonal
-// (x + z), near the prevailing high wind; a diagonal keeps every lookup period a divisor of the
-// 65536 m offset wrap, so the drift wraps seamlessly, where turning the streaks with the wind
-// would sweep the far sky faster than any wind. Broad patches (a 2048 m by 46 km period along
-// the streaks) carry fine fibres (512 m by 5.8 km).
+// rather than marched. A broad veil, isotropic and blurred so it has no edge of its own, says
+// where the ice is; fibres a few kilometres long and a couple of hundred metres apart texture it.
+// Only the fibres are stretched: a stretched patch cut by a threshold is a bright head with a
+// tail, and perspective fans a sky of them out like comets. The fibres run along the world
+// diagonal (x + z), near the prevailing high wind; a diagonal keeps every lookup period a divisor
+// of the 65536 m offset wrap, so the drift wraps seamlessly, where turning them with the wind
+// would sweep the far sky faster than any wind. The veil read's regional field bends them.
 const float HIGH_CLOUD_ALTITUDE_M = 8000.0;
-const float HIGH_CLOUD_MAX_OPACITY = 0.6;
-const vec2 HIGH_PATCH_PERIOD_M = vec2(65536.0, 16384.0);
-const vec2 HIGH_FIBRE_PERIOD_M = vec2(8192.0, 1024.0);
+const float HIGH_CLOUD_MAX_OPACITY = 0.55;
+const float HIGH_VEIL_PERIOD_M = 65536.0;
+// Mip of the veil read at least: 2^5 texels of 64 m, about 2 km.
+const float HIGH_VEIL_MIN_LOD = 5.0;
+const vec2 HIGH_FIBRE_PERIOD_M = vec2(32768.0, 4096.0);
+// How far across themselves the fibres swing.
+const float HIGH_FIBRE_BEND_M = 3000.0;
 
 // Light from the high sheet along `eye` in rgb and its opacity in a.
 vec4 high_clouds(vec3 origin, vec3 eye, bool panorama) {
 	float cover = params.high.z;
-	float fade = smoothstep(0.01, 0.08, eye.y)
+	float fade = smoothstep(0.01, 0.12, eye.y)
 		* (1.0 - smoothstep(6500.0, HIGH_CLOUD_ALTITUDE_M, params.camera_position.y));
 	if (cover <= 0.0 || fade <= 0.0 || origin.y >= HIGH_CLOUD_ALTITUDE_M) {
 		return vec4(0.0);
@@ -344,16 +366,20 @@ vec4 high_clouds(vec3 origin, vec3 eye, bool panorama) {
 	// A quarter-resolution texel spans about 0.2 degrees, a panorama texel 0.26 at the horizon to
 	// 0.55 overhead; both widen along a grazing ray.
 	float footprint_m = t * (panorama ? 0.007 : 0.0035) / max(eye.y, 0.05);
-	float patch_lod = log2(max(footprint_m / (HIGH_PATCH_PERIOD_M.y / 1024.0), 1.0));
+	float veil_lod = max(log2(max(footprint_m / (HIGH_VEIL_PERIOD_M / 1024.0), 1.0)), HIGH_VEIL_MIN_LOD);
 	float fibre_lod = log2(max(footprint_m / (HIGH_FIBRE_PERIOD_M.y / 1024.0), 1.0));
-	vec2 patches = textureLod(shape_texture, q / HIGH_PATCH_PERIOD_M + vec2(0.17, 0.43), patch_lod).rg;
-	float fibre = textureLod(shape_texture, q / HIGH_FIBRE_PERIOD_M + vec2(0.61, 0.29), fibre_lod).r;
+	vec4 broad = textureLod(shape_texture, q / HIGH_VEIL_PERIOD_M + vec2(0.17, 0.43), veil_lod);
+	q.y += (broad.b - 0.5) * HIGH_FIBRE_BEND_M;
+	vec2 fine = textureLod(shape_texture, q / HIGH_FIBRE_PERIOD_M + vec2(0.61, 0.29), fibre_lod).rg;
 	// Fibres the pixel cannot resolve fade to their mean rather than to noise.
-	fibre = mix(fibre, 0.5, smoothstep(4.0, 7.0, fibre_lod));
-	float threshold = mix(0.70, 0.26, cover);
-	float body = smoothstep(threshold, threshold + 0.22, patches.x * 0.8 + patches.y * 0.2);
-	float density = body * smoothstep(0.25, 0.75, fibre + 0.25 * body);
-	float opacity = density * HIGH_CLOUD_MAX_OPACITY * mix(0.6, 1.0, cover) * fade;
+	float fibre = mix(fine.x * 0.6 + fine.y * 0.4, 0.52, smoothstep(5.0, 8.0, fibre_lod));
+	fibre = smoothstep(0.36, 0.72, fibre);
+	// A wide ramp, so the veil thins out over kilometres instead of ending at a front.
+	float threshold = mix(0.64, 0.22, cover);
+	float veil = smoothstep(threshold, threshold + 0.42, broad.r);
+	// Thin ice shows only as fibres; where it thickens, a haze joins them.
+	float density = veil * mix(fibre, 1.0, 0.35 * veil);
+	float opacity = density * HIGH_CLOUD_MAX_OPACITY * fade;
 	if (opacity <= 0.0) {
 		return vec4(0.0);
 	}
@@ -371,7 +397,7 @@ vec4 high_clouds(vec3 origin, vec3 eye, bool panorama) {
 	// keep the sky's own light rather than tinting it.
 	float near_sun = smoothstep(0.70, 1.0, dot(eye, sun));
 	vec3 ice = mix(vec3(0.40, 0.23, 0.25), vec3(2.2, 0.62, 0.14), near_sun);
-	colour = mix(colour, ice * mix(1.1, 0.45, body * fibre), params.horizon.w * 0.8);
+	colour = mix(colour, ice * mix(1.1, 0.45, density), params.horizon.w * 0.8);
 	return vec4(colour, opacity);
 }
 

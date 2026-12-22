@@ -26,9 +26,9 @@ const WeatherMistEffect := preload("res://scripts/renderers/weather_mist_effect.
 const FALLBACK_WEATHER_CLOUDS := Vector4(0.0, 0.0, 0.47, 1.05)
 # Fair weather's authored wind direction (weather.rs), for scenes with no simulation.
 const FALLBACK_WIND_DIRECTION := Vector2(0.936329, 0.351123)
-# Height a cloud's mass casts its shadow from, the base plus a third of the thickness, and the
+# Height a cloud's mass casts its shadow from, the base plus a fifth of the thickness, and the
 # lowest sun that casts one; both must match weather_clouds.gdshaderinc.
-const CLOUD_SHADOW_CAST_M := 1500.0 + 1400.0 * 0.3
+const CLOUD_SHADOW_CAST_M := 1500.0 + 1400.0 * 0.2
 const CLOUD_SHADOW_MIN_SUN_Y := 0.005
 # The baked shadow window: 1024 texels of 24 m cover the 9 km of visible ground on every side,
 # finer than the narrowest penumbra (about 70 m).
