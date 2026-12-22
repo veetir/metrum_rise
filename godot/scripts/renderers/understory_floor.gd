@@ -197,7 +197,7 @@ const MASK_TEXEL_M := 1.0
 # Duff colours, linear, per set: near (mottled between dark and light) and far (the carpet's lit
 # mean, which the reduced plants leave showing through).
 const DUFF := {
-	"mesic": [Color(0.026, 0.012, 0.006), Color(0.123, 0.067, 0.031), Color(0.05, 0.07, 0.025)],
+	"mesic": [Color(0.022, 0.015, 0.004), Color(0.080, 0.058, 0.014), Color(0.05, 0.07, 0.025)],
 	# Rock heath: pale grey-tan sand and litter between the lichen. The far colour is what the
 	# patches draw (VEG-46, 2026-12-16): their baked albedo, 0.20 0.20 0.12 seen from 150 m, times
 	# the sun their plants' normals take, 0.83 of a level ground's at noon, at any turn. The

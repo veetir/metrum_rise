@@ -604,6 +604,10 @@ tracing:
   (`plane_point`), so few views do not ghost. The normal's alpha holds the share of leaves under a
   texel, which lights leaves as cards and moss as the opaque mats. Mixed blocks scatter the group
   layers as patches; other sets keep their patches, and a pack without the bake draws as before.
+  Open (2026-12-22): seen from the same point, the near plants leave about 28 % of a hill showing
+  brown soil and the groups 6 %, as they stand nearer along the view than the soil sheet that hides
+  the lowest mats near the camera, and the blend of three views closes their gaps. The mesic soil was
+  darkened from a mauve brown to litter brown so the two differ less; the groups still look softer.
 - **Textured ground behind the cover (2026-12-14).** The terrain's far floor colour was one
   tuned colour per set. The bake now also renders each set's first tile top-down over 12 m
   at 512 px (with its neighbours' wrap, so it tiles), fills its few bare texels with the mean,
