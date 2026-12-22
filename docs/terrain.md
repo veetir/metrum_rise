@@ -25827,7 +25827,7 @@ was a mirror in a storm and showed the same hatched lines everywhere. Now:
   reads replace twelve hashes and five sine pairs; ruffled pixels add up to four mirror reads and
   three small panorama reads. Per frame it adds the 256² tile pass.
 
-### Clouds shaped like comets (RENDER-96)
+### Clouds shaped like comets (RENDER-99)
 
 2026-12-22. White clouds with a head and a tail stood in clear and fair skies at every zoom up to
 8 km. They were the cirrus: its patches were read from the weather map stretched 4:1 and cut by a
@@ -26047,7 +26047,7 @@ Weather, clouds and the night sky (`RENDER-16`, `RENDER-17`, `RENDER-20`, `RENDE
   fully transparent at/above 8000 m and clouds return on descent; the 64² sampled ground-shadow
   image hashes identically at every altitude. Overview workload/timings are in
   [ui.md](ui.md#whole-map-zoom--cam-02). Stars and moon remain sky directions, not finite shells.
-- **High cloud** (`RENDER-25`, reshaped by `RENDER-96`). Above the cumulus a sheet of cirrus at
+- **High cloud** (`RENDER-25`, reshaped by `RENDER-99`). Above the cumulus a sheet of cirrus at
   8 km is drawn in the same march as one translucent surface (`high_clouds()` in
   `weather_cloud_march.glsl`): a broad blurred veil says where the ice is, and fibres stretched
   8:1 along the world diagonal texture it, bent by the veil read's regional field. Opacity is up
