@@ -16,9 +16,11 @@
 instance uniform vec3 floor_children = vec3(0.0);
 instance uniform vec4 floor_rows = vec4(0.0);
 uniform float handoff_cell_m = 0.0;
+// The cell of a plant or group where the floor draws groups (VEG-56): the group's own square
+// (understory_floor.gd GROUP_M), so a square's plants and the picture of them trade whole.
+const float GROUP_CELL_M = 3.0;
 // Water points jitter around lattice vertices, land around cell centres.
-vec2 handoff_cell(vec2 xz) {
-	float step_m = abs(handoff_cell_m);
+vec2 handoff_cell(vec2 xz, float step_m) {
 	vec2 grid = xz / step_m;
 	return (handoff_cell_m < 0.0 ? floor(grid + 0.5) : floor(grid) + 0.5) * step_m;
 }
@@ -27,7 +29,8 @@ uniform sampler2DArray normal_atlas : filter_linear_mipmap, repeat_disable;
 // One row per layer: texels 0-63 each baked view's coverage rectangle (frame UV), texel 64 the
 // model's bounds centre (xyz) and the diameter its frames span (w), texel 65 its source material's
 // response: specular (x), roughness (y) and backlight (z), cards (0, 1, 1) and the opaque mats
-// (0.5, 0.92, 0), whose window material reflects the sky and transmits nothing.
+// (0.5, 0.92, 0), whose window material reflects the sky and transmits nothing; and the views along a side of its
+// grid (w), 0 for the 8 of every bake but the groups' 4.
 uniform sampler2D layer_data : filter_nearest, repeat_disable;
 // Wrap of the diffuse term by how far the baked normals under a texel disagree; see the trees'
 // volume_wrap_gain.
@@ -69,6 +72,12 @@ float patch_fray_hash(vec2 cell, uint salt) {
 // (INSTANCE_CUSTOM.w), so scattered patches overlap without straight seams.
 const float PATCH_EDGE_M = 1.5;
 const float PATCH_RAGGED = 0.2;
+// A group (VEG-56; its seed, INSTANCE_CUSTOM.w, is understory_floor.gd GROUP_SEED): no rim, as each
+// plant lies in one group, and its instance basis is sheared along the ground's slope.
+const float GROUP_SEED = 1.5;
+const float GROUP_LIFT_M = 3.0;
+// The height the baked views are lined up on, about the carpet's own: see plane_point.
+const float PATCH_PLANE_M = 0.08;
 // The pixel's ground point in the patch's own frame (xy) and the patch's edge seed (z, the same
 // at every corner): one varying, as the shader stands at the stage's limit.
 varying vec3 patch_frame;
@@ -84,19 +93,27 @@ varying vec3 zoning_at;
 varying vec4 frame_uv01;
 // Frame UV 2 (xy), the array layer (z) and the shadow keep (w).
 varying vec4 frame_uv2_layer;
-// Atlas cells 0 (xy) and 1 (zw), and cell 2.
+// Atlas cells 0 (xy) and 1 (zw), and cell 2 (xy) with the views along a side of the grid (z).
 varying flat vec4 cells01;
-varying flat vec2 cell2;
+varying flat vec3 cell2;
 varying flat vec3 weights;
 varying float canopy_light;
 varying float volume_wrap;
 varying flat float cloud_sun;
-// The layer's specular (x), roughness (y) and backlight share (z).
-varying flat vec3 response;
+// The layer's specular (x), roughness (y) and backlight share (z), and the share of its colour
+// drawn as painted (w): a mat's beside groups, as the opaque mat it stands for is drawn.
+varying flat vec4 response;
 
 // Baked object-space normals to view space, for this instance (the fragment stage of a MultiMesh
 // sees the node's normal matrix, not the instance's).
 varying flat mat3 normal_to_view;
+
+// project_frame for a grid of `views` views a side.
+vec2 project_view(vec3 offset, vec2 cell, float views) {
+	vec3 d = hemi_decode((cell + 0.5) / views * 2.0 - 1.0);
+	vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), d));
+	return vec2(dot(offset, right), -dot(offset, cross(d, right))) + 0.5;
+}
 
 #ifdef FLOOR_IMPOSTOR_FLAT
 // The rotation that turns a patch's ground, the plane of height slope.x * x + slope.y * z in the
@@ -111,22 +128,52 @@ mat3 ground_frame(vec2 slope) {
 	mat3 k = mat3(vec3(0.0, n.x, 0.0), vec3(-n.x, 0.0, -n.z), vec3(0.0, n.z, 0.0));
 	return mat3(1.0) + k + k * k / (1.0 + n.y);
 }
+
+// The point `offset` (quad units about the bounds' centre) moved along `d` onto the level plane at
+// `drop`. A group is a carpet 3 m wide, so its views agree on that plane: blended where they cross
+// the quad facing the camera instead, the three views of a plant at the patch's edge stood up to
+// 0.3 m apart, which mixed plants, moss and litter into one blurred tone.
+vec3 plane_point(vec3 offset, vec3 d, float drop) {
+	return offset + d * ((drop - offset.y) / max(d.y, 0.05));
+}
+
+// impostor_crop for views lined up on that plane.
+vec4 plane_crop(vec4 crop, vec3 right, vec3 up, vec2 cell, float views, vec4 rect, float pad, float drop) {
+	vec3 d = hemi_decode((cell + 0.5) / views * 2.0 - 1.0);
+	vec3 frame_right = normalize(cross(vec3(0.0, 1.0, 0.0), d));
+	vec3 frame_up = cross(d, frame_right);
+	rect += vec4(-pad, -pad, pad, pad);
+	for (int i = 0; i < 4; i++) {
+		vec2 uv = vec2((i & 1) == 0 ? rect.x : rect.z, (i & 2) == 0 ? rect.y : rect.w) - 0.5;
+		vec3 at = plane_point(frame_right * uv.x - frame_up * uv.y, d, drop);
+		vec2 p = vec2(dot(at, right), dot(at, up));
+		crop = vec4(min(crop.xy, p), max(crop.zw, p));
+	}
+	return crop;
+}
 #endif
 
 void vertex() {
 	int layer = int(INSTANCE_CUSTOM.x + 0.5);
 	vec4 bounds = texelFetch(layer_data, ivec2(64, layer), 0);
 	vec3 centre = bounds.xyz;
-	response = texelFetch(layer_data, ivec2(65, layer), 0).xyz;
+	vec4 answer = texelFetch(layer_data, ivec2(65, layer), 0);
+	response = vec4(answer.xyz, 0.0);
+#ifndef FLOOR_IMPOSTOR_FLAT
+	response.w = INSTANCE_CUSTOM.w > 0.5 ? 1.0 - answer.z : 0.0;
+#endif
+	float views = answer.w > 0.0 ? answer.w : 8.0;
 	float size = bounds.w;
 	// The frame the views are taken in: the plant's own, or a patch's ground (see ground_frame).
 	mat3 to_frame = mat3(1.0);
 #ifdef FLOOR_IMPOSTOR_FLAT
-	to_frame = ground_frame(INSTANCE_CUSTOM.yz);
+	// A group's basis carries its slope, and INSTANCE_CUSTOM.y how far the ground rises over its plane.
+	bool on_basis = INSTANCE_CUSTOM.w > GROUP_SEED;
+	to_frame = on_basis ? mat3(1.0) : ground_frame(INSTANCE_CUSTOM.yz);
 #endif
 	vec3 camera_object = to_frame * (inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz;
 	vec3 view = normalize(camera_object - centre);
-	vec2 f = (hemi_encode(view) * 0.5 + 0.5) * 8.0 - 0.5;
+	vec2 f = (hemi_encode(view) * 0.5 + 0.5) * views - 0.5;
 	vec2 base = floor(f);
 	vec2 part = fract(f);
 	vec2 cell0;
@@ -137,24 +184,35 @@ void vertex() {
 		cell0 = base + vec2(1.0);
 		weights = vec3(part.x + part.y - 1.0, 1.0 - part.y, 1.0 - part.x);
 	}
-	cell0 = clamp(cell0, vec2(0.0), vec2(7.0));
-	vec2 cell1 = clamp(base + vec2(1.0, 0.0), vec2(0.0), vec2(7.0));
-	cell2 = clamp(base + vec2(0.0, 1.0), vec2(0.0), vec2(7.0));
+	cell0 = clamp(cell0, vec2(0.0), vec2(views - 1.0));
+	vec2 cell1 = clamp(base + vec2(1.0, 0.0), vec2(0.0), vec2(views - 1.0));
+	cell2 = vec3(clamp(base + vec2(0.0, 1.0), vec2(0.0), vec2(views - 1.0)), views);
 	vec3 right = cross(vec3(0.0, 1.0, 0.0), view);
 	right = dot(right, right) > 0.000001 ? normalize(right) : vec3(1.0, 0.0, 0.0);
 	vec3 up = cross(view, right);
 	float quad_m = size * length(MODEL_MATRIX[0].xyz);
 	float pixel_m = 2.0 * distance((MODEL_MATRIX * vec4(centre, 1.0)).xyz, CAMERA_POSITION_WORLD)
 		/ (PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE.y);
+	// The pad is reckoned at 8 views' texels; fewer views have finer ones, which it covers.
 	float pad = impostor_crop_pad(pixel_m / quad_m);
 	vec4 crop = vec4(1.0e9, 1.0e9, -1.0e9, -1.0e9);
 	for (int i = 0; i < 3; i++) {
-		vec2 cell = i == 0 ? cell0 : (i == 1 ? cell1 : cell2);
-		vec4 rect = texelFetch(layer_data, ivec2(int(cell.x) + 8 * int(cell.y), layer), 0);
+		vec2 cell = i == 0 ? cell0 : (i == 1 ? cell1 : cell2.xy);
+		vec4 rect = texelFetch(layer_data, ivec2(int(cell.x) + int(views) * int(cell.y), layer), 0);
+#ifdef FLOOR_IMPOSTOR_FLAT
+		crop = views < 8.0 ? plane_crop(crop, right, up, cell, views, rect, pad, (PATCH_PLANE_M - centre.y) / size)
+			: impostor_crop(crop, right, up, cell, rect, pad);
+#else
 		crop = impostor_crop(crop, right, up, cell, rect, pad);
+#endif
 	}
 	vec3 offset = impostor_crop_offset(crop, right, up, UV);
 	VERTEX = centre + offset * size;
+#ifdef FLOOR_IMPOSTOR_FLAT
+	if (views < 8.0) {
+		offset = plane_point(offset, view, (PATCH_PLANE_M - centre.y) / size);
+	}
+#endif
 	// A floor plant's centre lies at the ground, so the quad's lower half sank into the terrain and a
 	// mat drew half its cover. A corner under the plant's foot slides toward the camera along the
 	// view until it stands on it: the views are orthographic along the view, so it samples the same
@@ -171,6 +229,12 @@ void vertex() {
 	// the coarser ground the terrain draws far off; then back to the patch's own frame.
 	VERTEX += view * clamp((FOOT_Y - VERTEX.y) / max(view.y, 0.001), -size, size);
 	VERTEX += view * (PATCH_PULL.x + PATCH_PULL.y * length(camera_object - VERTEX));
+	vec3 lift = vec3(0.0);
+	if (on_basis) {
+		// Along the view, which the image does not see either; at most GROUP_LIFT_M nearer.
+		lift = view * min(INSTANCE_CUSTOM.y / max(view.y, 0.05), GROUP_LIFT_M);
+		VERTEX += lift;
+	}
 	patch_frame = vec3(VERTEX.xz, INSTANCE_CUSTOM.w);
 	VERTEX = transpose(to_frame) * VERTEX;
 	view = transpose(to_frame) * view;
@@ -210,21 +274,34 @@ void vertex() {
 	}
 #endif
 	NORMAL = view;
-	normal_to_view = mat3(VIEW_MATRIX) * MODEL_NORMAL_MATRIX * transpose(to_frame);
-	brush_xz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
+	mat3 turn = MODEL_NORMAL_MATRIX;
 #ifdef FLOOR_IMPOSTOR_FLAT
-	zoning_at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	if (on_basis) {
+		// The mats lie on the slope (LIES_FLAT), as a patch's do: tilt, not shear, the normals.
+		vec3 across = MODEL_MATRIX[0].xyz;
+		vec3 along = MODEL_MATRIX[2].xyz;
+		vec2 grade = vec2(across.y * across.x + along.y * along.x, across.y * across.z + along.y * along.z);
+		across.y = 0.0;
+		along.y = 0.0;
+		turn = transpose(ground_frame(grade)) * mat3(across, vec3(0.0, 1.0, 0.0), along);
+	}
+#endif
+	normal_to_view = mat3(VIEW_MATRIX) * turn * transpose(to_frame);
+#ifdef FLOOR_IMPOSTOR_FLAT
+	zoning_at = (MODEL_MATRIX * vec4(VERTEX - lift, 1.0)).xyz;
+	brush_xz = zoning_at.xz;
 #else
+	brush_xz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
 	zoning_at = MODEL_MATRIX[3].xyz;
 #endif
 #ifdef FLOOR_IMPOSTOR_FLAT
-	patch_ground = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	patch_ground = (MODEL_MATRIX * vec4(VERTEX - lift, 1.0)).xyz;
 	patch_ground.y = 0.0; // Signed child progress. Only xz carries position.
 #endif
-	frame_uv01 = vec4(project_frame(offset, cell0), project_frame(offset, cell1));
+	frame_uv01 = vec4(project_view(offset, cell0, views), project_view(offset, cell1, views));
 	cells01 = vec4(cell0, cell1);
 	float view_distance_m = distance(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
-	frame_uv2_layer = vec4(project_frame(offset, cell2), float(layer), vegetation_shadow_keep(view_distance_m));
+	frame_uv2_layer = vec4(project_view(offset, cell2.xy, views), float(layer), vegetation_shadow_keep(view_distance_m));
 	cloud_sun = vegetation_cloud_sun(MODEL_MATRIX[3].xyz);
 	// Ground cover, as the floor's cards: no base shade under a trunk.
 	canopy_light = vegetation_canopy_shade(MODEL_MATRIX[3].xz, view_distance_m, CANOPY_BASE_TOP_M);
@@ -233,15 +310,21 @@ void vertex() {
 		VERTEX += inverse(mat3(MODEL_MATRIX)) * vec3(0.0, stroke_lift, 0.0);
 	}
 	vec3 root = MODEL_MATRIX[3].xyz;
+	float cell_m = abs(handoff_cell_m);
+#ifdef FLOOR_IMPOSTOR_FLAT
+	cell_m = INSTANCE_CUSTOM.w > GROUP_SEED ? GROUP_CELL_M : cell_m;
+#else
+	cell_m = INSTANCE_CUSTOM.w > 0.5 ? GROUP_CELL_M : cell_m;
+#endif
 	bool keep;
 	if (handoff_cell_m == 0.0 || (floor_children.z > 0.0 && abs(floor_cut) == 1.0
-			&& view_distance_m >= floor_fade_in_m.y + abs(handoff_cell_m))) {
+			&& view_distance_m >= floor_fade_in_m.y + cell_m)) {
 		// Beyond one cell of the band the snapped root cannot cross back.
 		keep = floor_fade_keeps(root, MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
 	} else {
 		bool parent = floor_children.z > 0.0;
 		vec2 band = parent ? floor_fade_in_m : floor_fade_m;
-		vec2 anchor = handoff_cell(root.xz);
+		vec2 anchor = handoff_cell(root.xz, cell_m);
 		float d = distance(vec3(anchor.x, root.y, anchor.y), MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
 		bool near_side = d < band.x || (d < band.y && floor_fade_hash(anchor) < 1.0 - smoothstep(band.x, band.y, d));
 		if (parent && near_side) {
@@ -271,21 +354,26 @@ void vertex() {
 	}
 }
 
+// Texels along a side of this layer's views: every layer is one size, however many views it holds.
+float view_px() {
+	return FRAME_PX * 8.0 / cell2.z;
+}
+
 // The last independent mip of a view: a coarser one would read the neighbouring views.
 float frame_lod(vec2 uv) {
-	float footprint = max(length(dFdx(uv)), length(dFdy(uv))) * FRAME_PX;
-	return clamp(log2(max(footprint, 1.0)), 0.0, log2(FRAME_PX));
+	float footprint = max(length(dFdx(uv)), length(dFdy(uv))) * view_px();
+	return clamp(log2(max(footprint, 1.0)), 0.0, log2(view_px()));
 }
 
 vec3 atlas_uv(vec2 uv, vec2 cell, float mip) {
-	float inset = 0.5 * exp2(mip) / FRAME_PX;
-	return vec3((cell + clamp(uv, vec2(inset), vec2(1.0 - inset))) / 8.0, frame_uv2_layer.z);
+	float inset = 0.5 * exp2(mip) / view_px();
+	return vec3((cell + clamp(uv, vec2(inset), vec2(1.0 - inset))) / cell2.z, frame_uv2_layer.z);
 }
 
 // Each integer mip clamped to its own frame, then blended (see vegetation_impostor.gdshader).
 vec4 atlas_sample(sampler2DArray atlas, vec2 uv, vec2 cell, float lod) {
 	float lo = floor(lod);
-	float hi = min(lo + 1.0, log2(FRAME_PX));
+	float hi = min(lo + 1.0, log2(view_px()));
 	return mix(textureLod(atlas, atlas_uv(uv, cell, lo), lo),
 		textureLod(atlas, atlas_uv(uv, cell, hi), hi), fract(lod));
 }
@@ -303,14 +391,16 @@ void fragment() {
 	}
 	vec2 cover = texture(patch_cover, (patch_ground.xz - patch_cover_bounds.xy) / patch_cover_bounds.zw).rg;
 	vec2 cell = floor(patch_ground.xz / PATCH_FRAY_M);
-	if (patch_frame.z >= cover.g || patch_fray_hash(cell, 0u) >= cover.r) {
+	bool group = patch_frame.z > GROUP_SEED;
+	// A group thins toward a road as its plants do, by the margin on their cover.
+	if ((!group && patch_frame.z >= cover.g) || patch_fray_hash(cell, 0u) >= (group ? cover.r * cover.g : cover.r)) {
 		discard;
 	}
 	vec2 rim = abs(patch_frame.xy) / PATCH_EDGE_M;
 	rim *= rim;
 	// Seeded per patch: its INSTANCE_CUSTOM.w, thousandths 0 to 0.999 (understory_floor.gd).
 	float ragged = patch_fray_hash(cell, uint(patch_frame.z * 1000.0 + 0.5) + 1u);
-	if (sqrt(sqrt(dot(rim, rim))) > 1.0 - PATCH_RAGGED * ragged) {
+	if (!group && sqrt(sqrt(dot(rim, rim))) > 1.0 - PATCH_RAGGED * ragged) {
 		discard;
 	}
 #endif
@@ -319,16 +409,28 @@ void fragment() {
 	float lod2 = frame_lod(frame_uv2_layer.xy);
 	vec4 albedo = atlas_sample(albedo_atlas, frame_uv01.xy, cells01.xy, lod0) * weights.x
 		+ atlas_sample(albedo_atlas, frame_uv01.zw, cells01.zw, lod1) * weights.y
-		+ atlas_sample(albedo_atlas, frame_uv2_layer.xy, cell2, lod2) * weights.z;
-	vec3 n = (atlas_sample(normal_atlas, frame_uv01.xy, cells01.xy, lod0).xyz * weights.x
-		+ atlas_sample(normal_atlas, frame_uv01.zw, cells01.zw, lod1).xyz * weights.y
-		+ atlas_sample(normal_atlas, frame_uv2_layer.xy, cell2, lod2).xyz * weights.z) * 2.0 - 1.0;
+		+ atlas_sample(albedo_atlas, frame_uv2_layer.xy, cell2.xy, lod2) * weights.z;
+	vec4 facing = atlas_sample(normal_atlas, frame_uv01.xy, cells01.xy, lod0) * weights.x
+		+ atlas_sample(normal_atlas, frame_uv01.zw, cells01.zw, lod1) * weights.y
+		+ atlas_sample(normal_atlas, frame_uv2_layer.xy, cell2.xy, lod2) * weights.z;
+	vec3 n = facing.xyz * 2.0 - 1.0;
 	float spread = 1.0 - clamp(length(n), 0.0, 1.0);
 	NORMAL = normalize(normal_to_view * normalize(n + vec3(0.0, 0.0001, 0.0)));
-	ALBEDO = foliage_colour(albedo.rgb) * canopy_light;
-	BACKLIGHT = vegetation_backlight(albedo.rgb) * canopy_light * response.z;
-	ROUGHNESS = response.y;
-	SPECULAR = response.x;
+	vec3 answer = response.xyz;
+	vec3 colour = mix(foliage_colour(albedo.rgb), albedo.rgb, response.w);
+#ifdef FLOOR_IMPOSTOR_FLAT
+	if (cell2.z < 8.0) {
+		// A group's bake keeps the share of leaves under each texel (the normal's alpha): the
+		// bilberry answers the light as cards do and the moss beside it as the opaque mats do, drawn
+		// as painted. One share a layer dimmed the leaves by the number of litter pieces.
+		answer = mix(vec3(0.5, 0.92, 0.0), vec3(0.0, 1.0, 1.0), facing.a);
+		colour = mix(albedo.rgb, colour, facing.a);
+	}
+#endif
+	ALBEDO = colour * canopy_light;
+	BACKLIGHT = vegetation_backlight(albedo.rgb) * canopy_light * answer.z;
+	ROUGHNESS = answer.y;
+	SPECULAR = answer.x;
 	volume_wrap = clamp(volume_wrap_gain * spread, 0.0, 1.0);
 	ALPHA = albedo.a;
 	ALPHA_SCISSOR_THRESHOLD = 0.4;

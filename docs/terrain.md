@@ -587,6 +587,22 @@ tracing:
   showing as a darker band on the rock face's steepest rows (grade `1.1-1.6` in the `40 m`
   rock view). Such a cell lays up to three patches spread along its fall line, as many as keep
   each one's share of the slope within `2.5 m` (`PATCH_SLOPE_SHARE_M`); only steep cells pay.
+- **Groups for the mesic floor (`VEG-56`, 2026-12-21, first trial).** The scattered patches never held
+  the plants they replaced: six generic squares, thrown at random turns on a 2 m lattice under a 3 m
+  square, about twice the near floor's cover. A pack may now carry a second bake, `floor_groups.json`:
+  every 3 m square of every mesic tile (64 layers). Where a 6 m block is mesic floor alone
+  (`_grouped`), a far chunk stands each square's picture where `_stamp_tile` stands that square's
+  plants, at the same turn and mirror (`_place_group`), and both sides hand over by the 3 m cell's
+  hash, so a square's plants give way to a picture of the same plants. The instance basis is sheared
+  along the slope, which keeps the plants upright at their plan points. Groups do not overlap, so
+  a square sunk under the ground shows as bare duff: far chunks with groups put their heights on the
+  drawn triangles as near ones do (`_drape_rows`), and a group comes nearer along the view by the most
+  the ground rises over its plane. A group holds 4x4 views of
+  128 px (a patch 8x8 of 64) with the frame fitted to what the views draw, 10 to about 24 texels a
+  metre for the same memory; the shader lines the three blended views up on the carpet's plane
+  (`plane_point`), so few views do not ghost. The normal's alpha holds the share of leaves under a
+  texel, which lights leaves as cards and moss as the opaque mats. Mixed blocks scatter the group
+  layers as patches; other sets keep their patches, and a pack without the bake draws as before.
 - **Textured ground behind the cover (2026-12-14).** The terrain's far floor colour was one
   tuned colour per set. The bake now also renders each set's first tile top-down over 12 m
   at 512 px (with its neighbours' wrap, so it tiles), fills its few bare texels with the mean,

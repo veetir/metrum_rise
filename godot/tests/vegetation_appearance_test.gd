@@ -372,6 +372,16 @@ func _check_impostors(vegetation: Node3D) -> void:
 	assert(PackedStringArray(patch_metadata.layers) == patch_names)
 	assert(patch_metadata.source_sha256 == floor_digest,
 		"Floor patch bake is stale: run the vegetation repository's tools/rebake_impostors.sh")
+	# Its groups, which a pack may lack: one layer per square of each tile, from both exports.
+	if FileAccess.file_exists(VegetationPack.path(Floor.GROUP_FILE)):
+		var group_metadata: Dictionary = VegetationPack.json(Floor.GROUP_FILE)
+		assert(group_metadata.frames == 4 and group_metadata.frame_px == 128)
+		var group_names := PackedStringArray()
+		for layout: Dictionary in Floor.group_layouts():
+			group_names.append(layout["name"])
+		assert(PackedStringArray(group_metadata.layers) == group_names)
+		assert(group_metadata.source_sha256 == (FloorExport.source_json() + FloorExport.groups_json()).sha256_text(),
+			"Floor group bake is stale: run the vegetation repository's tools/rebake_impostors.sh")
 	assert(Species.impostor_mesh() is QuadMesh)
 	assert(vegetation.canopy_near_m() == Species.TREE_CROSSFADE_END_M)
 	for species in [Species.CONIFER, Species.BROADLEAF]:
