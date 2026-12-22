@@ -222,6 +222,22 @@ scene_sky_color={
 "type": "color",
 "value": Color(0.58, 0.73, 0.86, 1)
 }
+scene_sky_view={
+"type": "sampler2D",
+"value": ""
+}
+scene_sky_state={
+"type": "vec4",
+"value": Vector4(0, 1, 0, 0)
+}
+scene_sky_gain={
+"type": "vec4",
+"value": Vector4(1, 1, 1, 1)
+}
+scene_sky_twilight={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
 scene_ambient_strength={
 "type": "float",
 "value": 0.44

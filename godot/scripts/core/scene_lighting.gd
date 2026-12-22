@@ -450,7 +450,7 @@ func _apply_weather_globals(sample: DayCycleConfig.Sample, air: Vector3, clouds:
 		high_clouds = _simulation.get_weather_high_clouds(_preview_day)
 		# A broken high sheet catches sunlight above the boundary layer.
 		var sheet := smoothstep(0.35, 0.9, air.z) * sample.afterglow * (1.0 - deck)
-		high_clouds.z = lerpf(high_clouds.z, 0.88, sheet)
+		high_clouds.z = lerpf(high_clouds.z, maxf(high_clouds.z, 0.50), sheet)
 	RenderingServer.global_shader_parameter_set("weather_wind_direction", wind_direction)
 	RenderingServer.global_shader_parameter_set("weather_rain", Vector4(rain, 0.0, 0.0, 0.0))
 	var sun_lit := 0.0 if sample.is_moonlit else 1.0
@@ -463,6 +463,7 @@ func _apply_weather_globals(sample: DayCycleConfig.Sample, air: Vector3, clouds:
 		Vector4(sun.x, sun.y, sun.z, sun_lit if simulated and cloud_shadows_allowed else 0.0)
 	)
 	_apply_cloud_shadow_window(clouds, sun, simulated)
+	_apply_water_sky(sample, sample.afterglow * (1.0 - deck))
 	_apply_mist(sample, wind, high_clouds.w)
 	if _cloud_effect != null:
 		_cloud_effect.clouds = clouds
@@ -475,6 +476,21 @@ func _apply_weather_globals(sample: DayCycleConfig.Sample, air: Vector3, clouds:
 		_cloud_effect.shade = sample.cloud_shadow.srgb_to_linear()
 		_cloud_effect.light = sample.cloud_light.srgb_to_linear()
 		_cloud_effect.horizon = sample.sky_horizon.srgb_to_linear()
+
+# The clear sky the lakes mirror, for water.gdshader. The engine's own reflection of it comes from
+# the radiance map, dimmed to `sky_radiance_scale` for leaves and roofs, while the reflected clouds
+# are not. By day the water keeps that; `share` (the afterglow under a broken deck) brings the
+# clear sky up to the clouds. Globals, so nothing here dirties the radiance map.
+func _apply_water_sky(sample: DayCycleConfig.Sample, share: float) -> void:
+	RenderingServer.global_shader_parameter_set("scene_sky_state", Vector4(
+		DayCycleConfig.air.slice_coordinate(sample.sun_elevation_deg), DayCycleConfig.SATURATION,
+		sample.haze, share))
+	if share <= 0.0:
+		return
+	RenderingServer.global_shader_parameter_set("scene_sky_view", _sky_view_texture())
+	RenderingServer.global_shader_parameter_set("scene_sky_gain", Vector4(
+		sample.sky_gain.x, sample.sky_gain.y, sample.sky_gain.z, sample.sky_radiance_scale))
+	RenderingServer.global_shader_parameter_set("scene_sky_twilight", sample.twilight)
 
 # Centres the baked shadow window where the camera's ground casts its shadow on the deck and
 # snaps it to whole texels, so the bake does not crawl as the camera moves. The cloud effect bakes
@@ -663,13 +679,17 @@ func _update_distance_fade() -> void:
 	_distance_fade_environment.fog_depth_end = fade_end_m
 	_distance_fade_environment.fog_enabled = true
 
-## Bind the shared, immutable solar slices for the scene or a standalone lighting rig.
-static func apply_atmosphere(material: ShaderMaterial, sample: DayCycleConfig.Sample) -> void:
+# The atmosphere atlas as a texture, made once.
+static func _sky_view_texture() -> Texture2D:
 	if _sky_view == null:
 		var data := DayCycleConfig.air.atlas()
 		var image := Image.create_from_data(32, data.size() / (32 * 12), false, Image.FORMAT_RGBF, data)
 		_sky_view = ImageTexture.create_from_image(image)
-	material.set_shader_parameter("sky_view", _sky_view)
+	return _sky_view
+
+## Bind the shared, immutable solar slices for the scene or a standalone lighting rig.
+static func apply_atmosphere(material: ShaderMaterial, sample: DayCycleConfig.Sample) -> void:
+	material.set_shader_parameter("sky_view", _sky_view_texture())
 	material.set_shader_parameter("solar_slice", DayCycleConfig.air.slice_coordinate(sample.sun_elevation_deg))
 	material.set_shader_parameter("sky_gain", sample.sky_gain)
 	material.set_shader_parameter("haze", sample.haze)

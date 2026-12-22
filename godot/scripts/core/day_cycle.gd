@@ -313,7 +313,10 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0,
 	# Compress the forward peak for the omnidirectional haze and water tint.
 	var band := horizon * gain
 	var horizon_light := band / (Color.WHITE + band * 0.4) + fill_color
-	horizon_light = horizon_light.lerp(Color(1.05, 0.19, 0.08), out.haze)
+	# This one colour stands for every bearing in the fog, the cloud haze and the water, so at
+	# sunset it stays near the mean of the ring rather than taking the solar side's copper.
+	horizon_light = horizon_light.lerp(Color(1.05, 0.19, 0.08).lerp(Color(0.62, 0.31, 0.21), out.afterglow),
+		out.haze * (1.0 - 0.35 * out.afterglow))
 	out.sky_horizon = horizon_light.linear_to_srgb()
 	out.sky_radiance_scale = 0.34
 	out.fog_color = (horizon_light * 0.52).linear_to_srgb()
@@ -323,21 +326,25 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0,
 	# Diffuse return from the low, warm sky reaches the shaded forest too.
 	var rake := smoothstep(0.0, 6.0, elevation) * (1.0 - smoothstep(10.0, 18.0, elevation))
 	var ambient := diffuse_fill + Color(0.104, 0.073, 0.034) * rake
-	ambient += Color(0.024, 0.009, 0.012) * out.afterglow
+	ambient += Color(0.058, 0.042, 0.037) * out.afterglow
 	out.ambient_color = (ambient / 0.44).linear_to_srgb()
 	out.ambient_energy = 0.44
 	out.ambient_light_scale = Color(ambient.r / 0.112, ambient.g / 0.151, ambient.b / 0.151)
 	out.ambient_desaturation = _float_at(AMBIENT_DESATURATION, at)
 	var direct := air.direct(elevation) * Color(1.0, 1.0 - WARMTH, 1.0 - 2.0 * WARMTH)
+	# At sunset part of the light on the ground arrives scattered around the sun rather than along
+	# the beam, so the haze takes less of it and it is amber where the beam alone is pure red.
+	var beam_depth := depth * (1.0 - 0.7 * out.afterglow)
+	var beam := direct * Color(exp(-0.4 * beam_depth), exp(-beam_depth), exp(-1.6 * beam_depth))
 	direct *= Color(exp(-0.4 * depth), exp(-depth), exp(-1.6 * depth))
-	var tint := (direct / maxf(direct.r, 0.001)).linear_to_srgb()
+	var tint := (beam / maxf(beam.r, 0.001)).lerp(Color(1.0, 0.42, 0.14), 0.6 * out.afterglow).linear_to_srgb()
 
 	# Linear hemispheric fill and the exposed sunlit limit, shared with the sky cubemap.
 	var sky_fill := diffuse_fill * 6.0 + fill_color * 0.18
-	sky_fill = sky_fill.lerp(Color(0.25, 0.10, 0.21), out.haze * out.afterglow)
+	sky_fill = sky_fill.lerp(Color(0.20, 0.16, 0.21), out.haze * out.afterglow)
 	out.cloud_shadow = sky_fill.linear_to_srgb()
 	# The cloud base sees a shorter path than the surface.
-	var underside := Color(0.93, 0.14, 0.055) * out.afterglow * out.haze
+	var underside := Color(0.55, 0.17, 0.075) * out.afterglow * out.haze
 	out.cloud_light = (sky_fill + direct * 3.2 + underside).linear_to_srgb()
 
 	out.sky_zenith.a = 1.0
@@ -373,8 +380,8 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0,
 	)
 	out.moon_disk_intensity = MOON_DISK_INTENSITY * lerpf(MOON_DISK_DAY_SCALE, 1.0, night_gate)
 
-	var key_scale := smoothstep(0.0, 2.5, elevation) * direct.r / 0.95
-	var sun_energy := key_scale * SUN_ENERGY_PEAK * (1.0 + 0.45 * rake)
+	var key_scale := smoothstep(0.0, 2.5, elevation) * beam.r / 0.95
+	var sun_energy := key_scale * SUN_ENERGY_PEAK * (1.0 + 0.45 * rake + 0.6 * out.afterglow + 0.5 * (1.0 - smoothstep(0.5, 3.5, elevation)))
 	var fill := key_scale * shadow_fill()
 	# RENDER-88. Distant forest uses the same relative fill as the plants
 	# it replaces, normalized to the open ground balance at full daylight.

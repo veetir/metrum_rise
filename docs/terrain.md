@@ -778,7 +778,10 @@ Canopy trees, yard plants and rocks are Blender models: `tools/model_trees.py`,
 `tools/model_landscape.py` and `tools/model_flowers.py` author them, and `tools/prepare_tree_models.py` converts them into
 `godot/assets/models/vegetation/`. Generated ground cover (blueberry, lingonberry, grass, fern,
 prostrate juniper and a spruce sapling) is still procedural: crossed cards and thin lathes built
-at catalogue construction, linear in emitted vertices. Triangles are emitted clockwise from the
+at catalogue construction, linear in emitted vertices. Only the juniper and the sapling are still
+scattered through forests; since 2026-12-21 their leaves take the pack spruce's albedo (about 0.10
+linear luminance, from 0.21-0.26), because they stood as pale cut-outs on the modelled floor
+under sun, shade and overcast alike. Triangles are emitted clockwise from the
 front, which is what Godot treats as the front face; the lathe walks rings in increasing angle,
 so `_tri` reverses the order.
 Per-face vertex colours carry the crown shading. A MultiMesh instance colour multiplies
@@ -25751,6 +25754,28 @@ in the view and reflected panorama. Solar glitter follows the existing ripple
 and cloud shadow terms. These are artistic approximations. The per-frame
 work is constant, with no additional march steps. Only choosing
 a look searches days (16 candidates in expectation for sunset).
+
+**A calmer sunset (2026-12-21).** The first Midsummer Sunset drew magenta opposite the sun and
+copper over the whole lake. Three terms caused it. The cirrus sheet closed to 0.88 cover in one
+saturated pink at every bearing, the aerosol band climbed 35 degrees all round the sky with a
+violet scatter away from the sun, and the single horizon colour that fog, cloud haze and water
+share took the solar side's copper. Now the ice burns only near the sun and is a muted rose
+elsewhere at 0.50 cover or the day's own if that is higher, the band is tall and orange below the sun, low
+and faint across from it, and the shared horizon colour stays near the ring's mean. The haze
+also takes less of the light on the ground, which turns from pure red to amber and is stronger
+below four degrees, so trees facing the sun show it. Every change follows `afterglow` or the
+sun's height, which leave noon, storm at dusk and midnight as they were. `day_cycle_test.gd`
+holds the key light's change under 0.05 a minute, which bounds how strong a setting sun can be.
+
+**The lake at sunset (2026-12-22).** The lake was near black between glowing clouds. The clouds
+reach it from the panorama at full strength, but the clear sky only from the engine's radiance map,
+which holds 0.34 of the visible sky so that leaves and roofs do not turn blue. While `afterglow`
+lasts under a broken deck, `water.gdshader` tops the clear sky up to the same weight as the clouds.
+`sky_atmosphere.gdshaderinc` is the one clear-sky function; the sky shader feeds it from material
+parameters and the water from the `scene_sky_*` globals. The top-up is off at noon, at midnight and
+under a closed deck. After a jump in time the reflected clouds keep the old light at their edges
+for some seconds, because the panorama refreshes a quarter of its texels a frame into a long
+history; a clock that runs shows none of it.
 
 Closed decks attenuate and cool distant air in the sky, fog and cloud panorama.
 A single additional regional field read per grazing closed-deck ray varies
