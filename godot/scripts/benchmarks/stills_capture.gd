@@ -245,9 +245,9 @@ func _forest(forest: Variant) -> Dictionary:
 		return presets[forest]
 	return forest
 
-# The rounds' load sequence (BUILD-05 L1's capture): the packs, the save, the input manager's world
-# refresh, the packs again; input, the game camera and the UI off; the weather pinned, parking
-# filled; then 120 frames for the world to stream in.
+# The rounds' load sequence (BUILD-05 L1's capture): the packs with the scene (Buildings reads the
+# selection saved here), the save, the input manager's world refresh; input, the game camera and the
+# UI off; the weather pinned, parking filled; then 120 frames for the world to stream in.
 func _load(save: String, is_world: bool, shot_visual: Dictionary, vegetation: Dictionary) -> bool:
 	var packs := PackedStringArray(_job.get("packs", ["kuopio", "parking", "vehicles"]))
 	preload("res://scripts/core/mod_pack_config.gd").save_enabled_pack_ids(Array(packs))
@@ -263,9 +263,6 @@ func _load(save: String, is_world: bool, shot_visual: Dictionary, vegetation: Di
 	await process_frame
 	_sim = _scene.get_node("SimulationNode")
 	var manager: Node = _scene.get_node("InputManager")
-	var mods := ProjectSettings.globalize_path("user://mods")
-	_sim.load_asset_packs(mods, packs)
-	_scene.get_node("Buildings").reload_asset_packs()
 	if is_world:
 		if not manager.menu_start_new_game(save, vegetation):
 			return false
@@ -273,8 +270,6 @@ func _load(save: String, is_world: bool, shot_visual: Dictionary, vegetation: Di
 		return false
 	else:
 		manager._refresh_after_world_load()
-	_sim.load_asset_packs(mods, packs)
-	_scene.get_node("Buildings").reload_asset_packs()
 	manager.set_process(false)
 	manager.set_process_input(false)
 	manager.set_process_unhandled_input(false)
