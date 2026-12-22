@@ -334,3 +334,20 @@ fn the_garden_choice_is_the_box_clamp_against_the_reach() {
     assert_eq!(garden_detail(10.0, 6.0, plants, Some([2.0, 0.0, 13.9])), DETAIL_BLEND);
     assert_eq!(garden_detail(10.0, 6.0, plants, Some([2.0, 0.0, 14.0])), DETAIL_REDUCED);
 }
+
+/// A pack's scattered models take their levels by the box of the patch's own scattered plants;
+/// without their distances they keep one mesh, and the garden's choice never moves with them.
+#[test]
+fn a_scattered_variant_takes_its_levels_only_when_it_has_distances() {
+    for distances in [[(0.0, 0.0); 2], [(144.0, 48.0); 2]] {
+        let mut rules = GardenRules::default();
+        rules.scatter_m = distances;
+        let wanted = (distances[0].0 > 0.0).then_some(distances[0]);
+        assert_eq!((rules.reach(BUSH, 4), rules.reach(BUSH, 5)), (wanted, wanted));
+        assert_eq!((rules.reach(BUSH, 3), rules.reach(BUSH, 6), rules.reach(ROCK, 4)), (None, None, None));
+    }
+    let plants = Aabb::new([100.0, 0.0, 0.0], [20.0, 1.0, 20.0]);
+    for (x, detail) in [(60.0, DETAIL_FULL), (40.0, DETAIL_BLEND), (-50.0, DETAIL_REDUCED)] {
+        assert_eq!(garden_detail(144.0, 48.0, plants, Some([x, 0.0, 10.0])), detail);
+    }
+}

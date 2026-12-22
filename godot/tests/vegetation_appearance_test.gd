@@ -434,6 +434,9 @@ func _check_geometry_budget(counts: Array) -> void:
 				continue
 			elif variant >= Species.LANDSCAPE_FIRST_VARIANT:
 				assert(levels[0][1] <= 2500)
+			elif Species.has_scatter_model(variant):
+				# The three levels merged, the last alone, the two last (model_saplings.py's budget).
+				assert(levels[0][1] <= 650 and levels[1][1] <= 50 and levels[2][1] <= 210)
 			else:
 				assert(levels[0][0] <= 160)
 
@@ -487,6 +490,9 @@ func _check_meshes(meshes: Array) -> void:
 				# garden_plant_test.gd checks them.
 				assert(levels.size() == 3)
 				continue
+			if species == Species.BUSH and Species.has_scatter_model(variant):
+				_check_scatter_levels(levels)
+				continue
 			assert(levels.size() == (3 if species < Species.BUSH else 1))
 			for level in range(levels.size()):
 				var mesh: ArrayMesh = levels[level]
@@ -529,6 +535,29 @@ func _check_meshes(meshes: Array) -> void:
 			var shared_bounds: int = Species.VARIANT_COUNTS[species] - Species.HEDGE_MODEL_FIRST_VARIANT \
 				if species == Species.BUSH else 0
 			assert(silhouettes.size() == Species.VARIANT_COUNTS[species] - shared_bounds)
+
+## A pack's scattered juniper or sapling: the merged levels, the last alone and the two last, whose
+## ranges meet, so a plant draws one level at every distance outside a switch's dissolve.
+func _check_scatter_levels(levels: Array) -> void:
+	assert(levels.size() == 3)
+	var held := [[0, 1, 2], [2], [1, 2]]
+	for index in range(3):
+		var mesh: ArrayMesh = levels[index]
+		var found := {}
+		for surface in range(mesh.get_surface_count()):
+			_check_sway_range(mesh, surface, 0.8)
+			var arrays := mesh.surface_get_arrays(surface)
+			var custom: PackedFloat32Array = arrays[Mesh.ARRAY_CUSTOM0]
+			for at in range(0, custom.size(), 4):
+				found[int(custom[at])] = Vector2(custom[at + 1], custom[at + 2])
+			for color: Color in arrays[Mesh.ARRAY_COLOR]:
+				assert(0.2126 * color.r + 0.7152 * color.g + 0.0722 * color.b < 0.18)
+		var keys := found.keys()
+		keys.sort()
+		assert(keys == held[index])
+		for at in range(1, keys.size()):
+			assert(found[keys[at - 1]].y == found[keys[at]].x)
+	assert(levels[0].get_aabb().size.y > 0.3)
 
 ## Asserts the weight range a surface's vertex colour alpha spans. Rigid meshes keep the
 ## original alpha of 1, so they are checked against the same contract with a floor of 1.

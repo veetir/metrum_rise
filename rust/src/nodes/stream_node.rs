@@ -365,6 +365,20 @@ impl StreamNode {
         self.backdrop = Some(simulation.bind().backdrop_spawner());
     }
 
+    /// The scattered juniper's and spruce sapling's detail distances, in variant order: past the
+    /// first of a pair a patch draws the plant's last level alone, past the second its two last
+    /// levels. Zeros: one mesh at every distance, the cards drawn without a pack's models.
+    /// After `set_vegetation_catalogue`, which clears them.
+    #[func]
+    pub fn set_vegetation_scatter_detail(&mut self, distances: PackedFloat64Array) {
+        let &[juniper, juniper_middle, sapling, sapling_middle] = distances.as_slice() else {
+            godot_error!("set_vegetation_scatter_detail: four distances expected");
+            return;
+        };
+        self.vegetation
+            .set_scatter_detail([(juniper, juniper_middle), (sapling, sapling_middle)]);
+    }
+
     /// Registers the vegetation's catalogue: the main scenario; `meshes`, near meshes per species
     /// and variant (three levels each: full, reduced, both; one-level species repeat theirs),
     /// then the impostor quad and the three distant hedge boxes; `materials`, the impostor

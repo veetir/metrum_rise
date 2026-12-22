@@ -184,6 +184,18 @@ const GARDEN_FADE := 1.2
 static var _garden_meshes: Dictionary = {}
 static var _garden_materials: Dictionary = {}
 static var _garden_material_list: Array[ShaderMaterial] = []
+# The junipers and spruce saplings scattered through forests, from tools/model_saplings.py: bush
+# variants SCATTER_FIRST_VARIANT on, three levels each. A pack without them draws _bush's cards.
+const SAPLING_MODEL_DIR := "saplings/"
+const SCATTER_FIRST_VARIANT := 4
+const SCATTER_FORMS: Array[String] = ["wild_juniper", "sapling"]
+# Where a plant leaves its full and its middle level, metres; each switch dissolves over
+# SCATTER_FADE times its distance (scatter_plant.gdshaderinc's). A 1.6 m sapling is 28 pixels
+# tall at the first and 9 at the second.
+const SAPLING_SWITCH_M: Array[float] = [40.0, 120.0]
+const SCATTER_FADE := 1.2
+const SCATTER_SWAY_PER_M := 0.25
+static var _scatter_reported := false
 # Granite boulders from tools/model_landscape.py, on one tiled stone texture.
 const ROCK_MODEL_DIR := "rocks/"
 # The forest floor from tools/model_understory.py. Card plants (bilberry, fern) convert like the
@@ -231,6 +243,9 @@ static func build_meshes() -> Array:
 						# two last tiers (a shrub's merged tiers again): the stream node's full,
 						# reduced and blend levels.
 						variants[variant] = [garden[0], garden[1], garden[2]]
+						continue
+					if has_scatter_model(variant):
+						variants[variant] = _scatter_meshes(variant)
 						continue
 					variants[variant] = [_bush(variant) if variant < LANDSCAPE_FIRST_VARIANT
 						else _landscape_plant(variant)]
@@ -380,6 +395,127 @@ static func _form_material_pair(directory: String, info_file: String, form: Stri
 			_canopy_materials.append(material)
 		_form_materials[key] = [wood, cards]
 	return _form_materials[key]
+
+## Whether the drawn pack carries the models of a scattered variant.
+static func has_scatter_model(variant: int) -> bool:
+	return variant >= SCATTER_FIRST_VARIANT and variant < LANDSCAPE_FIRST_VARIANT \
+		and VegetationPack.available() and FileAccess.file_exists(VegetationPack.path(
+			SAPLING_MODEL_DIR + SCATTER_FORMS[variant - SCATTER_FIRST_VARIANT] + "_0.glb"))
+
+## The stream node's detail distances of the scattered variants (set_vegetation_scatter_detail):
+## per variant where every plant draws its last level alone, then where none draws its full one.
+static func scatter_detail_m() -> PackedFloat64Array:
+	var distances := PackedFloat64Array()
+	for variant in range(SCATTER_FIRST_VARIANT, LANDSCAPE_FIRST_VARIANT):
+		var modelled := has_scatter_model(variant)
+		for switch in [1, 0]:
+			distances.append(SAPLING_SWITCH_M[switch] * SCATTER_FADE if modelled else 0.0)
+	return distances
+
+## One scattered plant's meshes for the stream node's full, reduced and blend levels: all three
+## levels merged, the last alone, and the two last. Two surfaces, wood and needles, each vertex
+## carrying (level, takes over at, hands over at, 0) in CUSTOM0. Startup only, O(vertices).
+static func _scatter_meshes(variant: int) -> Array:
+	var form := SCATTER_FORMS[variant - SCATTER_FIRST_VARIANT]
+	var info: Dictionary = _form_info(SAPLING_MODEL_DIR, "saplings.json")[form]
+	var materials := _scatter_material_pair(form, info)
+	var near := [_scatter_buffers(), _scatter_buffers()]
+	var far := [_scatter_buffers(), _scatter_buffers()]
+	var middle := [_scatter_buffers(), _scatter_buffers()]
+	for level in range(3):
+		var source := VegetationPack.mesh(SAPLING_MODEL_DIR + form + ["_0", "_0_lod1", "_0_lod2"][level] + ".glb")
+		var begin := 0.0 if level == 0 else SAPLING_SWITCH_M[level - 1]
+		# The last level hands over to nothing: the batch's own range ends it.
+		var end := SAPLING_SWITCH_M[level] if level < 2 else 100000.0
+		for surface in range(source.get_surface_count()):
+			var cards := source.surface_get_material(surface).resource_name.ends_with("_foliage")
+			var mean: Array = info["leaf_mean" if cards else "bark_mean"]
+			var arrays := source.surface_get_arrays(surface)
+			for target: Array in [near] + ([middle] if level > 0 else []) + ([far] if level == 2 else []):
+				_scatter_append(target[1 if cards else 0], arrays, mean, Vector3(level, begin, end))
+	return [_scatter_mesh(near, materials), _scatter_mesh(far, materials), _scatter_mesh(middle, materials)]
+
+static func _scatter_buffers() -> Dictionary:
+	return {"vertex": PackedVector3Array(), "normal": PackedVector3Array(), "color": PackedColorArray(),
+		"uv": PackedVector2Array(), "custom": PackedFloat32Array(), "index": PackedInt32Array()}
+
+# Appends one level's surface, its colour scaled by the texture mean as _authored_mesh does.
+static func _scatter_append(buffers: Dictionary, arrays: Array, mean: Array, level: Vector3) -> void:
+	# Packed arrays are values: each is taken out, grown and stored back.
+	var points: PackedVector3Array = buffers.vertex
+	var normals: PackedVector3Array = buffers.normal
+	var colors: PackedColorArray = buffers.color
+	var uvs: PackedVector2Array = buffers.uv
+	var custom: PackedFloat32Array = buffers.custom
+	var indices: PackedInt32Array = buffers.index
+	var first := points.size()
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var shades: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	for i in range(vertices.size()):
+		colors.append(Color(shades[i].r * mean[0], shades[i].g * mean[1], shades[i].b * mean[2],
+			clampf(vertices[i].y * SCATTER_SWAY_PER_M, 0.0, 0.8)))
+		for lane: float in [level.x, level.y, level.z, 0.0]:
+			custom.append(lane)
+	points.append_array(vertices)
+	normals.append_array(arrays[Mesh.ARRAY_NORMAL])
+	uvs.append_array(arrays[Mesh.ARRAY_TEX_UV])
+	for index: int in arrays[Mesh.ARRAY_INDEX]:
+		indices.append(first + index)
+	buffers.vertex = points
+	buffers.normal = normals
+	buffers.color = colors
+	buffers.uv = uvs
+	buffers.custom = custom
+	buffers.index = indices
+
+static func _scatter_mesh(surfaces: Array, materials: Array) -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	for slot in range(2):
+		var buffers: Dictionary = surfaces[slot]
+		if buffers.vertex.is_empty():
+			continue
+		var arrays := []
+		arrays.resize(Mesh.ARRAY_MAX)
+		arrays[Mesh.ARRAY_VERTEX] = buffers.vertex
+		arrays[Mesh.ARRAY_NORMAL] = buffers.normal
+		arrays[Mesh.ARRAY_COLOR] = buffers.color
+		arrays[Mesh.ARRAY_TEX_UV] = buffers.uv
+		arrays[Mesh.ARRAY_CUSTOM0] = buffers.custom
+		arrays[Mesh.ARRAY_INDEX] = buffers.index
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
+			Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+		mesh.surface_set_material(mesh.get_surface_count() - 1, materials[slot])
+	return mesh
+
+static func _scatter_material_pair(form: String, info: Dictionary) -> Array:
+	if not _form_materials.has(form):
+		var wood := ShaderMaterial.new()
+		wood.shader = preload("res://scripts/shaders/scatter_plant_wood.gdshader")
+		wood.set_shader_parameter("bark_albedo", VegetationPack.texture(SAPLING_MODEL_DIR + form + "_bark.png"))
+		wood.set_shader_parameter("bark_mean", Vector3(info.bark_mean[0], info.bark_mean[1], info.bark_mean[2]))
+		var cards := ShaderMaterial.new()
+		cards.shader = preload("res://scripts/shaders/scatter_plant_cards.gdshader")
+		cards.set_shader_parameter("foliage_mask", VegetationPack.texture(SAPLING_MODEL_DIR + form + "_foliage.dds"))
+		cards.set_shader_parameter("leaf_mean", Vector3(info.leaf_mean[0], info.leaf_mean[1], info.leaf_mean[2]))
+		cards.set_shader_parameter("leaf_depth_mean", info.leaf_depth_mean)
+		for material in [wood, cards]:
+			_apply_canopy_shading(material)
+			_apply_wind_visibility(material)
+			_canopy_materials.append(material)
+		_form_materials[form] = [wood, cards]
+	return _form_materials[form]
+
+## Says once, in the log, which scattered plants the drawn pack has no models for.
+static func report_scatter_fallback() -> void:
+	if _scatter_reported or not VegetationPack.available():
+		return
+	_scatter_reported = true
+	var missing := PackedStringArray()
+	for variant in range(SCATTER_FIRST_VARIANT, LANDSCAPE_FIRST_VARIANT):
+		if not has_scatter_model(variant):
+			missing.append(SCATTER_FORMS[variant - SCATTER_FIRST_VARIANT])
+	if not missing.is_empty():
+		print("Vegetation pack has no models for %s: drawing the simple cards" % " or ".join(missing))
 
 ## garden.json of one garden directory (GARDEN_MODEL_DIR, or a test's fixture), parsed once.
 static func garden_info(directory: String) -> Dictionary:

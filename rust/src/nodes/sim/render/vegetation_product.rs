@@ -34,6 +34,7 @@ use godot_math::{column_length_squared, hash_vector2, length3, lerp_f64, max_f64
 use godot_math::{smoothstep_f64, sub3};
 use std::cell::RefCell;
 use std::f64::consts::TAU;
+use std::ops::Range;
 
 const BUSH: usize = 2;
 const ROCK: usize = 3;
@@ -77,6 +78,10 @@ pub(crate) const LOD_NEAR: u8 = 0;
 pub(crate) const LOD_IMPOSTOR: u8 = 2;
 /// Level code of a hedge kind's distant boxes.
 pub(crate) const LOD_HEDGE_RUN: u8 = 3;
+/// The bush variants scattered through forests: the juniper and the spruce sapling
+/// ([`scattered_bush_pin`]).
+pub(crate) const SCATTER_VARIANTS: Range<usize> = 4..6;
+
 /// Level code of a garden tree member's far tier (`VEG-41` round V41b): the plants of one member
 /// drawn with its last tier past the fine tier's range, to the member's 2 px distance, from the
 /// same records as its near batch (the same buffer).
@@ -308,6 +313,9 @@ pub(crate) struct VegetationProduct {
     /// World box of the garden plant origins (`VEG-41`), which their near or far mesh choice
     /// measures; empty without garden plants.
     pub(crate) garden_box: Aabb,
+    /// World box of the scattered junipers and spruce saplings ([`SCATTER_VARIANTS`]), for their
+    /// own mesh choice; empty without any.
+    pub(crate) scatter_box: Aabb,
     /// The patch's minimum corner and side, metres, as requested (set by the job that prepared
     /// it, for the install; not part of the product's parity).
     pub(crate) origin: [f32; 2],
@@ -426,15 +434,22 @@ fn build_into(
     }
     product.set_ranges(inputs, catalogue);
     product.canopy_box = canopy_box(&origins, inputs.origin);
-    product.garden_box = garden_box(scratch, catalogue, inputs.origin);
+    let garden = catalogue.garden_first.min(HEDGE_MODEL_FIRST_VARIANT)..HEDGE_MODEL_FIRST_VARIANT;
+    product.garden_box = bush_box(scratch, garden, inputs.origin);
+    product.scatter_box = if inputs.near_band {
+        bush_box(scratch, SCATTER_VARIANTS, inputs.origin)
+    } else {
+        Aabb::default()
+    };
     product.push_garden_far(inputs, catalogue);
 }
 
-// The box of every garden plant's origin in world space, from the garden buckets: O(garden plants).
-fn garden_box(scratch: &Scratch, catalogue: &ProductCatalogue, patch_origin: [f32; 2]) -> Aabb {
+// The box of the origins of every plant of some bush variants in world space, from their buckets:
+// O(those plants).
+fn bush_box(scratch: &Scratch, variants: Range<usize>, patch_origin: [f32; 2]) -> Aabb {
     let mut low = [f32::INFINITY; 3];
     let mut high = [f32::NEG_INFINITY; 3];
-    for variant in catalogue.garden_first.min(HEDGE_MODEL_FIRST_VARIANT)..HEDGE_MODEL_FIRST_VARIANT {
+    for variant in variants {
         let b = bucket(BUSH, variant);
         for &index in &scratch.order[scratch.starts[b]..scratch.starts[b + 1]] {
             let rows = &scratch.placed[index as usize].rows;
@@ -786,6 +801,7 @@ impl VegetationProduct {
             tree_count,
             canopy_box,
             garden_box: Aabb::default(),
+            scatter_box: Aabb::default(),
             origin: [0.0; 2],
             span: 0.0,
         }
@@ -821,6 +837,7 @@ impl VegetationProduct {
         self.tree_count = 0;
         self.canopy_box = Aabb::default();
         self.garden_box = Aabb::default();
+        self.scatter_box = Aabb::default();
     }
 
     // The next buffer's storage, emptied: a spare one when there is one.
