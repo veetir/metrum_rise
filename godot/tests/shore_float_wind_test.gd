@@ -159,13 +159,13 @@ func _wind() -> void:
 		return
 	var floor_node: Node3D = Floor.new()
 	for model: String in ["shore_reed_0", "shore_reed_0_lod1", "shore_sedge_0", "shore_meadowsweet_0",
-			"shore_gale_0", "shore_willow_0", "reed_0", "clubrush_0", "fensedge_0"]:
+			"shore_gale_0", "shore_willow_0", "shore_loosestrife_0", "reed_0", "clubrush_0", "fensedge_0"]:
 		var height: float = floor_node._sway_height(model)
 		_expect(height > 0.5, "%s sways by its height, got %f" % [model, height])
 		var material := floor_node._mesh(model).surface_get_material(0) as ShaderMaterial
 		_expect(material != null and material.shader.code.contains("floor_sway_height_m"),
 			"%s draws with the floor's wind material" % model)
-	for model: String in ["lily_0", "lily_0_lod1", "shore_stone_0", "heath_heather_0", "lichen_0"]:
+	for model: String in ["lily_0", "lily_0_lod1", "heath_stone_0", "heath_heather_0", "lichen_0"]:
 		_expect(floor_node._sway_height(model) == 0.0, "%s keeps still" % model)
 	floor_node.free()
 

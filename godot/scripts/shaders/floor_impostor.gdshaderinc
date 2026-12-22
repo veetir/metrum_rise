@@ -31,7 +31,7 @@ uniform sampler2DArray normal_atlas : filter_linear_mipmap, repeat_disable;
 // response: specular (x), roughness (y) and backlight (z), cards (0, 1, 1) and the opaque mats
 // (0.5, 0.92, 0), whose window material reflects the sky and transmits nothing; and the views along a side of its
 // grid (w), 0 for the 8 of every bake but the groups' 4. A plant's texel 66 holds the band, in metres,
-// over which its impostor takes over from its reduced model (xy).
+// over which its impostor takes over from its reduced model (xy), and 1 for a bed's standing stems (z).
 uniform sampler2D layer_data : filter_nearest, repeat_disable;
 // Wrap of the diffuse term by how far the baked normals under a texel disagree; see the trees'
 // volume_wrap_gain.
@@ -44,6 +44,13 @@ uniform float open_sky_share = 0.0;
 uniform float alpha_cut = 0.4;
 uniform float ground_shadow_ambient = 0.5;
 global uniform vec4 scene_floor_ambient_light : source_color;
+// Standing stems (layer_data texel 66 z) are far thinner than a texel, so a texel holds a share of
+// them, and one cut over the whole view drew a clump as a solid block about three times its cover.
+// Each STEM_M wide column of the view, or a pixel's width where that is wider, takes a cut of its
+// own instead, so a texel draws its share as upright stems with water between them, at every
+// distance. STEM_GAIN returns the stems the bake's samples miss.
+const float STEM_M = 0.03;
+const float STEM_GAIN = 1.25;
 // The height, in the plant's own frame, below which a quad corner would stand in the ground.
 const float FOOT_Y = 0.02;
 // Metres a quad laid on the ground (a patch, or a low mat's impostor) stands nearer along the
@@ -112,6 +119,10 @@ varying flat float cloud_sun;
 // The layer's specular (x), roughness (y) and backlight share (z), and the share of its colour
 // drawn as painted (w): a mat's beside groups, as the opaque mat it stands for is drawn.
 varying flat vec4 response;
+#ifndef FLOOR_IMPOSTOR_FLAT
+// A stem plant's columns across its view (x; 0 for any other plant) and its seed (y).
+varying flat vec2 stem_columns;
+#endif
 
 // Baked object-space normals to view space, for this instance (the fragment stage of a MultiMesh
 // sees the node's normal matrix, not the instance's).
@@ -170,6 +181,9 @@ void vertex() {
 	response = vec4(answer.xyz, 0.0);
 #ifndef FLOOR_IMPOSTOR_FLAT
 	response.w = INSTANCE_CUSTOM.w > 0.5 ? 1.0 - answer.z : 0.0;
+	stem_columns = texelFetch(layer_data, ivec2(66, layer), 0).z > 0.5
+		? vec2(bounds.w * length(MODEL_MATRIX[0].xyz) / STEM_M, fract(dot(MODEL_MATRIX[3].xz, vec2(0.137, 0.291))) * 977.0)
+		: vec2(0.0);
 #endif
 	float views = answer.w > 0.0 ? answer.w : 8.0;
 	float size = bounds.w;
@@ -431,8 +445,10 @@ void fragment() {
 	float spread = 1.0 - clamp(length(n), 0.0, 1.0);
 	NORMAL = normalize(normal_to_view * normalize(n + vec3(0.0, 0.0001, 0.0)));
 	vec3 answer = response.xyz;
+	// The bank's blades are told from the wood's floor by their light passed (OPEN_FORMS).
+	float open_sky = max(open_sky_share, smoothstep(1.0, 3.0, answer.z));
 	// The near models of the lake's plants (building_windows.gdshader) draw their colour as painted.
-	vec3 colour = mix(foliage_colour(albedo.rgb), albedo.rgb, max(response.w, open_sky_share));
+	vec3 colour = mix(foliage_colour(albedo.rgb), albedo.rgb, max(response.w, open_sky));
 #ifdef FLOOR_IMPOSTOR_FLAT
 	if (cell2.z < 8.0) {
 		// A group's bake keeps the share of leaves under each texel (the normal's alpha): the
@@ -444,14 +460,22 @@ void fragment() {
 #endif
 	ALBEDO = colour * canopy_light;
 	BACKLIGHT = vegetation_backlight(albedo.rgb) * canopy_light * answer.z;
-	if (open_sky_share > 0.0) {
-		IRRADIANCE = vec4(ground_shadow_ambient * scene_floor_ambient_light.rgb, open_sky_share * (1.0 - cloud_sun));
+	if (open_sky > 0.0) {
+		IRRADIANCE = vec4(ground_shadow_ambient * scene_floor_ambient_light.rgb, open_sky * (1.0 - cloud_sun));
 	}
 	ROUGHNESS = answer.y;
 	SPECULAR = answer.x;
 	volume_wrap = clamp(volume_wrap_gain * spread, 0.0, 1.0);
 	ALPHA = albedo.a;
 	ALPHA_SCISSOR_THRESHOLD = alpha_cut;
+#ifndef FLOOR_IMPOSTOR_FLAT
+	if (stem_columns.x > 0.0) {
+		float pixel = max(fwidth(frame_uv01.x) * stem_columns.x, 1.0);
+		float column = floor(frame_uv01.x * stem_columns.x / exp2(ceil(log2(pixel) - 0.25)));
+		ALPHA = clamp(albedo.a * STEM_GAIN, 0.0, 1.0);
+		ALPHA_SCISSOR_THRESHOLD = 0.03 + 0.97 * fract(sin(column * 12.9898 + stem_columns.y) * 43758.547);
+	}
+#endif
 	// The zoning overlay and brush footprint the ground and grass draw: the floor covers the
 	// ground, so it carries them too.
 	if (vegetation_brush_enabled) {

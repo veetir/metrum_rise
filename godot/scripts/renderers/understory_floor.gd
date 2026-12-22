@@ -70,6 +70,10 @@ const LIES_FLAT := ["bedrock", "log", "lichen", "moss", "drymoss", "litter", "du
 # would drown a bed 50 m out.
 const WATER_FORMS := ["lily", "reed", "clubrush", "fensedge"]
 const SURFACE_FORMS := ["lily"]
+# The forms drawn as open-air blades: they pass the sun, keep their painted colour and take the
+# sky's ambient. The bank's plants (shore_*) answer the light as the bed's beside them do, or a
+# line showed at the water.
+const OPEN_FORMS := ["shore", "lily", "reed", "clubrush", "fensedge"]
 const WATER_MIN_DEPTH_M := 0.05
 const WATER_ROOT_M := 0.5
 # The baked cover from which a water impostor's texel draws (floor_impostor.gdshaderinc alpha_cut).
@@ -114,9 +118,26 @@ const SUNK_M := 0.04
 # forest floor's bilberry and fern sway already through their card material
 # (TreeSpecies.SHRUB_SWAY_PER_M). Lilies float and keep still.
 const SWAY_FORMS := ["shore_reed", "shore_sedge", "shore_meadowsweet", "shore_gale",
-	"shore_willow", "shore_green", "reed", "clubrush", "fensedge"]
+	"shore_willow", "shore_green", "shore_loosestrife", "reed", "clubrush", "fensedge"]
 # The span, either side, over which a lying form reads the ground's slope.
 const TILT_REACH_M := 1.5
+# The lakeshore's characters (_tile_index), the metres over which they change, and the noise values
+# that part them into about 40, 35 and 25 % of the shore.
+const SHORE_KINDS := 3
+const SHORE_KIND_M := 42.0
+const SHORE_KIND_CUTS := Vector2(0.45, 0.66)
+# The bank's edge (_shore_share), from the biome grid's shore weight: 1 on water and lakeshore
+# texels, falling to 0 over the 8 m to a meadow's. The weight is moved by the wander at two scales,
+# SHORE_STRETCH times longer for thick, thin and open stretches and as it is for the outline, then
+# ramped. understory_share.gdshaderinc holds the same numbers.
+const SHORE_STRETCH := 5.0
+const SHORE_WANDER := Vector2(0.24, 0.09)
+const SHORE_RAMP := Vector2(0.20, 0.56)
+# Bank plants root in the soil cells against a stone where the shore weight reaches this within
+# SHORE_STONE_REACH_M, at this share.
+const SHORE_STONE_WEIGHT := 0.06
+const SHORE_STONE_REACH_M := 5.0
+const SHORE_STONE_SHARE := 0.85
 # Floor weights and the class-to-set mapping live in biome_api/floor.rs.
 const SET_NAMES := ["mesic", "dry_heath", "rocky", "spruce_mire", "pine_mire", "herb_rich", "lakeshore"]
 # A whole number of the 12 m tiles. Small, so the full models' share of a chunk that straddles
@@ -133,6 +154,11 @@ const SWITCH_BAND_M := 3.0
 # LITTER_SWITCH_M: half the floor's reduced triangles, and specks that far off either way.
 const IMPOSTOR_SWITCH_M := 36.0
 const LITTER_SWITCH_M := 16.0
+# The bank's plants switch nearer, as the strip holds many: to the reduced model, and its thin
+# blades, whose impostor keeps their cover (STEM_M), to that.
+const SHORE_SWITCH_M := 8.0
+const SHORE_BLADE_SWITCH_M := 24.0
+const SHORE_BLADES := ["shore_sedge", "shore_green", "shore_reed"]
 const LITTER_FORMS := ["litter", "duff"]
 const IMPOSTOR_KEY := "@impostor"
 # A water form's impostor past the patch switch: no patch carries the water's plants (the patch
@@ -229,7 +255,9 @@ const DUFF := {
 	# Lakeshore: the far colour is its plants seen from 120 m at noon on an open island (VEG-51),
 	# and the terrain draws it unlifted under crowns too (terrain_surface.gdshaderinc); the
 	# earlier one, 0.047 0.069 0.017, drew a shore-only island near-black from afar.
-	"lakeshore": [Color(0.023, 0.018, 0.009), Color(0.112, 0.086, 0.041), Color(0.108, 0.147, 0.074)],
+	# Near: moss and seedlings a little darker than the meadow's ground once _duff has greyed them,
+	# so no brown band parts the strip from the meadow.
+	"lakeshore": [Color(0.110, 0.190, 0.008), Color(0.185, 0.315, 0.012), Color(0.108, 0.140, 0.036)],
 }
 const FAR_BAND_M := Vector2(15.0, 45.0)
 
@@ -757,11 +785,18 @@ static func _band(d: float) -> int:
 
 # The plant's switch from full to reduced model.
 static func _switch_m(name: String) -> float:
+	if name.begins_with("shore_"):
+		return SHORE_SWITCH_M
 	return LARGE_SWITCH_M if SHADOW_FORMS.has(name.get_slice("_", 0)) else SMALL_SWITCH_M
 
 # The plant's switch from reduced model to impostor, if it has one.
 static func _impostor_switch_m(name: String) -> float:
+	if _shore_blade(name):
+		return SHORE_BLADE_SWITCH_M
 	return LITTER_SWITCH_M if LITTER_FORMS.has(name.get_slice("_", 0)) else IMPOSTOR_SWITCH_M
+
+static func _shore_blade(name: String) -> bool:
+	return SHORE_BLADES.has("_".join(name.split("_").slice(0, 2)))
 
 # The levels a plant draws in a chunk of `band`: the full model while the chunk's nearest point
 # lies inside its switch, the reduced one unless its impostor has taken over, and its impostor if
@@ -825,11 +860,12 @@ func _load_impostors() -> void:
 		data.set_pixel(64, row, Color(centre[0], centre[1], centre[2], model["size"]))
 		var cards := CARD_FORMS.has(String(layers[row]).get_slice("_", 0))
 		# The lake's blades pass the light their near models do (WATER_PLANT_TRANSMISSION).
-		var blades := WATER_FORMS.has(String(layers[row]).get_slice("_", 0))
+		var blades := OPEN_FORMS.has(String(layers[row]).get_slice("_", 0))
 		data.set_pixel(65, row, Color(0.0, 1.0, 1.0, 8.0) if cards
 			else Color(0.5, 0.92, WATER_TRANSMISSION if blades else 0.0, 8.0))
 		var switch := _impostor_switch_m(layers[row])
-		data.set_pixel(66, row, Color(switch - SWITCH_BAND_M, switch, 0.0))
+		var stems := WATER_SHADOW_FORMS.has(String(layers[row]).get_slice("_", 0)) or _shore_blade(layers[row])
+		data.set_pixel(66, row, Color(switch - SWITCH_BAND_M, switch, 1.0 if stems else 0.0))
 	material.set_shader_parameter("layer_data", ImageTexture.create_from_image(data))
 	material.set_shader_parameter("floor_fade_m", FLOOR_FADE_M)
 	_impostor_material = material
@@ -893,6 +929,8 @@ func _load_patches() -> void:
 				cards += 1.0
 		var share := cards / maxf(placements.size(), 1.0)
 		var answer := Color(0.5, 0.92, 0.0).lerp(Color(0.0, 1.0, 1.0), share)
+		if layout.get("set", "") == "lakeshore":
+			answer = Color(0.5, 0.92, WATER_TRANSMISSION)
 		answer.a = sqrt(float(views))
 		data.set_pixel(65, row, answer)
 		(_patch_sets.get_or_add(layout.get("set", ""), []) as Array).append(row)
@@ -910,6 +948,8 @@ func _load_patches() -> void:
 	material.set_shader_parameter("tree_receive_end_m", receive_end)
 	material.set_shader_parameter("canopy_shade",
 		TreeSpecies.SceneLightingConfig.canopy_shade_strength())
+	material.set_shader_parameter("ground_shadow_ambient", TreeSpecies.SceneLightingConfig.GROUND_SHADOW_AMBIENT)
+	_impostor_material.set_shader_parameter("ground_shadow_ambient", TreeSpecies.SceneLightingConfig.GROUND_SHADOW_AMBIENT)
 	_patch_material = material
 	_patch_quad = QuadMesh.new()
 	_patch_quad.size = Vector2(4.0, 4.0)
@@ -1131,9 +1171,10 @@ func _lay(build: Dictionary) -> void:
 				var xz := origin + Vector2(i, j) * GROUND_STEP_M
 				var c := 0.0
 				if open[j * n + i] == 1:
-					var share := _floor_weights(build, xz).x
-					if share > 0.0:
-						c = share * _floor_share(build, xz)
+					var weights := _floor_weights(build, xz)
+					if weights.x > 0.0:
+						# The bank stands in the open: no crowns gate it.
+						c = weights.x * (1.0 if weights.z > 0.0 else _floor_share(build, xz))
 				cover[j * n + i] = int(c * margin[j * n + i])
 		build["cover"] = cover
 		var per_side := int(CHUNK_M / 12.0)
@@ -1312,9 +1353,9 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 	var present := {}
 	for corner in [Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1), Vector2(0.5, 0.5)]:
 		var weights := _floor_weights(build, tile_lo + corner * tile_m)
-		if weights.z > 0.0:
+		if weights.z > 0.0 or _near_shore(build, tile_lo + corner * tile_m):
 			present["lakeshore"] = true
-		elif weights.x > 0.0:
+		if weights.z == 0.0 and weights.x > 0.0:
 			if weights.y < 1.0:
 				present["mesic"] = true
 			if weights.y > 0.0:
@@ -1343,7 +1384,7 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 		var tiles: Array = _sets.get(set_name, [])
 		if tiles.is_empty():
 			continue
-		var tile: Dictionary = tiles[h % tiles.size()]
+		var tile: Dictionary = tiles[_tile_index(set_name, tiles.size(), h, tile_centre)]
 		var model: PackedInt32Array = tile["model"]
 		var xs: PackedFloat32Array = tile["x"]
 		var zs: PackedFloat32Array = tile["z"]
@@ -1365,10 +1406,16 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 			var wz := -lx * s_ + zs[i] * c
 			var xz := tile_centre + Vector2(wx, wz)
 			var stone := _loose_stone[model[i]] == 1
-			var cover := _cover_at(build, xz, stone)
-			if cover <= 0.0 or _random(xz) >= cover or _set_at(build, xz) != set_name:
-				continue
 			var y := _height_at(build, xz)
+			if set_name == "lakeshore" and not stone:
+				if _random(xz) >= _shore_plant_share(build, xz):
+					continue
+				# Against a stone the lattice slopes up its side: root on the soil's own points.
+				y = minf(y, _soil_height(build, xz))
+			else:
+				var cover := _cover_at(build, xz, stone)
+				if cover <= 0.0 or _random(xz) >= cover or _set_at(build, xz) != set_name:
+					continue
 			var basis := Basis(Vector3.UP, yaw + turn * PI / 2.0).scaled(Vector3.ONE * sizes[i])
 			if stone:
 				# Its slab is the simulation's to know: _settle_stones, on the main thread.
@@ -1377,6 +1424,17 @@ func _stamp_tile(build: Dictionary, cell: Vector2i) -> void:
 			if _lies_flat[model[i]] == 1:
 				basis = _ground_tilt(build, xz) * basis
 			_place(build, cell, model[i], keys, Transform3D(basis, Vector3(xz.x, y, xz.y)))
+
+# Which of a set's `count` tiles (or patches, cut from them in turn) stands at a 12 m tile's centre,
+# from hash `h`. The lakeshore's come in SHORE_KINDS runs of equal length, one kind for a stretch
+# of shore SHORE_KIND_M long: open sedge, willow and bog myrtle, stones (understory_tiles.py). O(1).
+static func _tile_index(set_name: String, count: int, h: int, tile_centre: Vector2) -> int:
+	if set_name != "lakeshore" or count % SHORE_KINDS != 0:
+		return h % count
+	var noise := _bed_noise(tile_centre / SHORE_KIND_M)
+	var kind := 0 if noise < SHORE_KIND_CUTS.x else 1 if noise < SHORE_KIND_CUTS.y else 2
+	var run := count / SHORE_KINDS
+	return kind * run + h % run
 
 # Stands the loose stones on their slab, or on the ground where there is none, and packs their
 # groups, which hold nothing else. O(stones).
@@ -1592,7 +1650,7 @@ func _finish(build: Dictionary) -> void:
 		if sway > 0.0:
 			draw.set_instance_shader_parameter(&"floor_sway_height_m", sway)
 		var form := name.get_slice("_", 0)
-		if WATER_FORMS.has(form):
+		if OPEN_FORMS.has(form):
 			draw.set_instance_shader_parameter(&"floor_open_sky", true)
 		draw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON \
 			if not name.ends_with("_lod1") and (SHADOW_FORMS.has(form) or WATER_SHADOW_FORMS.has(form)) \
@@ -1810,7 +1868,20 @@ func _duff_material() -> Material:
 # Same sample centres and warp as floor_weights. Choose the set independently
 # of the density test so scattered plants survive on both sides of a boundary.
 func _floor_weights(build: Dictionary, xz: Vector2) -> Vector3:
-	var biome: Dictionary = build["biome"]
+	return _weights_at(build["biome"], xz)
+
+# The raw shore weight, 0 to 1. O(1).
+func _shore_weight(build: Dictionary, xz: Vector2) -> float:
+	return _weights_at(build["biome"], xz, true).z
+
+# Whether the shore lies within SHORE_STONE_REACH_M of a point. O(1).
+func _near_shore(build: Dictionary, xz: Vector2) -> bool:
+	for reach in [Vector2.ZERO, Vector2.RIGHT, Vector2.LEFT, Vector2.UP, Vector2.DOWN]:
+		if _shore_weight(build, xz + reach * SHORE_STONE_REACH_M) >= SHORE_STONE_WEIGHT:
+			return true
+	return false
+
+func _weights_at(biome: Dictionary, xz: Vector2, raw_shore := false) -> Vector3:
 	var jitter := Vector2(sin(xz.x * 0.31 + sin(xz.y * 0.23) * 2.0), cos(xz.y * 0.29 + sin(xz.x * 0.19) * 2.0))
 	var bounds: Vector4 = biome["world_bounds"]
 	var w: int = biome["width"]
@@ -1820,13 +1891,37 @@ func _floor_weights(build: Dictionary, xz: Vector2) -> Vector3:
 	var f := p - Vector2(i, j)
 	var bytes: PackedByteArray = biome["bytes"]
 	var shore := _field_bilinear(bytes, w, i, j, i + 1, j + 1, f, 2)
-	if shore >= 127.5:
-		return Vector3(1, 0, 1)
+	if raw_shore:
+		return Vector3(0, 0, shore / 255.0)
 	var forest := _field_bilinear(bytes, w, i, j, i + 1, j + 1, f, 0)
+	if shore > 0.0:
+		var bank := _shore_share(xz, shore / 255.0)
+		if bank > 0.0:
+			return Vector3(maxf(bank, smoothstep(0.12, 0.88, forest / 255.0)), 0, 1)
 	if forest <= 30.6:
 		return Vector3.ZERO
 	var dry := _field_bilinear(bytes, w, i, j, i + 1, j + 1, f, 1)
 	return Vector3(smoothstep(0.12, 0.88, forest / 255.0), dry / forest, 0)
+
+# The bank's share of the ground from the shore weight at a point: understory_share.gdshaderinc
+# understory_shore_share. O(1).
+static func _shore_share(xz: Vector2, shore: float) -> float:
+	var wander := (SHORE_WANDER.x * _wander(xz / SHORE_STRETCH) + SHORE_WANDER.y * _wander(xz)) \
+		* smoothstep(0.0, 0.15, shore) * (1.0 - smoothstep(0.8, 1.0, shore))
+	return smoothstep(SHORE_RAMP.x, SHORE_RAMP.y, shore + wander)
+
+# The chance that a bank plant stands at a point: over the bank's cover it thins later than the
+# soil under it, so single plants stand out among the grass, and it closes up against a stone,
+# where the grass leaves the cell bare. O(1).
+func _shore_plant_share(build: Dictionary, xz: Vector2) -> float:
+	var n: int = build["n"]
+	var g: Vector2 = ((xz - (build["origin"] as Vector2)) / GROUND_STEP_M).clamp(Vector2.ZERO, Vector2.ONE * (n - 1.001))
+	var open: PackedByteArray = build["ground"]["open"]
+	if open[int(round(g.y)) * n + int(round(g.x))] != 1:
+		return 0.0
+	if _touches_slab(open, int(g.y) * n + int(g.x), n):
+		return SHORE_STONE_SHARE if _near_shore(build, xz) else 0.0
+	return sqrt(_cover_at(build, xz, false)) if _set_at(build, xz) == "lakeshore" else 0.0
 
 func _set_at(build: Dictionary, xz: Vector2) -> String:
 	var weights := _floor_weights(build, xz)
@@ -2000,6 +2095,26 @@ func _ground_tilt(build: Dictionary, xz: Vector2) -> Basis:
 	var normal := Vector3(-dx, 2.0 * TILT_REACH_M, -dz).normalized()
 	return Basis(Quaternion(Vector3.UP, normal))
 
+# The ground from a cell's soil corners alone, by their bilinear shares; INF in a cell clear of
+# stone. O(1).
+func _soil_height(build: Dictionary, xz: Vector2) -> float:
+	var n: int = build["n"]
+	var g: Vector2 = ((xz - (build["origin"] as Vector2)) / GROUND_STEP_M).clamp(Vector2.ZERO, Vector2.ONE * (n - 1.001))
+	if not _touches_slab(build["ground"]["open"], int(g.y) * n + int(g.x), n):
+		return INF
+	var heights: PackedFloat32Array = build["ground"]["heights"]
+	var open: PackedByteArray = build["ground"]["open"]
+	var f := g - g.floor()
+	var sum := 0.0
+	var total := 0.0
+	for corner in 4:
+		var k := (int(g.y) + corner / 2) * n + int(g.x) + corner % 2
+		if open[k] == 1:
+			var share := (f.x if corner % 2 == 1 else 1.0 - f.x) * (f.y if corner > 1 else 1.0 - f.y)
+			sum += heights[k] * share
+			total += share
+	return sum / total if total > 0.0 else INF
+
 func _height_at(build: Dictionary, xz: Vector2) -> float:
 	var n: int = build["n"]
 	var step: float = build.get("step", GROUND_STEP_M)
@@ -2148,9 +2263,10 @@ func _far_cover_row(build: Dictionary, j: int) -> void:
 		cover[2 * k + 1] = margin[k]
 		var xz := origin + Vector2(i, j) * FAR_STEP_M
 		if open[j * n + i] == 1:
-			var share := _floor_weights(build, xz).x
-			if share > 0.0:
-				cover[2 * k] = int(share * _floor_share(build, xz) * 255.0)
+			var weights := _floor_weights(build, xz)
+			if weights.x > 0.0:
+				var share := 1.0 if weights.z > 0.0 else _floor_share(build, xz)
+				cover[2 * k] = int(weights.x * share * 255.0)
 
 # Whether the GROUP_BLOCK_M block around a point draws groups: every GROUP_M lattice point of it lies
 # in the GROUP_SET alone, by the biome map, so near and far chunks agree. O(1), once a block a build.
@@ -2232,7 +2348,9 @@ func _place_patch(build: Dictionary, cell: Vector2i) -> void:
 	var h2 := _hash(key.y + 7919, key.x - 104729)
 	var shift := Vector2(float(h2 % 1000) / 1000.0, float((h2 >> 10) % 1000) / 1000.0) - Vector2(0.5, 0.5)
 	var xz: Vector2 = origin + (Vector2(cell) + Vector2(0.5, 0.5) + shift * 2.0 * PATCH_JITTER) * PATCH_STEP_M
-	var layers: Array = _patch_sets.get(_set_at(build, xz), [])
+	var set_name := _set_at(build, xz)
+	var layers: Array = _patch_sets.get(set_name, [])
+	var tile_centre := ((xz / TILE_M).floor() + Vector2(0.5, 0.5)) * TILE_M
 	if layers.is_empty():
 		return
 	var reach := PATCH_M * 0.5
@@ -2257,7 +2375,7 @@ func _place_patch(build: Dictionary, cell: Vector2i) -> void:
 			Vector3(at.x, _height_at(build, at), at.y)))
 		# The slope turned into the patch's own frame (its basis turns world x, z by `turn`), for
 		# the shader's ground plane; `a` seeds its ragged edge.
-		(build["layers"] as Array).append(Color(layers[hk % layers.size()],
+		(build["layers"] as Array).append(Color(layers[_tile_index(set_name, layers.size(), hk, tile_centre)],
 			cos(turn) * slope.x - sin(turn) * slope.y, sin(turn) * slope.x + cos(turn) * slope.y,
 			float(((h2 >> 20) + 337 * k) % 1000) / 1000.0))
 

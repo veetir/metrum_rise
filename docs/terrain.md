@@ -30242,6 +30242,51 @@ Shore and boulders (2026-12-18, after the floor field review):
 - Rock density followed the understory grid, which the forest density dial sets; it is now per
   area (above).
 
+The bank's plants (`VEG-47` slice 7, 2026-12-22; art in the vegetation pack). In review the shore
+read as hairy blobs. The blobs were the willow and bog myrtle bushes: each was eleven smooth solid
+domes with a few leaves stuck out of them, and from 12 m the reduced model kept four-sided domes
+with one leaf, so a colony merged into a scaly mound. The flat leaves between them were the low
+green layer, solid pads about a metre wide. All were built after the concept image. They are now
+built as the water plants are, from photographs of Finnish shores:
+
+- The bank sedge is the water sedge's stool on land: the same greens, one blade in six straw, blades
+  7-10 mm wide and mostly 0.5-1.1 m high, so the shore runs into the water without a seam.
+- Below it stand separate low blades over last year's fallen straw. Willow (1.3-1.6 m) and bog myrtle
+  (0.7-0.85 m) are twigs with separate leaves, drawn about twice life size; meadowsweet is redrawn
+  and yellow loosestrife is new. Boulders are the heath's stones; `shore_stone` is gone.
+- Six tiles in three kinds: open sedge, willow and myrtle thicket, stones with gaps.
+  `_tile_index` in `understory_floor.gd` holds one kind for a stretch of about 42 m (40, 35 and 25 %
+  of the shore), for the plants and the patches past them alike. Another set, or a pack whose tile
+  count is no multiple of three, picks by hash as before.
+- The lakeshore tiles no longer hold reeds and lilies. The game never stood them on land, but the far
+  patches and the ground bake drew them there.
+- The near duff is green moss and seedlings a little darker than the meadow's ground, not dark soil,
+  which had shown as a brown band between the strip and the meadow.
+- The bank ended on the biome grid's half value, one smooth contour with no plant across it. Its edge
+  is now a ramp over the 8 m from water to meadow, moved by noise at two scales (`_shore_share`,
+  and `understory_shore_share` for the terrain and the grass), so the strip is thick, thin or open
+  along the shore. Plants thin out later than the soil, so stools stand among the grass.
+- The strip lies in the open, so the forest floor's crown gate no longer drops half its plants on a
+  meadow bank. Wild sedge also reaches a little onto a lawn at the water.
+- Grass leaves every cell that touches a rock slab bare. Within 5 m of the shore the bank's plants
+  now fill those cells (`_shore_plant_share`), rooted on the soil beside the stone (`_soil_height`).
+- The bank was lit as the opaque forest floor: no light through the blades, and its colour muted
+  twice. It now answers light as the lake's plants do at every distance (`OPEN_FORMS`), and its far
+  colour is greener to match.
+- Shrubs and herbs stand together in two or three clumps a tile, so they read from across the water.
+- A 12 m tile's land plants cost 165-178 thousand triangles in full and 52-57 thousand reduced;
+  before, 257 and 88 thousand. They also switch nearer: to the reduced model at 8 m, and the thin
+  blades to their impostor at 24 m (`SHORE_SWITCH_M`, `SHORE_BLADE_SWITCH_M`). Five shore views draw
+  0.3-2.9 % more triangles in all than before, as plants now fill ground that was bare, most of all
+  beside the rock slabs; two views over open water draw the same.
+
+Far stems (`VEG-47`, 2026-12-23). Reed, club-rush and sedge beds stood as solid blocks past 36 m and
+thinned to stems as the camera came near. A texel of their 32 px views holds a share of stems, and
+one low cut drew every texel over 16 % whole, about three times the true cover. Each stem-wide
+column of a view, at least a pixel wide, now takes its own cut (`floor_impostor.gdshaderinc`
+`STEM_M`), so a bed keeps its cover through the switch on the same quads. Checked in stills of one
+stand from 20 to 80 m; not yet checked for shimmer in motion.
+
 Order: the table and grass by default (`VEG-45`), the forest floor finished as one set against
 the birch concept, including the open `VEG-43` faults (`VEG-46`), the shore (`VEG-47`), rocks
 (`VEG-48`), then rock heath (`VEG-49`). A road verge is grass by the same table. Where the art

@@ -51,15 +51,30 @@ float understory_wander(vec2 world_xz) {
 		mix(understory_wander_hash(c + ivec2(0, 1)), understory_wander_hash(c + ivec2(1, 1)), u.x),
 		u.y) * 2.0 - 1.0;
 }
+// The bank's share of the ground from the shore weight: a ramp over the 8 m from water or lakeshore
+// to a meadow, moved by the wander at two scales so the strip widens, thins out and opens along
+// the shore and its outline is no contour. understory_floor.gd _shore_share is the same rule.
+const float UNDERSTORY_SHORE_STRETCH = 5.0;
+const vec2 UNDERSTORY_SHORE_WANDER = vec2(0.24, 0.09);
+const vec2 UNDERSTORY_SHORE_RAMP = vec2(0.20, 0.56);
+float understory_shore_share(vec2 world_xz, float shore) {
+	float wander = (UNDERSTORY_SHORE_WANDER.x * understory_wander(world_xz / UNDERSTORY_SHORE_STRETCH)
+		+ UNDERSTORY_SHORE_WANDER.y * understory_wander(world_xz))
+		* smoothstep(0.0, 0.15, shore) * (1.0 - smoothstep(0.8, 1.0, shore));
+	return smoothstep(UNDERSTORY_SHORE_RAMP.x, UNDERSTORY_SHORE_RAMP.y, shore + wander);
+}
 // Forest coverage, dry share and lakeshore. Match the CPU placement grid's
-// warp. Keep the bank categorical so the waterline never gains forest duff.
+// warp. The bank's set stays categorical so the waterline never gains forest duff.
 vec3 floor_weights(vec2 xz) {
 	if (biome_world_bounds.z <= 0.0) return vec3(0.0);
 	vec2 jitter = vec2(sin(xz.x * 0.31 + sin(xz.y * 0.23) * 2.0),
 		cos(xz.y * 0.29 + sin(xz.x * 0.19) * 2.0));
 	vec2 uv = (xz + jitter * 3.5 - biome_world_bounds.xy) / biome_world_bounds.zw;
 	vec3 weights = textureLod(biome_texture, uv, 0.0).rgb;
-	if (weights.b >= 0.5) return vec3(1.0, 0.0, 1.0);
+	if (weights.b > 0.0) {
+		float bank = understory_shore_share(xz, weights.b);
+		if (bank > 0.0) return vec3(max(bank, smoothstep(0.12, 0.88, weights.r)), 0.0, 1.0);
+	}
 	float dry = weights.g / max(weights.r, 0.0001);
 	return vec3(smoothstep(0.12, 0.88, weights.r), dry, 0.0);
 }
