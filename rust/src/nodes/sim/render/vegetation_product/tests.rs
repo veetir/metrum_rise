@@ -240,6 +240,7 @@ fn height_band(kind: CanopyKind) -> (f64, f64) {
         CanopyKind::Birch | CanopyKind::Aspen => (24.0, 28.0),
         CanopyKind::Pine => (28.0, 32.0),
         CanopyKind::Spruce => (28.0, 35.0),
+        CanopyKind::Alder => (16.0, 20.0),
     }
 }
 
@@ -339,7 +340,7 @@ fn canopy_products_share_calibrated_proportions_at_every_distance() {
     }
     assert!(capped_count > 100);
     for (species, seen) in generated_variants.into_iter().enumerate() {
-        assert_eq!(seen, (1 << VARIANT_COUNTS[species]) - 1);
+        assert_eq!(seen, (1 << SEED_VARIANT_COUNTS[species]) - 1);
     }
 
     // Seed-picked (unbiased pin), tall broadleaf. One placement makes batch order immaterial.

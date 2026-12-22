@@ -28,14 +28,18 @@ pub(crate) enum CanopyMix {
     /// Conifer or broadleaf at even odds, the renderer choosing the tree within the species.
     Generic,
     /// Named trees: `conifer` the conifer share, `spruce` the spruce share of the conifers (the
-    /// rest pine), `aspen` the aspen share of the broadleaves (the rest birch).
+    /// rest pine), `alder` the grey alder share of the broadleaves and `aspen` the aspen share of
+    /// the broadleaves that are not alder (the rest birch).
     Named {
         /// Share of the stems that are conifers.
         conifer: f32,
         /// Share of the conifers that are spruce.
         spruce: f32,
-        /// Share of the broadleaves that are aspen.
+        /// Share of the broadleaves, alder aside, that are aspen.
         aspen: f32,
+        /// Share of the broadleaves that are grey alder. Drawn on its own, so every stem that is
+        /// not alder is the tree it is at a share of zero.
+        alder: f32,
     },
 }
 
@@ -55,7 +59,7 @@ pub(crate) struct StandProfile {
 }
 
 impl StandProfile {
-    /// Young birch and shrubs among rejected meadow candidates. The native
+    /// Young birch, grey alder and shrubs among rejected meadow candidates. The native
     /// bilinear stencil stays inside the brush's one-sample invalidation rim.
     pub(crate) fn meadow_fringe(self, site: BiomeSample) -> Self {
         let forest = if site.primary == Biome::Meadow {
@@ -78,7 +82,7 @@ impl StandProfile {
             self.understory + 0.54 * edge,
             self.rock,
             0.26 + 0.32 * edge,
-            [0.12, 0.30, 0.10],
+            [0.12, 0.30, 0.10, 0.25],
         )
     }
 }
@@ -89,7 +93,7 @@ const fn named(
     understory: f32,
     rock: f32,
     height: f32,
-    [conifer, spruce, aspen]: [f32; 3],
+    [conifer, spruce, aspen, alder]: [f32; 4],
 ) -> StandProfile {
     StandProfile {
         canopy,
@@ -100,6 +104,7 @@ const fn named(
             conifer,
             spruce,
             aspen,
+            alder,
         },
     }
 }
@@ -148,33 +153,35 @@ impl VegetationGenerator {
         }
         // Open bog and fen: a few stunted pines over dwarf shrubs, no boulders on the peat.
         if biome == Biome::OpenMire {
-            return named(0.03, 0.20, 0.0, 0.40, [1.0, 0.0, 0.0]);
+            return named(0.03, 0.20, 0.0, 0.40, [1.0, 0.0, 0.0, 0.0]);
         }
         if !forested {
             return generic(false);
         }
-        //       [conifer, spruce of conifers, aspen of broadleaves]
+        //       [conifer, spruce of conifers, aspen of broadleaves but alder, alder of broadleaves]
         match biome {
             // MT on a surveyed world: spruce-led with pine and birch (pine 30, spruce 45, birch
-            // 22, aspen 3), at the generic rates. Even odds of broadleaf drew a Kuopio forest as
+            // 21, aspen 3, alder 1), at the generic rates. Even odds of broadleaf drew a Kuopio forest as
             // a pale, rounded broadleaf canopy (`VEG-51`).
             Biome::MesicForest if land_cover == LandCover::Surveyed => StandProfile {
                 mix: CanopyMix::Named {
                     conifer: 0.75,
                     spruce: 0.6,
                     aspen: 0.12,
+                    alder: 0.03,
                 },
                 ..generic(true)
             },
             Biome::Lawn | Biome::KeptLawn => generic(false),
             Biome::MesicForest | Biome::Meadow | Biome::Water | Biome::OpenMire => generic(true),
-            // Lehto: birch, spruce and aspen (40 / 40 / 20), no pine; a dense shrub layer.
+            // Lehto: spruce, birch, aspen and grey alder (40 / 32 / 16 / 12), no pine; a dense shrub
+            // layer.
             Biome::HerbRichForest => named(
                 CANOPY_STAND_ACCEPT,
                 0.75,
                 ROCK_ACCEPT,
                 1.05,
-                [0.40, 1.0, 1.0 / 3.0],
+                [0.40, 1.0, 1.0 / 3.0, 0.20],
             ),
             // VT and CT: pine heath over lichen and heather (pine 92, spruce 3, birch 5). As many
             // stems as a mesic stand (the dry heath concept is a closed pine stand), as the pines'
@@ -185,26 +192,26 @@ impl VegetationGenerator {
                 0.35,
                 0.015,
                 0.95,
-                [0.95, 3.0 / 95.0, 0.0],
+                [0.95, 3.0 / 95.0, 0.0, 0.0],
             ),
             // Thin soil over bedrock: sparser, lower pine, boulders.
-            Biome::RockyForest => named(0.55, 0.25, 0.080, 0.80, [0.90, 0.05, 0.10]),
-            // Korpi: spruce and downy birch on wet peat.
-            Biome::SpruceMire => named(0.70, 0.55, 0.002, 0.90, [0.75, 0.85, 0.05]),
+            Biome::RockyForest => named(0.55, 0.25, 0.080, 0.80, [0.90, 0.05, 0.10, 0.0]),
+            // Korpi: spruce and downy birch on wet peat, with a few grey alders.
+            Biome::SpruceMire => named(0.70, 0.55, 0.002, 0.90, [0.75, 0.85, 0.05, 0.10]),
             // Räme: sparse stunted pine (pine 92, spruce 2, birch 6).
-            Biome::PineMire => named(0.42, 0.45, 0.0, 0.55, [0.94, 2.0 / 94.0, 0.0]),
-            // Birch-fringed shores, thinner stands.
-            Biome::Lakeshore => named(0.55, 0.55, ROCK_ACCEPT, 0.95, [0.40, 0.40, 0.15]),
+            Biome::PineMire => named(0.42, 0.45, 0.0, 0.55, [0.94, 2.0 / 94.0, 0.0, 0.0]),
+            // Shores fringed with birch and grey alder, thinner stands.
+            Biome::Lakeshore => named(0.55, 0.55, ROCK_ACCEPT, 0.95, [0.40, 0.40, 0.15, 0.45]),
             // Sorted sand and gravel: pine with a little birch (pine 95, birch 5).
             Biome::Esker => named(
                 CANOPY_STAND_ACCEPT,
                 0.35,
                 ROCK_ACCEPT,
                 1.0,
-                [0.95, 0.0, 0.0],
+                [0.95, 0.0, 0.0, 0.0],
             ),
-            // Young regrowth: few low saplings of birch and pine in a dense shrub layer.
-            Biome::Clearcut => named(0.10, 0.85, ROCK_ACCEPT, 0.35, [0.50, 0.30, 0.20]),
+            // Young regrowth: few low saplings of birch, pine and grey alder in a dense shrub layer.
+            Biome::Clearcut => named(0.10, 0.85, ROCK_ACCEPT, 0.35, [0.50, 0.30, 0.20, 0.15]),
         }
     }
 }
@@ -299,23 +306,25 @@ mod tests {
         }
     }
 
-    // The concept round's art direction (pine / spruce / birch / aspen, percent); spruce mire
-    // keeps its own mix.
+    // The concept round's art direction with the grey alder taken out of its broadleaves (pine /
+    // spruce / birch / aspen / grey alder, percent); spruce mire and lakeshore keep their own mix.
     #[test]
     fn species_mixes_follow_the_ground_concepts() {
         let generator = VegetationGenerator::default();
         for (biome, expected) in [
-            (Biome::DryHeathForest, [92.0, 3.0, 5.0, 0.0]),
-            (Biome::Esker, [95.0, 0.0, 5.0, 0.0]),
-            (Biome::PineMire, [92.0, 2.0, 6.0, 0.0]),
-            (Biome::HerbRichForest, [0.0, 40.0, 40.0, 20.0]),
-            (Biome::SpruceMire, [11.25, 63.75, 23.75, 1.25]),
-            (Biome::MesicForest, [30.0, 45.0, 22.0, 3.0]),
+            (Biome::DryHeathForest, [92.0, 3.0, 5.0, 0.0, 0.0]),
+            (Biome::Esker, [95.0, 0.0, 5.0, 0.0, 0.0]),
+            (Biome::PineMire, [92.0, 2.0, 6.0, 0.0, 0.0]),
+            (Biome::HerbRichForest, [0.0, 40.0, 32.0, 16.0, 12.0]),
+            (Biome::SpruceMire, [11.25, 63.75, 21.375, 1.125, 2.5]),
+            (Biome::Lakeshore, [24.0, 16.0, 28.05, 4.95, 27.0]),
+            (Biome::MesicForest, [30.0, 45.0, 21.34, 2.91, 0.75]),
         ] {
             let CanopyMix::Named {
                 conifer,
                 spruce,
                 aspen,
+                alder,
             } = generator.stand_profile(biome, LandCover::Surveyed, true).mix
             else {
                 panic!("{biome:?} names its mix");
@@ -323,8 +332,9 @@ mod tests {
             let shares = [
                 conifer * (1.0 - spruce),
                 conifer * spruce,
-                (1.0 - conifer) * (1.0 - aspen),
-                (1.0 - conifer) * aspen,
+                (1.0 - conifer) * (1.0 - alder) * (1.0 - aspen),
+                (1.0 - conifer) * (1.0 - alder) * aspen,
+                (1.0 - conifer) * alder,
             ];
             for (share, percent) in shares.iter().zip(expected) {
                 assert!((share * 100.0 - percent).abs() < 1e-4, "{biome:?}: {shares:?}");

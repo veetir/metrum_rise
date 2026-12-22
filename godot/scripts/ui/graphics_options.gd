@@ -8,6 +8,7 @@ extends VBoxContainer
 
 const GameSettings = preload("res://scripts/core/game_settings.gd")
 const OptionsRows = preload("res://scripts/ui/options_rows.gd")
+const TreeSpecies = preload("res://scripts/renderers/tree_species.gd")
 const VegetationPack = preload("res://scripts/renderers/vegetation_pack.gd")
 
 signal dirty_changed(has_pending_changes: bool)
@@ -71,7 +72,9 @@ func _vegetation_hint() -> String:
 	var hint := "Which vegetation pack draws the trees, plants and forest floor. Standard uses less memory and draws faster. Takes effect after a restart."
 	if not VegetationPack.available():
 		return hint + "\n" + VegetationPack.refusal() + "."
-	return hint + "\nNow drawn: %s." % VegetationPack.quality().capitalize()
+	hint += "\nNow drawn: %s." % VegetationPack.quality().capitalize()
+	return hint if TreeSpecies.has_alder_models() \
+		else hint + " It has no grey alder, so small birches are drawn instead."
 
 func _add_choice(text: String, key: String, labels: Array, hint: String) -> OptionsRows.Cycler:
 	var cycler := OptionsRows.Cycler.new()
