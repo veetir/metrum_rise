@@ -34,7 +34,7 @@ use super::super::status::LayerStatus;
 use crate::nodes::sim::render::vegetation_product::godot_math::{Aabb, add3};
 use crate::nodes::sim::render::vegetation_product::{
     Batch, HEDGE_MODEL_FIRST_VARIANT, LOD_GARDEN_FAR, LOD_HEDGE_RUN, LOD_IMPOSTOR, LOD_NEAR,
-    VARIANT_COUNTS, VegetationProduct,
+    SCATTER_VARIANTS, VARIANT_COUNTS, VegetationProduct,
 };
 use crate::simulation::vegetation::edits::GARDEN_FIRST_VARIANT;
 use std::collections::HashMap;
@@ -111,6 +111,10 @@ pub(crate) struct GardenRules {
     /// farther, and one can stand nearer than the reach, draws the variant's middle mesh. Zero: no
     /// middle mesh (a shrub).
     pub(crate) middle_m: [f64; GARDEN_VARIANTS_MAX],
+    /// The same pair (reach, middle) per scattered variant ([`SCATTER_VARIANTS`]), whose pack
+    /// models merge three levels as the garden's tiers. Zeros, one mesh at every distance, until
+    /// [`VegetationLayer::set_scatter_detail`].
+    pub(crate) scatter_m: [(f64, f64); 2],
 }
 
 /// Garden variants the rules can carry a detail distance for.
@@ -122,6 +126,7 @@ impl Default for GardenRules {
             first_variant: u8::MAX,
             reach_m: [0.0; GARDEN_VARIANTS_MAX],
             middle_m: [0.0; GARDEN_VARIANTS_MAX],
+            scatter_m: [(0.0, 0.0); 2],
         }
     }
 }
@@ -146,14 +151,23 @@ impl GardenRules {
         Some(rules)
     }
 
-    // The detail distances (reach, middle) of a garden variant, or `None` for every other batch.
+    // The detail distances (reach, middle) of a garden or scattered variant, or `None` for every
+    // other batch.
     fn reach(&self, species: u8, variant: u8) -> Option<(f64, f64)> {
         if species != BUSH {
             return None;
         }
+        if is_scatter(variant) {
+            let pair = self.scatter_m[usize::from(variant) - SCATTER_VARIANTS.start];
+            return (pair.0 > 0.0).then_some(pair);
+        }
         let index = usize::from(variant.checked_sub(self.first_variant)?);
         Some((*self.reach_m.get(index)?, self.middle_m[index]))
     }
+}
+
+fn is_scatter(variant: u8) -> bool {
+    SCATTER_VARIANTS.contains(&usize::from(variant))
 }
 
 impl VegetationRules {
@@ -286,12 +300,23 @@ pub(crate) struct Installed {
     /// variant's batch draws its merged tiers while a plant in it can be nearer than the
     /// variant's detail distance, its last tier alone beyond.
     pub(crate) garden_box: Aabb,
-    /// Whether it holds near garden batches.
+    /// The same box of its scattered junipers and saplings.
+    pub(crate) scatter_box: Aabb,
+    /// Whether it holds near garden batches, or scattered ones with levels of their own.
     pub(crate) garden: bool,
     origin: [f32; 2],
 }
 
 impl Installed {
+    // The box a garden or scattered variant's mesh choice measures.
+    fn detail_box(&self, variant: u8) -> Aabb {
+        if is_scatter(variant) {
+            self.scatter_box
+        } else {
+            self.garden_box
+        }
+    }
+
     // Whether its meshes or shadows follow the camera (the travel buckets keep it).
     fn follows_camera(&self) -> bool {
         self.near_canopy || self.garden
@@ -418,6 +443,12 @@ impl VegetationLayer {
     /// Sets the garden plants' rules (`VEG-41`); none until called.
     pub(crate) fn set_garden_rules(&mut self, garden: GardenRules) {
         self.garden = garden;
+    }
+
+    /// Sets the scattered variants' detail distances, (reach, middle) each, after the garden's
+    /// rules. Patches installed later follow them.
+    pub(crate) fn set_scatter_detail(&mut self, scatter_m: [(f64, f64); 2]) {
+        self.garden.scatter_m = scatter_m;
     }
 
     /// Gives reused slots fresh storage (motion vectors drawn).
@@ -1033,6 +1064,7 @@ impl VegetationLayer {
             detail: DETAIL_FULL,
             branched: false,
             garden_box: product.garden_box,
+            scatter_box: product.scatter_box,
             garden: product.batches.iter().any(|batch| {
                 batch.lod == LOD_NEAR && self.garden.reach(batch.species, batch.variant).is_some()
             }),
@@ -1067,7 +1099,9 @@ impl VegetationLayer {
                 .reach(batch.species, batch.variant)
                 .filter(|_| batch.lod == LOD_NEAR);
             let detail = match garden {
-                Some((reach, middle)) => garden_detail(reach, middle, patch.garden_box, self.camera),
+                Some((reach, middle)) => {
+                    garden_detail(reach, middle, patch.detail_box(batch.variant), self.camera)
+                }
                 None => patch.detail,
             };
             let kind = SlotKind {
@@ -1505,14 +1539,16 @@ fn refresh_garden(
     camera: Option<[f32; 3]>,
     patch: &mut Installed,
 ) {
-    for batch in &mut patch.batches {
+    for at in 0..patch.batches.len() {
+        let box_ = patch.detail_box(patch.batches[at].variant);
+        let batch = &mut patch.batches[at];
         let Some((reach, middle)) = rules.reach(batch.species, batch.variant) else {
             continue;
         };
         if batch.lod != LOD_NEAR {
             continue;
         }
-        let detail = garden_detail(reach, middle, patch.garden_box, camera);
+        let detail = garden_detail(reach, middle, box_, camera);
         if detail != batch.detail {
             batch.detail = detail;
             pool.swap_mesh(backend, batch.slot, near_mesh(batch.species, batch.variant, detail));
@@ -1530,7 +1566,7 @@ fn garden_margin(rules: &GardenRules, camera: [f32; 3], patch: &Installed) -> f6
             continue;
         }
         if let Some((reach, middle)) = rules.reach(batch.species, batch.variant) {
-            let box_ = patch.garden_box;
+            let box_ = patch.detail_box(batch.variant);
             let clamp = f64::from(clamp_distance(camera, box_.position, add3(box_.position, box_.size)));
             margin = margin.min((clamp - reach).abs());
             if middle > 0.0 {

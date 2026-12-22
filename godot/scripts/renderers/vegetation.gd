@@ -175,6 +175,8 @@ func _register_catalogue() -> void:
 	_catalogue_registered = stream.set_vegetation_catalogue(get_world_3d().scenario, mesh_rids,
 		material_rids, rules)
 	if _catalogue_registered:
+		stream.set_vegetation_scatter_detail(TreeSpecies.scatter_detail_m())
+		TreeSpecies.report_scatter_fallback()
 		stream.set_vegetation_reflection_scenario(_reflection_scenario)
 		stream.set_vegetation_cast_shadows(cast_shadows)
 

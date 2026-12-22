@@ -781,7 +781,20 @@ prostrate juniper and a spruce sapling) is still procedural: crossed cards and t
 at catalogue construction, linear in emitted vertices. Only the juniper and the sapling are still
 scattered through forests; since 2026-12-21 their leaves take the pack spruce's albedo (about 0.10
 linear luminance, from 0.21-0.26), because they stood as pale cut-outs on the modelled floor
-under sun, shade and overcast alike. Triangles are emitted clockwise from the
+under sun, shade and overcast alike. Since 2026-12-22 those cards are only the fallback: a
+vegetation pack with a `saplings/` folder draws both forms as models (`tools/model_saplings.py`
+in the vegetation repository), and one without it says so once in the log. Each form is three
+levels merged in one mesh, switched per plant at 40 m and 120 m over a 1.2 times dissolve
+(`SAPLING_SWITCH_M`, `scatter_plant.gdshaderinc`), and the stream node picks the merged, the two
+last or the last level per patch (`set_vegetation_scatter_detail`). Placement, ranges and the
+missing shadow are the cards'.
+
+| Form | Height | Triangles by level |
+|---|---:|---:|
+| spruce sapling: leader shoot, six yearly whorls with bare stem between, 14.5 mm needles | `1.6 m` | `358 / 134 / 46` |
+| juniper: eight uneven limbs that lie out and turn up, blue-green | `0.95 m` | `410 / 158 / 48` |
+
+Triangles are emitted clockwise from the
 front, which is what Godot treats as the front face; the lathe walks rings in increasing angle,
 so `_tri` reverses the order.
 Per-face vertex colours carry the crown shading. A MultiMesh instance colour multiplies
