@@ -198,6 +198,13 @@ pub(crate) fn canopy_model(species: usize, variant: usize) -> Option<(CanopyKind
     Some((kind[species][form], forms[form][index % forms[form].len()]))
 }
 
+/// Whether a plant is one of the four retired ground forms (blueberry, lingonberry, grass, fern) or
+/// an unpinned bush, which the removed Bush brush planted. The modelled floor replaced them: their
+/// mesh slots stay, so later variants keep their numbers, and draw nothing.
+pub fn retired_ground_form(species: u8, variant: u8) -> bool {
+    species == 2 && variant & !FIXED_LOOK <= 4
+}
+
 /// Whether the variant byte carries a valid mesh pin for that species.
 pub fn variant_in_range(species: u8, variant: u8) -> bool {
     VARIANT_COUNTS
@@ -251,6 +258,9 @@ pub struct VegetationEdits {
     yard_hedges: BTreeMap<(u64, u32), Vec<(VegetationCell, AuthoredPlant)>>,
     // The plants each building's yard planting areas planted, keyed as `yard_hedges`.
     yard_planting: BTreeMap<(u64, u32), Vec<(VegetationCell, AuthoredPlant)>>,
+    /// Authored plants the load that made this store left out ([`retired_ground_form`]). Runtime
+    /// only: the player is told once.
+    pub(crate) retired_on_load: usize,
 }
 
 impl VegetationEdits {

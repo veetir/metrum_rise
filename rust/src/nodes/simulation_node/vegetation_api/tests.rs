@@ -706,7 +706,11 @@ fn vegetation_authored_boundary_plant_belongs_to_exactly_one_patch_even_when_dis
     let records = query(right);
     assert_eq!(records.len(), 6);
     assert_eq!(records[0], 3.25);
-    assert_eq!(records[5], 2.0);
+    // Preset 2 names the scattered juniper or sapling: the record carries that pin.
+    assert_eq!(authored(&core).len(), 1);
+    let plant = authored(&core)[0];
+    assert!(plant.species == SPECIES_BUSH as u8 && [5, 6].contains(&plant.variant));
+    assert_eq!(records[5], pack_species_variant(plant.species, plant.variant));
 }
 
 #[test]

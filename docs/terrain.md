@@ -395,8 +395,7 @@ vegetation pack, or none, grows the same plants in the same places.
   `bake_tree_impostors.py`) with their reference photos, into one source repository that builds
   the packs, as the building models have theirs.
 - **What stays.** The renderers, shaders, fades and levels; the brush icons
-  (`assets/ui/vegetation/`); the procedural bushes and their foliage atlas
-  (`assets/textures/vegetation/foliage_atlas.*`, 1 MB).
+  (`assets/ui/vegetation/`).
 - **Layout.** A vegetation pack is a pack folder like any other: `pack.toml`, `checksums.sha256`,
   and a `vegetation.toml` in place of `assets/`. Its `vegetation/` folder holds `trees/`,
   `landscape/`, `rocks/`, `understory/` (with `tiles/`) and `impostors/`, with the converters'
@@ -412,8 +411,7 @@ vegetation pack, or none, grows the same plants in the same places.
   GLB through `GLTFDocument` (5 to 10 ms per tree model, measured), DDS through `load` on the
   absolute path, PNG through `Image.load_from_file` with generated mipmaps. Loading stays lazy,
   per form, as today.
-- **No pack.** The plants are still placed, saved and queried, but none is drawn except the
-  procedural bushes. The ground keeps its forest and floor colours, as a city without a building
+- **No pack.** The plants are still placed, saved and queried, but none is drawn. The ground keeps its forest and floor colours, as a city without a building
   pack keeps its lots. Options names the missing pack in one line. No placeholder trees: the
   procedural trees are gone, and a stand-in would be art of its own to keep.
 - **Development and tests.** `METRUM_VEGETATION_PACK` names a pack folder for tests, stills and
@@ -430,8 +428,9 @@ vegetation pack, or none, grows the same plants in the same places.
   `packs/vegetation-high` with its `checksums.sha256`. The bake shares
   `bake_foliage_atlas.py` and `vegetation_lod_measure.py` with a game checkout (`METRUM_GAME`)
   and exports meshes through its Godot project (`tools/rebake_impostors.sh`).
-- **This repository** keeps no tree, shrub, rock or floor art and none of their tools; the
-  foliage atlas of the procedural bushes stays (`assets/textures/vegetation/credits.txt`).
+- **This repository** keeps no tree, shrub, rock or floor art and none of their tools.
+  Since 2026-12-22 it draws no plant of its own either: the procedural bushes and their foliage
+  atlas are gone.
 - **Manifest.** `assets/vegetation_pack.rs` reads `vegetation.toml` (`format`, `quality`, no
   other key) and refuses a pack without one of the four metadata files the renderers read first.
   `AssetAuthoringFiles.vegetation_packs` lists the mods folder's vegetation packs, each read or
@@ -791,18 +790,15 @@ take over unnoticed. The grid no longer sets it.
 
 Canopy trees, yard plants and rocks are Blender models: `tools/model_trees.py`,
 `tools/model_landscape.py` and `tools/model_flowers.py` author them, and `tools/prepare_tree_models.py` converts them into
-`godot/assets/models/vegetation/`. Generated ground cover (blueberry, lingonberry, grass, fern,
-prostrate juniper and a spruce sapling) is still procedural: crossed cards and thin lathes built
-at catalogue construction, linear in emitted vertices. Only the juniper and the sapling are still
-scattered through forests; since 2026-12-21 their leaves take the pack spruce's albedo (about 0.10
-linear luminance, from 0.21-0.26), because they stood as pale cut-outs on the modelled floor
-under sun, shade and overcast alike. Since 2026-12-22 those cards are only the fallback: a
-vegetation pack with a `saplings/` folder draws both forms as models (`tools/model_saplings.py`
-in the vegetation repository), and one without it says so once in the log. Each form is three
+`godot/assets/models/vegetation/`. No plant is drawn by code: the generated ground cover
+(blueberry, lingonberry, grass, fern) and the Bush brush that planted it went on 2026-12-22. A
+save that still holds such plants loads without them and says how many it left out. The forest
+scatters two forms, a prostrate juniper and a spruce sapling, from the pack's `saplings/` folder
+(`tools/model_saplings.py` in the vegetation repository); a pack without it draws neither and
+says so once in the log. Each form is three
 levels merged in one mesh, switched per plant at 40 m and 120 m over a 1.2 times dissolve
 (`SAPLING_SWITCH_M`, `scatter_plant.gdshaderinc`), and the stream node picks the merged, the two
-last or the last level per patch (`set_vegetation_scatter_detail`). Placement, ranges and the
-missing shadow are the cards'.
+last or the last level per patch (`set_vegetation_scatter_detail`). They cast no shadow.
 
 In the open under a cloud both forms take the grass's ambient (`GROUND_SHADOW_AMBIENT` times
 `scene_floor_ambient_light`, over twice the environment ambient plants take) instead of the
@@ -910,7 +906,10 @@ generation, all once at startup; a matched pair across the wind change measures 
 against `63.4 ms`, so authoring the weights costs nothing.
 
 The cards are three crossed quads per branch tip on a second surface of the same `ArrayMesh`,
-so they share the instance transforms already uploaded and add no instances. They use a shared
+so they share the instance transforms already uploaded and add no instances. (Since the authored
+trees each tree brings its own mask in the pack, and since 2026-12-22 this shared atlas is no
+longer in the game; what follows is how it was made, and the bake still corrects the trees' masks
+the same way.) They used a shared
 `512x512` baked 2x2 atlas (256 pixels per cell), with generic broadleaf at top left,
 birch at top right, and two conifer sprays on the bottom. Broadleaf cards select their
 appearance's cell; conifers select the bottom column from `seed & 1`, in O(1) work per
@@ -953,7 +952,7 @@ remains unverified. Measured coverage above `0.4`, in percent:
 | 2x2 | 0.0000 | 0.0000 |
 | 1x1 | 0.0000 | 0.0000 |
 
-The committed `foliage_atlas.coverage.json` includes the measurements for each cell.
+The bake's `foliage_atlas.coverage.json` includes the measurements for each cell.
 
 The atlas costs fill, and the cause is not the texture. Measured against the palette build
 on one binary, the scatter's own cost rose `0.12`, `0.17`, `0.43` and `0.11 ms` across the
@@ -4068,6 +4067,9 @@ lathe**, so its silhouette was a pentagonal pyramid with facets big enough to re
 individually - the "tent" - and it stood taller than a person while being called
 undergrowth. Its core was `Color(0.072, 0.132, 0.042)`, luminance `0.11`, identical across
 all six variants, with four foliage cards stuck around the outside of a solid cone.
+
+(The first four forms below left the game on 2026-12-22 and the last two became pack models; the
+section stays as the record of why.)
 
 The six variants are now a catalogue of boreal ground layer rather than six of one shrub:
 

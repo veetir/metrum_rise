@@ -431,8 +431,7 @@ func _paint_field(bounds: Vector4, revision: int) -> void:
 
 # Screenshot-only: TreeSpecies caches every vegetation ShaderMaterial in static containers.
 func _set_vegetation_wind(strength: float) -> void:
-	var materials: Array = [TreeSpecies._wind_material, TreeSpecies._card_material]
-	materials.append_array(TreeSpecies._canopy_materials)
+	var materials: Array = TreeSpecies._canopy_materials.duplicate()
 	materials.append_array(TreeSpecies._impostor_materials)
 	materials.append_array(TreeSpecies._impostor_shadow_materials)
 	for pair in TreeSpecies._form_materials.values():

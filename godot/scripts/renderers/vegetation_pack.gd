@@ -21,8 +21,8 @@ static var _root := ""
 static var _refusal := ""
 static var _quality := ""
 
-## Whether a vegetation pack is drawn. Without one the plants are still placed, but only the
-## procedural bushes draw.
+## Whether a vegetation pack is drawn. Without one the plants are still placed, but none
+## is drawn.
 static func available() -> bool:
 	_resolve()
 	return not _root.is_empty()
