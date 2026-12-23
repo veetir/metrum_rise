@@ -665,6 +665,7 @@ func advance(delta: float, pedal: float, turn: float, handbrake := false) -> voi
 	_follow(delta)
 	_sway_hedge(delta)
 	_drift.advance(delta, slip_angle(), speed)
+	_taxi.top_speed_mps = _top_speed
 	_taxi.advance(delta, car_position, speed)
 	_sounds.follow(delta, self, _gears, _obstacles, _is_truck())
 	_gauge.show_state(roundi(absf(speed) * 3.6), _gears.gear, _gears.rpm)

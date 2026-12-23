@@ -165,9 +165,14 @@ func _run() -> void:
 
 	taxi._way_m = 600.0
 	taxi._ride_s = 1000.0
-	expect(taxi._times() == 1.0 and taxi._pay_now() == DriveTaxi.FARE, "a slow drive pays the plain fare")
-	taxi._ride_s = 20.0
-	expect(taxi._times() == DriveTaxi.MOST_TIMES, "a fast one several times that")
+	expect(taxi._times() == 1 and taxi._hold() == 0.0 and taxi._pay_now() == DriveTaxi.FARE, "a slow drive pays the plain fare")
+	taxi._ride_s = 29.0
+	expect(taxi._times() == 3 and taxi._hold() < 0.1, "a fast one three times that, until its time runs out")
+	taxi._ride_s = 31.0
+	expect(taxi._times() == 2 and taxi._hold() > 0.9, "then twice, with a time of its own")
+	taxi.top_speed_mps = 25.0
+	expect(taxi._times() == 3, "a slower vehicle has longer")
+	taxi.top_speed_mps = 50.0
 	var place := func(name: String, home := "") -> String: return DriveTaxi.place_name(name, home)
 	expect(place.call("Small Barber 1") == "Barber", "a place without its size and number")
 	expect(place.call("House 3 Left", "own") == "Home", "their own home")

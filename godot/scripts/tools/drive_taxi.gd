@@ -59,11 +59,10 @@ const LIFT_M := 0.14
 const LOST_M := 18.0
 const ASK_S := 1.0
 const FARE := 5
-# The fare is multiplied by up to this, for a drive at `FAST_MPS` or more on average after a moment
-# to get going; at `SLOW_MPS` or less it is the plain fare.
-const MOST_TIMES := 3.0
-const FAST_MPS := 17.0
-const SLOW_MPS := 6.0
+# The fare is paid three times for a drive that averages the first share of the vehicle's top speed
+# after a moment to get going, twice for the second (90 and 54 km/h in a car), else once.
+const MOST_TIMES := 3
+const PACE_SHARES: Array[float] = [0.5, 0.3]
 const START_S := 6.0
 # One passenger in so many likes a drift, and tips one for so many points, up to so much a ride.
 const DRIFT_FANS := 2
@@ -131,6 +130,8 @@ var _stopped_s := 0.0
 var _board_s := 0.0
 var _ride_s := 0.0
 var _way_m := 0.0
+## The top speed of the vehicle driven.
+var top_speed_mps := 50.0
 var _drift_points := 0
 var _drift_tip := 0
 var _car := Vector3.ZERO
@@ -594,7 +595,7 @@ func _take(offer: Dictionary) -> void:
 # On the way to where the job starts; the place to stop.
 func _fetch(delta: float) -> Vector3:
 	var left := _follow(delta)
-	_hud.show_ride("Pick up", _job["title"], left, 0, 1.0)
+	_hud.show_ride("Pick up", _job["title"], left)
 	return _path[-1] if _path.size() > 1 else _goal
 
 
@@ -635,7 +636,7 @@ func _set_off(who: String, place: String, goal: Vector3) -> void:
 func _ride(delta: float) -> Vector3:
 	_ride_s += delta
 	var left := _follow(delta)
-	_hud.show_ride(_who, _place, left, _pay_now(), _times())
+	_hud.show_ride(_who, _place, left, _pay_now(), _times(), _hold())
 	return _path[-1] if _path.size() > 1 else _goal
 
 
@@ -658,14 +659,30 @@ func _follow(delta: float) -> float:
 	return left
 
 
-# The fare's multiplier if the ride ended now, to one decimal: it falls as the seconds pass.
-func _times() -> float:
-	var pace := _way_m / maxf(_ride_s - START_S, 0.1)
-	return snappedf(clampf(remap(pace, SLOW_MPS, FAST_MPS, 1.0, MOST_TIMES), 1.0, MOST_TIMES), 0.1)
+# The second of the ride at which the multiplier drops for the `step`th time.
+func _drop_s(step: int) -> float:
+	return START_S + _way_m / (top_speed_mps * PACE_SHARES[step])
+
+
+# The fare's multiplier if the ride ended now.
+func _times() -> int:
+	for step in PACE_SHARES.size():
+		if _ride_s < _drop_s(step):
+			return MOST_TIMES - step
+	return 1
+
+
+# The share left of the time the multiplier holds; 0 for the plain fare, which stays.
+func _hold() -> float:
+	var step := MOST_TIMES - _times()
+	if step >= PACE_SHARES.size():
+		return 0.0
+	var from := _drop_s(step - 1) if step > 0 else 0.0
+	return clampf(inverse_lerp(_drop_s(step), from, _ride_s), 0.0, 1.0)
 
 
 func _pay_now() -> int:
-	return roundi(_fare * _times()) + _drift_tip
+	return _fare * _times() + _drift_tip
 
 
 ## A drift of `points` was driven: a passenger who likes that tips for it. Nobody pays less for one.
@@ -682,7 +699,7 @@ func _pay() -> void:
 	_play("paid")
 	paid.emit()
 	var times := _times()
-	_hud.show_money(pay, "×%.1f for speed" % times if times > 1.0 else "")
+	_hud.show_money(pay, "×%d for speed" % times if times > 1 else "")
 	_hud.show_total(earned)
 	_drop()
 
