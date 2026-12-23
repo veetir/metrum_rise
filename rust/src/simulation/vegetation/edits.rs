@@ -179,12 +179,12 @@ pub(crate) enum CanopyKind {
 /// The Godot meshes own these heights. `vegetation_edit_test.gd` checks the mirror.
 const CANOPY_MODEL_HEIGHTS_M: [[[f32; 3]; 2]; 2] = [
     [
-        [23.065_588, 21.344_248, 9.595_602], // Pine
-        [25.000_414, 22.500_5, 17.000_68],   // Spruce
+        [21.26, 19.89, 9.55],  // Pine
+        [21.10, 14.10, 12.60], // Spruce
     ],
     [
-        [23.938_107, 21.443_018, 18.505_875], // Birch
-        [22.000_149, 20.000_183, 23.500_164], // Aspen
+        [23.30, 21.35, 18.34], // Birch
+        [22.27, 18.35, 19.51], // Aspen
     ],
 ];
 

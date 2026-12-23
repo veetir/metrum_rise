@@ -446,7 +446,7 @@ fn vegetation_held_pick_is_pure_across_positions_and_size_steps() {
             assert_eq!(held.yaw.to_bits(), smallest.yaw.to_bits());
             assert_ne!(held.variant & !FIXED_LOOK, VARIANT_FROM_SEED);
             let model = held_canopy_model(&held);
-            if !matches!(model, Some((CanopyKind::Pine, _))) {
+            if !matches!(model, Some((CanopyKind::Pine | CanopyKind::Spruce, _))) {
                 assert_eq!(held.variant, smallest.variant);
             }
             let drawn_height = f64::from(held.scale) * model.map_or(1.0, |(_, height)| height);
@@ -533,6 +533,11 @@ fn vegetation_held_pick_canopy_bands_cover_every_preset_variant() {
                     };
                     assert_eq!(plant.variant, expected.variant);
                     assert_eq!(model_height < 10.0, nominal <= 12.5);
+                } else if kind == CanopyKind::Spruce
+                    && nominal > 1.3 * held_canopy_model(&plants[0]).unwrap().1
+                {
+                    // A smaller spruce cannot stretch this far: the tall one stands in.
+                    assert!(model_height > 21.0);
                 } else {
                     assert_eq!(plant.variant, plants[0].variant);
                 }
@@ -2275,6 +2280,51 @@ fn surveyed_land_cover_puts_forest_where_the_map_has_it() {
     assert!(share(counts[1]) > 0.7, "surveyed mesic is closed forest: {}", share(counts[1]));
     assert!(share(counts[2]) < 0.1, "a surveyed meadow is open: {}", share(counts[2]));
     assert!(share(counts[3]) < 0.05, "open mire is open in a stand: {}", share(counts[3]));
+}
+
+// A surveyed forest has trees of every size: some canopy stems stand under the others, undergrowth
+// trees fill the 2-8 m the canopy leaves empty, and a stand-field world keeps its one storey.
+#[test]
+fn surveyed_forest_grows_a_lower_storey_and_undergrowth() {
+    use crate::simulation::biome::{Biome, BiomeMap, LandCover};
+    let mut core = super::super::tests::vegetation_test_core(Default::default());
+    // Unjittered model heights of every tree candidate, by layer.
+    let trees = |core: &SimCore, layer: VegetationLayer| {
+        let (cell_m, salt) = grid(core, layer);
+        let reach = (400.0 / cell_m) as i32;
+        let mut heights = Vec::new();
+        for x in -reach..reach {
+            for z in -reach..reach {
+                let cell = VegetationCell { layer, x, z };
+                if let Some(plant) = generated_candidate(core, cell, cell_m, salt)
+                    && f32::from(plant.species) < SPECIES_BUSH
+                {
+                    let model = usize::from(plant.variant).checked_sub(1).and_then(|variant| {
+                        canopy_model_height_m(usize::from(plant.species), variant)
+                    });
+                    heights.push(model.unwrap_or(20.0) * plant.scale);
+                }
+            }
+        }
+        heights
+    };
+    let paint = |core: &mut SimCore, land_cover| {
+        let mut map = BiomeMap::from_world_config(&core.config).with_land_cover(land_cover);
+        let (w, h) = map.grid_dimensions();
+        map.replace_from_dense(&vec![Biome::MesicForest as u8; w * h]).unwrap();
+        core.biome_map = std::sync::Arc::new(map);
+    };
+    paint(&mut core, LandCover::StandField);
+    assert!(trees(&core, VegetationLayer::Understory).is_empty());
+
+    paint(&mut core, LandCover::Surveyed);
+    let canopy = trees(&core, VegetationLayer::Canopy);
+    let low = canopy.iter().filter(|&&h| h < 11.0).count() as f32 / canopy.len() as f32;
+    assert!((0.12..0.35).contains(&low), "share of the canopy under 11 m: {low}");
+    let undergrowth = trees(&core, VegetationLayer::Understory);
+    assert!(undergrowth.iter().all(|h| (2.1..6.6).contains(h)));
+    let share = undergrowth.len() as f32 / canopy.len() as f32;
+    assert!((0.1..1.2).contains(&share), "undergrowth trees a canopy stem: {share}");
 }
 
 // `VEG-53`: a patch's biome texture lies on its land cover's texels, and each byte is the primary

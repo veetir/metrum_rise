@@ -8,9 +8,9 @@ use crate::simulation::biome::beach::{BeachField, REACH_M as BEACH_REACH_M};
 use crate::simulation::network::roadbed::PieceId;
 use crate::simulation::terrain::graded::{GradedSurface, GroundClass, QueryScratch};
 use crate::simulation::vegetation::edits::{
-    ALDER_FIRST_VARIANT, AuthoredPlant as Plant, FIXED_LOOK, ROWAN_FIRST_VARIANT,
-    SEED_VARIANT_COUNTS, VARIANT_FROM_SEED, VegetationCell, VegetationLayer, canopy_model_height_m,
-    pack_patch_key,
+    ALDER_FIRST_VARIANT, AuthoredPlant as Plant, CanopyKind, FIXED_LOOK, ROWAN_FIRST_VARIANT,
+    SEED_VARIANT_COUNTS, VARIANT_FROM_SEED, VegetationCell, VegetationLayer, canopy_model,
+    canopy_model_height_m, pack_patch_key,
 };
 use crate::simulation::vegetation::site::{self, CanopyMix};
 use crate::simulation::vegetation::{ROCK_REFERENCE_CELL_M, hash, unit, value_noise};
@@ -1450,6 +1450,12 @@ fn evaluate_cell(
     generated_candidate(core, cell, cell_m, salt)
         .filter(|plant| placement_clear(core, plant.x, plant.z, cell.layer))
         .filter(|plant| !core.on_lot(Vector2::new(plant.x, plant.z)))
+        .filter(|plant| {
+            // An undergrowth tree needs a tree's room, not a shrub's.
+            cell.layer != VegetationLayer::Understory
+                || f32::from(plant.species) >= SPECIES_BUSH
+                || placement_clear(core, plant.x, plant.z, VegetationLayer::Canopy)
+        })
 }
 
 // Keep intrinsic generation separate so occupancy rejects distant stems before querying
@@ -1525,7 +1531,28 @@ fn generated_candidate(
         if biome.grass_care()[0] != 0 {
             return None;
         }
-        crate::nodes::sim::render::vegetation_product::scattered_bush_pin(x, z)?
+        match crate::nodes::sim::render::vegetation_product::scattered_bush_pin(x, z) {
+            Some(pin) => pin,
+            None => {
+                // The slots of the retired ground forms: undergrowth trees take a few of them.
+                if !forest
+                    || land_cover != LandCover::Surveyed
+                    || profile.height < STOREY_MIN_HEIGHT
+                    || bedrock::reserved(core, Vector2::new(x, z))
+                {
+                    return None;
+                }
+                let (species, pin, scale) = undergrowth_tree(profile.mix, cx, cz, salt)?;
+                return Some(Plant {
+                    x,
+                    z,
+                    yaw,
+                    scale,
+                    species,
+                    variant: pin,
+                });
+            }
+        }
     } else {
         variant
     };
@@ -1533,16 +1560,117 @@ fn generated_candidate(
     if bedrock::reserved(core, pos) {
         return None;
     }
+    // Exact on the generic profile (a factor of 1).
+    let mut scale = scale * profile.height;
+    let mut variant = variant;
+    if forest && land_cover == LandCover::Surveyed && profile.height >= STOREY_MIN_HEIGHT {
+        if canopy {
+            (scale, variant) = storey_tree(species, variant, scale, cx, cz, salt);
+        } else if species == SPECIES_BUSH {
+            scale = wild_shrub_scale(variant, cx, cz, salt);
+        }
+    }
 
     Some(Plant {
         x,
         z,
         yaw,
-        // Exact on the generic profile (a factor of 1).
-        scale: scale * profile.height,
+        scale,
         species: species as u8,
         variant,
     })
+}
+
+// Stands lower than this (mires, clearcuts) are small already and keep their one storey.
+const STOREY_MIN_HEIGHT: f32 = 0.75;
+// The upper storey of a surveyed forest against the generator's scale band: it puts the drawn
+// stems at 10-25 m around 17 m, the stand mean heights of 474 plots in Varkaus (17.0 m, standard
+// deviation 5.1 m; Silva Fennica 42(4), article 237).
+const UPPER_STOREY_SCALE: f32 = 0.88;
+// Share of the canopy stems that stand under the others, and their heights in metres.
+const LOWER_STOREY_SHARE: f32 = 0.15;
+const LOWER_STOREY_M: (f32, f32) = (4.0, 11.0);
+// Share of the lower storey's broadleaves that are rowan.
+const LOWER_STOREY_ROWAN: f32 = 0.4;
+// Share of the retired ground forms' understory slots that grow an undergrowth tree in the middle
+// of a grove, and the trees' heights in metres. They stand on the understory grid, so they add stems.
+const UNDERGROWTH_SHARE: f32 = 0.16;
+const UNDERGROWTH_M: (f32, f32) = (2.2, 6.5);
+
+// A surveyed stand's stem: one of the upper storey, or a young or suppressed tree under it, drawn
+// from the smallest model of its kind. The stem count and the positions do not change.
+fn storey_tree(species: f32, pin: u8, scale: f32, cx: i32, cz: i32, salt: u32) -> (f32, u8) {
+    let kind = |pin: u8| canopy_model(species as usize, usize::from(pin).wrapping_sub(1));
+    let Some((tree, _)) = kind(pin) else {
+        return (scale, pin);
+    };
+    if !matches!(tree, CanopyKind::Alder | CanopyKind::Rowan)
+        && unit(cx, cz, salt.wrapping_add(20)) < LOWER_STOREY_SHARE
+    {
+        let small = match tree {
+            CanopyKind::Pine => 4,
+            CanopyKind::Spruce => 9,
+            _ if unit(cx, cz, salt.wrapping_add(21)) < LOWER_STOREY_ROWAN => {
+                ROWAN_FIRST_VARIANT + 3
+            }
+            _ => 4,
+        };
+        let (low, high) = LOWER_STOREY_M;
+        let height = low + (high - low) * unit(cx, cz, salt.wrapping_add(22));
+        if let Some((_, model)) = kind(small) {
+            return (height / model, small);
+        }
+    }
+    (scale * UPPER_STOREY_SCALE, pin)
+}
+
+// How undergrowth gathers: 0 between the groves to 1 inside them, a few tens of metres across.
+fn undergrowth_grove(cx: i32, cz: i32, salt: u32) -> f32 {
+    let field = value_noise(cx as f32 / 9.0, cz as f32 / 9.0, salt.wrapping_add(24));
+    ((field - 0.35) / 0.3).clamp(0.0, 1.0)
+}
+
+// A wild juniper's or spruce sapling's scale: most stand knee to waist high, and the spruces of a
+// grove reach 2.6 m. Past that the sapling's few large sprays show, and a tree model takes over.
+fn wild_shrub_scale(pin: u8, cx: i32, cz: i32, salt: u32) -> f32 {
+    let age = unit(cx, cz, salt.wrapping_add(23)).powi(2);
+    let grove = undergrowth_grove(cx, cz, salt);
+    // Over the models' heights: 1.6 m the sapling, 0.97 m the juniper.
+    if pin == 6 {
+        (0.6 + age * (1.0 + 1.0 * grove)) / 1.6
+    } else {
+        (0.5 + age * (0.7 + 0.7 * grove)) / 0.97
+    }
+}
+
+// An undergrowth tree in one of the understory's empty slots, as (species, pin, scale): mostly
+// shade-bearing spruce with some rowan and birch, or young pine where pine leads, from the
+// smallest model of each. None for most slots.
+fn undergrowth_tree(mix: CanopyMix, cx: i32, cz: i32, salt: u32) -> Option<(u8, u8, f32)> {
+    let share = UNDERGROWTH_SHARE * undergrowth_grove(cx, cz, salt);
+    if unit(cx, cz, salt.wrapping_add(25)) >= share {
+        return None;
+    }
+    let CanopyMix::Named {
+        conifer, spruce, ..
+    } = mix
+    else {
+        return None;
+    };
+    let pine_led = spruce < 0.3;
+    let draw = unit(cx, cz, salt.wrapping_add(26));
+    // Eskers and heaths grow no broadleaf at all.
+    let (species, pin) = if draw < 0.65 || conifer >= 1.0 {
+        (SPECIES_CONIFER, if pine_led { 4 } else { 9 })
+    } else if draw < 0.85 {
+        (SPECIES_BROADLEAF, ROWAN_FIRST_VARIANT + 3)
+    } else {
+        (SPECIES_BROADLEAF, 4)
+    };
+    let model = canopy_model_height_m(species as usize, usize::from(pin) - 1)?;
+    let (low, high) = UNDERGROWTH_M;
+    let height = low + (high - low) * unit(cx, cz, salt.wrapping_add(27)).powf(1.4);
+    Some((species as u8, pin, height / model))
 }
 
 // The canopy species and mesh pin of one candidate. The generic mix names a species and leaves

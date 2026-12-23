@@ -241,10 +241,12 @@ pub(super) fn plan_add(
 const LAST_SIZE_STEP: i64 = 4;
 const PICK_SALT: u32 = 0xB43F_9A2D;
 const MAX_CONIFER_SCALE: f64 = 1.3;
-// Biased pins for the young (9.6 m) and mature (23.1 m) pine, across palette variants.
-// The other mature form is 21.3 m and would exceed 1.3× at the 28 m step.
+// Biased pins for the young (9.6 m) and mature (21.3 m) pine, across palette variants.
+// The other mature form is 19.9 m and would exceed 1.3× at the 28 m step.
 const YOUNG_PINE_PINS: [u8; 2] = [4, 8];
 const MATURE_PINE_PINS: [u8; 3] = [1, 5, 10];
+// The two smaller spruces stop at 16 m and 18 m, so the 22 m and 28 m steps take the tall one.
+const TALL_SPRUCE_PIN: u8 = 3;
 
 /// Plans a held plant with a position-independent appearance. Checks the selected class and
 /// scale against ready site queries in O(A + S) for local authored entries and site candidates.
@@ -287,6 +289,11 @@ pub(super) fn plan_add_pick(
             let choice = hash(seed, 0, PICK_SALT.wrapping_add(11)) as usize;
             variant = pins[choice % pins.len()];
             model_height = canopy_model_height_m(0, usize::from(variant - 1)).expect("pine pin");
+        } else if kind == CanopyKind::Spruce
+            && f64::from(height) > MAX_CONIFER_SCALE * f64::from(model_height)
+        {
+            variant = TALL_SPRUCE_PIN;
+            model_height = canopy_model_height_m(0, usize::from(variant - 1)).expect("spruce pin");
         }
         let mut scale = height / model_height;
         if conifer {
