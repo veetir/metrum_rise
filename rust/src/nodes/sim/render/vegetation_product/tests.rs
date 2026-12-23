@@ -241,6 +241,7 @@ fn height_band(kind: CanopyKind) -> (f64, f64) {
         CanopyKind::Pine => (28.0, 32.0),
         CanopyKind::Spruce => (28.0, 35.0),
         CanopyKind::Alder => (16.0, 20.0),
+        CanopyKind::Rowan => (12.0, 15.0),
     }
 }
 
@@ -256,8 +257,10 @@ fn canopy_soft_cap_preserves_the_knee_and_rises_toward_the_limit() {
             for h in [0.0, knee - 0.1, knee] {
                 assert_eq!(cap(h).to_bits(), h.to_bits());
             }
+            // The curve leaves the knee at slope one; its bend over the step is step / band.
             let epsilon = 0.000_01;
-            assert!(((cap(knee + epsilon) - knee) / epsilon - 1.0).abs() < 0.000_003);
+            let bend = epsilon / (max - knee);
+            assert!(((cap(knee + epsilon) - knee) / epsilon - 1.0).abs() < 1.1 * bend);
             let mut previous = knee;
             for excess in 1..=1000 {
                 let h = knee + f64::from(excess) * 0.1;

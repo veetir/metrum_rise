@@ -8,13 +8,13 @@ render_mode cull_disabled;
 uniform sampler2DArray albedo_atlas : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2DArray normal_atlas : filter_linear_mipmap, repeat_disable;
 // One baked form per near variant; the layer is the variant.
-uniform vec3 bounds_centre[15];
-uniform float bounds_size[15];
+uniform vec3 bounds_centre[18];
+uniform float bounds_size[18];
 // Leaf albedo share of each layer's form; see LEAF_ALBEDO_SCALE in tree_species.gd. The bake
 // holds the unscaled leaves, and the few trunk texels in a frame take the same share.
-uniform float leaf_albedo_scale[15];
+uniform float leaf_albedo_scale[18];
 // Leaf chroma share of each layer's form; see LEAF_CHROMA in tree_species.gd.
-uniform float leaf_chroma[15];
+uniform float leaf_chroma[18];
 // Per view (x) and form (y), the frame UV rectangle that holds its coverage; see
 // vegetation_impostor.gdshaderinc.
 uniform sampler2D frame_bounds : filter_nearest, repeat_disable;

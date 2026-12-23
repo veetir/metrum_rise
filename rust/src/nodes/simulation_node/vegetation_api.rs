@@ -7,12 +7,12 @@ use crate::nodes::sim::core::VegetationEditUndo;
 use crate::simulation::network::roadbed::PieceId;
 use crate::simulation::terrain::graded::{GradedSurface, GroundClass, QueryScratch};
 use crate::simulation::vegetation::edits::{
-    ALDER_FIRST_VARIANT, AuthoredPlant as Plant, FIXED_LOOK, SEED_VARIANT_COUNTS, VARIANT_COUNTS,
-    VARIANT_FROM_SEED, VegetationCell,
-    VegetationLayer, canopy_model_height_m, pack_patch_key,
+    ALDER_FIRST_VARIANT, AuthoredPlant as Plant, FIXED_LOOK, ROWAN_FIRST_VARIANT,
+    SEED_VARIANT_COUNTS, VARIANT_FROM_SEED, VegetationCell, VegetationLayer, canopy_model_height_m,
+    pack_patch_key,
 };
 use crate::simulation::vegetation::site::{self, CanopyMix};
-use crate::simulation::vegetation::{ROCK_REFERENCE_CELL_M, hash, unit};
+use crate::simulation::vegetation::{ROCK_REFERENCE_CELL_M, hash, unit, value_noise};
 use brush::preset;
 pub(crate) use jobs::VegetationJobs;
 pub(crate) use land_cover::PatchLandCover;
@@ -1394,7 +1394,11 @@ fn generated_candidate(
         }
     }
     let (species, variant, density) = if canopy {
-        let (species, variant) = canopy_tree(profile.mix, cx, cz, salt);
+        let mut mix = profile.mix;
+        if forest && roll <= profile.canopy {
+            mix = mix.toward_meadow(|| biome_map.biome_at(x, z));
+        }
+        let (species, variant) = canopy_tree(mix, cx, cz, salt);
         (species, variant, profile.canopy)
     } else if rock {
         // Rocks are an accent, not ground cover: at bush density they read as
@@ -1443,13 +1447,14 @@ fn generated_candidate(
 
 // The canopy species and mesh pin of one candidate. The generic mix names a species and leaves
 // the modelled tree inside it to the renderer, which is what every scattered plant did before
-// the brush could pin one; a named mix pins pine, spruce, birch, aspen or grey alder.
+// the brush could pin one; a named mix pins pine, spruce, birch, aspen, grey alder or rowan.
 fn canopy_tree(mix: CanopyMix, cx: i32, cz: i32, salt: u32) -> (f32, u8) {
     let CanopyMix::Named {
         conifer,
         spruce,
         aspen,
         alder,
+        rowan,
     } = mix
     else {
         let species = if hash(cx, cz, salt.wrapping_add(5)).is_multiple_of(2) {
@@ -1467,9 +1472,19 @@ fn canopy_tree(mix: CanopyMix, cx: i32, cz: i32, salt: u32) -> (f32, u8) {
     };
     // Its own draw, on hashes nothing else reads: a stem it leaves alone stays the tree it was.
     if !is_conifer && unit(cx, cz, salt.wrapping_add(14)) < alder {
-        let models = u32::from(VARIANT_COUNTS[species as usize] - ALDER_FIRST_VARIANT);
+        let models = u32::from(ROWAN_FIRST_VARIANT - ALDER_FIRST_VARIANT);
         let model = hash(cx, cz, salt.wrapping_add(15)) % models;
         return (species, ALDER_FIRST_VARIANT + model as u8 + 1);
+    }
+    // The rowan likewise, among the stems the alder left. The single stem of a forest edge is the
+    // usual one; the many-stemmed yard tree is one in four.
+    if !is_conifer
+        && rowan > 0.0
+        && unit(cx, cz, salt.wrapping_add(16)) < rowan * rowan_group(cx, cz, salt)
+    {
+        const MODELS: [u8; 4] = [1, 1, 2, 0];
+        let model = MODELS[(hash(cx, cz, salt.wrapping_add(17)) % 4) as usize];
+        return (species, ROWAN_FIRST_VARIANT + model + 1);
     }
     // Of every three variants the third is spruce (aspen) and the other two pine (birch); every
     // one is a tree the appearance seed may draw (`edits::canopy_model`).
@@ -1482,6 +1497,13 @@ fn canopy_tree(mix: CanopyMix, cx: i32, cz: i32, salt: u32) -> (f32, u8) {
     let variant = (hash(cx, cz, salt.wrapping_add(12)) % groups) * 3 + slot;
     // Biased by one: zero is `VARIANT_FROM_SEED`.
     (species, variant as u8 + 1)
+}
+
+// How a mix's rowans gather: 0 to 2 with a mean of 1, over groups of about four candidate cells,
+// so some rowans stand two or three together and long stretches have none.
+fn rowan_group(cx: i32, cz: i32, salt: u32) -> f32 {
+    let field = value_noise(cx as f32 / 4.0, cz as f32 / 4.0, salt.wrapping_add(18));
+    2.0 * ((field - 0.35) / 0.3).clamp(0.0, 1.0)
 }
 
 fn inside_world(core: &impl VegetationWorld, x: f32, z: f32) -> bool {

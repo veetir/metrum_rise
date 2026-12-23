@@ -18,10 +18,10 @@ const ROCK := 3
 const SPECIES_COUNT := 4
 # The bushes: the garden members from GARDEN_FIRST_VARIANT (garden_plant_test.gd checks them),
 # then the clipped hedge's further models from HEDGE_MODEL_FIRST_VARIANT.
-const VARIANT_COUNTS := [12, 15, 32, 6]
+const VARIANT_COUNTS := [12, 18, 32, 6]
 # Variants the appearance seed may pick when no brush named one. Bush variants past these are
 # named yard plants, which the generator must never scatter through a forest, and the broadleaves
-# past these are the grey alders, which a mix or a brush names.
+# past these are the NAMED_TREES, which a mix or a brush names.
 const SEED_VARIANT_COUNTS := [12, 12, 6, 6]
 
 # Distances over which trees stop receiving cast shadows, as metres inside the sun's shadow range.
@@ -100,15 +100,19 @@ const CANOPY_FORMS := [["pine", "spruce"], ["birch", "aspen"]]
 # renders at 0.35 of the meadow and anchors the set. The others keep their reflectance relative
 # to it as typical green-band leaf reflectance puts it: pine 1.4, birch 1.8 and aspen 1.7 times
 # spruce. Applied by the near cards' material and, per layer, by the baked impostors.
-# The grey alder keeps the aspen's share.
-const LEAF_ALBEDO_SCALE := {"pine": 0.874, "birch": 0.585, "aspen": 0.529, "alder": 0.529}
+# The grey alder and the rowan keep the aspen's share.
+const LEAF_ALBEDO_SCALE := {"pine": 0.874, "birch": 0.585, "aspen": 0.529, "alder": 0.529,
+	"rowan": 0.529}
 const FORM_MODELS := 3
-# The grey alder's models, one broadleaf variant each from ALDER_FIRST_VARIANT on, and their
-# heights (edits.rs mirrors them). A pack without the alder draws the birch of ALDER_STAND_INS,
-# scaled to the alder's height, at every distance.
-const ALDER_FIRST_VARIANT := 12
-const ALDER_HEIGHTS_M: Array[float] = [11.170, 9.645, 13.767]
-const ALDER_STAND_INS: Array[int] = [0, 1, 3]
+# The trees only a mix or a brush names: FORM_MODELS models each, one broadleaf variant a model
+# from NAMED_FIRST_VARIANT on, and their heights (edits.rs mirrors them). A pack draws the leading
+# ones it models; for the others it draws the birch of NAMED_STAND_INS, scaled to the named tree's
+# height, at every distance.
+const NAMED_TREES: Array[String] = ["alder", "rowan"]
+const NAMED_TREE_LABELS: Array[String] = ["Grey alder", "Rowan"]
+const NAMED_FIRST_VARIANT := 12
+const NAMED_HEIGHTS_M: Array[float] = [11.170, 9.645, 13.767, 7.922, 10.617, 7.029]
+const NAMED_STAND_INS: Array[int] = [0, 1, 3, 0, 1, 3]
 # Sway weight of the trunk top, as the procedural trunks carried it. Everything farther from the
 # trunk takes the rest in proportion to its reach, so branch tips and their cards sway fully.
 const TRUNK_TOP_WEIGHT := 0.16
@@ -147,9 +151,11 @@ const FOLIAGE_CHROMA := 0.78
 # The leaf chroma share per tree form where it is not FOLIAGE_CHROMA: birch and aspen are a
 # lighter yellow-green than the conifers in the Kuopio references (foliage_colour.gdshaderinc).
 # At their full chroma, 1.0, they drew lime crowns through every stand (VEG-51).
-const LEAF_CHROMA := {"birch": 0.8, "aspen": 0.8, "alder": 0.8}
+const LEAF_CHROMA := {"birch": 0.8, "aspen": 0.8, "alder": 0.8, "rowan": 0.8}
 const FOLIAGE_WARMTH := Color(1.10 / 1.02126, 1.0 / 1.02126, 1.0 / 1.02126)
 static var _hedge_run_meshes: Array[BoxMesh] = []
+# modelled_named_trees(), once counted: the drawn pack is fixed for the run.
+static var _named_tree_count := -1
 # The authored material of each hedge run; the meshes draw its cloud-lit conversion.
 static var _hedge_run_sources: Array[StandardMaterial3D] = []
 # Garden and yard plants (`VEG-41`): the models repository's plants, converted by
@@ -252,40 +258,55 @@ static func build_meshes() -> Array:
 
 ## Authored form of one canopy variant, as "<form>_<model>".
 static func canopy_model(species: int, variant: int) -> String:
-	if is_alder(species, variant):
-		return "alder_%d" % (variant - ALDER_FIRST_VARIANT)
+	if is_named_tree(species, variant):
+		var index := variant - NAMED_FIRST_VARIANT
+		return "%s_%d" % [NAMED_TREES[index / FORM_MODELS], index % FORM_MODELS]
 	var minor := variant % 3 == 2
 	# Position of this variant among the variants that share its form.
 	var index := variant / 3 if minor else variant / 3 * 2 + variant % 3
 	return "%s_%d" % [CANOPY_FORMS[species][1 if minor else 0], index % FORM_MODELS]
 
-static func is_alder(species: int, variant: int) -> bool:
-	return species == BROADLEAF and variant >= ALDER_FIRST_VARIANT
+static func is_named_tree(species: int, variant: int) -> bool:
+	return species == BROADLEAF and variant >= NAMED_FIRST_VARIANT
 
-## Whether the drawn pack carries the grey alder's models.
-static func has_alder_models() -> bool:
-	return VegetationPack.available() \
-		and FileAccess.file_exists(VegetationPack.path(TREE_MODEL_DIR + "alder_0.glb"))
+## The player's name of a named tree's variant.
+static func named_tree_label(variant: int) -> String:
+	return NAMED_TREE_LABELS[(variant - NAMED_FIRST_VARIANT) / FORM_MODELS]
+
+## How many of NAMED_TREES the drawn pack models, counted up to the first it lacks.
+static func modelled_named_trees() -> int:
+	if _named_tree_count < 0:
+		_named_tree_count = 0
+		while VegetationPack.available() and _named_tree_count < NAMED_TREES.size() \
+				and FileAccess.file_exists(VegetationPack.path(
+					TREE_MODEL_DIR + NAMED_TREES[_named_tree_count] + "_0.glb")):
+			_named_tree_count += 1
+	return _named_tree_count
+
+## The named trees the drawn pack has no models for, as a player reads them: "grey alder or rowan".
+static func missing_named_trees() -> String:
+	return " or ".join(PackedStringArray(
+		NAMED_TREE_LABELS.slice(modelled_named_trees()))).to_lower()
 
 ## Canopy variants of a species the drawn pack models itself; any past them draw a stand-in.
 static func modelled_variants(species: int) -> int:
-	return ALDER_FIRST_VARIANT if species == BROADLEAF and not has_alder_models() \
+	return NAMED_FIRST_VARIANT + modelled_named_trees() * FORM_MODELS if species == BROADLEAF \
 		else VARIANT_COUNTS[species]
 
-## What a grey alder draws where the pack lacks it: the birch variant and its scale.
-static func _alder_stand_in(variant: int) -> Array:
-	var index := variant - ALDER_FIRST_VARIANT
-	var birch := ALDER_STAND_INS[index]
-	return [birch, ALDER_HEIGHTS_M[index] / _canopy_tree(BROADLEAF, birch, 0).get_aabb().size.y]
+## What a named tree draws where the pack lacks it: the birch variant and its scale.
+static func _named_stand_in(variant: int) -> Array:
+	var index := variant - NAMED_FIRST_VARIANT
+	var birch := NAMED_STAND_INS[index]
+	return [birch, NAMED_HEIGHTS_M[index] / _canopy_tree(BROADLEAF, birch, 0).get_aabb().size.y]
 
 ## One level of a stand-in: the birch's surfaces and materials, scaled. Startup only, O(vertices).
-static func _alder_stand_in_tree(variant: int, level: int) -> ArrayMesh:
+static func _named_stand_in_tree(variant: int, level: int) -> ArrayMesh:
 	if not VegetationPack.available():
 		return _no_pack_mesh()
 	var key := canopy_model(BROADLEAF, variant) + ("_lod1" if level == 1 else "")
 	if _form_meshes.has(key):
 		return _form_meshes[key]
-	var stand_in := _alder_stand_in(variant)
+	var stand_in := _named_stand_in(variant)
 	var source := _canopy_tree(BROADLEAF, stand_in[0], level)
 	var grow := Transform3D(Basis.from_scale(Vector3.ONE * stand_in[1]), Vector3.ZERO)
 	var mesh := ArrayMesh.new()
@@ -300,8 +321,8 @@ static func _alder_stand_in_tree(variant: int, level: int) -> ArrayMesh:
 ## One authored tree at one level, loaded once per model and shared by the variants that cycle
 ## onto it. Level 1 is the reduced tree tools/model_trees.py exports beside the full one.
 static func _canopy_tree(species: int, variant: int, level: int) -> ArrayMesh:
-	if is_alder(species, variant) and not has_alder_models():
-		return _alder_stand_in_tree(variant, level)
+	if variant >= modelled_variants(species):
+		return _named_stand_in_tree(variant, level)
 	return _authored_mesh(TREE_MODEL_DIR, "trees.json",
 		canopy_model(species, variant) + ("_lod1" if level == 1 else ""), -1.0)
 
@@ -555,10 +576,12 @@ static func report_scatter_fallback() -> void:
 			missing.append(SCATTER_FORMS[variant - SCATTER_FIRST_VARIANT])
 	if not missing.is_empty():
 		print("Vegetation pack has no models for %s: they are not drawn" % " or ".join(missing))
-	if not has_alder_models():
-		print("Vegetation pack has no grey alder: small birches are drawn for it")
-	elif _impostor_source(BROADLEAF, ALDER_FIRST_VARIANT)[1] != ALDER_FIRST_VARIANT:
-		print("Vegetation pack has no distant grey alder: small birches are drawn for it far away")
+	if modelled_named_trees() < NAMED_TREES.size():
+		print("Vegetation pack has no %s: small birches are drawn instead" % missing_named_trees())
+	for variant in range(NAMED_FIRST_VARIANT, modelled_variants(BROADLEAF), FORM_MODELS):
+		if _impostor_source(BROADLEAF, variant)[1] != variant:
+			print("Vegetation pack has no distant %s: small birches are drawn instead far away"
+				% named_tree_label(variant).to_lower())
 
 ## garden.json of one garden directory (GARDEN_MODEL_DIR, or a test's fixture), parsed once.
 static func garden_info(directory: String) -> Dictionary:
@@ -808,12 +831,12 @@ static func impostor_form(species: int, variant: int) -> String:
 	return "%s_%02d" % [IMPOSTOR_SPECIES_NAMES[species], variant]
 
 ## The baked form a variant's layer draws, the variant it was baked from and its scale: its own,
-## or the stand-in's for a grey alder the pack has not baked.
+## or the stand-in's for a named tree the pack has not baked.
 static func _impostor_source(species: int, variant: int) -> Array:
 	var form := impostor_form(species, variant)
-	if impostor_metadata().forms.has(form) or not is_alder(species, variant):
+	if impostor_metadata().forms.has(form) or not is_named_tree(species, variant):
 		return [form, variant, 1.0]
-	var stand_in := _alder_stand_in(variant)
+	var stand_in := _named_stand_in(variant)
 	return [impostor_form(species, stand_in[0]), stand_in[0], stand_in[1]]
 
 ## One quad shared by every form; the shader reconstructs its object-space vertices.

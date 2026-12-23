@@ -48,6 +48,7 @@ const BRUSH_OPTIONS := [
 	{"label": "Birch", "preset": 6, "group": "trees"},
 	{"label": "Aspen", "preset": 7, "group": "trees"},
 	{"label": "Grey alder", "preset": 31, "group": "trees"},
+	{"label": "Rowan", "preset": 32, "group": "trees"},
 	{"label": "Mixed forest", "preset": 8, "group": "trees", "detail": "Pine-led, with spruce, birch and some aspen"},
 	{"label": "Scattered trees", "preset": 9, "group": "trees", "detail": "Broadleaf-led trees standing apart"},
 	{"label": "Young forest", "preset": 10, "group": "trees", "detail": "Small birch and pine"},
@@ -643,8 +644,8 @@ func _held_plant_name(packed: int) -> String:
 	var species := packed & VegetationPlacements.Vegetation.SPECIES_MASK
 	if species < TreeSpecies.BUSH:
 		var variant := VegetationPlacements.variant_pin(packed) - 1
-		if TreeSpecies.is_alder(species, variant):
-			return "Grey alder"
+		if TreeSpecies.is_named_tree(species, variant):
+			return TreeSpecies.named_tree_label(variant)
 		return TreeSpecies.canopy_model(species, variant).get_slice("_", 0).capitalize()
 	return BRUSH_OPTIONS[option_index].label
 

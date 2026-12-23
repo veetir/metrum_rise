@@ -73,8 +73,9 @@ func _vegetation_hint() -> String:
 	if not VegetationPack.available():
 		return hint + "\n" + VegetationPack.refusal() + "."
 	hint += "\nNow drawn: %s." % VegetationPack.quality().capitalize()
-	return hint if TreeSpecies.has_alder_models() \
-		else hint + " It has no grey alder, so small birches are drawn instead."
+	var missing := TreeSpecies.missing_named_trees()
+	return hint if missing.is_empty() \
+		else hint + " It has no %s, so small birches are drawn instead." % missing
 
 func _add_choice(text: String, key: String, labels: Array, hint: String) -> OptionsRows.Cycler:
 	var cycler := OptionsRows.Cycler.new()
