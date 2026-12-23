@@ -6,7 +6,7 @@ use super::*;
 use crate::simulation::buildings::allocator::yard::{self, YardEvent};
 use crate::simulation::buildings::allocator::{LandId, LandKind};
 use crate::simulation::vegetation::edits::{CanopyKind, VARIANT_COUNTS, canopy_model, garden_member};
-use brush::{BrushPreset, DEFAULT_SCALE, HEDGE_LOW_PRESET, LANDSCAPE_FIRST_VARIANT, PlantClass};
+use brush::{BrushPreset, DEFAULT_SCALE, HEDGE_PRESET, LANDSCAPE_FIRST_VARIANT, PlantClass};
 
 /// Read-only inputs to hedge planning, supplied by the live world or an isolated flat lot.
 /// Cell lookup retains the vegetation store's existing expected O(1) index.
@@ -375,7 +375,7 @@ pub(super) fn add_pick_at(
     )
 }
 
-/// Length of one hedge module along its row, in metres; tools/model_landscape.py builds each
+/// Length of one hedge module along its row, in metres; tools/model_hedge.py builds each
 /// module from -0.5 m to +0.5 m along its own X axis.
 pub(super) const HEDGE_MODULE_M: f32 = 1.0;
 /// Longest hedge one gesture lays, which bounds a call to 256 modules.
@@ -387,8 +387,9 @@ const YARD_TREE_CLEAR_RADIUS_M: f32 = 1.5;
 
 /// How far a drawn hedge end reaches for a hedge already standing, in metres.
 pub(super) const HEDGE_SNAP_M: f32 = 1.25;
-// Body widths of the low, medium and tall modules, as tools/model_landscape.py builds them.
-const HEDGE_WIDTH_M: [f32; 3] = [0.6, 0.8, 0.9];
+// Width of ground a module is planned to take: its stems and the denser half of its leaves. The
+// outermost leaves of tools/model_hedge.py's body stand about 0.35 m past it on each side.
+const HEDGE_WIDTH_M: f32 = 0.6;
 // A face on another module's centreline is a joint, not an end. Inner faces of a row all are,
 // because its modules are never more than one module length apart.
 const HEDGE_FACE_TOLERANCE_M: f32 = 0.05;
@@ -459,9 +460,7 @@ pub(crate) fn publish_yards(core: &mut SimCore) {
                 // A building on a built parcel lays its hedge and plants its areas from its
                 // placing rectangle and pose as a lot does (`docs/parcels.md` section 18.4); the
                 // rest of its parcel takes the open planting of painted land.
-                if let Some(preset) =
-                    hedge.and_then(|hedge| preset(HEDGE_LOW_PRESET + hedge.index() as i64))
-                {
+                if let Some(preset) = hedge.and_then(|_| preset(HEDGE_PRESET)) {
                     replan_street_sides(core, key, &mut rows);
                     // A built parcel's neighbour stands on a rectangle of its own, placed later or
                     // earlier, so no line is shared in advance: a yard laid beside a standing
@@ -739,11 +738,10 @@ struct HedgeModule {
 
 impl HedgeModule {
     fn of(plant: &Plant) -> Option<Self> {
-        let width = HEDGE_WIDTH_M[usize::from(brush::hedge_index(plant.species, plant.variant)?)];
-        Some(Self {
+        brush::is_hedge(plant.species, plant.variant).then(|| Self {
             centre: Vector2::new(plant.x, plant.z),
             along: Vector2::new(plant.yaw.cos(), -plant.yaw.sin()),
-            half_width: width * 0.5,
+            half_width: HEDGE_WIDTH_M * 0.5,
         })
     }
 
@@ -862,12 +860,11 @@ fn hedge_join(
     end.or(side).map(|(_, join)| join)
 }
 
-// Whether a module of the same hedge, facing the same way, already stands within half a module
+// Whether a hedge module, facing the same way, already stands within half a module
 // of this one. A row that meets another at an angle crosses its modules and is not a redraw.
 // Authored plants live in canopy cells, so this visits the few cells around it.
 fn module_taken(core: &impl HedgeSite, plant: &Plant, cell_m: f32) -> bool {
     let reach = HEDGE_MODULE_M * 0.5;
-    let pin = plant.variant & !FIXED_LOOK;
     let pos = Vector2::new(plant.x, plant.z);
     let first = cell_at(pos - Vector2::splat(reach), VegetationLayer::Canopy, cell_m);
     let last = cell_at(pos + Vector2::splat(reach), VegetationLayer::Canopy, cell_m);
@@ -879,8 +876,7 @@ fn module_taken(core: &impl HedgeSite, plant: &Plant, cell_m: f32) -> bool {
                 z,
             };
             core.hedge_cell(cell).iter().any(|other| {
-                other.species == plant.species
-                    && other.variant & !FIXED_LOOK == pin
+                brush::is_hedge(other.species, other.variant)
                     && (other.yaw - plant.yaw).cos().abs() >= HEDGE_COLLINEAR_COS
                     && (other.x - plant.x).powi(2) + (other.z - plant.z).powi(2) < reach * reach
             })
@@ -1119,12 +1115,12 @@ mod tests {
         }
     }
 
-    // The border's corner rule keeps the low hedge's outer face on the plot by its half width
+    // The border's corner rule keeps the hedge's outer face on the plot by its half width
     // (round P13o): the module this file lays.
     #[test]
-    fn the_borders_hedge_half_width_is_the_low_modules() {
+    fn the_borders_hedge_half_width_is_the_modules() {
         use crate::simulation::parcels::plot::border::HEDGE_HALF_WIDTH_MM;
-        let plant = preset(brush::HEDGE_LOW_PRESET).unwrap().sample()[0];
+        let plant = preset(brush::HEDGE_PRESET).unwrap().sample()[0];
         let module = HedgeModule::of(&plant).unwrap();
         assert_eq!(
             (module.half_width * 1000.0).round() as i64,

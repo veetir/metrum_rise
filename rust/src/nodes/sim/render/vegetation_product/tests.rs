@@ -65,6 +65,7 @@ fn inputs(placements: &[f32], near_band: bool) -> ProductInputs<'_> {
         cover: None,
         runs: &[],
         origin: [0.0, 0.0],
+        span: f32::INFINITY,
         near_band,
         caster: true,
         settings: SETTINGS,
@@ -404,48 +405,83 @@ fn fixed_look_uses_the_stored_scale_and_yaw_independently_of_position() {
     );
 }
 
-// A row of each hedge kind draws every model of its kind, each module's by its position alone:
-// the same in a re-streamed patch with the modules in another order and another origin.
-#[test]
-fn hedge_modules_pick_their_kind_models_by_position() {
-    let mut records = Vec::new();
-    for kind in 0..HEDGE_VARIANTS {
-        let packed = (BUSH + ((HEDGE_FIRST_VARIANT + kind + 1) << SPECIES_BITS)) as f32;
-        for module in 0..24 {
-            let x = 100.5 + module as f32;
-            records.extend_from_slice(&[x, 2.0, 40.0 + 3.0 * kind as f32, 0.0, 0.0, packed]);
-        }
-    }
-    let mut placed = Vec::new();
-    place(&inputs(&records, true), GARDEN_FIRST_VARIANT as usize, &mut placed);
-    assert_eq!(placed.len(), records.len() / PLACEMENT_STRIDE);
-    let mut seen = [[false; HEDGE_MODELS as usize]; HEDGE_VARIANTS];
-    for (record, p) in records.chunks(PLACEMENT_STRIDE).zip(&placed) {
-        let kind = ((record[2] - 40.0) / 3.0) as usize;
-        let variant = usize::from(p.variant);
-        let model = (0..HEDGE_MODELS as usize)
-            .find(|&model| variant == hedge_model_variant(kind, (model as i64) << 11))
-            .expect("a hedge draws one of its own kind's models");
-        assert!(is_hedge(BUSH, variant) && variant < VARIANT_COUNTS[BUSH]);
-        seen[kind][model] = true;
-    }
-    assert_eq!(seen, [[true; HEDGE_MODELS as usize]; HEDGE_VARIANTS]);
-    // Every kind's models are distinct variants.
-    let mut variants: Vec<usize> = (0..HEDGE_VARIANTS)
-        .flat_map(|kind| (0..HEDGE_MODELS).map(move |model| hedge_model_variant(kind, model << 11)))
-        .collect();
-    variants.sort_unstable();
-    variants.dedup();
-    assert_eq!(variants.len(), HEDGE_VARIANTS * HEDGE_MODELS as usize);
+// Hedge modules in rows along +X, `spots` their centres, all pinned as `pin` (biased) names.
+fn hedge_records(pin: usize, spots: &[(f32, f32, f32)]) -> Vec<f32> {
+    let packed = (BUSH + (pin << SPECIES_BITS)) as f32;
+    spots
+        .iter()
+        .flat_map(|&(x, z, yaw)| [x, 2.0, z, yaw, 0.0, packed])
+        .collect()
+}
 
-    let reversed: Vec<f32> = records.chunks(PLACEMENT_STRIDE).rev().flatten().copied().collect();
-    let mut moved = inputs(&reversed, true);
+// A row draws every hedge model, each module's by its position alone: the same in a re-streamed
+// patch with the modules in another order and another origin, whichever of the three hedges a
+// save pinned.
+#[test]
+fn hedge_modules_pick_their_models_by_position() {
+    let row: Vec<_> = (0..24).map(|i| (100.5 + i as f32, 40.0, 0.0)).collect();
+    let models = |pin: usize| {
+        let mut placed = Vec::new();
+        place(
+            &inputs(&hedge_records(pin, &row), true),
+            GARDEN_FIRST_VARIANT as usize,
+            &mut placed,
+        );
+        placed.iter().map(|p| p.variant).collect::<Vec<_>>()
+    };
+    let drawn = models(HEDGE_VARIANTS.start + 1);
+    assert_eq!(drawn.len(), row.len());
+    assert!(drawn.iter().all(|&v| is_hedge(BUSH, v.into())));
+    for model in HEDGE_VARIANTS {
+        assert!(drawn.contains(&(model as u8)));
+        assert_eq!(models(model + 1), drawn);
+    }
+
+    let reversed: Vec<_> = row.iter().rev().copied().collect();
+    let records = hedge_records(HEDGE_VARIANTS.start + 1, &reversed);
+    let mut moved = inputs(&records, true);
     moved.origin = [64.0, 0.0];
     let mut again = Vec::new();
     place(&moved, GARDEN_FIRST_VARIANT as usize, &mut again);
-    for (p, q) in placed.iter().zip(again.iter().rev()) {
-        assert_eq!(p.variant, q.variant);
-    }
+    assert!(again.iter().rev().map(|p| p.variant).eq(drawn));
+}
+
+// Only an end nothing takes over is free: the row's two outer ends, not its joints, not the end
+// that runs into another row's side, and not one that may go on in the next patch.
+#[test]
+fn hedge_ends_are_free_where_no_module_takes_over() {
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let free = |spots: &[(f32, f32, f32)]| {
+        let records = hedge_records(HEDGE_VARIANTS.start + 1, spots);
+        let mut patch = inputs(&records, true);
+        patch.span = 64.0;
+        let (mut placed, mut segments) = (Vec::new(), Vec::new());
+        place(&patch, GARDEN_FIRST_VARIANT as usize, &mut placed);
+        free_hedge_ends(&patch, &mut placed, &mut segments);
+        // In world order, whichever way the module was turned about.
+        placed
+            .iter()
+            .map(|p| {
+                let [start, end] = p.free_ends;
+                if p.rows[0] + p.rows[8] < -0.5 {
+                    [end, start]
+                } else {
+                    [start, end]
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let row = [(10.5, 20.0, 0.0), (11.5, 20.0, 0.0), (12.5, 20.0, 0.0)];
+    assert_eq!(free(&row), [[1.0, 0.0], [0.0, 0.0], [0.0, 1.0]]);
+    // A row across whose first module starts on this one's line, off its middle: a T.
+    let mut joined = row.to_vec();
+    joined.push((11.6, 20.5, -quarter));
+    assert_eq!(
+        free(&joined),
+        [[1.0, 0.0], [0.0, 0.0], [0.0, 1.0], [0.0, 1.0]]
+    );
+    // Half a module from the patch's border the next patch may go on.
+    assert_eq!(free(&[(63.5, 20.0, 0.0)]), [[1.0, 0.0]]);
 }
 
 #[test]

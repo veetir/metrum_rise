@@ -52,7 +52,7 @@ pub(crate) use painted_land::bump_painted_patches;
 /// Whether `plant` is a hedge module (low, medium or tall), for the border's tests.
 #[cfg(test)]
 pub(crate) fn is_hedge(plant: &Plant) -> bool {
-    brush::hedge_index(plant.species, plant.variant).is_some()
+    brush::is_hedge(plant.species, plant.variant)
 }
 pub(crate) use placement::publish_yards;
 /// The point planting of a brush preset, for the scenario tests (`VEG-41` round V41b).
@@ -651,6 +651,7 @@ impl SimulationNode {
             }),
             runs: hedge_runs.as_slice(),
             origin: [origin.x, origin.y],
+            span: f32::INFINITY,
             near_band,
             caster,
             settings,
@@ -1260,7 +1261,7 @@ pub(crate) fn scatter_layer(
             // A hedge module is never scaled, so its scale lane carries the ground's rise along
             // the row across its one metre instead, and the renderer shears the module to it.
             // Without it every module sat level at its own centre and a row climbed in steps.
-            let lane_four = if brush::hedge_index(species, variant).is_some() {
+            let lane_four = if brush::is_hedge(species, variant) {
                 let (dx, dz) = (yaw.cos() * 0.5, -yaw.sin() * 0.5);
                 height(x + dx, z + dz) - height(x - dx, z - dz)
             } else {

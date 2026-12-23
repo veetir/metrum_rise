@@ -376,7 +376,7 @@ func _paint_samples(shot: Dictionary) -> void:
 # does, and `brush` ({at: [x, z], radius}, or false) shows or hides the brush footprint the
 # vegetation and biome tools draw on the ground. `vegetation_near_m` sets the vegetation's near
 # range probe override (0 for the authored range) and restarts its patches, so one pose can show
-# a yard's hedge modules and, nearer than the authored range, its distant hedge boxes.
+# a yard's hedge modules and, nearer than the authored range, its distant hedge runs.
 func _view_edits(view: Dictionary) -> void:
 	for mode in view.get("visual", {}):
 		if not root.get_node("DebugConsole").set_visual_mode(str(mode), str(view["visual"][mode])):

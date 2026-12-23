@@ -16,9 +16,9 @@ const BROADLEAF := 1
 const BUSH := 2
 const ROCK := 3
 const SPECIES_COUNT := 4
-# The bushes: the garden members from GARDEN_FIRST_VARIANT (garden_plant_test.gd checks them),
-# then the clipped hedge's further models from HEDGE_MODEL_FIRST_VARIANT.
-const VARIANT_COUNTS := [12, 12, 32, 6]
+# The bushes end with the garden members from GARDEN_FIRST_VARIANT (garden_plant_test.gd checks
+# them).
+const VARIANT_COUNTS := [12, 12, 26, 6]
 # Variants the appearance seed may pick when no brush named one. Bush variants past these are
 # named yard plants, which the generator must never scatter through a forest.
 const SEED_VARIANT_COUNTS := [12, 12, 6, 6]
@@ -121,43 +121,42 @@ const TRUNK_TOP_WEIGHT := 0.16
 
 # Yard plants from tools/model_landscape.py, converted like the trees: the bush variants from
 # LANDSCAPE_FIRST_VARIANT on, in the order of the named brush presets in vegetation_api/brush.rs.
-# Then three clipped hedge modules, one metre long, which a line lays end to end, and the yard
-# flowers from tools/model_flowers.py. Past the flowers come each hedge kind's further models,
-# HEDGE_MODELS - 1 per kind in kind order, which no pin names: the patch product picks one of a
-# kind's models per module from its position (vegetation_product.rs), and every model of a kind
-# shares its end profiles, so any one joins any other.
+# Then the clipped hedge's three models from tools/model_hedge.py, one metre long, which a line lays
+# end to end, and the yard flowers from tools/model_flowers.py. The patch product picks a module's
+# model from its position (vegetation_product.rs): every model shares its end profiles, so any one
+# joins any other. The three hedge pins were a low, a medium and a tall hedge once; saves still
+# name all three, and all three draw the one hedge.
 const LANDSCAPE_MODEL_DIR := "landscape/"
 const LANDSCAPE_FORMS := ["lilac", "spirea", "rose", "cotoneaster", "mugo", "juniper",
-	"hedge_low", "hedge_mid", "hedge_tall",
+	"hedge", "hedge", "hedge",
 	"peony", "lupine", "phlox", "hydrangea", "rhododendron", "summer_flowers"]
 const LANDSCAPE_FIRST_VARIANT := 6
 const HEDGE_FIRST_VARIANT := 12
-const HEDGE_VARIANTS := 3
 const HEDGE_MODELS := 3
-const HEDGE_MODEL_FIRST_VARIANT := 26
 # Sway weight per metre above the ground. A shrub bends from its base like the ground plants; a
 # clipped hedge is a dense block and barely moves.
 const SHRUB_SWAY_PER_M := 0.18
 const HEDGE_SWAY_PER_M := 0.03
-# The distant hedge: one box per straight run of modules, from get_vegetation_hedge_runs. Height
-# and width of the low, medium and tall bodies as tools/model_landscape.py builds them, and the
-# colour each module reads as from far enough away that its leaf cards blend: fitted so a kind's
-# boxes render the mean linear colour of its modules at one pose, 450 m off and 120 m up at noon,
-# from two box colours rendered there (VEG-50, docs/terrain.md).
-const HEDGE_RUN_SIZES: Array[Vector2] = [Vector2(0.90, 0.60), Vector2(1.40, 0.80), Vector2(1.90, 0.90)]
-const HEDGE_RUN_COLORS: Array[Color] = [
-	Color(0.197, 0.269, 0.057), Color(0.182, 0.253, 0.064), Color(0.119, 0.199, 0.101)]
-# The leaf chroma every foliage shader keeps (FOLIAGE_CHROMA, foliage_colour.gdshaderinc). The
-# hedge runs were fitted to their modules' cards, so they take it too.
+# Where a hedge module leaves its full and its middle level, metres, each switch dissolving over
+# SCATTER_FADE times its distance (hedge.gdshaderinc's): it is 32 pixels tall at the first and 12
+# at the second.
+const HEDGE_SWITCH_M: Array[float] = [35.0, 90.0]
+# The distant hedge: one body per straight run of modules, from get_vegetation_hedge_runs. Its
+# cross-section from foot to foot (across, up) follows tools/model_hedge.py's PROFILE, a little
+# outside it where the leaves stand; its colour on top, linear, is what the last level's leaves
+# average there, and the foot keeps HEDGE_RUN_FOOT_SHADE of it.
+const HEDGE_RUN_HEIGHT_M := 1.55
+const HEDGE_RUN_PROFILE: Array[Vector2] = [Vector2(-0.40, 0.0), Vector2(-0.60, 0.55), Vector2(-0.58, 1.05),
+	Vector2(-0.26, 1.52), Vector2(0.26, 1.52), Vector2(0.58, 1.05), Vector2(0.60, 0.55), Vector2(0.40, 0.0)]
+const HEDGE_RUN_COLOR := Color(0.052, 0.125, 0.017)
+const HEDGE_RUN_FOOT_SHADE := 0.47
+# The leaf chroma every foliage shader keeps (FOLIAGE_CHROMA, foliage_colour.gdshaderinc).
 const FOLIAGE_CHROMA := 0.78
 # The leaf chroma share per tree form where it is not FOLIAGE_CHROMA: birch and aspen are a
 # lighter yellow-green than the conifers in the Kuopio references (foliage_colour.gdshaderinc).
 # At their full chroma, 1.0, they drew lime crowns through every stand (VEG-51).
 const LEAF_CHROMA := {"birch": 0.8, "aspen": 0.8}
-const FOLIAGE_WARMTH := Color(1.10 / 1.02126, 1.0 / 1.02126, 1.0 / 1.02126)
-static var _hedge_run_meshes: Array[BoxMesh] = []
-# The authored material of each hedge run; the meshes draw its cloud-lit conversion.
-static var _hedge_run_sources: Array[StandardMaterial3D] = []
+static var _hedge_run_mesh: ArrayMesh
 # Garden and yard plants (`VEG-41`): the models repository's plants, converted by
 # tools/prepare_garden_models.py into GARDEN_MODEL_DIR with garden.json. They are bush variants
 # from GARDEN_FIRST_VARIANT on, after the flowers, in garden.json's member order: the converter's
@@ -196,6 +195,7 @@ const SAPLING_SWITCH_M: Array[float] = [40.0, 120.0]
 const SCATTER_FADE := 1.2
 const SCATTER_SWAY_PER_M := 0.25
 static var _scatter_reported := false
+static var _hedge_reported := false
 # Granite boulders from tools/model_landscape.py, on one tiled stone texture.
 const ROCK_MODEL_DIR := "rocks/"
 # The forest floor from tools/model_understory.py. Card plants (bilberry, fern) convert like the
@@ -237,12 +237,15 @@ static func build_meshes() -> Array:
 					variants[variant] = [_canopy_tree(species, variant, 0),
 						_canopy_tree(species, variant, 1), _canopy_blend(species, variant)]
 				BUSH:
-					if variant >= GARDEN_FIRST_VARIANT and variant < HEDGE_MODEL_FIRST_VARIANT:
+					if variant >= GARDEN_FIRST_VARIANT:
 						var garden := garden_meshes(GARDEN_MODEL_DIR, variant - GARDEN_FIRST_VARIANT)
 						# The three near slots: the merged tiers, the last tier alone, and a tree's
 						# two last tiers (a shrub's merged tiers again): the stream node's full,
 						# reduced and blend levels.
 						variants[variant] = [garden[0], garden[1], garden[2]]
+						continue
+					if is_hedge(species, variant) and has_hedge_model():
+						variants[variant] = _hedge_meshes(variant - HEDGE_FIRST_VARIANT)
 						continue
 					if has_scatter_model(variant):
 						variants[variant] = _scatter_meshes(variant)
@@ -286,26 +289,20 @@ static func _canopy_blend(species: int, variant: int) -> ArrayMesh:
 ## Whether a model variant of a species is a clipped hedge module. The flowers follow the
 ## hedges in the variant table, so the hedges are a range rather than everything past the first.
 static func is_hedge(species: int, variant: int) -> bool:
-	return species == BUSH and (variant >= HEDGE_MODEL_FIRST_VARIANT
-		or variant >= HEDGE_FIRST_VARIANT and variant < HEDGE_FIRST_VARIANT + HEDGE_VARIANTS)
+	return species == BUSH and variant >= HEDGE_FIRST_VARIANT \
+		and variant < HEDGE_FIRST_VARIANT + HEDGE_MODELS
 
-## One yard plant. A hedge module stays rigid apart from a faint sway at its top.
-## A pack from before the hedges' further models (VEG-50) draws the kind's first model for them.
+## One yard plant. In a pack from before the one hedge (tools/model_hedge.py) every hedge module
+## draws its medium one, rigid apart from a faint sway at its top.
 static func _landscape_plant(variant: int) -> ArrayMesh:
-	var model := landscape_model(variant)
-	if VegetationPack.available() and variant >= HEDGE_MODEL_FIRST_VARIANT \
-			and not FileAccess.file_exists(VegetationPack.path(LANDSCAPE_MODEL_DIR + model + ".glb")):
-		model = model.substr(0, model.rfind("_")) + "_0"
-	return _authored_mesh(LANDSCAPE_MODEL_DIR, "landscape.json", model,
-		HEDGE_SWAY_PER_M if is_hedge(BUSH, variant) else SHRUB_SWAY_PER_M)
+	if is_hedge(BUSH, variant):
+		return _authored_mesh(LANDSCAPE_MODEL_DIR, "landscape.json", "hedge_mid_0", HEDGE_SWAY_PER_M)
+	return _authored_mesh(LANDSCAPE_MODEL_DIR, "landscape.json", landscape_model(variant), SHRUB_SWAY_PER_M)
 
 ## Authored model of one yard plant variant, as "<form>_<model>".
 static func landscape_model(variant: int) -> String:
-	if variant < HEDGE_MODEL_FIRST_VARIANT:
-		return LANDSCAPE_FORMS[variant - LANDSCAPE_FIRST_VARIANT] + "_0"
-	var further := variant - HEDGE_MODEL_FIRST_VARIANT
-	return "%s_%d" % [LANDSCAPE_FORMS[HEDGE_FIRST_VARIANT - LANDSCAPE_FIRST_VARIANT
-		+ further / (HEDGE_MODELS - 1)], further % (HEDGE_MODELS - 1) + 1]
+	return "%s_%d" % [LANDSCAPE_FORMS[variant - LANDSCAPE_FIRST_VARIANT],
+		variant - HEDGE_FIRST_VARIANT if is_hedge(BUSH, variant) else 0]
 
 ## Without a vegetation pack every authored plant draws this: a mesh with no surfaces, so the
 ## catalogue and the plants stay as they are and nothing of them is drawn.
@@ -402,15 +399,62 @@ static func has_scatter_model(variant: int) -> bool:
 		and VegetationPack.available() and FileAccess.file_exists(VegetationPack.path(
 			SAPLING_MODEL_DIR + SCATTER_FORMS[variant - SCATTER_FIRST_VARIANT] + "_0.glb"))
 
-## The stream node's detail distances of the scattered variants (set_vegetation_scatter_detail):
-## per variant where every plant draws its last level alone, then where none draws its full one.
+## Whether the drawn pack carries the hedge.
+static func has_hedge_model() -> bool:
+	return VegetationPack.available() \
+		and FileAccess.file_exists(VegetationPack.path(LANDSCAPE_MODEL_DIR + "hedge_0.glb"))
+
+## The stream node's detail distances of the scattered variants and the hedge
+## (set_vegetation_scatter_detail): for each, where every plant draws its last level alone, then
+## where none draws its full one.
 static func scatter_detail_m() -> PackedFloat64Array:
 	var distances := PackedFloat64Array()
 	for variant in range(SCATTER_FIRST_VARIANT, LANDSCAPE_FIRST_VARIANT):
 		var modelled := has_scatter_model(variant)
 		for switch in [1, 0]:
 			distances.append(SAPLING_SWITCH_M[switch] * SCATTER_FADE if modelled else 0.0)
+	var hedge := has_hedge_model()
+	for switch in [1, 0]:
+		distances.append(HEDGE_SWITCH_M[switch] * SCATTER_FADE if hedge else 0.0)
 	return distances
+
+## One hedge model's meshes for the stream node's full, reduced and blend levels, merged as a
+## scattered plant's. Its vertex colour is its own shade, which its material multiplies the leaf
+## texture by.
+static func _hedge_meshes(model: int) -> Array:
+	var targets := [_scatter_buffers(), _scatter_buffers(), _scatter_buffers()]
+	for level in range(3):
+		var source := VegetationPack.mesh(LANDSCAPE_MODEL_DIR + "hedge_%d%s.glb" % [model, ["", "_lod1", "_lod2"][level]])
+		var begin := 0.0 if level == 0 else HEDGE_SWITCH_M[level - 1]
+		var end := HEDGE_SWITCH_M[level] if level < 2 else 100000.0
+		var arrays := source.surface_get_arrays(0)
+		# The merged mesh takes every level, the reduced one the last, the blend the two last.
+		for target: int in [[0], [0, 2], [0, 1, 2]][level]:
+			_scatter_append(targets[target], arrays, [1.0, 1.0, 1.0], Vector3(level, begin, end), HEDGE_SWAY_PER_M)
+	var materials := [_hedge_material()]
+	return targets.map(func(buffers: Dictionary) -> ArrayMesh: return _scatter_mesh([buffers], materials))
+
+static func _hedge_material() -> ShaderMaterial:
+	if not _form_materials.has("hedge"):
+		var material := ShaderMaterial.new()
+		material.shader = preload("res://scripts/shaders/hedge.gdshader")
+		material.set_shader_parameter("leaves", VegetationPack.texture(LANDSCAPE_MODEL_DIR + "hedge_foliage.dds"))
+		_apply_hedge_light(material)
+		_form_materials["hedge"] = [material]
+	return _form_materials["hedge"][0]
+
+static func _apply_hedge_light(material: ShaderMaterial) -> void:
+	material.set_shader_parameter("ground_shadow_ambient", SceneLightingConfig.GROUND_SHADOW_AMBIENT)
+	_apply_canopy_shading(material)
+	_apply_wind_visibility(material)
+	_canopy_materials.append(material)
+
+## Says once, in the log, that the drawn pack still has the old hedges.
+static func report_hedge_fallback() -> void:
+	if _hedge_reported or not VegetationPack.available() or has_hedge_model():
+		return
+	_hedge_reported = true
+	print("Vegetation pack has no model for the hedge: drawing its old medium hedge")
 
 ## One scattered plant's meshes for the stream node's full, reduced and blend levels: all three
 ## levels merged, the last alone, and the two last. Two surfaces, wood and needles, each vertex
@@ -437,10 +481,12 @@ static func _scatter_meshes(variant: int) -> Array:
 
 static func _scatter_buffers() -> Dictionary:
 	return {"vertex": PackedVector3Array(), "normal": PackedVector3Array(), "color": PackedColorArray(),
-		"uv": PackedVector2Array(), "custom": PackedFloat32Array(), "index": PackedInt32Array()}
+		"uv": PackedVector2Array(), "uv2": PackedVector2Array(), "custom": PackedFloat32Array(),
+		"index": PackedInt32Array()}
 
 # Appends one level's surface, its colour scaled by the texture mean as _authored_mesh does.
-static func _scatter_append(buffers: Dictionary, arrays: Array, mean: Array, level: Vector3) -> void:
+static func _scatter_append(buffers: Dictionary, arrays: Array, mean: Array, level: Vector3,
+		sway_per_m := SCATTER_SWAY_PER_M) -> void:
 	# Packed arrays are values: each is taken out, grown and stored back.
 	var points: PackedVector3Array = buffers.vertex
 	var normals: PackedVector3Array = buffers.normal
@@ -453,7 +499,7 @@ static func _scatter_append(buffers: Dictionary, arrays: Array, mean: Array, lev
 	var shades: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
 	for i in range(vertices.size()):
 		colors.append(Color(shades[i].r * mean[0], shades[i].g * mean[1], shades[i].b * mean[2],
-			clampf(vertices[i].y * SCATTER_SWAY_PER_M, 0.0, 0.8)))
+			clampf(vertices[i].y * sway_per_m, 0.0, 0.8)))
 		for lane: float in [level.x, level.y, level.z, 0.0]:
 			custom.append(lane)
 	points.append_array(vertices)
@@ -465,12 +511,16 @@ static func _scatter_append(buffers: Dictionary, arrays: Array, mean: Array, lev
 	buffers.normal = normals
 	buffers.color = colors
 	buffers.uv = uvs
+	if arrays[Mesh.ARRAY_TEX_UV2] != null:
+		var anchors: PackedVector2Array = buffers.uv2
+		anchors.append_array(arrays[Mesh.ARRAY_TEX_UV2])
+		buffers.uv2 = anchors
 	buffers.custom = custom
 	buffers.index = indices
 
 static func _scatter_mesh(surfaces: Array, materials: Array) -> ArrayMesh:
 	var mesh := ArrayMesh.new()
-	for slot in range(2):
+	for slot in range(surfaces.size()):
 		var buffers: Dictionary = surfaces[slot]
 		if buffers.vertex.is_empty():
 			continue
@@ -480,6 +530,8 @@ static func _scatter_mesh(surfaces: Array, materials: Array) -> ArrayMesh:
 		arrays[Mesh.ARRAY_NORMAL] = buffers.normal
 		arrays[Mesh.ARRAY_COLOR] = buffers.color
 		arrays[Mesh.ARRAY_TEX_UV] = buffers.uv
+		if not buffers.uv2.is_empty():
+			arrays[Mesh.ARRAY_TEX_UV2] = buffers.uv2
 		arrays[Mesh.ARRAY_CUSTOM0] = buffers.custom
 		arrays[Mesh.ARRAY_INDEX] = buffers.index
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
@@ -729,38 +781,40 @@ static func _garden_material_pair(directory: String, family: String) -> Array:
 		_garden_materials[key] = [opaque, cutout]
 	return _garden_materials[key]
 
-## Baked form name of one near variant, as the bake tool and the texture files spell it.
-## Box for one distant hedge run of the given hedge index, a unit metre long along +X with its
-## base on the origin; the run's transform stretches it to the run and shears it up the slope.
-static func hedge_run_mesh(hedge: int) -> BoxMesh:
-	if _hedge_run_meshes.is_empty():
-		for index in HEDGE_RUN_SIZES.size():
-			var size: Vector2 = HEDGE_RUN_SIZES[index]
-			var mesh := BoxMesh.new()
-			mesh.size = Vector3(1.0, size.x, size.y)
-			var material := StandardMaterial3D.new()
-			material.albedo_color = _foliage_colour(HEDGE_RUN_COLORS[index])
-			material.roughness = 0.9
-			mesh.material = WindowMaterials.create(material, false,
-				WindowMaterials.DEFAULT_BRIGHTNESS, Vector2.ZERO, true)
-			_hedge_run_sources.append(material)
-			_hedge_run_meshes.append(mesh)
-	return _hedge_run_meshes[hedge]
-
-# foliage_colour() of foliage_colour.gdshaderinc on an sRGB colour: the chroma is scaled in linear
-# light around the colour's own luminance.
-static func _foliage_colour(color: Color) -> Color:
-	var linear := color.srgb_to_linear()
-	var luminance := 0.2126 * linear.r + 0.7152 * linear.g + 0.0722 * linear.b
-	var gray := Color(luminance, luminance, luminance, linear.a)
-	var kept := gray.lerp(linear, FOLIAGE_CHROMA)
-	return Color(kept.r * FOLIAGE_WARMTH.r, kept.g * FOLIAGE_WARMTH.g, kept.b * FOLIAGE_WARMTH.b,
-		kept.a).linear_to_srgb()
-
-## The authored material behind hedge_run_mesh(), for views that vary it.
-static func hedge_run_source_material(hedge: int) -> StandardMaterial3D:
-	hedge_run_mesh(hedge)
-	return _hedge_run_sources[hedge]
+## The distant hedge run: a rounded body a unit metre long along +X, its base on the origin, light on
+## top and dark at the foot as the modules are. The run's transform stretches it along the run and
+## shears it up the slope; its shader varies it along the ground as the modules' does.
+static func hedge_run_mesh() -> ArrayMesh:
+	if _hedge_run_mesh != null:
+		return _hedge_run_mesh
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var points := HEDGE_RUN_PROFILE.size()
+	# hedge_run.gdshader moves the second ring from either end to HEDGE_RUN_TAPER_M inside it.
+	for along: float in [-0.5, -0.49, 0.0, 0.49, 0.5]:
+		for i in points:
+			var at := HEDGE_RUN_PROFILE[i]
+			var out := HEDGE_RUN_PROFILE[mini(i + 1, points - 1)] - HEDGE_RUN_PROFILE[maxi(i - 1, 0)]
+			tool.set_normal(Vector3(0.0, -out.x, out.y).normalized())
+			var shade: float = HEDGE_RUN_FOOT_SHADE + (1.0 - HEDGE_RUN_FOOT_SHADE) * smoothstep(
+				0.0, HEDGE_RUN_HEIGHT_M, at.y)
+			tool.set_color(Color(shade, shade, shade))
+			tool.add_vertex(Vector3(along, at.y, at.x))
+	for ring in 4:
+		for i in points - 1:
+			var first := ring * points + i
+			for corner: int in [0, 1, points, 1, points + 1, points]:
+				tool.add_index(first + corner)
+	for i in range(1, points - 1):
+		for corner: int in [0, i + 1, i, 4 * points, 4 * points + i, 4 * points + i + 1]:
+			tool.add_index(corner)
+	_hedge_run_mesh = tool.commit()
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://scripts/shaders/hedge_run.gdshader")
+	material.set_shader_parameter("run_color", Vector3(HEDGE_RUN_COLOR.r, HEDGE_RUN_COLOR.g, HEDGE_RUN_COLOR.b))
+	_apply_hedge_light(material)
+	_hedge_run_mesh.surface_set_material(0, material)
+	return _hedge_run_mesh
 
 static func impostor_form(species: int, variant: int) -> String:
 	return "%s_%02d" % [IMPOSTOR_SPECIES_NAMES[species], variant]

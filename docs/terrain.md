@@ -1741,15 +1741,16 @@ These runs are for the build before the dead code was removed; the removal leave
 and cast instance unchanged.
 
 **Yard plants.** Lilac, spirea, rugosa rose, cotoneaster, mountain pine and columnar juniper
-(1,360 to 2,240 triangles), and three clipped hedge modules (low cotoneaster, medium currant,
-tall spruce; 896 triangles each, 1 m long, a closed body under a dense layer of leaf cards), authored by `tools/model_landscape.py`. They are
-bush variants 6 to 14 and brush presets 11 to 19. Their occupancy class `Landscape` spaces
+(1,360 to 2,240 triangles), authored by `tools/model_landscape.py`, and one clipped hedge of 1 m
+modules, authored by `tools/model_hedge.py` ([below](#the-clipped-hedge--veg-50)). They are bush
+variants 6 to 14 and brush presets 11 to 17; presets 18 and 19, once a medium and a tall hedge,
+plant the same hedge, so the presets after them keep their numbers. Their occupancy class `Landscape` spaces
 them `0.5 m` apart and clears only a `0.3 m` disc around the stem, because a yard shrub or a
 hedge stands beside a kerb or a wall by design; ground cover keeps its `2.5 m` clearance. They
 are sunk `5 cm` rather than a tree's `25 cm`. `plant_vegetation_line` lays a hedge: one module
 per metre from one end to the other, the end modules flush with the row's ends and the rest
 never more than one module length apart, each facing along the row at full size, skipping a
-module that would stand on a surface or on a module of the same hedge facing the same way. An end
+module that would stand on a surface or on a hedge module facing the same way. An end
 drawn within `1.25 m` of a hedge already standing moves onto that hedge's free end, or else onto its
 side; where the rows meet at an angle the new row runs on by half the old hedge's width, which
 closes the corner a square end would leave open (`VEG-13`). An end is free when it lies outside
@@ -1771,44 +1772,18 @@ head (a double bloom, a pea-flower spike, a floret ball, a panicle or a truss), 
 shows the flower and its colour comes from the atlas through the card shader unchanged. Heads
 are crossed card pairs except the peony's and the bedding plants', which face the sky. They are
 bush variants 15 to 20 and brush presets 20 to 25, after the hedges so no stored pin moves; the
-hedges are therefore the range 12 to 14 (`hedge_index` in `brush.rs`, `TreeSpecies.is_hedge`),
-not every variant from 12. The hedges' further models follow the flowers as 21 to 26 (`VEG-50`). They are `Landscape` plants in every other respect.
+hedge is therefore the range 12 to 14 (`is_hedge` in `brush.rs`, `TreeSpecies.is_hedge`),
+not every variant from 12. They are `Landscape` plants in every other respect.
 
 A hedge is part of a yard, so it stays drawn as long as the trees are, to `canopy_far_m()`
 (`4500 m`), instead of ending with the bushes (`VEG-14`). Bushes are only built for patches in
 the trees' near band, about `200 m` plus half a patch diagonal, so every hedge vanished there,
 well before the houses it surrounds. Within the near band a hedge draws its modules; beyond it,
 `get_vegetation_hedge_runs` merges each row's modules into straight runs of at most `16 m` (a run
-is cut there so a box sheared between its two end heights stays on the ground), and the patch
-draws one box per run (12 triangles, untextured, `TreeSpecies.HEDGE_RUN_COLORS`). The merge
-sorts the patch's modules by hedge, yaw, offset across the row and position along it, so it is
-O(m log m) in the patch's hedge modules and costs an unedited patch a few block tests. The box
-colours were fitted against the modules at the same view: at `h150` on `test-game-2.sqlite` the
-modules' differing pixels average RGB `100/116/62` and the boxes' `85/103/57`. No benchmark was
-run: worlds without hedges draw nothing new, and each far patch upload makes one more Rust call.
-
-**Hedge models and box colours (`VEG-50`, 2026-12-17).** The pack's rebuilt hedges (darker
-blue-green leaves, an uneven top, rounded shoulders, darker feet) carry three models of each kind,
-`hedge_<kind>_0` to `_2`, which share their bounds and end profiles, so any one joins any other. A
-row of one model repeated itself every metre. The pinned variant still names only the kind (bush
-variants 12 to 14, no stored pin moves); the patch product picks one of the kind's models per
-module from Godot's `hash()` of the module's world position (`hedge_model_variant`), so a module
-keeps its model across saves, re-streams and patch origins, with no state. The further models are
-bush variants 21 to 26 (`TreeSpecies.HEDGE_MODEL_FIRST_VARIANT`, two per kind in kind order), drawn
-as their own near `MultiMesh` buckets like every other variant; no pin can name them
-(`edits::VARIANT_COUNTS` stays at 21 for the bush). Cost: one more bounded hash per hedge module in
-the product, at most six more near batches in a patch with hedges of all three kinds, and six more
-meshes in the catalogue. The distant boxes keep their sizes (the new models' bounds are 1.0 m long
-and 0.9, 1.4 and 1.9 m tall as before; at the fitting pose the modules cover 0.92 to 1.02 of their
-boxes' pixels). Their colours are fitted at one pose, 450 m off and 120 m up at noon on a street of
-low, medium and tall yard hedges, through the stills' `vegetation_near_m` override: the boxes at the
-authored range, the modules at a 2 km range, each against the same view with the hedges removed,
-each kind's pixels told apart by the nearest projected module. The modules render a mean linear
-RGB of `0.073/0.099/0.032` (low), `0.064/0.092/0.034` (medium) and `0.044/0.066/0.035` (tall). The
-old box colours rendered 1.3 to 2.0 times that; scaled colours left them 1.1 to 1.4 times too bright,
-because the view's haze and sky add a term the albedo does not scale. The two box colours rendered
-per kind give a line per channel (slope 0.85 to 1.21, offset 0.025 to 0.047), and the committed
-colours are that line's solution for the modules' colour; that last step was not re-rendered.
+is cut there so a body sheared between its two end heights stays on the ground), and the patch
+draws one rounded body per run (`TreeSpecies.hedge_run_mesh`, 68 triangles, untextured). The merge
+sorts the patch's modules by yaw, offset across the row and position along it, so it is
+O(m log m) in the patch's hedge modules and costs an unedited patch a few block tests.
 
 An authored plant stands on the ground as drawn (`VEG-21`): where a road deck, a building's
 support or a yard's graded ground owns the point, that surface, else the visual heightmap, through
@@ -1826,6 +1801,46 @@ because a vegetation patch rebuilds whenever the terrain renderer commits a newe
 **Rocks.** Six granite boulders from `0.4` to `2.7 m`, 320 triangles each, on one tiled albedo
 and normal map with lichen and moss in vertex colour. The generator still decides where rocks
 go. They and the yard plants now cast shadows; ground cover still does not.
+
+### The clipped hedge — `VEG-50`
+
+One hedge, since 2026-12-22, in place of a low, a medium and a tall one: alpine currant (*Ribes
+alpinum*), leafy to the ground, the common hedge of Finnish house plots. It is a broad body about as
+wide as it is tall, with soft shoulders, clipped once and grown out since.
+
+- **Model** (`tools/model_hedge.py` in the vegetation repository, `hedge_<n>` in the pack): a dark
+  closed core inside a skin of leaf clusters bulging in soft masses. Over the skin stand single
+  leaves and the season's shoots, each leaf two folded triangles, so near the camera the outline is
+  real leaves, and grass the mower misses stands against the foot. Three models, three levels each
+  (1,924, 478 and 144 triangles a metre), on one leaf atlas. The atlas is painted as new growth and
+  the vertex colour takes it down to the plant's own shade: deep green in the body, darkest between
+  the masses and at the foot, bright yellow-green toward the tips and the top. Every model shares
+  its end profile, so any one joins any other, turned either way.
+- **Pins.** Bush variants 12, 13 and 14 were the three hedges, and saves name all three. All three
+  now plant and draw the one hedge; new modules pin 12. The patch product picks a module's model
+  and its half turn from Godot's `hash()` of its world position (`hedge_model_variant`), so a
+  module keeps its look across saves, re-streams and patch origins, with no state. A pack's
+  `[building.yard_hedge]` may still say `low`, `medium` or `tall`; each reads as `clipped`.
+- **Levels.** A module dissolves from its full to its middle level at 35 m and to its last at 90 m,
+  each over a fifth of the distance (`TreeSpecies.HEDGE_SWITCH_M`), as the scattered saplings do:
+  the levels share a mesh, and a patch takes the last alone past the first two's reach.
+- **Along the ground.** `hedge_form` (`hedge_form.gdshaderinc`) varies width, height and
+  brightness by smooth noise of the world position, for the modules and the distant runs alike, so
+  no metre repeats and a run stands where its modules stood. Its widest noise (21 m) gives
+  each plot's hedge a height of its own, 1.2 to 2.1 m before the shoots, level along the plot and
+  changing over about 6 m to the next one's; continuous, so hedges that meet still meet.
+- **Light.** In the open the hedge takes the lawn's ambient in sun and under cloud, most of it on
+  the clipped top (`hedge_open_sky`). With the engine's weaker ambient its shaded side stood near
+  black on a lit lawn.
+- **Free ends** close over their last 0.49 m: both sides turn in along a squarish quarter circle
+  and meet at the end's middle. Each leaf turns as a whole about its anchor (the model's second UV
+  set), and the core stays 6 cm behind the leaves. The product marks them (`free_hedge_ends`): an end
+  is free when no module goes on within 0.35 m along the same line and none crosses within 0.2 m.
+  An end within half a module of its patch's border counts as joined, since the next patch may go
+  on. Cost: a sort of the patch's hedge modules by position and a look at the few beside each. The
+  ends travel in the instances' custom lane beside the crown cover.
+- **Older packs.** A pack without `hedge_0` draws its medium hedge for every module, and the log
+  says so once. An older game needs the pack's old `hedge_low`, `hedge_mid` and `hedge_tall` files.
 
 ### Garden and yard plants (`VEG-41`)
 
@@ -14082,7 +14097,7 @@ rise, as the scatter's does, instead of its unit scale).
 position, an `int` hash of the seed for each of the four jitters), the variant (a pin, or seed
 bits), the transform (`Basis` from axis and angle twice, two `Basis` products and the scale), the
 tint, the stand closure (bilinear over the cover grid, gated by the smoothstep), hedge modules and
-the distant hedge boxes, the impostor rows (transform rows, then the variant layer plus half the
+the distant hedge runs, the impostor rows (transform rows, then the variant layer plus half the
 closure, then the tint), the impostor bounds (the baked forms' reach at the largest axis scale plus
 the wind margin), the shared bounds (`_share_patch_bounds`: the near levels' bounds as the engine
 computes them, each instance's transform of the full mesh's bounds merged in order, merged with the

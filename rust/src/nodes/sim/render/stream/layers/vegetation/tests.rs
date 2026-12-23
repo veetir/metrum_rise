@@ -20,7 +20,6 @@ const RULES: VegetationRules = VegetationRules {
     detail_fade_m: 10.0,
     shadow_handover_m: 60.0,
     landscape_first_variant: 6,
-    hedge_first_variant: 12,
 };
 
 const SETTINGS: ProductSettings = ProductSettings {
@@ -76,6 +75,7 @@ fn product(count: usize, seed: usize, near_band: bool, caster: bool) -> Vegetati
         cover: None,
         runs: &[],
         origin: [0.0, 0.0],
+        span: f32::INFINITY,
         near_band,
         caster,
         settings: SETTINGS,
@@ -297,8 +297,10 @@ fn a_scripted_sequence_draws_one_version_and_its_command_digest_is_pinned() {
 // The merge with the biome map re-pinned it: among its changes, the hedge models follow the
 // garden members as bush variants 26 to 31, so the bush buckets grew from 26 to 32 (it was
 // `0x381253406b7dfc6f`). The near batches of the scattered junipers and saplings gained a crown
-// cover lane, which re-pinned it (it was `0x1df905e86afc3f3d`).
-const GOLDEN_DIGEST: u64 = 0x685e_c4f7_c95c_6f3b;
+// cover lane, which re-pinned it (it was `0x1df905e86afc3f3d`). The one hedge (`VEG-50`)
+// re-pinned it: three hedge models and one distant run instead of nine and three, so the meshes
+// after them register earlier (it was `0x685ec4f7c95c6f3b`).
+const GOLDEN_DIGEST: u64 = 0x9dc3_fe16_4c1c_55d5;
 
 #[test]
 fn installs_take_class_then_distance_then_key_order_within_the_budget() {

@@ -33,8 +33,8 @@ use super::super::schedule::{Class, Clock, FrameBudget, UnitSource, predicted_us
 use super::super::status::LayerStatus;
 use crate::nodes::sim::render::vegetation_product::godot_math::{Aabb, add3};
 use crate::nodes::sim::render::vegetation_product::{
-    Batch, HEDGE_MODEL_FIRST_VARIANT, LOD_GARDEN_FAR, LOD_HEDGE_RUN, LOD_IMPOSTOR, LOD_NEAR,
-    SCATTER_VARIANTS, VARIANT_COUNTS, VegetationProduct,
+    Batch, GARDEN_END_VARIANT, HEDGE_VARIANTS, LOD_GARDEN_FAR, LOD_HEDGE_RUN, LOD_IMPOSTOR,
+    LOD_NEAR, SCATTER_VARIANTS, VARIANT_COUNTS, VegetationProduct,
 };
 use crate::simulation::vegetation::edits::GARDEN_FIRST_VARIANT;
 use std::collections::HashMap;
@@ -54,14 +54,14 @@ const NEAR_BUCKETS: u32 =
     (VARIANT_COUNTS[0] + VARIANT_COUNTS[1] + VARIANT_COUNTS[2] + VARIANT_COUNTS[3]) as u32;
 /// Mesh index of the impostor quad; the near meshes come first, `bucket x NEAR_LEVELS + level`.
 pub(crate) const IMPOSTOR_MESH: u32 = NEAR_BUCKETS * NEAR_LEVELS;
-/// Mesh index of the first distant hedge box.
+/// Mesh index of the distant hedge run.
 pub(crate) const HEDGE_RUN_MESH: u32 = IMPOSTOR_MESH + 1;
 /// Mesh index of the first garden variant's far tier (`VEG-41` round V41b), one a garden variant
 /// in variant order (a shrub's or a reserved slot's has no surface).
-pub(crate) const GARDEN_FAR_MESH: u32 = HEDGE_RUN_MESH + 3;
+pub(crate) const GARDEN_FAR_MESH: u32 = HEDGE_RUN_MESH + 1;
 /// Meshes the catalogue registers.
 pub(crate) const MESH_COUNT: usize =
-    GARDEN_FAR_MESH as usize + HEDGE_MODEL_FIRST_VARIANT - GARDEN_FIRST_VARIANT as usize;
+    GARDEN_FAR_MESH as usize + GARDEN_END_VARIANT - GARDEN_FIRST_VARIANT as usize;
 /// Materials the catalogue registers: the impostor material per canopy species, then its shadow
 /// caster material.
 pub(crate) const MATERIAL_COUNT: usize = 4;
@@ -92,8 +92,6 @@ pub(crate) struct VegetationRules {
     pub(crate) shadow_handover_m: f64,
     /// The first garden plant variant of the bush species, which casts (`LANDSCAPE_FIRST_VARIANT`).
     pub(crate) landscape_first_variant: u8,
-    /// The first clipped hedge variant (`HEDGE_FIRST_VARIANT`).
-    pub(crate) hedge_first_variant: u8,
 }
 
 /// The garden plants' draw rules (`VEG-41`), packed after [`VegetationRules`]' lanes.
@@ -115,6 +113,8 @@ pub(crate) struct GardenRules {
     /// models merge three levels as the garden's tiers. Zeros, one mesh at every distance, until
     /// [`VegetationLayer::set_scatter_detail`].
     pub(crate) scatter_m: [(f64, f64); 2],
+    /// The same pair for the hedge's models ([`HEDGE_VARIANTS`]), set with them.
+    pub(crate) hedge_m: (f64, f64),
 }
 
 /// Garden variants the rules can carry a detail distance for.
@@ -127,17 +127,18 @@ impl Default for GardenRules {
             reach_m: [0.0; GARDEN_VARIANTS_MAX],
             middle_m: [0.0; GARDEN_VARIANTS_MAX],
             scatter_m: [(0.0, 0.0); 2],
+            hedge_m: (0.0, 0.0),
         }
     }
 }
 
 impl GardenRules {
-    /// The bridge's packing after [`VegetationRules`]' five lanes: nothing without garden
+    /// The bridge's packing after [`VegetationRules`]' four lanes: nothing without garden
     /// plants, else their first variant and two detail distances each, the reach and the middle
     /// mesh's distance. `None` when malformed.
     pub(crate) fn from_lanes(lanes: &[f64]) -> Option<Self> {
         let mut rules = Self::default();
-        match lanes.get(5..)? {
+        match lanes.get(4..)? {
             [] => {}
             [first, pairs @ ..] if pairs.len() % 2 == 0 && pairs.len() <= 2 * GARDEN_VARIANTS_MAX => {
                 for (index, pair) in pairs.as_chunks::<2>().0.iter().enumerate() {
@@ -151,8 +152,8 @@ impl GardenRules {
         Some(rules)
     }
 
-    // The detail distances (reach, middle) of a garden or scattered variant, or `None` for every
-    // other batch.
+    // The detail distances (reach, middle) of a garden, scattered or hedge variant, or `None` for
+    // every other batch.
     fn reach(&self, species: u8, variant: u8) -> Option<(f64, f64)> {
         if species != BUSH {
             return None;
@@ -160,6 +161,9 @@ impl GardenRules {
         if is_scatter(variant) {
             let pair = self.scatter_m[usize::from(variant) - SCATTER_VARIANTS.start];
             return (pair.0 > 0.0).then_some(pair);
+        }
+        if is_hedge(variant) {
+            return (self.hedge_m.0 > 0.0).then_some(self.hedge_m);
         }
         let index = usize::from(variant.checked_sub(self.first_variant)?);
         Some((*self.reach_m.get(index)?, self.middle_m[index]))
@@ -170,23 +174,21 @@ fn is_scatter(variant: u8) -> bool {
     SCATTER_VARIANTS.contains(&usize::from(variant))
 }
 
+fn is_hedge(variant: u8) -> bool {
+    HEDGE_VARIANTS.contains(&usize::from(variant))
+}
+
 impl VegetationRules {
-    /// The bridge's packing: near detail, detail fade, shadow handover, first landscape variant,
-    /// first hedge variant ([`GardenRules`] follow).
+    /// The bridge's packing: near detail, detail fade, shadow handover and first landscape variant
+    /// ([`GardenRules`] follow).
     pub(crate) fn from_lanes(lanes: &[f64]) -> Option<Self> {
-        let [
-            near_detail_m,
-            detail_fade_m,
-            shadow_handover_m,
-            landscape,
-            hedge,
-        ] = *lanes.first_chunk::<5>()?;
+        let [near_detail_m, detail_fade_m, shadow_handover_m, landscape] =
+            *lanes.first_chunk::<4>()?;
         Some(Self {
             near_detail_m,
             detail_fade_m,
             shadow_handover_m,
             landscape_first_variant: landscape as u8,
-            hedge_first_variant: hedge as u8,
         })
     }
 }
@@ -302,16 +304,20 @@ pub(crate) struct Installed {
     pub(crate) garden_box: Aabb,
     /// The same box of its scattered junipers and saplings.
     pub(crate) scatter_box: Aabb,
-    /// Whether it holds near garden batches, or scattered ones with levels of their own.
+    /// The same box of its hedge modules.
+    pub(crate) hedge_box: Aabb,
+    /// Whether it holds near garden batches, or scattered or hedge ones with levels of their own.
     pub(crate) garden: bool,
     origin: [f32; 2],
 }
 
 impl Installed {
-    // The box a garden or scattered variant's mesh choice measures.
+    // The box a garden, scattered or hedge variant's mesh choice measures.
     fn detail_box(&self, variant: u8) -> Aabb {
         if is_scatter(variant) {
             self.scatter_box
+        } else if is_hedge(variant) {
+            self.hedge_box
         } else {
             self.garden_box
         }
@@ -446,10 +452,11 @@ impl VegetationLayer {
         self.garden = garden;
     }
 
-    /// Sets the scattered variants' detail distances, (reach, middle) each, after the garden's
-    /// rules. Patches installed later follow them.
-    pub(crate) fn set_scatter_detail(&mut self, scatter_m: [(f64, f64); 2]) {
+    /// Sets the scattered variants' and the hedge's detail distances, (reach, middle) each, after
+    /// the garden's rules. Patches installed later follow them.
+    pub(crate) fn set_scatter_detail(&mut self, scatter_m: [(f64, f64); 2], hedge_m: (f64, f64)) {
         self.garden.scatter_m = scatter_m;
+        self.garden.hedge_m = hedge_m;
     }
 
     /// Gives reused slots fresh storage (motion vectors drawn).
@@ -1066,6 +1073,7 @@ impl VegetationLayer {
             branched: false,
             garden_box: product.garden_box,
             scatter_box: product.scatter_box,
+            hedge_box: product.hedge_box,
             garden: product.batches.iter().any(|batch| {
                 batch.lod == LOD_NEAR && self.garden.reach(batch.species, batch.variant).is_some()
             }),
@@ -1106,7 +1114,7 @@ impl VegetationLayer {
                 None => patch.detail,
             };
             let kind = SlotKind {
-                mesh: mesh_index(&rules, self.garden.first_variant, batch, detail, garden.is_some()),
+                mesh: mesh_index(self.garden.first_variant, batch, detail, garden.is_some()),
                 class,
                 colors: batch.colors,
                 custom: batch.custom,
@@ -1357,10 +1365,10 @@ fn near_mesh(species: u8, variant: u8, level: u8) -> u32 {
     bucket(species, variant) * NEAR_LEVELS + u32::from(level)
 }
 
-fn mesh_index(rules: &VegetationRules, garden_first: u8, batch: &Batch, detail: u8, garden: bool) -> u32 {
+fn mesh_index(garden_first: u8, batch: &Batch, detail: u8, garden: bool) -> u32 {
     match batch.lod {
         LOD_IMPOSTOR => IMPOSTOR_MESH,
-        LOD_HEDGE_RUN => HEDGE_RUN_MESH + u32::from(batch.variant - rules.hedge_first_variant),
+        LOD_HEDGE_RUN => HEDGE_RUN_MESH,
         // No detail choice: the far tier is one mesh at every distance, by the variant's place
         // among the garden variants.
         LOD_GARDEN_FAR => GARDEN_FAR_MESH + u32::from(batch.variant.saturating_sub(garden_first)),

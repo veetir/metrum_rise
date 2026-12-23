@@ -100,7 +100,7 @@ var _site_anchor_overlay: MeshInstance3D
 var _lot_overlay: MeshInstance3D
 var _frontage_arrow: MeshInstance3D
 var _ground_grid: MeshInstance3D
-# The yard hedge rows a spawned building lays, drawn as the distant hedge boxes.
+# The yard hedge rows a spawned building lays, drawn as the distant hedge runs.
 # Yard planting kinds, which the editor keeps among the site surfaces, and their fill bucket.
 const PLANTING_KINDS := ["trees", "bushes", "mixed", "flowers"]
 const PLANTING := "planting"
@@ -110,8 +110,10 @@ var _yard_hedge: MultiMeshInstance3D
 # so it is a translucent preview of what the game lays: a label reaching past it stays readable,
 # while the house, which is opaque, still hides the labels behind it.
 const YARD_HEDGE_ALPHA := 0.7
-# Translucent copies of the hedge run materials, by hedge index.
-var _yard_hedge_materials: Dictionary = {}
+# Width of ground a hedge row is planned to take (HEDGE_WIDTH_M, vegetation_api/placement.rs).
+const YARD_HEDGE_WIDTH_M := 0.6
+# The hedge run's own colours, translucent.
+var _yard_hedge_material: StandardMaterial3D
 var _scale_reference: MeshInstance3D
 var _scale_reference_pick: RefCounted
 var _scale_reference_placed := false
@@ -289,18 +291,15 @@ func _ready() -> void:
 # ──────────────────────────────────────────────────────────────────────────────
 
 ## Draws the yard hedge rows Rust planned for the document (`[{from: [x, z], to: [x, z]}]` in
-## asset-local metres), as boxes of the given hedge (0 low, 1 medium, 2 tall); none for -1.
-func set_yard_hedge(rows: Array, hedge: int) -> void:
+## asset-local metres).
+func set_yard_hedge(rows: Array) -> void:
 	var mm := _yard_hedge.multimesh
-	if hedge < 0 or rows.is_empty():
-		mm.instance_count = 0
-		return
 	mm.instance_count = 0
-	mm.mesh = TreeSpecies.hedge_run_mesh(hedge)
-	_yard_hedge.material_override = _yard_hedge_material(hedge)
+	if rows.is_empty():
+		return
+	mm.mesh = TreeSpecies.hedge_run_mesh()
+	_yard_hedge.material_override = _translucent_hedge()
 	mm.instance_count = rows.size()
-	var size: Vector2 = TreeSpecies.HEDGE_RUN_SIZES[hedge]
-	var height := size.x
 	for i in rows.size():
 		var from := Vector3(rows[i]["from"][0], 0.0, rows[i]["from"][1])
 		var to := Vector3(rows[i]["to"][0], 0.0, rows[i]["to"][1])
@@ -308,21 +307,22 @@ func set_yard_hedge(rows: Array, hedge: int) -> void:
 		# A lot corner is closed in game by the row that meets it running on by half the
 		# hedge's width; both rows run on here, which overlaps unseen inside the corner.
 		if bool(rows[i].get("join_from", false)):
-			from -= dir * size.y * 0.5
+			from -= dir * YARD_HEDGE_WIDTH_M * 0.5
 		if bool(rows[i].get("join_to", false)):
-			to += dir * size.y * 0.5
+			to += dir * YARD_HEDGE_WIDTH_M * 0.5
 		var along := to - from
 		mm.set_instance_transform(i, Transform3D(
 			Basis(along if along.length() > 0.001 else Vector3.RIGHT, Vector3.UP, dir.cross(Vector3.UP)),
-			(from + to) * 0.5 + Vector3.UP * (LOT_PLANE_Y + height * 0.5)))
+			(from + to) * 0.5 + Vector3.UP * LOT_PLANE_Y))
 
-func _yard_hedge_material(hedge: int) -> StandardMaterial3D:
-	if not _yard_hedge_materials.has(hedge):
-		var material := TreeSpecies.hedge_run_source_material(hedge).duplicate()
-		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		material.albedo_color.a = YARD_HEDGE_ALPHA
-		_yard_hedge_materials[hedge] = material
-	return _yard_hedge_materials[hedge]
+func _translucent_hedge() -> StandardMaterial3D:
+	if _yard_hedge_material == null:
+		_yard_hedge_material = StandardMaterial3D.new()
+		_yard_hedge_material.vertex_color_use_as_albedo = true
+		_yard_hedge_material.roughness = 1.0
+		_yard_hedge_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_yard_hedge_material.albedo_color = Color(TreeSpecies.HEDGE_RUN_COLOR.linear_to_srgb(), YARD_HEDGE_ALPHA)
+	return _yard_hedge_material
 
 ## Temporarily hide editor-only visuals; fixed helper roots avoid walking every anchor/mesh.
 func begin_thumbnail_capture() -> Dictionary:

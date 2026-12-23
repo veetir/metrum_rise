@@ -104,8 +104,8 @@ func _check_mirrors() -> void:
 		names.append(String(member.name))
 	_expect(names == Species.GARDEN_MEMBERS,
 		"GARDEN_MEMBERS %s must list garden.json's members %s in order" % [Species.GARDEN_MEMBERS, names])
-	_expect(Species.HEDGE_MODEL_FIRST_VARIANT == Species.GARDEN_FIRST_VARIANT + names.size(),
-		"the garden members must end where the hedge models begin")
+	_expect(Species.VARIANT_COUNTS[Species.BUSH] == Species.GARDEN_FIRST_VARIANT + names.size(),
+		"the bush variants must end with the garden members")
 	_expect(Species.GARDEN_RANGE_M == Vegetation.BUSH_RANGE_M,
 		"a garden plant's range is the fine tier's, BUSH_RANGE_M")
 	var members: Array = Species.garden_info(Species.GARDEN_MODEL_DIR).members
@@ -566,7 +566,6 @@ func _game_daylight(environment: Environment, light: DirectionalLight3D) -> Vect
 	environment.ambient_light_energy = sample.ambient_energy
 	var material := ShaderMaterial.new()
 	material.shader = SceneLighting.SKY_CLOUD_SHADER
-	material.set_shader_parameter("hemisphere_curve", SceneLighting.SKY_HEMISPHERE_CURVE)
 	material.set_shader_parameter("sun_curve", SceneLighting.SKY_SUN_CURVE)
 	material.set_shader_parameter("cloud_cover", 0.0)
 	for name in ["sky_zenith", "sky_horizon", "sky_nadir", "sun_disk_color"]:

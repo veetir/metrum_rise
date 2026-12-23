@@ -577,7 +577,7 @@ mod tests {
         let key = (0x1234_5678_9abc_def0, 7);
         core.allocator.pending_yards.push(YardEvent::Placed {
             key,
-            hedge: Some(crate::assets::asset::YardHedgeKind::Medium),
+            hedge: Some(crate::assets::asset::YardHedgeKind::Clipped),
             rows: vec![
                 YardHedgeRowWorld {
                     from: Vector2::new(-20.0, -20.0),
@@ -625,7 +625,7 @@ mod tests {
         }
         assert_eq!(
             (hedges.len(), plants.len(), fingerprint),
-            (81, 904, 15_976_650_839_350_838_468)
+            (81, 904, 10_473_364_028_923_576_678)
         );
     }
 }

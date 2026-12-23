@@ -8,7 +8,7 @@
 // views show 0.30-0.32 (RENDER-87), and the rock floor's lichen and stone drew tan where they
 // show warm grey. Every vegetation path takes the same scale (near cards, bark and the opaque
 // floor models, tree impostors, the floor's patches and the ground past the floor's rings, and
-// tree_species.gd's distant hedge boxes), so the levels still match where they hand over.
+// the hedges), so the levels still match where they hand over.
 // Luminance is kept: the lighting calibration stays valid. Scaling chroma alone turned the crowns
 // blue-green (hue 102-122 where the references show 80-90), so red is lifted a tenth and the
 // result rescaled to its luminance: the crowns read olive, as the references' do.

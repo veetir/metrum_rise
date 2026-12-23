@@ -11,6 +11,9 @@ const PreviewGeometry = preload("res://scripts/editors/asset_editor/preview_geom
 const ColourSchemes = preload("res://scripts/editors/asset_editor/colour_schemes.gd")
 const ThumbnailCapture = preload("res://scripts/editors/asset_editor/thumbnail_capture.gd")
 
+# The sizes packs named a yard hedge by before there was one hedge; each means that hedge.
+const OLD_HEDGES := ["low", "medium", "tall"]
+
 var document := AssetAuthoringDocument.new()
 var policy := AssetAuthoringPolicy.new()
 var params: Dictionary = {}
@@ -170,10 +173,11 @@ func _update_choices(key: String, control: OptionButton, value: Variant) -> void
 		for density in _editor._density_types_by_zone.get(str(params.get("zone_type", "")), []):
 			choices.append({"id": density, "label": str(density).capitalize()})
 	elif key == "yard_hedge":
-		for hedge in ["none", "low", "medium", "tall"]:
-			choices.append({"id": hedge, "label": hedge.capitalize()})
+		choices.append_array([{"id": "none", "label": "None"}, {"id": "clipped", "label": "Hedge"}])
 		if selected.is_empty():
 			selected = "none"
+		elif selected in OLD_HEDGES:
+			selected = "clipped"
 	elif key == "economy_profile":
 		choices.append({"id": "", "label": "Unassigned"})
 		for profile: Dictionary in descriptor.get("profiles", []):
@@ -532,8 +536,8 @@ func part_bounds() -> PackedFloat32Array:
 func _preview_yard_hedge() -> void:
 	# After rendering, so the rows keep off the walls of the meshes now shown, as the game's do.
 	var rows = JSON.parse_string(policy.yard_hedge_rows_json(yard_document(), part_bounds()))
-	_editor._preview.set_yard_hedge(rows if rows is Array else [],
-		["low", "medium", "tall"].find(str(params.get("yard_hedge", ""))))
+	var hedge := str(params.get("yard_hedge", ""))
+	_editor._preview.set_yard_hedge(rows if rows is Array and (hedge == "clipped" or hedge in OLD_HEDGES) else [])
 
 ## Revalidate button: validates and says what it found, since an unchanged issue list otherwise
 ## looks as if nothing happened.

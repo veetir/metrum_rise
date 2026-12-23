@@ -33,9 +33,7 @@ const ROSE: &[u8] = &[8];
 const COTONEASTER: &[u8] = &[9];
 const MUGO: &[u8] = &[10];
 const JUNIPER: &[u8] = &[11];
-const HEDGE_LOW: &[u8] = &[12];
-const HEDGE_MID: &[u8] = &[13];
-const HEDGE_TALL: &[u8] = &[14];
+const HEDGE: &[u8] = &[12];
 const PEONY: &[u8] = &[15];
 const LUPINE: &[u8] = &[16];
 const PHLOX: &[u8] = &[17];
@@ -44,19 +42,20 @@ const RHODODENDRON: &[u8] = &[19];
 const SUMMER_FLOWERS: &[u8] = &[20];
 /// First bush variant that is a landscape plant rather than generated ground cover.
 pub(crate) const LANDSCAPE_FIRST_VARIANT: u8 = 6;
-/// Preset of the low hedge; the medium and tall hedges follow it in the table.
-pub(crate) const HEDGE_LOW_PRESET: i64 = 17;
+/// Preset of the clipped hedge.
+pub(crate) const HEDGE_PRESET: i64 = 17;
 /// First bush variant that is a clipped hedge module, planted along a line.
 pub(crate) const HEDGE_FIRST_VARIANT: u8 = 12;
-/// Clipped hedge modules: low, medium and tall, from [`HEDGE_FIRST_VARIANT`] on.
+/// Variants that plant the hedge, from [`HEDGE_FIRST_VARIANT`] on: new modules pin the first, and
+/// saves from before the hedges became one pin a low, a medium or a tall one.
 const HEDGE_VARIANTS: u8 = 3;
 
-/// Which hedge module a biased bush variant pin names: 0 low, 1 medium and 2 tall. Flowers
-/// follow the hedges in the variant table, so a pin past them is not a hedge.
-pub(crate) fn hedge_index(species: u8, variant: u8) -> Option<u8> {
+/// Whether a biased bush variant pin names a hedge module. Flowers follow the hedge in the
+/// variant table, so a pin past it is not a hedge.
+pub(crate) fn is_hedge(species: u8, variant: u8) -> bool {
     // Stored variants are one past the model's, which keeps zero for "from the seed".
-    let index = (variant & !FIXED_LOOK).checked_sub(HEDGE_FIRST_VARIANT + 1)?;
-    (species == 2 && index < HEDGE_VARIANTS).then_some(index)
+    let first = HEDGE_FIRST_VARIANT + 1;
+    species == 2 && (first..first + HEDGE_VARIANTS).contains(&(variant & !FIXED_LOOK))
 }
 // A yard shrub is planted near its authored size; the generator's band would span a lilac
 // from 2.6 m to 4.7 m tall before the renderer's own spread.
@@ -307,14 +306,15 @@ pub(super) const PRESETS: &[BrushPreset] = &[
             variants: JUNIPER,
         }],
     },
-    // 17, 18 and 19 are hedge modules, which plant_vegetation_line lays end to end at full size.
+    // 17 is the hedge, whose modules plant_vegetation_line lays end to end at full size. 18 and 19
+    // were a medium and a tall hedge; they plant the same one, which keeps the numbers after them.
     BrushPreset {
         accept: 0.0,
         scale: (1.0, 1.0),
         mix: &[MixEntry {
             weight: 1,
             species: 2,
-            variants: HEDGE_LOW,
+            variants: HEDGE,
         }],
     },
     BrushPreset {
@@ -323,7 +323,7 @@ pub(super) const PRESETS: &[BrushPreset] = &[
         mix: &[MixEntry {
             weight: 1,
             species: 2,
-            variants: HEDGE_MID,
+            variants: HEDGE,
         }],
     },
     BrushPreset {
@@ -332,7 +332,7 @@ pub(super) const PRESETS: &[BrushPreset] = &[
         mix: &[MixEntry {
             weight: 1,
             species: 2,
-            variants: HEDGE_TALL,
+            variants: HEDGE,
         }],
     },
     // 20 to 25 are yard flowers: peony, lupine, phlox, hydrangea, rhododendron and a clump of
@@ -467,7 +467,7 @@ impl BrushPreset {
         self.mix[0]
             .variants
             .first()
-            .is_some_and(|&v| hedge_index(self.mix[0].species, v + 1).is_some())
+            .is_some_and(|&v| is_hedge(self.mix[0].species, v + 1))
     }
 
     /// Picks the species and the biased variant pin for one proposal.

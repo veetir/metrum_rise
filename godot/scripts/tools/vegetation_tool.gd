@@ -61,9 +61,7 @@ const BRUSH_OPTIONS := [
 	{"label": "Hydrangea", "preset": 23, "group": "flowers", "ground": true},
 	{"label": "Rhododendron", "preset": 24, "group": "flowers", "ground": true},
 	{"label": "Summer flowers", "preset": 25, "group": "flowers", "ground": true},
-	{"label": "Hedge, low", "preset": 17, "group": "hedges", "line": true},
-	{"label": "Hedge, medium", "preset": 18, "group": "hedges", "line": true},
-	{"label": "Hedge, tall", "preset": 19, "group": "hedges", "line": true},
+	{"label": "Hedge", "preset": 17, "group": "hedges", "line": true},
 	{"label": "Rock", "preset": 3, "group": "rocks"},
 ]
 const LABEL_HOLD_SECONDS := 1.0
