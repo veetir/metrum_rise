@@ -20164,7 +20164,14 @@ practice (the residential streets in the Kuopio references have no centre line),
 table. Road types carry their speed (`ROAD-101`), so a 1 + 1 type at 40 km/h or less counts as
 residential. Lane-line quads stay continuous geometry; `road_marking.gdshader` cuts the dashes
 from UV.x (metres) and the pattern in UV.y (2 solid, 3 short, 4 long). Paint opacity rose from
-0.35 to 0.8. Edge lines (K6), warning lines (K4), wetness from weather, gravel roads and footpath surface variants are not wired yet.
+0.35 to 0.8. A solid edge line (K6) runs on each side that has a shoulder instead of a sidewalk,
+0.25 m in from the asphalt's edge and as wide as the road's other lines, over the same stations as
+they do: it stops at junction mouths, span-owned crossings and give-way rows. Roads outside towns
+all have edge lines, and beside a kerb in a town they may be left out (Liikennevirasto, Ohjeita
+25/2015, "Tiemerkintöjen suunnittelu", p. 24); an unmarked street and a side with a parking lane have
+none.
+
+Warning lines (K4), wetness from weather, gravel roads and footpath surface variants are not wired yet.
 
 A paved walkway (surface kind 0) draws with the roadside sidewalk's paving
 (`godot/assets/materials/road_path.gdshader`): it is a sidewalk away from a road, so the two
