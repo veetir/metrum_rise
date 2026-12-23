@@ -50,6 +50,12 @@ const ROLLING_DRAG := 0.9
 const MAX_STEER := 0.6
 const STEER_RATE := 1.8
 const STICK_DEADZONE := 0.15
+# A common USB pad (2563:0575, "PS3/PC Gamepad") that the engine doesn't know on macOS. It is read
+# directly only with SDL_JOYSTICK_MFI=0; Apple's controller layer hides its identity.
+const PS3_PC_PAD := "030033dd632500007505000000020000,PS3/PC Gamepad,a:b2,b:b1,x:b3,y:b0," \
+		+ "leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,back:b8,start:b9," \
+		+ "leftstick:b10,rightstick:b11,guide:b12,dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8," \
+		+ "leftx:a0,lefty:a1,rightx:a2,righty:a3,platform:Mac OS X,"
 const GRAVITY := 9.81
 # A surface this far above the car is a deck or a hillside over it, not a kerb to climb.
 const STEP_UP_M := 1.0
@@ -124,6 +130,7 @@ var _speed_label: Label
 
 func _ready() -> void:
 	process_priority = PROCESS_PRIORITY
+	Input.add_joy_mapping(PS3_PC_PAD, true)
 	set_process(false)
 	set_process_input(false)
 
