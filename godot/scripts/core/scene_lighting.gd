@@ -17,6 +17,18 @@ class_name SceneLighting
 # that comes in: dawn and dusk keep theirs.
 const WATER_DAY_SKY_GREY := 0.65
 const WATER_SKY_GREY_DEG := Vector2(4.0, 16.0)
+# The HDR trial, on with METRUM_HDR=1. ACES ends at the screen's white, so an HDR screen takes AgX,
+# whose curve ends at the screen's own peak. Contrast and exposure are fitted to give the ACES
+# picture below white, within 3 % of the display value on a street at noon, at a low sun and at
+# night, for peaks of 2 to 16 times white; the exposure gain goes from the low sun's to noon's.
+const HDR_CONTRAST := 1.4
+const HDR_EXPOSURE := Vector2(1.2, 1.35)
+const HDR_EXPOSURE_DEG := Vector2(5.0, 25.0)
+# The sun's disk and the lamp lenses barely pass white in the normal picture.
+const HDR_SOURCES := 5.0
+# ACES pales the noon sky to a light blue at white; AgX would draw all of it at three times white. The
+# light and the colour the drawn sky keeps by day, over HDR_EXPOSURE_DEG; reflections keep theirs.
+const HDR_DAY_SKY := Vector2(0.65, 0.35)
 const DayCycleConfig := preload("res://scripts/core/day_cycle.gd")
 const GameSettings := preload("res://scripts/core/game_settings.gd")
 const SKY_CLOUD_SHADER := preload("res://scripts/shaders/sky_cloud_cover.gdshader")
@@ -124,6 +136,7 @@ static var current_sun_elevation_deg := 90.0
 ## does not show, and it takes about 3 ms of each frame from sunset to sunrise.
 static var window_spill := true
 
+var _hdr := false
 var _distance_fade_environment: Environment
 ## Benchmarks clear this to measure the frame without SSIL; gameplay never changes it.
 var ssil_allowed := true
@@ -420,6 +433,16 @@ func _apply_key_light(sample: DayCycleConfig.Sample) -> void:
 		_sun.global_position
 	)
 
+# Follows the window between an HDR and a plain screen, and the screen's brightness.
+func _apply_hdr(peak: float) -> void:
+	_hdr = peak > 1.05
+	RenderingServer.global_shader_parameter_set("scene_hdr_sources", HDR_SOURCES if _hdr else 1.0)
+	RenderingServer.global_shader_parameter_set("scene_hdr_sky", Vector2.ONE)
+	_distance_fade_environment.tonemap_mode = (
+		Environment.TONE_MAPPER_AGX if _hdr else Environment.TONE_MAPPER_ACES)
+	_distance_fade_environment.tonemap_agx_contrast = HDR_CONTRAST
+	_apply_environment_palette(current_sample())
+
 func _apply_environment_palette(sample: DayCycleConfig.Sample) -> void:
 	if _distance_fade_environment == null:
 		return
@@ -427,6 +450,10 @@ func _apply_environment_palette(sample: DayCycleConfig.Sample) -> void:
 	_distance_fade_environment.ambient_light_color = sample.ambient_color
 	_distance_fade_environment.ambient_light_energy = sample.ambient_energy
 	_distance_fade_environment.tonemap_exposure = sample.tonemap_exposure
+	if _hdr:
+		var high := smoothstep(HDR_EXPOSURE_DEG.x, HDR_EXPOSURE_DEG.y, sample.sun_elevation_deg)
+		_distance_fade_environment.tonemap_exposure *= lerpf(HDR_EXPOSURE.x, HDR_EXPOSURE.y, high)
+		RenderingServer.global_shader_parameter_set("scene_hdr_sky", Vector2.ONE.lerp(HDR_DAY_SKY, high))
 	# Aerial perspective and the far cull curtain share one ramp, so the haze colour is also
 	# what the horizon dissolves into. Tracking the sky keeps distance reading as distance at
 	# every hour instead of leaving a daytime blue curtain standing at midnight.
@@ -656,6 +683,11 @@ func _configure_environment(scene_root: Node) -> void:
 	environment.fog_aerial_perspective = 0.0
 	environment.fog_sky_affect = 0.0
 	_distance_fade_environment = environment
+	if OS.get_environment("METRUM_HDR") == "1":
+		var window := get_window()
+		window.hdr_output_requested = true
+		window.output_max_linear_value_changed.connect(_apply_hdr)
+		_apply_hdr.call_deferred(window.get_output_max_linear_value())
 	_cloud_effect = WeatherCloudEffect.new()
 	_mist_effect = WeatherMistEffect.new()
 	var compositor := Compositor.new()

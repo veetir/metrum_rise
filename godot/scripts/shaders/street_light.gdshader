@@ -8,6 +8,7 @@ render_mode cull_back, depth_draw_opaque;
 global uniform vec2 scene_window_clock;
 
 // Lens luminance at night, in the scene's emission units.
+global uniform float scene_hdr_sources; // light sources on an HDR screen, scene_lighting.gd
 uniform float lamp_energy = 4.0;
 // Sun elevations in degrees over which the lamps come on as it sets.
 uniform vec2 lamps_on_elevation_deg = vec2(4.0, -2.0);
@@ -30,7 +31,7 @@ void fragment() {
 	ALBEDO = mix(part, lens_albedo, lens);
 	ROUGHNESS = UV.x;
 	METALLIC = UV.y;
-	EMISSION = part * lens * night * lamp_energy;
+	EMISSION = part * lens * night * lamp_energy * scene_hdr_sources;
 	standard_light_cloud_sun = standard_light_cloud(VERTEX, INV_VIEW_MATRIX);
 	EMISSION += ALBEDO * (1.0 - METALLIC) * street_lamp_surface(VERTEX, NORMAL, TANGENT, BINORMAL,
 		NORMAL_MAP, NORMAL_MAP_DEPTH, INV_VIEW_MATRIX, CAMERA_POSITION_WORLD);

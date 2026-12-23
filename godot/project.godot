@@ -271,6 +271,14 @@ scene_water_sky_grey={
 "type": "vec2",
 "value": Vector2(0, 0)
 }
+scene_hdr_sources={
+"type": "float",
+"value": 1.0
+}
+scene_hdr_sky={
+"type": "vec2",
+"value": Vector2(1, 1)
+}
 scene_ambient_strength={
 "type": "float",
 "value": 0.44

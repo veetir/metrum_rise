@@ -23,6 +23,8 @@ uniform vec4 deck_air; // Linear horizon radiance and closed fraction.
 // The disks are placed explicitly rather than read from LIGHT0 so that disk brightness and
 // key-light energy can disagree. A sun on the horizon has to stay visible long after it has
 // stopped being a useful key light, and the moon is not a Godot light at all.
+global uniform vec2 scene_hdr_sky; // light and colour the drawn day sky keeps there
+global uniform float scene_hdr_sources; // light sources on an HDR screen, scene_lighting.gd
 uniform vec3 sun_disk_direction = vec3(0.0, 1.0, 0.0);
 uniform vec4 sun_disk_color : source_color = vec4(1.0, 0.97, 0.92, 1.0);
 uniform float sun_disk_intensity = 1.45;
@@ -56,7 +58,8 @@ vec3 add_disk(
 	float diameter_deg,
 	float halo_deg,
 	float halo_strength,
-	vec3 lit_from
+	vec3 lit_from,
+	float disk_gain
 ) {
 	if (intensity <= 0.0) {
 		return color;
@@ -76,6 +79,7 @@ vec3 add_disk(
 		disk *= mix(MOON_EARTHSHINE, 1.0, lit);
 		halo_strength *= illumination * illumination;
 	}
+	disk *= disk_gain;
 	float halo_range = radians(max(halo_deg, 0.01));
 	float halo_base = clamp(1.0 - angle / halo_range, 0.0, 1.0);
 	float halo = pow(halo_base, 1.0 / max(sun_curve, 0.02));
@@ -98,6 +102,8 @@ vec4 cloud_mean_cover(vec3 eye) {
 void sky() {
 	vec3 base_color = atmosphere(EYEDIR);
 	if (!AT_CUBEMAP_PASS) {
+		base_color = mix(vec3(dot(base_color, vec3(0.2126, 0.7152, 0.0722))), base_color,
+			scene_hdr_sky.y) * scene_hdr_sky.x;
 		base_color += night_sky(EYEDIR, length(fwidth(EYEDIR)));
 	}
 	base_color = add_disk(
@@ -109,7 +115,8 @@ void sky() {
 		sun_disk_deg,
 		sun_halo_deg,
 		sun_halo_strength,
-		vec3(0.0)
+		vec3(0.0),
+		AT_CUBEMAP_PASS ? 1.0 : scene_hdr_sources
 	);
 	base_color = add_disk(
 		base_color,
@@ -120,7 +127,8 @@ void sky() {
 		moon_disk_deg,
 		moon_halo_deg,
 		moon_halo_strength,
-		normalize(sun_disk_direction)
+		normalize(sun_disk_direction),
+		1.0
 	);
 	if (AT_CUBEMAP_PASS) {
 		vec4 clouds = cloud_mean_cover(EYEDIR);

@@ -28,6 +28,7 @@ uniform bool paint_enabled = true;
 uniform vec3 palette[64];
 // Wheel parts 1 to 8: centre, then 1 for a wheel that steers.
 uniform vec4 wheels[8];
+global uniform float scene_hdr_sources; // light sources on an HDR screen, scene_lighting.gd
 uniform float lamp_energy = 4.0;
 uniform vec2 lamps_on_elevation_deg = vec2(4.0, -2.0);
 // The cars' draw distance fade band from the camera, metres (`RENDER-28`, `RENDER-48`).
@@ -171,7 +172,7 @@ void fragment() {
 		NORMAL_MAP = texture(normal_texture, UV).rgb;
 	}
 	// Lit lenses only: glass and the cabin picture stay dark until lit cabins are built.
-	EMISSION = texture(emission_texture, UV).rgb * lamp_gain * lamp_energy;
+	EMISSION = texture(emission_texture, UV).rgb * lamp_gain * lamp_energy * scene_hdr_sources;
 	standard_light_cloud_sun = standard_light_cloud(VERTEX, INV_VIEW_MATRIX);
 	EMISSION += ALBEDO * (1.0 - METALLIC) * mix(1.0, AO, AO_LIGHT_AFFECT) * street_lamp_surface(VERTEX, NORMAL, TANGENT,
 		BINORMAL, NORMAL_MAP, NORMAL_MAP_DEPTH, INV_VIEW_MATRIX, CAMERA_POSITION_WORLD);
