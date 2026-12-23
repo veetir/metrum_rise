@@ -31,6 +31,8 @@ extends Node
 signal world_ready
 ## Lets HUD views follow keyboard, click and cancellation transitions without polling.
 signal tool_changed(tool: int)
+## Accepted changes from the speed controls, shortcuts or pause menu.
+signal simulation_speed_changed(previous: float, current: float)
 
 @onready var simulation_node = $"../SimulationNode"
 @onready var terrain_node = $"../Terrain"
@@ -81,6 +83,7 @@ const WORLD_CAMERA_FAR_MARGIN_M := 1000.0
 # LEVEL_END_M); the farther patches stream on within the frame budget.
 const WORLD_READY_RADIUS_M := 2000.0
 const GameSettings := preload("res://scripts/core/game_settings.gd")
+const SoundEvents := preload("res://scripts/audio/sound_events.gd")
 const SaveBrowser := preload("res://scripts/ui/save_browser.gd")
 const LoadingScreen := preload("res://scripts/ui/loading_screen.gd")
 ## What `player_load` loads: a city save, a new game on a world, a world definition (the stream
@@ -744,6 +747,7 @@ func _handle_undo():
 	# The paint tool cancels its pending gesture before the shared Rust undo is queued.
 	if is_land_paint():
 		paint_tool.cancel()
+	SoundEvents.play("ui.undo")
 	simulation_node.undo_action()
 
 func _handle_money_and_demand_cheat() -> void:
@@ -773,7 +777,7 @@ func _refresh_after_world_load(preload_terrain := false):
 	if agent_inspector:
 		agent_inspector.end_inspection()
 	# Both load paths pause Rust; reset the controls that display and toggle that state.
-	set_simulation_speed(0.0)
+	set_simulation_speed(0.0, false)
 	# Never leave the previous world's road chunks visible while the new terrain is rebuilt.
 	if road_tool:
 		road_tool.reset_main_mesh_chunks()
@@ -841,13 +845,16 @@ func _toggle_pause():
 func simulation_speed() -> float:
 	return _simulation_speed
 
-func set_simulation_speed(speed: float):
+func set_simulation_speed(speed: float, notify := true):
 	# The clock stays stopped until the loaded world is handed over.
 	if not _world_ready and speed > 0.0:
 		return
 	if not simulation_node.set_simulation_speed(speed):
 		return
+	var previous := _simulation_speed
 	_simulation_speed = maxf(speed, 0.0)
+	if notify and previous != _simulation_speed:
+		simulation_speed_changed.emit(previous, _simulation_speed)
 	if main_ui and main_ui.has_method("set_sim_speed_display"):
 		main_ui.set_sim_speed_display(_simulation_speed)
 

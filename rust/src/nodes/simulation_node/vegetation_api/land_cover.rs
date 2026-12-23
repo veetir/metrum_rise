@@ -274,6 +274,20 @@ impl Coverage {
         data
     }
 
+    /// The covered share of the whole grid, border texels included, in `[0, 1]` (the sound
+    /// ambience's forest level, `SOUND-01`). `O(texels)`.
+    pub(super) fn mean(&self) -> f32 {
+        if self.samples.is_empty() {
+            return 0.0;
+        }
+        let filled: u64 = self
+            .samples
+            .iter()
+            .map(|sample| u64::from(sample.load(Ordering::Relaxed).count_ones()))
+            .sum();
+        filled as f32 / (self.samples.len() * SAMPLES * SAMPLES) as f32
+    }
+
     /// Coverage averaged over the `(2 * radius + 1)` texel square around each texel, in the
     /// bridge format. See `stand_bytes`.
     pub(super) fn stand_grid(&self, radius: usize) -> VarDictionary {

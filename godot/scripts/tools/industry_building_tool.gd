@@ -12,6 +12,7 @@
 extends Node3D
 
 const FootprintShader := preload("res://scripts/shaders/ground_footprint.gdshader")
+const SoundEvents := preload("res://scripts/audio/sound_events.gd")
 const WorldMaterials := preload("res://scripts/renderers/world_materials.gd")
 const ProductionPlotOverlay := preload("res://scripts/tools/production_plot_overlay.gd")
 const HighlightMesh := preload("res://scripts/renderers/highlight_mesh.gd")
@@ -247,6 +248,7 @@ func _commit_building_at_mouse() -> void:
 		print("Industry placement failed: missing building id")
 		_clear_preview_cache()
 		return
+	SoundEvents.play_at("world.building_place", Vector3(wp.x, SoundEvents.pointer_height(), wp.y))
 	if buildings_node:
 		buildings_node.update_all_buildings()
 	if terrain_node:

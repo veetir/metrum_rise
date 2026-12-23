@@ -23,6 +23,7 @@ use world::VegetationWorld;
 mod beach_litter;
 pub(super) mod bedrock;
 mod brush;
+mod building_hum;
 mod built;
 mod hedge_runs;
 pub(crate) mod jobs;
@@ -202,6 +203,57 @@ impl SimulationNode {
         let margin = STAND_RADIUS_TEXELS as f32 * land_cover::TEXEL_M;
         land_cover::Coverage::build(&*core, origin - Vector2::splat(margin), span + 2.0 * margin)
             .stand_grid(STAND_RADIUS_TEXELS)
+    }
+
+    /// Linear gains for homes, shops and industry around the camera (`SOUND-01`).
+    /// A negative vector means the core or the site clients are busy. Never wait for them.
+    #[func]
+    pub fn get_building_hum(&self, eye: Vector3) -> Vector3 {
+        if !eye.is_finite() {
+            return Vector3::ZERO;
+        }
+        let Some(core) = self.try_lock_core() else {
+            return -Vector3::ONE;
+        };
+        if core.allocator.building_sites.len() != core.allocator.buildings.len() {
+            return -Vector3::ONE;
+        }
+        building_hum::sample(&core.allocator, eye)
+    }
+
+    /// The wider ground sample around the focus (`SOUND-01`), independent of the nearby hum.
+    /// Returns [forest, water, built] for a square of up to 1024 m, or empty while busy.
+    /// O(K + A) for forest cover plus O(buildings) for the built share.
+    #[func]
+    pub fn get_ambience_sample(&self, center: Vector2, span: f32) -> PackedFloat32Array {
+        if !span.is_finite() || span <= 0.0 || !center.is_finite() {
+            return PackedFloat32Array::new();
+        }
+        let span = span.min(1024.0);
+        let Some(mut core) = self.try_lock_core() else {
+            return PackedFloat32Array::new();
+        };
+        core.prepare_site_queries();
+        let origin = center - Vector2::splat(span * 0.5);
+        let forest = land_cover::Coverage::build(&*core, origin, span).mean();
+        let half = span * 0.5;
+        let buildings = core.allocator.buildings.iter().filter(|b| {
+            (b.center_x - center.x).abs() <= half && (b.center_y - center.y).abs() <= half
+        }).count();
+        drop(core);
+        let built = (buildings as f32 * 2500.0 / (span * span)).min(1.0);
+        let surface = self.frame_queries().surface;
+        let mut wet = 0;
+        if let Some(surface) = surface.as_ref() {
+            for i in 0..64 {
+                let point = origin
+                    + Vector2::new((i % 8) as f32 + 0.5, (i / 8) as f32 + 0.5) * (span / 8.0);
+                if !surface.camera_water_surface_at(point).is_nan() {
+                    wet += 1;
+                }
+            }
+        }
+        PackedFloat32Array::from(&[forest.clamp(0.0, 1.0), wet as f32 / 64.0, built][..])
     }
 
     /// The forest floor field over a world square, without revisions: RGBA8 on the 8 m land cover
@@ -586,9 +638,8 @@ impl SimulationNode {
     }
 
     /// Straight hedge runs standing in the patch at `origin`, for the distant hedge level: the
-    /// modules of each row merged into boxes of at most 16 m, packed 7 floats each (centre x,
-    /// ground height at the centre, centre z, yaw, length, the ground's rise along the run, and
-    /// the hedge index 0 low, 1 medium, 2 tall). O(m log m) in the patch's hedge modules.
+    /// modules of each row merged into boxes of at most 16 m, packed 6 floats each (centre x,
+    /// ground height at the centre, centre z, yaw, length and the ground's rise along the run). O(m log m) in the patch's hedge modules.
     #[func]
     pub fn get_vegetation_hedge_runs(&self, origin: Vector2, span: f32) -> PackedFloat32Array {
         jobs::count_main_thread_query();

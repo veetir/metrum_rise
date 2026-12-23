@@ -441,6 +441,52 @@ impl SimulationNode {
         out
     }
 
+    /// Up to `max_count` drawn cars or walkers nearest `eye` within `radius_m`, nearest first,
+    /// for the sound (`SOUND-01`): 17 floats each, the whole drawn row (the 12-float transform,
+    /// then the 4 floats of custom data: for a car its lamp bits at 14 and look word at 15, for
+    /// a walker its walk phase at 12) and then the bucket key. `buffers` are the bucket → row
+    /// buffers `advance_agent_frame` returns as `cars` or `walkers`, whose rows are the same
+    /// shape. O(agents · log max_count).
+    #[func]
+    pub fn nearest_agent_rows(
+        &self,
+        buffers: VarDictionary,
+        eye: Vector3,
+        radius_m: f32,
+        max_count: i64,
+    ) -> PackedFloat32Array {
+        use crate::nodes::sim::render::agent_frame::WALKER_STRIDE;
+        use crate::nodes::sim::render::car_visual::{nearest_cars, ROW};
+        const _: () = assert!(ROW == WALKER_STRIDE);
+        let mut keys = Vec::new();
+        let mut rows = Vec::new();
+        for (key, buffer) in buffers.iter_shared() {
+            if let (Ok(key), Ok(buffer)) =
+                (key.try_to::<i64>(), buffer.try_to::<PackedFloat32Array>())
+            {
+                keys.push(key as f32);
+                rows.push(buffer);
+            }
+        }
+        let slices: Vec<&[f32]> = rows.iter().map(|buffer| buffer.as_slice()).collect();
+        let chosen = nearest_cars(
+            &slices,
+            glam::Vec3::new(eye.x, eye.y, eye.z),
+            radius_m,
+            usize::try_from(max_count).unwrap_or(0),
+        );
+        let mut out = PackedFloat32Array::new();
+        out.resize(chosen.len() * (ROW + 1));
+        let out_slice = out.as_mut_slice();
+        for (i, (buffer, agent)) in chosen.into_iter().enumerate() {
+            let at = i * (ROW + 1);
+            out_slice[at..at + ROW]
+                .copy_from_slice(&slices[buffer][agent * ROW..agent * ROW + ROW]);
+            out_slice[at + ROW] = keys[buffer];
+        }
+        out
+    }
+
     /// Returns debug path geometry for active agents.
     #[func]
     pub fn get_agent_paths_debug(&self) -> VarDictionary {

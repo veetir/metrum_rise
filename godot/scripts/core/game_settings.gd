@@ -13,6 +13,17 @@ const SECTION_OPTIONS_WINDOW := "options_window"
 const SECTION_GRAPHICS := "graphics"
 const SECTION_ACCESSIBILITY := "accessibility"
 const SECTION_LAYOUT_PREFIX := "layout/"
+## The sound workshop folder (`SOUND-01`), a native path; see scripts/audio/sound.gd.
+const SECTION_SOUND := "sound"
+const KEY_SOUND_WORKSHOP := "workshop_dir"
+## Audio bus -> the `sound` key holding its volume in percent (SOUND-01).
+const SOUND_VOLUME_KEYS := {
+	"Master": "volume_master",
+	"UI": "volume_ui",
+	"Ambience": "volume_ambience",
+	"World": "volume_world",
+}
+const DEFAULT_SOUND_VOLUME := 100
 
 const KEY_ACTIVE_CATEGORY := "active_category"
 const KEY_WINDOW_WIDTH := "window_width"
@@ -405,6 +416,27 @@ static func normalized_ui_scale(ui_scale: float) -> float:
 		return DEFAULT_UI_SCALE
 	var clamped := clampf(ui_scale, MIN_UI_SCALE, MAX_UI_SCALE)
 	return snappedf(clamped, UI_SCALE_STEP)
+
+## A bus's saved volume in percent, 0 to 100.
+static func get_sound_volume(bus: String) -> int:
+	return clampi(int(get_value(SECTION_SOUND, SOUND_VOLUME_KEYS[bus], DEFAULT_SOUND_VOLUME)), 0, 100)
+
+static func save_sound_volume(bus: String, percent: int) -> Error:
+	return set_value(SECTION_SOUND, SOUND_VOLUME_KEYS[bus], clampi(percent, 0, 100))
+
+## Sets the bus `bus` to `percent` of full level; the square curve makes the slider's halfway
+## point sound about half as loud. 0 mutes it.
+static func apply_sound_volume(bus: String, percent: int) -> void:
+	var index := AudioServer.get_bus_index(bus)
+	if index < 0:
+		return
+	var amount := clampf(percent / 100.0, 0.0, 1.0)
+	AudioServer.set_bus_mute(index, amount <= 0.0)
+	AudioServer.set_bus_volume_db(index, linear_to_db(amount * amount) if amount > 0.0 else -80.0)
+
+static func apply_sound_volumes() -> void:
+	for bus: String in SOUND_VOLUME_KEYS:
+		apply_sound_volume(bus, get_sound_volume(bus))
 
 static func load_options_window_state() -> Dictionary:
 	var cfg := load_config()

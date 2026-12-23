@@ -20,6 +20,11 @@ merge form, level with `dev` ([timing](ui.md#landing-timing-of-the-icon-ui-merge
 pocket type's hover and commit, and the HUD's 0.02-0.03 ms a frame; the select tool's hover is not measured. The user
 played the merged branch on 2026-11-19 and accepted the UI's look ([HUD](ui.md#2-bottom-toolbar)); the
 [pockets](roads.md#turn-pockets-road-95) and the speed signs still await the user's play test.
+The five main menu buttons play [`ui.move`](sound.md) when the pointer enters each row.
+[Vehicle audio](sound.md#traffic) uses a separate engine loop for truck models when available.
+A successful service or industry placement plays [`world.building_place`](sound.md) at the site.
+[World sounds](sound.md#where-sounds-are-heard) use the active camera for stereo and distance.
+Clock controls have dedicated cues. [Building hums](sound.md#ambience) fade out by 36 m.
 
 Parking (`PARK-01`, `PARK-02`, `PARK-05`, Veeti's `feat/parking`) landed on `dev` on 2026-11-07 at
 save format 118. The user accepted its `PERF-07` miss at 30k 32× (`PERF-17`): the gate fails there, on

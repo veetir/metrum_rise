@@ -931,7 +931,7 @@ the simulation never reads it, nothing of it is saved, and a revision number cou
 
 GDScript reads it once a revision (`SimulationNode.get_vehicle_catalogue`): per look the tier
 files, tier starts, maps, `paint`, palette, wheel centres, the right-hand low-beam and tail lenses
-and the size.
+and the size. The `is_truck` flag selects the [engine sound](sound.md#traffic) across all tiers.
 
 ### Which look a vehicle gets
 

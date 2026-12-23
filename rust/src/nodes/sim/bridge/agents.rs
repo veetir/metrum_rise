@@ -30,7 +30,7 @@ pub fn get_car_render_data(snapshot: &RenderSnapshot) -> VarDictionary {
 pub(crate) fn vehicle_catalogue(
     catalogue: &crate::nodes::sim::render::vehicle_catalogue::VehicleCatalogue,
 ) -> VarDictionary {
-    use crate::assets::LampGroup;
+    use crate::assets::{BodyClass, LampGroup};
     use crate::nodes::sim::render::vehicle_catalogue::turned;
     let mut looks = VarArray::new();
     for look in &catalogue.looks {
@@ -40,6 +40,7 @@ pub(crate) fn vehicle_catalogue(
         let mut entry = VarDictionary::new();
         entry.set("id", model.id.as_str());
         entry.set("model", i64::from(look.model));
+        entry.set("is_truck", data.body_class == BodyClass::Truck);
         entry.set(
             "tiers",
             model.tiers.iter().map(|tier| GString::from(model.file(tier).as_str())).collect::<PackedStringArray>(),

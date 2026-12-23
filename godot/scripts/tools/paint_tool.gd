@@ -49,6 +49,8 @@
 ## hover_world_surface(), intersect_world_surface()
 extends Node3D
 
+const SoundEvents := preload("res://scripts/audio/sound_events.gd")
+
 ## The drag's last answer from Rust; empty when no drag runs.
 signal preview_changed(answer: Dictionary)
 ## The parcels the release would give landed: `paint_preview`'s result (`chunks`, `meshes`).
@@ -330,6 +332,10 @@ func _finish() -> void:
 		result = simulation_node.paint_commit(at)
 	else:
 		simulation_node.paint_cancel()
+	if int(result.get("written", 0)) > 0:
+		SoundEvents.play_at_pointer("world.zone_paint")
+	elif not String(result.get("reason", "")).is_empty():
+		SoundEvents.play("ui.error")
 	_publish({})
 	committed.emit(result)
 

@@ -11,6 +11,7 @@
 extends Node3D
 
 const FootprintShader := preload("res://scripts/shaders/ground_footprint.gdshader")
+const SoundEvents := preload("res://scripts/audio/sound_events.gd")
 const HighlightMesh := preload("res://scripts/renderers/highlight_mesh.gd")
 
 @onready var simulation_node = $"../SimulationNode"
@@ -97,6 +98,7 @@ func _commit_at_mouse() -> void:
 		print("Service placement rejected: " + error)
 		_clear_preview_cache()
 		return
+	SoundEvents.play_at("world.building_place", Vector3(wp.x, SoundEvents.pointer_height(), wp.y))
 	if buildings_node:
 		buildings_node.update_all_buildings()
 	if terrain_node:

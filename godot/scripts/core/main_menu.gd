@@ -135,6 +135,7 @@ func _build_ui() -> void:
 func _make_main_button(label: String, callback: Callable) -> Button:
 	var button := UIStyle.menu_text_button(label, 20)
 	button.custom_minimum_size.y = UIStyle.scaled_px(44)
+	button.mouse_entered.connect(Sound.play.bind("ui.move"))
 	button.pressed.connect(callback)
 	return button
 

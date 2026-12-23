@@ -6,6 +6,8 @@
 ## hover_world_surface(), preview_vegetation_pick_at(), get_vegetation_point_revision().
 extends Node3D
 
+const SoundEvents := preload("res://scripts/audio/sound_events.gd")
+
 enum Mode { PLANT, REMOVE }
 
 signal option_changed(index: int)
@@ -356,8 +358,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 		elif _line_start != Vector3.INF:
 			var end = _mouse_world_pos(true)
-			if end != null:
-				apply_line(Vector2(_line_start.x, _line_start.z), Vector2(end.x, end.z), _stroke)
+			if end != null and apply_line(Vector2(_line_start.x, _line_start.z), Vector2(end.x, end.z), _stroke) > 0:
+				SoundEvents.play_at("world.tree_plant", end)
 			_line_start = Vector3.INF
 			get_viewport().set_input_as_handled()
 		elif _painting:
@@ -487,7 +489,8 @@ func _stamp(click := false) -> bool:
 		return false
 	# A busy hover may still show the previous root or size. The click uses that visible answer.
 	if click and _is_point_planting() and _point_ghost != null and _point_ghost.visible:
-		_apply_point(_point_pos, _point_preview_step)
+		if _apply_point(_point_pos, _point_preview_step) > 0:
+			SoundEvents.play_at("world.tree_plant", hit)
 		return true
 	var pos := Vector2(hit.x, hit.z)
 	if _painting:
@@ -496,6 +499,8 @@ func _stamp(click := false) -> bool:
 		_last_stamp = pos
 	# A held drag is one action to the player, so all of its stamps carry one stroke id.
 	var changed := apply_at(pos, _stroke if _painting else 0)
+	if changed > 0 and mode != Mode.REMOVE:
+		SoundEvents.play_at("world.tree_plant", hit)
 	_idle_stamp = pos if changed == 0 else Vector2.INF
 	return true
 

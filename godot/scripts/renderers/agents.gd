@@ -27,6 +27,8 @@ extends Node3D
 const SceneLightingConfig := preload("res://scripts/core/scene_lighting.gd")
 const PerfDebug := preload("res://scripts/core/perf_debug.gd")
 const VehicleHeadlights := preload("res://scripts/renderers/vehicle_headlights.gd")
+const VehicleSounds := preload("res://scripts/audio/vehicle_sounds.gd")
+const WalkerSounds := preload("res://scripts/audio/walker_sounds.gd")
 const PipelineTemplate := preload("res://scripts/renderers/pipeline_template.gd")
 const WALK_SHADER := preload("res://scripts/shaders/pedestrian_walk.gdshader")
 
@@ -55,6 +57,8 @@ const FRAME_PARTS: Array[String] = ["agent_job", "agent_install", "agent_install
 const CAR_PARTS: Array[String] = ["car_interpolate", "car_ground", "car_record", "cars_smoothed", "cars_off_lane", "off_lane_solved", "cars_at_rest", "off_lane_at_rest", "car_buckets_uploaded", "car_buckets_kept"]
 var _vehicles := preload("res://scripts/renderers/vehicle_resources.gd").new()
 var _headlights := VehicleHeadlights.new()
+var _vehicle_sounds := VehicleSounds.new()
+var _walker_sounds := WalkerSounds.new()
 
 var debug_mesh_instance: MeshInstance3D
 var debug_mesh: ImmediateMesh
@@ -185,6 +189,8 @@ func _ready():
 
 	# --- Car MultiMeshes (Civilians) ---
 	add_child(_headlights)
+	add_child(_vehicle_sounds)
+	add_child(_walker_sounds)
 	_attach_shadow_casters()
 
 	debug_mesh_instance = MeshInstance3D.new()
@@ -214,6 +220,10 @@ func _notification(what: int) -> void:
 	# A renderer that never entered the tree (tests) never parented its headlight pool.
 	if what == NOTIFICATION_PREDELETE and _headlights.get_parent() == null:
 		_headlights.free()
+	if what == NOTIFICATION_PREDELETE and _vehicle_sounds.get_parent() == null:
+		_vehicle_sounds.free()
+	if what == NOTIFICATION_PREDELETE and _walker_sounds.get_parent() == null:
+		_walker_sounds.free()
 
 func _process(delta):
 	if not PerfDebug.is_enabled():
@@ -293,6 +303,8 @@ func update_swarm(delta: float = 0.0):
 	var assigned_us := Time.get_ticks_usec()
 	_headlights.update(simulation_node, car_buffers)
 	var lit_us := Time.get_ticks_usec()
+	_vehicle_sounds.update(simulation_node, car_buffers)
+	_walker_sounds.update(simulation_node, walker_buffers)
 	_swarm_us[0] = frame_us - start_us
 	_swarm_us[1] = walkers_us - frame_us
 	_swarm_us[2] = assigned_us - walkers_us
@@ -366,6 +378,7 @@ func _follow_vehicle_catalogue(wanted: int) -> void:
 		mmi.queue_free()
 	car_mmis.clear()
 	_headlights.forget_models()
+	_vehicle_sounds.set_models(_vehicles.looks, _vehicles.TIERS)
 	if _casters_attached:
 		_caster_stream().unregister_agent_casters(1)
 

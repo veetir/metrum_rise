@@ -674,7 +674,8 @@ impl SpatialBatches {
             let Some(entry) = allocator.registry.get(&building.asset_id) else {
                 continue;
             };
-            for part in self.assets.get(&building.asset_id).cloned().into_iter().flatten() {
+            let parts = self.assets.get(&building.asset_id).cloned();
+            for part in parts.into_iter().flatten() {
                 rows.extend(super::pack_transform(building_part_pose(
                     Vector2::new(building.center_x, building.center_y),
                     building.support_height_m,
