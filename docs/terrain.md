@@ -29613,7 +29613,8 @@ texture and takes the class from its biome texture.
 The sand (`beach_sand.gdshaderinc`) replaces turf, floor and lake bed colour in the terrain shader,
 inside one branch that ground without a beach never enters:
 
-- The edge is roughened by noise, and the grass thins out over it in tufts.
+- The edge is frayed by noise from metres down to a finger's width (`beach_edge.gdshaderinc`). The grass
+  ends by the same rule a little farther out, so the turf and its tufts break up into the sand together.
 - Three bands by the height over the water beside the point (`beach_waterline`): soaked to about 0.4 m,
   with a film that mirrors a little of the sky, damp to about 0.9 m, then dry. Their edges wander, and
   two faint broken lines mark older water levels. The bands fade out within the last cell that has a wet
@@ -29622,17 +29623,27 @@ inside one branch that ground without a beach never enters:
   and tinted like weak tea down to 3.4 m (`water_beach_share` in `water.gdshader`), from a third layer
   of `get_water_plant_grid`, `sand`, which `water_plant_tint.gd` publishes as `water_sand_map`. Water
   deeper than that reads nothing more, and other lakes keep their colour.
-- Moist and bleached patches about 10 m across; tone at about 25 m, 4 m and 0.6 m, grains at 5 and 2 cm; each lattice is turned against the others, so
-  nothing repeats, and each scale goes before it is finer than a pixel.
-- Rounded hollows about 0.5 and 0.2 m across with soft ridges between them, on swells of 2 m, tilt the normal. The
-  ground's soft sun term keeps at least 0.82 of the light on any slope and hid them, so `light()` scales
-  the sand's by how each dent faces the sun against flat sand (0.55 to 1.30): soft at noon, raking when
-  the sun is low. That term also counts the ground's albedo twice; sand takes only its brightness the
-  second time, or a low sun turned it orange. They
-  stand in dry sand only, more in some parts than others, and fade at 40 to 80 m into slightly darker
-  sand.
+- Moist and bleached patches about 10 m across, and tone at about 25 m, 4 m and 0.6 m; each lattice is
+  turned against the others, so nothing repeats. The grain is drawn at the pixel's own size, two
+  octaves handed over by distance down to 6 mm, so it stays sharp close by and never shimmers.
+- Trodden relief: overlapping hollows about 0.6 and 0.3 m across and up to 5 cm deep with low rims,
+  crumbs of 13 cm, clods of 4 cm close by, and wind ripples 16 cm apart where fewer feet go. They tilt the normal. The ground's
+  soft sun term keeps at least 0.82 of the light on any slope and hid them, so `light()` scales the
+  sand's by how each slope faces the sun against flat sand (0 to 2.2): soft at noon, raking when the sun
+  is low. That term also counts the ground's albedo twice; sand takes only its brightness the second
+  time, or a low sun turned it orange. The relief stands in dry sand only, more in some parts than
+  others, and goes as a pixel grows from 3 to 10 cm, into slightly darker sand.
+- Cost: no texture read more than the beach's share and its waterline; the work of about twelve noise
+  reads a pixel close by and four in the distance, and five more along the edge and under the water.
 
-Left out so far: shaping the ground into a beach's gentle slope, and the litter, stones and tufts.
+The litter (`beach_litter.gd`, `get_beach_litter`): pebbles (the pack's reduced shore stone, scaled
+down), twigs, pine cones and scraps of straw, needles and leaves, as real models. They gather along the
+two old water lines, by the shader's own noise, and in the grass edge; a few pebbles lie between. One
+MultiMesh a kind holds all within 45 m of the camera, thinning from 26 m, so a beach in view costs at
+most four draws, without shadows. They take the open ground's ambient under a cloud, as the sand does. The pieces keep 1 m off roads and stand on the ground as the
+terrain's triangles draw it.
+
+Left out so far: shaping the ground into a beach's gentle slope, larger stones, and beach plants.
 
 #### Trees by biome (`VEG-03`)
 

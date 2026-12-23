@@ -424,6 +424,7 @@ const float UNDERSTORY_FAR_AMBIENT = 0.348;
 const vec3 LAKE_BED_COLOR = vec3(0.040, 0.041, 0.029);
 const float GRANITE_DRY_ROUGHNESS = 0.69;
 const float LAKE_BED_DEPTH_M = 0.25;
+#include "res://scripts/shaders/beach_edge.gdshaderinc"
 #include "res://scripts/shaders/beach_sand.gdshaderinc"
 
 // One colour per biome class id, in id order (rust/src/simulation/biome.rs).
@@ -1181,7 +1182,7 @@ void fragment() {
 #else
 				vec2 waterline = beach_waterline(var_water_uv, var_world_pos.y);
 #endif
-				BeachSand sand = beach_sand(var_world_pos.xz, waterline, var_view_distance_m,
+				BeachSand sand = beach_sand(var_world_pos.xz, waterline,
 					sqrt(length(ground_dx) * length(ground_dy)));
 				color = mix(color, sand.albedo, beach);
 				turf_tilt = mix(turf_tilt, sand.tilt, beach);
@@ -1575,7 +1576,7 @@ void light() {
 		// Sand is bare, so its dents (VEG-58) take the sun as they face it, about the flat sand's
 		// own light: soft at noon, raking when the sun is low.
 		float sand_lean = dot(var_sand.xy, (INV_VIEW_MATRIX * vec4(LIGHT, 0.0)).xz);
-		soft_facing *= clamp(1.0 + 0.80 * sand_lean / max(facing - sand_lean, 0.22), 0.55, 1.30);
+		soft_facing *= clamp(1.0 + 1.4 * sand_lean / max(facing - sand_lean, 0.30), 0.0, 2.2);
 		// The ground's own albedo is counted twice, here and by the engine, which doubles its hue:
 		// sand turned orange in a low sun. It takes its brightness here and its hue once.
 		vec3 ground_tone = mix(ALBEDO, vec3(dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722))), var_sand.z);
