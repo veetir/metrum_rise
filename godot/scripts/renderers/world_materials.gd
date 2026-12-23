@@ -34,8 +34,10 @@ const ROAD_SHADER := "res://assets/materials/road.gdshader"
 const ROAD_ASPHALT_SHADER := "res://assets/materials/road_asphalt.gdshader"
 const ROAD_MARKING_SHADER := "res://scripts/shaders/road_marking.gdshader"
 const ROAD_PATH_SHADER := "res://assets/materials/road_path.gdshader"
-# Procedural aggregate detail for road_surface_finnish.gdshaderinc: R aggregate, GB slopes, A relief.
+# Procedural aggregate detail for paths and kerbs: R aggregate, GB slopes, A relief.
 const ROAD_AGGREGATE_DETAIL := "res://assets/textures/road/finnish/aggregate_packed.png"
+# Packed stones for road_asphalt.gdshader: R stone tone / 2, GB slopes, A soft tone field.
+const ROAD_ASPHALT_GRAIN := "res://assets/textures/road/finnish/asphalt_grain.png"
 const ROAD_FACE_SHADER := "res://scripts/shaders/road_sidewalk_face.gdshader"
 const LOT_EDGE_SHADER := "res://scripts/shaders/lot_edge.gdshader"
 const CONCRETE_SHADER := "res://assets/materials/concrete.gdshader"
@@ -94,7 +96,7 @@ static func road_asphalt_material() -> ShaderMaterial:
 		_road_asphalt_material = ShaderMaterial.new()
 		_road_asphalt_material.resource_name = "road_asphalt_finnish"
 		_road_asphalt_material.shader = _load_shader(ROAD_ASPHALT_SHADER)
-		_road_asphalt_material.set_shader_parameter("detail_texture", load_texture(ROAD_AGGREGATE_DETAIL))
+		_road_asphalt_material.set_shader_parameter("grain_texture", load_texture(ROAD_ASPHALT_GRAIN))
 	return _road_asphalt_material
 
 static func road_marking_material() -> ShaderMaterial:

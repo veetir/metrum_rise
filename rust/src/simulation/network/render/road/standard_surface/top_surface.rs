@@ -6,7 +6,7 @@
 //! layer with road-space UVs, curb or shoulder to the curb layer, every other band to the
 //! sidewalk layer (the band kind marks footpath asphalt), and curb faces to the
 //! raised-step layer. Node pieces use world UVs throughout, and their carriageway keeps
-//! `road_color`'s zero alpha: junction asphalt has no road space. The triangles are the pieces'
+//! `road_color`'s zero lanes: junction asphalt has no road space. The triangles are the pieces'
 //! own, so queries answer from what renders. A kerbed grass median's top goes to the median
 //! grass layer (`ROAD-80`), a paved one's to the sidewalk layer. Grounded pieces' skirts
 //! (`TERRAIN-07-B`) go to the skirt layer in the curb's colour, and so do a bridge span's
@@ -145,7 +145,7 @@ pub(in crate::simulation::network::render::road) fn emit_piece_surfaces(
             BandKind::Carriageway,
             MeshLayer::Road,
             Uvs::World,
-            road_color(),
+            road_color(graph, node),
         );
         emit_skirts(mesh, piece);
         emit_lining(mesh, piece);
