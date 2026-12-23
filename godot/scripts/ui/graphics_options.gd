@@ -72,7 +72,7 @@ func _build_ui() -> void:
 func _screen_labels() -> Array:
 	return range(DisplayServer.get_screen_count()).map(func(screen: int) -> String:
 		# As the system names it: a Retina screen counts more pixels.
-		var size := Vector2i(DisplayServer.screen_get_size(screen) / DisplayServer.screen_get_scale(screen))
+		var size := Vector2i(DisplayServer.screen_get_size(screen) / GameSettings.pixel_scale(screen))
 		return "%d: %d × %d" % [screen + 1, size.x, size.y])
 
 ## Which installed vegetation pack draws (`VEG-54`), and which one draws now.

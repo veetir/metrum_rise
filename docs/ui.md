@@ -784,7 +784,9 @@ Settings recovery and scaling (`AUDIT-01-F8`) use the default UI scale for NaN/i
 Finite values retain the 0.8–2.0 clamp and 0.05 steps. On top of this setting, the root
 window's `content_scale_factor` follows the screen's backing scale
 (`GameSettings.apply_display_scale()`, re-applied on `dpi_changed`), so 100% is the size the
-OS draws its own interface: 2x on a Retina Mac, 1x where the OS reports no scale. The 3D view
+OS draws its own interface: 2x on a Retina Mac, 1x where the OS reports no scale. macOS counts every
+screen in the finest one's pixels, so a 1080p monitor beside a Retina screen also takes 2x
+(`GameSettings.pixel_scale()`). The 3D view
 keeps rendering at the window's full pixel size, and `Camera3D.unproject_position` and mouse
 positions both use the scaled coordinates. A windowed launch is sized the same way
 (`GameSettings.fit_launch_window()`): the project's 1920x1080 grows by the backing scale and is

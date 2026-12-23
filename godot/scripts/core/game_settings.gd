@@ -276,13 +276,20 @@ static func fit_launch_window() -> void:
 	var wanted := Vector2(
 		ProjectSettings.get_setting("display/window/size/viewport_width"),
 		ProjectSettings.get_setting("display/window/size/viewport_height")
-	) * maxf(1.0, DisplayServer.screen_get_scale(screen))
+	) * pixel_scale(screen)
 	var fit := minf(1.0, LAUNCH_WINDOW_SCREEN_COVERAGE * minf(usable.size.x / wanted.x, usable.size.y / wanted.y))
 	var size := Vector2i((wanted * fit).round())
 	DisplayServer.window_set_size(size)
 	DisplayServer.window_set_position(usable.position + (usable.size - size) / 2)
 
-## Scales all 2D content by the backing scale of the main window's screen (2 on a Retina Mac,
+## Pixels of `screen` for each point of the system's own interface. macOS counts every screen, and
+## the windows on it, in the pixels of the finest one connected: beside a Retina screen a 1080p
+## monitor measures 3840 x 2160, though its own scale is 1.
+static func pixel_scale(screen: int) -> float:
+	return maxf(1.0, DisplayServer.screen_get_max_scale() if OS.get_name() == "macOS"
+		else DisplayServer.screen_get_scale(screen))
+
+## Scales all 2D content by the main window's `pixel_scale` (2 on a Mac with a Retina screen,
 ## 1 elsewhere), so 100% UI scale is the size the OS draws its own interface. The 3D view keeps
 ## rendering at the window's full pixel size. Follows the window onto screens with a different
 ## scale. Benchmark runs keep 1, so the HUD covers the same share of the frame on every machine.
@@ -291,8 +298,8 @@ static func fit_launch_window() -> void:
 ## pending).
 static func apply_display_scale() -> void:
 	var root := (Engine.get_main_loop() as SceneTree).root
-	root.content_scale_factor = 1.0 if _is_benchmark_run() or _is_wayland() else maxf(
-		1.0, DisplayServer.screen_get_scale(DisplayServer.SCREEN_OF_MAIN_WINDOW))
+	root.content_scale_factor = 1.0 if _is_benchmark_run() or _is_wayland() else pixel_scale(
+		DisplayServer.SCREEN_OF_MAIN_WINDOW)
 
 static func _is_wayland() -> bool:
 	return DisplayServer.get_name() == "Wayland"
