@@ -27,6 +27,7 @@ impl SimulationNode {
         enabled_pack_ids: PackedStringArray,
     ) -> GString {
         use crate::nodes::sim::bridge::assets::load_asset_packs;
+        let _pause = crate::debug::HangWatchdogPause::new();
         let mut enabled: Vec<String> = enabled_pack_ids
             .as_slice()
             .iter()

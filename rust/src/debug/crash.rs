@@ -30,6 +30,8 @@ static HANG_DUMP_WRITTEN: AtomicBool = AtomicBool::new(false);
 static WATCHDOG_MONITOR_ACTIVE: AtomicBool = AtomicBool::new(false);
 static WATCHDOG_ABORT_AFTER_DUMP: AtomicBool = AtomicBool::new(false);
 static WATCHDOG_LAST_PROGRESS_MS: AtomicU64 = AtomicU64::new(0);
+/// The slow loads running now; hang detection rests while there is one.
+static WATCHDOG_PAUSES: AtomicU64 = AtomicU64::new(0);
 static WATCHDOG_PROGRESS_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 static WATCHDOG_STATE: OnceLock<Mutex<WatchdogState>> = OnceLock::new();
 
@@ -330,6 +332,28 @@ pub(crate) fn suspend_hang_watchdog() {
     WATCHDOG_MONITOR_ACTIVE.store(false, Ordering::Release);
 }
 
+/// Rests hang detection while it lives: a slow load on the main thread holds the simulation up but
+/// is no hang. Progress recorded meanwhile does not end the rest.
+pub(crate) struct HangWatchdogPause(());
+
+impl HangWatchdogPause {
+    pub(crate) fn new() -> Self {
+        WATCHDOG_PAUSES.fetch_add(1, Ordering::AcqRel);
+        Self(())
+    }
+}
+
+impl Drop for HangWatchdogPause {
+    fn drop(&mut self) {
+        // The time spent loading does not count towards the next hang.
+        if let Some(start) = CRASH_START.get() {
+            let now_ms = start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+            WATCHDOG_LAST_PROGRESS_MS.store(now_ms, Ordering::Release);
+        }
+        WATCHDOG_PAUSES.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// Stops the hang watchdog and joins its thread, so it cannot run once the library unloads.
 /// A later [`init`] may start it again.
 pub(crate) fn shutdown() {
@@ -429,7 +453,9 @@ fn run_hang_watchdog(timeout_ms: u64, stopped: mpsc::Receiver<()>) {
         if WATCHDOG_PROGRESS_SEQUENCE.load(Ordering::Acquire) == 0 {
             continue;
         }
-        if !WATCHDOG_MONITOR_ACTIVE.load(Ordering::Acquire) {
+        if !WATCHDOG_MONITOR_ACTIVE.load(Ordering::Acquire)
+            || WATCHDOG_PAUSES.load(Ordering::Acquire) > 0
+        {
             continue;
         }
         let Some(start) = CRASH_START.get() else {

@@ -103,6 +103,7 @@ impl SimulationNode {
     /// Loads a SQLite snapshot, replaces the live world, and restores its saved orbit camera.
     #[func]
     pub fn load_game(&mut self, path: GString) -> bool {
+        let _pause = crate::debug::HangWatchdogPause::new();
         let result = {
             let mut core = self.lock_core();
             core.load_game_internal(&path.to_string())
