@@ -908,7 +908,8 @@ void fragment() {
 				reflect(to_surface, vec3(0.0, 1.0, 0.0)), var_view_distance_m,
 				second_offset < first_offset, REFLECTION_SPREAD * reflection_sigma);
 			reflected_scene = planar.rgb;
-			reflection_weight = planar.a;
+			reflection_weight = planar.a * clamp((second_offset < first_offset
+				? water_reflection_plane.w : water_reflection_plane.y) - 1.0, 0.0, 1.0);
 		} else if (scene_reflection_fade > 0.0) {
 			reflected_scene = water_reflection(VERTEX, ripple_normal, PROJECTION_MATRIX,
 				INV_PROJECTION_MATRIX, 2.0 * reflection_sigma, reflection_weight);

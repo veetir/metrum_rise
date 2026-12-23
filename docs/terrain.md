@@ -2574,6 +2574,15 @@ refuses it. Far holds are not counted in `held_count`, which means patches waiti
 
 The land looks the same. At 12 km the lakes lose their fine ripple and are slightly darker.
 
+### The lake mirror stops with height (2026-12-23, `RENDER-102`)
+
+At 2.5 km over Kuopio a frame took 41.5 ms, the slowest of the whole zoom range: the lake's mirror
+drew the terrain a second time, 5,400 draws and 15 ms, for a shore's reflection a few pixels deep.
+Each mirror now fades out between 700 m and 1,000 m above its lake and is not drawn above that; the
+water reflects the sky and clouds there, as beyond the vote's 3 km already. The strength is in
+`water_reflection_plane` (1 plus it while the mirror draws). 2.5 km takes 25.5 ms, and the picture
+differs by 0.7 of 255 on average.
+
 ### Each impostor is lit by its own yaw (2026-09-25)
 
 In play a birch changed its lighting as it handed over, from a crown lit on one side to one lit

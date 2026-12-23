@@ -49,6 +49,11 @@ const RESOLUTION_SCALE := 0.5
 const VOTE_COLUMNS := 14
 const VOTE_ROWS := 12
 const VOTE_MAX_DISTANCE_M := 3000.0
+## Camera heights above a lake between which its mirror fades out, and past which it is not drawn
+## (`RENDER-102`). From high up a mirror repeats most of the map's terrain, for a shore's reflection
+## a few pixels deep.
+const FADE_BEGIN_HEIGHT_M := 700.0
+const FADE_END_HEIGHT_M := 1000.0
 # Screen share added around the water's rectangle for rays the ripples bend out of it.
 const CROP_MARGIN := 0.03
 # Screen points (in shares) whose rays' ground the screen rectangle looks about when the hull leaves
@@ -67,7 +72,7 @@ var _simulation: Node
 var _water: Node
 var _sun: DirectionalLight3D
 var _main_environment: Environment
-# One per mirror: [SubViewport, Camera3D, plane height, active].
+# One per mirror: [SubViewport, Camera3D, plane height, active, strength].
 var _mirrors: Array = []
 # The reflection's own world: only the proxies below, never the scene's agents, grass, props or
 # water. Every mirror draws it.
@@ -213,7 +218,7 @@ func _ready() -> void:
 		_fog_effects.append(fog)
 		viewport.add_child(camera)
 		add_child(viewport)
-		_mirrors.append([viewport, camera, 0.0, false])
+		_mirrors.append([viewport, camera, 0.0, false, 1.0])
 	_reflection_sun = DirectionalLight3D.new()
 	_reflection_sun.name = "WaterReflectionKeyLight"
 	_reflection_sun.shadow_enabled = false
@@ -292,10 +297,12 @@ func _update_mirrors() -> void:
 	for index in MIRROR_COUNT:
 		var mirror: Array = _mirrors[index]
 		var level := levels[index]
-		if is_nan(level) or main_camera.global_position.y <= level:
+		var height := main_camera.global_position.y - level
+		if is_nan(level) or height <= 0.0 or height >= FADE_END_HEIGHT_M:
 			_set_active(mirror, false)
 			continue
 		mirror[2] = level + WATER_SURFACE_LIFT_M
+		mirror[4] = 1.0 - smoothstep(FADE_BEGIN_HEIGHT_M, FADE_END_HEIGHT_M, height)
 		var rect_start := Time.get_ticks_usec()
 		var crop := _water_screen_rect(main_camera, mirror[2], index)
 		_rect_us += Time.get_ticks_usec() - rect_start
@@ -322,8 +329,8 @@ func _set_active(mirror: Array, active: bool) -> void:
 
 func _publish_planes() -> void:
 	RenderingServer.global_shader_parameter_set("water_reflection_plane", Vector4(
-		_mirrors[0][2], 1.0 if _mirrors[0][3] else 0.0,
-		_mirrors[1][2], 1.0 if _mirrors[1][3] else 0.0))
+		_mirrors[0][2], 1.0 + _mirrors[0][4] if _mirrors[0][3] else 0.0,
+		_mirrors[1][2], 1.0 + _mirrors[1][4] if _mirrors[1][3] else 0.0))
 
 # Mirrors the main camera through the plane of `slot`, the first or `index`th mirror. The
 # mirrored basis is left-handed; negating its x axis makes it a rotation again, which only flips
