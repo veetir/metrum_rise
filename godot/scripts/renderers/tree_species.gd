@@ -1072,9 +1072,9 @@ static func _apply_detail(material: ShaderMaterial, begin_m: float) -> void:
 ## Ties the canopy shading ramp to the distance trees stop receiving cast shadows. The term
 ## replaces the darkening those shadows stop supplying, so both use one pair of distances.
 ## Every material is built once at startup, so this is not on a per-frame path.
-## Vertical field of view of the player camera, in degrees. Nothing in the project assigns
-## `Camera3D.fov`, so the camera runs on the engine default and this is that value. It feeds the
-## one projection term the wind gate cannot read from a vertex built-in.
+## Vertical field of view of the player camera, in degrees. The camera runs
+## on the engine default, which this is; only a fast drive widens it, by too little to matter here.
+## It feeds the one projection term the wind gate cannot read from a vertex built-in.
 const CAMERA_FOV_DEG := 75.0
 
 ## Supplies the wind gate its projection term. The gate decides how much sway a tree keeps from

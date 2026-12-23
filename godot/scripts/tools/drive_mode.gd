@@ -62,13 +62,13 @@ const TRUCK_SLIDE_GRIP := 6.0
 const ROLLING_DRAG := 1.1
 # The speed a car keeps on soft ground, m/s (get_drive_ground); what is not here is as good as road.
 const GROUND_SPEED_MPS: Dictionary[String, float] = {
-	"verge": 27.0, "kept_lawn": 27.0, "lawn": 25.0, "yard": 25.0, "meadow": 16.0, "beach": 14.0, "clearcut": 9.0,
-	"mesic_forest": 8.0, "herb_rich_forest": 7.0, "dry_heath_forest": 9.0, "rocky_forest": 8.0,
-	"esker": 9.0, "lakeshore": 8.0, "spruce_mire": 5.5, "pine_mire": 5.5, "open_mire": 5.5, "water": 5.5}
+	"verge": 27.0, "kept_lawn": 27.0, "lawn": 25.0, "yard": 25.0, "meadow": 10.0, "beach": 9.0, "clearcut": 5.0,
+	"mesic_forest": 3.0, "herb_rich_forest": 2.7, "dry_heath_forest": 3.3, "rocky_forest": 3.0,
+	"esker": 3.3, "lakeshore": 4.0, "spruce_mire": 2.2, "pine_mire": 2.2, "open_mire": 2.2, "water": 2.2}
 const TRUCK_ON_SOFT := 0.7
 # How fast the wheels sink in or come free, and how hard soft ground brakes a faster car.
 const GROUND_RATE := 5.0
-const GROUND_DRAG := 0.8
+const GROUND_DRAG := 1.1
 # A car deeper than this in another was not driven into it: it came through a waiting one.
 const CAR_DEEPEST_M := 0.9
 # The tightest bend, at low speed.
@@ -157,6 +157,11 @@ const AIM_HEIGHT := 0.9
 const CAMERA_LENGTHS := 1.6
 const CAMERA_PITCH := -0.2
 const CAMERA_CLEARANCE_M := 0.7
+# The view widens with speed: degrees added at the most, between which speeds, and how fast, 1/s.
+const WIDE_DEG := 12.0
+const WIDE_FROM_MPS := 11.0
+const WIDE_AT_MPS := 50.0
+const WIDE_RATE := 2.5
 const NEAR_M := 3.5
 const FAR_M := 40.0
 
@@ -246,6 +251,8 @@ var _obstacles := DriveObstacles.new()
 # What the car rolls on, and the speed it allows.
 var _ground_kind := "road"
 var _ground_speed := INF
+# The camera's own view angle, given back after the drive.
+var _fov_before := 75.0
 var _look_yaw := 0.0
 var _look_pitch := 0.0
 var _camera_yaw := 0.0
@@ -309,6 +316,8 @@ func stop() -> void:
 	_menu.visible = false
 	input_manager._configure_world_camera_policy()
 	var camera := _camera()
+	if camera != null:
+		camera.fov = _fov_before
 	if camera != null and _view_before.size() == 7:
 		camera.set_view_state(PackedFloat32Array([car_position.x, car_position.y, car_position.z,
 			_camera_yaw, _view_before[4], _view_before[5], _view_before[6]]))
@@ -523,6 +532,8 @@ func start(at: Vector3, yaw: float) -> void:
 		input_manager.agent_inspector.end_inspection()
 	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
 	_build()
+	if state != State.DRIVING:
+		_fov_before = camera.fov
 	_view_before = camera.get_view_state()
 	speed = 0.0
 	steer = 0.0
@@ -1023,6 +1034,8 @@ func _follow(delta: float) -> void:
 	var eye := Vector2(pivot.x + sin(yaw) * reach, pivot.z + cos(yaw) * reach)
 	var need := _ground(eye, pivot.y) + CAMERA_CLEARANCE_M - pivot.y
 	pitch = minf(pitch, -asin(clampf(need / _distance, 0.0, 0.95)))
+	var wide := _fov_before + WIDE_DEG * smoothstep(WIDE_FROM_MPS, WIDE_AT_MPS, absf(speed))
+	camera.fov = wide if delta <= 0.0 else lerpf(camera.fov, wide, 1.0 - exp(-WIDE_RATE * delta))
 	camera.terrain_clearance_enabled = false
 	camera.set_view_state(PackedFloat32Array([pivot.x, pivot.y, pivot.z, yaw, pitch, _distance, 0.0]))
 

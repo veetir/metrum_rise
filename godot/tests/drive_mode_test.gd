@@ -140,11 +140,30 @@ func _test_ground(mode: Node3D, ground: Ground) -> void:
 	_drive(mode, 5.0, 1.0)
 	expect(absf(mode.speed - held["meadow"]) < 1.0, "forest soil without trees is a meadow, %s" % mode.speed)
 	expect(held["road"] > held["lawn"] + 5.0 and held["lawn"] > held["meadow"] + 5.0
-		and held["meadow"] > held["mesic_forest"] + 5.0 and held["mesic_forest"] > 4.0,
+		and held["meadow"] > held["mesic_forest"] + 5.0 and held["mesic_forest"] > 2.0,
 		"each softer ground is slower: %s" % held)
 	ground.kind = "road"
 	_drive(mode, 3.0, 1.0)
 	expect(mode.speed > 20.0, "the road gives the speed back, %s" % mode.speed)
+	_test_view(mode)
+
+
+# The view widens with speed and comes back.
+func _test_view(mode: Node3D) -> void:
+	var camera := root.get_viewport().get_camera_3d()
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	var still := camera.fov
+	_drive(mode, 12.0, 1.0)
+	expect(camera.fov > still + 6.0 and camera.fov <= still + mode.WIDE_DEG + 0.01, "speed widens the view, %s to %s" % [still, camera.fov])
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	expect(is_equal_approx(camera.fov, still), "a new drive starts narrow, %s" % camera.fov)
+	_drive(mode, 12.0, 1.0)
+	mode.stop()
+	expect(is_equal_approx(camera.fov, still), "the view is given back, %s" % camera.fov)
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
 
 
 # Other cars are solid, parked or driving; one that drives into a waiting car passes.

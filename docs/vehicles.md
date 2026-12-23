@@ -1537,9 +1537,10 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
 - **Other cars** are solid where they are drawn, driving and parked, read once a frame from the
   renderers' own rows. A knock counts the speed between the two; the other car keeps its lane.
 - **Ground.** Off the road the car keeps less speed (`get_drive_ground`, `GROUND_SPEED_MPS`): about
-  95 km/h on a lawn, a yard's grass or a verge, 60 in a meadow, 50 on a beach, 25 to 30 among a forest's trees and 20 in a
-  mire;
-  a truck 0.7 of that. Roads and paving slow nothing.
+  95 km/h on a lawn, a yard's grass or a verge, 35 in a meadow, 30 on a beach, 10 among a forest's
+  trees and 8 in a mire; a truck 0.7 of that. Roads and paving slow nothing.
+- **View.** The camera's view angle widens with speed, by nothing below 40 km/h and 12 degrees at
+  180 (`WIDE_DEG`), and is given back after the drive.
 - **Drawing.** The car is one instance of the catalogue's nearest tier with the body shader's own
   per-car data, so its wheels steer and roll and its lamps, brake lights and indicators work as
   they do on traffic.
