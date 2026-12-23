@@ -2554,6 +2554,25 @@ less trees, from 7 km straight down (9 km at 46 degrees is within a level of the
 Before and after use separate captures of the trees. Overcast is slightly worse in red and green: the
 drawn crowns answer the sun more than the ground's diffuse does, so one albedo cannot meet both.
 
+### High above the map the backdrop draws all of it (2026-12-23, `RENDER-101`)
+
+Zoomed out, Kuopio took 38 ms a frame at the player's settings. The GPU was the limit, not the
+render thread (1-4 ms), and half the resolution saved 1.4 ms: the cost was the map's 1,296 patch
+draws (25 ms) and their water (6 ms). Above a camera height of 10,500 m every resident patch is
+now held as one whose water waits is (`TERRAIN-58`), its backdrop cell draws, and the water layer is
+hidden; below 9,500 m the patches return. It is one height for the whole map, so no ring of coarser
+ground shows in a view. A block that cannot draw its cells, or a stream without a graded book,
+refuses it. Far holds are not counted in `held_count`, which means patches waiting for water.
+
+| Camera distance | before | after |
+|---|---|---|
+| 12 km | 35.5 ms | 17.5 ms |
+| 20 km | 38.0 ms | 14.9 ms |
+| 45 km | 37.9 ms | 12.7 ms |
+| 45 km, sunset | 44.2 ms | 14.1 ms |
+
+The land looks the same. At 12 km the lakes lose their fine ripple and are slightly darker.
+
 ### Each impostor is lit by its own yaw (2026-09-25)
 
 In play a birch changed its lighting as it handed over, from a crown lit on one side to one lit

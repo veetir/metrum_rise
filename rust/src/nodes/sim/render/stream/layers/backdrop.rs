@@ -763,6 +763,12 @@ impl BackdropLayer {
         self.cells.set_holds_on(on);
     }
 
+    /// Draws the whole map from its cells, when it can; returns whether it does (`RENDER-101`).
+    /// `O(patches)` on a change.
+    pub(crate) fn set_far(&mut self, far: bool) -> bool {
+        self.cells.set_far(far)
+    }
+
     /// The water layer showed (with its answer) or hid patch `key`'s water (`TERRAIN-58`). `O(1)`.
     pub(crate) fn set_water_shown(&mut self, key: PatchKey, shown: bool, state: Option<WaterState>) {
         self.cells.set_water_shown(key, shown, state);

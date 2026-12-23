@@ -65,6 +65,8 @@ const WATER_DRY: u8 = 8;
 const WATER_MESH: u8 = 16;
 // The patch's own draw is held (as last sent to the graded book).
 const HELD: u8 = 32;
+// It is held because its water does not draw (not because the view is far, `RENDER-101`).
+const WAITS: u8 = 64;
 
 // Whether a patch's water draws, by its state bits: dry, or shown holding a mesh.
 fn water_draws(state: u8) -> bool {
@@ -108,6 +110,9 @@ pub(crate) struct Cells {
     // material and its three textures), as the last flush found it.
     holds_on: bool,
     ready: Vec<bool>,
+    // The whole map draws its cells (`RENDER-101`): the view is so high that a patch's finer
+    // ground is below a pixel, and a draw a patch costs far more than a draw a block.
+    far: bool,
     // The holds changed since the last take, in order, and the patches held now.
     hold_news: Vec<(PatchKey, bool)>,
     held: usize,
@@ -174,6 +179,20 @@ impl Cells {
         self.touch_all();
     }
 
+    /// Draws the whole map from its cells (`far`), or its resident patches again (`RENDER-101`).
+    /// Refused, and off, while a block cannot draw its cells or no graded book holds the
+    /// patches' own draws. Returns whether it is on. `O(patches)` on a change.
+    pub(crate) fn set_far(&mut self, far: bool) -> bool {
+        let far = far && self.holds_on && !self.ready.is_empty() && self.ready.iter().all(|&r| r);
+        if self.far != far {
+            self.far = far;
+            for index in 0..self.states.len() {
+                self.update(index);
+            }
+        }
+        far
+    }
+
     /// Whether patches can be held (`TERRAIN-58`): a water layer follows the terrain and a graded
     /// book holds the patch's own draw. Off, no patch is held (a held one is let go). `O(patches)`
     /// on a change, which comes with a world or a renderer.
@@ -235,7 +254,7 @@ impl Cells {
         self.hold_news.drain(..)
     }
 
-    /// Patches held now (`TERRAIN-58`). `O(1)`.
+    /// Patches held now for their water (`TERRAIN-58`). `O(1)`.
     pub(crate) fn held_count(&self) -> usize {
         self.held
     }
@@ -287,14 +306,19 @@ impl Cells {
         let state = self.states[index];
         let water_draws = water_draws(state);
         let (block, local) = self.place(index);
-        let hold = self.holds_on && state & RESIDENT != 0 && !water_draws && self.ready[block];
-        if hold != (state & HELD != 0) {
-            self.put(index, HELD, hold);
-            if hold {
+        let can_hold = self.holds_on && state & RESIDENT != 0 && self.ready[block];
+        let waits = can_hold && !water_draws;
+        let hold = waits || (can_hold && self.far);
+        if waits != (state & WAITS != 0) {
+            self.put(index, WAITS, waits);
+            if waits {
                 self.held += 1;
             } else {
                 self.held -= 1;
             }
+        }
+        if hold != (state & HELD != 0) {
+            self.put(index, HELD, hold);
             let key = self.key(block, local);
             self.hold_news.push((key, hold));
         }

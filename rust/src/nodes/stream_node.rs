@@ -187,6 +187,8 @@ pub struct StreamNode {
     // and its textures.
     backdrop: Option<BackdropSpawner>,
     backdrop_layer: BackdropLayer,
+    // The whole map draws from the backdrop's cells (`RENDER-101`).
+    far_map: bool,
     // The backdrop's own backend (`TERRAIN-41` D2): its textures, its cells and the one-mesh,
     // three-parameter catalogue they draw with, apart from the vegetation's catalogue (which
     // `set_vegetation_catalogue` replaces whole). Made by `set_backdrop_drawing`.
@@ -302,6 +304,7 @@ impl INode for StreamNode {
             graded: None,
             backdrop: None,
             backdrop_layer: BackdropLayer::default(),
+            far_map: false,
             backdrop_backend: None,
         }
     }
@@ -2481,6 +2484,18 @@ impl StreamNode {
                 );
             }
         }
+        // High above the map every patch draws its cell (`RENDER-101`): the switch is one height
+        // for the whole map, so no ring of coarser ground shows in a view. The cells draw their
+        // own flat water, so the water's patches are hidden with the ground's.
+        let height = self.view.map_or(0.0, |view| view.eye[1]);
+        let limit = if self.far_map { FAR_MAP_OFF_M } else { FAR_MAP_ON_M };
+        let far = self.backdrop_layer.set_far(height > limit);
+        if far != self.far_map {
+            self.far_map = far;
+            if let Some(water) = self.water_scripts.as_mut() {
+                water.set("visible", &(!far).to_variant());
+            }
+        }
         self.backdrop_layer
             .flush(backend, [PATCH_LOW_M, PATCH_HIGH_M]);
         // The holds that changed (`TERRAIN-58`): a patch held for its water draws nothing of its
@@ -3066,6 +3081,10 @@ fn product_from_dictionary(data: &VarDictionary) -> Option<VegetationProduct> {
     ))
 }
 
+// Camera height, metres, above which the whole map draws from the backdrop's cells, and below which
+// it draws its patches again (`RENDER-101`).
+const FAR_MAP_ON_M: f32 = 10_500.0;
+const FAR_MAP_OFF_M: f32 = 9_500.0;
 // The post-load window's longest life outside the load's hold, seconds (AUDIT-stream-2 finding
 // 5): a load settles its patches in 0.6-8.5 s (Kuopio, 100k); a camera that never lets them
 // settle no longer keeps their own budget for the session.
