@@ -138,41 +138,58 @@ def engine(rpm, load, cylinders, diesel=False, seconds=3.0, seed=1):
         y *= 1 + idle*(0.21*lope + 0.08*np.tanh(surge))
         return circle(y, high(f, 38)*low(f, 850+330*load, 3))
 
-    # Each cylinder has its own strength and timing, the same every cycle: the engine's lope.
-    own = 1 + rng.normal(0, 0.07, cylinders)
-    late = rng.normal(0, 0.018, cylinders)
-    drift = slow(rng, n, 5) * 0.05
-    x = np.zeros(n)
-    rise, fall = (0.012, 0.16) if load > 0.5 else (0.035, 0.18)
-    m = int(gap * 2.2)
-    shape = np.arange(m) / gap
-    for i in range(fires):
-        at = (i + late[i % cylinders] + rng.normal(0, 0.012 if load > 0.5 else 0.03)) * gap
-        start = int(np.floor(at))
-        s = shape - (at - start) / gap
-        pulse = np.where(s > 0, (1 - np.exp(-np.maximum(s, 0) / rise)) * np.exp(-np.maximum(s, 0) / fall), 0)
-        size = own[i % cylinders] * (1 + rng.normal(0, 0.05 if load > 0.5 else 0.16))
-        x[(start + np.arange(m)) % n] += pulse * size
-    x *= 1 + drift
-    x -= x.mean()
-    x /= x.std()
+    # Pressure at the manifold, followed by the slower exhaust discharge.
     f = freqs(n)
-    puff = np.maximum(circle(x, low(f, rpm / 60 * cylinders, 1)), 0)
-    body = pipe(f, 2.6, 0.55, 700) * peak_at(f, 95, 1.6, 2.4) * peak_at(f, 310, 2.0, 1.9) * low(f, 1500 + 700 * load, 1)
-    y = circle(x, body * high(f, 45))
-    y /= y.std()
-    # The rasp of a hard-working exhaust.
-    drive = 0.6 + 1.5 * load
-    y = np.tanh(y * drive + 0.22 * load) + 0.25 * y
-    # Gas rushing with every pulse, the intake's growl, and valves and gears.
-    hiss = circle(noise(rng, n), peak_at(f, 900, 0.8, 3) * high(f, 300) * low(f, 4200, 2))
-    hiss = hiss / hiss.std() * puff
-    roar = circle(noise(rng, n), high(f, 150) * low(f, 650, 2) * peak_at(f, 330, 2, 3))
-    roar = roar / roar.std() * (0.6 + 0.4 * puff)
-    y = y + hiss * (0.12 + 0.20 * load) + roar * (0.14 + 0.24 * load)
-    knock = circle(noise(rng, n), peak_at(f, 1500, 3, 6) * high(f, 700) * low(f, 3500, 2))
-    y += knock / knock.std() * np.maximum(x, 0) ** 2 * (0.16 + 0.1 * load)
-    return circle(y, high(f, 38) * low(f, 7000, 2))
+    rev = np.clip((rpm - 600) / 1700, 0, 1)
+    brake = rev * (1 - load)
+
+    def unit(v):
+        return (v - v.mean()) / (v.std() + 1e-10)
+
+    def band(lo, hi):
+        return unit(circle(noise(rng, n), high(f, lo) * low(f, hi, 3)))
+
+    swing = unit(slow(rng, n, 5))
+    swell = unit(slow(rng, n, 3))
+    pressure = np.zeros(n)
+    case = np.zeros(n)
+    jet = np.zeros(n)
+    j = np.arange(int(.065 * SR))
+    for i in range(fires):
+        c = i % cylinders
+        k = int(i * gap) % n
+        lag = (0, .018, -.012, .012, -.018, .008)[c]
+        at = gap * (i + lag + .055 * swing[k] + rng.normal(0, .014))
+        start = int(np.floor(at))
+        idx = (start + j) % n
+        t = np.maximum(0, (j - (at - start)) / SR)
+        size = (1.22, .86, .97, 1.14, .92, .89)[c]
+        size *= 1 + rng.normal(0, .085 + .07 * brake) + .065 * swell[k]
+        size *= 1 + (-1)**i * (.13 + .16 * rev + .12 * brake)
+        u = t / ((.00265 - .00135 * rev) * rng.uniform(.91, 1.09))
+        pressure[idx] += size * u**1.6 * np.exp(-u)
+        jet[idx] += size * u * np.exp(-1.35 * u)
+        # Warm impact of combustion through the casting.
+        w = 2 * np.pi * t * rng.uniform(.94, 1.06)
+        case[idx] += size * (1 - np.exp(-t / .0008)) * np.exp(-t / .006) * (
+            np.sin(222 * w) + .52 * np.sin(362 * w) + .22 * np.sin(553 * w))
+
+    bass = unit(circle(pressure, high(f, 26) * low(f, 123, 2)
+                       * peak_at(f, 73, 1.2, 1.85)))
+    manifold = unit(circle(pressure, high(f, 108) * low(f, 465, 2)
+                           * peak_at(f, 195, 1.1, 1.65)))
+    y = .78 * bass + (.43 + .19 * load) * manifold
+    y += (.25 - .09 * rev) * unit(case)
+    y = .68 * y + .42 * np.tanh(.95 * y)
+    puff = jet / np.sqrt(np.mean(jet**2))
+    y += (.17 + .085 * load) * band(95, 335) * (.36 + .64 * puff)
+    y += (.108 + .05 * load + .035 * brake) * band(265, 735) * puff
+    y += (.022 + .029 * load) * band(600, 1500) * (1 + .11 * swell)
+    if load:
+        sigh = unit(circle(noise(rng, n), np.exp(-.5 * ((f - 720 - 270 * rev) / 56)**2)))
+        y += (.006 + .012 * rev) * sigh * (1 + .16 * swing)
+    return circle(y, high(f, 25) * low(f, 1650, 3))
+
 
 
 def screech(seed, seconds=5.0):
