@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## Drive mode's taxi (docs/vehicles.md "Taxi"): who waves, getting in, the way, the pay, and whom the
+## Drive mode's taxi (docs/vehicles.md "Jobs"): who waves, getting in, the way, the pay, and whom the
 ## simulation is told not to draw.
 extends SceneTree
 
@@ -17,13 +17,21 @@ class City extends Node:
 	var routes := 0
 	func fare(id: int, x: float) -> Dictionary:
 		var row := PackedFloat32Array([1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 5, 0.2, 0.4, 0, 0])
-		return {"id": id, "door": Vector3(400, 0, 8), "stop": Vector3(x, 0, 2), "type": 0, "row": row,
+		return {"id": id, "way": PackedVector3Array([Vector3(400, 0, 6), Vector3(404, 0, 6), Vector3(404, 0, 20)]), "stop": Vector3(x, 0, 2), "type": 0, "row": row,
 			"place": "Small Barber 1", "home": ""}
 	func get_taxi_fares(_near: Vector3, _radius: float, _trip: float, _most: int) -> Variant:
 		return false if busy else [fare(1, 40.0), fare(2, 45.0), fare(3, 130.0)]
 	func get_taxi_route(from: Vector3, _to: Vector3) -> Variant:
 		routes += 1
 		return {"length_m": 400.0 - from.x, "points": PackedVector3Array([from, Vector3(400, 0, 2)])}
+	func get_delivery_places(_near: Vector3, _radius: float, _most: int) -> Variant:
+		if busy:
+			return false
+		var at := func(id: int, zone: String, place: String, x: float) -> Dictionary:
+			return {"id": id, "zone": zone, "place": place, "stop": Vector3(x, 0, 2),
+				"way": PackedVector3Array([Vector3(x, 0, 6), Vector3(x, 0, 12)])}
+		return [at.call(10, "residential", "House 2", 900.0), at.call(11, "commercial", "Kiosk 1", 300.0),
+			at.call(12, "commercial", "Small Barber 1", 320.0), at.call(13, "industrial", "Steel Mill", -500.0)]
 	func set_taxi_riders(ids: PackedInt64Array) -> Variant:
 		if busy:
 			return false
@@ -67,6 +75,38 @@ func _test_drift() -> void:
 	expect(landed.size() == 2, "sliding to a stop lands it at once")
 
 
+func _test_phone(taxi: DriveTaxi) -> void:
+	taxi._offers_s = INF
+	taxi.advance(0.1, Vector3(40, 0, 60), 10.0)
+	var phone: Control = taxi._phone
+	var kinds: Array = phone.offers.map(func(offer: Dictionary) -> String: return offer["kind"])
+	expect(kinds == ["food", "goods"], "food from the kiosk and goods from the mill: %s" % [kinds])
+	var before := taxi.earned
+	taxi.toggle_phone()
+	taxi.phone_press()
+	expect(taxi.state == DriveTaxi.State.FETCHING and not taxi.phone_open(), "a job is taken")
+	expect(taxi._waving.is_empty(), "nobody waves meanwhile")
+	taxi.advance(1.0, Vector3(300, 0, 2), 0.0)
+	taxi.advance(1.0, Vector3(400, 0, 2), 0.0)
+	expect(taxi.state == DriveTaxi.State.RIDING and taxi._customer != null, "the food is in and awaited")
+	expect(taxi.rider == null and taxi._customer.at.x == 900.0, "at the customer's kerb")
+	taxi._clear_path()
+	taxi._path = PackedVector3Array([Vector3(890, 0, 2), Vector3(900, 0, 2)])
+	taxi._along = PackedFloat32Array([0.0, 10.0])
+	taxi.advance(1.0, Vector3(900, 0, 2), 0.0)
+	expect(taxi.earned > before and taxi._customer == null, "it is paid for")
+	taxi.toggle_phone()
+	while phone._at < phone._rows():
+		taxi.phone_step(1)
+	taxi.phone_press()
+	expect(taxi.state == DriveTaxi.State.OFF and taxi._waving.is_empty(), "the switch turns all of it off")
+	taxi.advance(1.0, Vector3.ZERO, 10.0)
+	expect(taxi._waving.is_empty() and phone._rows() == 0, "and nobody waves")
+	taxi.phone_press()
+	expect(taxi.state == DriveTaxi.State.LOOKING, "and on again")
+	taxi.toggle_phone()
+
+
 func _run() -> void:
 	var city := City.new()
 	var taxi := DriveTaxi.new()
@@ -106,6 +146,15 @@ func _run() -> void:
 	expect(taxi.earned >= DriveTaxi.FARE and taxi.earned <= DriveTaxi.FARE * DriveTaxi.MOST_TIMES, "arriving pays")
 	expect(not taxi._path_mesh.visible and taxi._leaving.size() == 1, "the passenger walks off")
 
+	var walker: DriveTaxi.Person = taxi._leaving[0]
+	var off := 0.0
+	while not taxi._leaving.is_empty() and off < 60.0:
+		taxi._process(0.1)
+		off += 0.1
+		if walker.at.z > 6.2:
+			expect(absf(walker.at.x - 404.0) < 0.3, "they keep to the way to the door")
+	expect(off < 20.0, "they get there")
+	taxi._told = false
 	taxi._process(0.1)
 	expect(city.riders.has(1), "whoever still walks in the simulation stays undrawn")
 	city.walking = PackedInt64Array([3])
@@ -139,6 +188,7 @@ func _run() -> void:
 	taxi.rider = null
 	taxi.state = DriveTaxi.State.LOOKING
 	_test_drift()
+	_test_phone(taxi)
 	expect(not taxi.let_out(), "there is nobody to let out")
 	taxi.end()
 	taxi._process(0.1)

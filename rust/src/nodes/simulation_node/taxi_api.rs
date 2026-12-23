@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The taxi of drive mode (`docs/vehicles.md` "Taxi"): who could be driven, the road there, and
+//! The taxi of drive mode (`docs/vehicles.md` "Jobs"): who could be driven, the road there, and
 //! hiding who sits in the car.
 //!
 //! It only reads the simulation. A passenger keeps walking to their destination in it, undrawn.
 //! Every call answers `false` while the simulation thread holds the core, so a frame never waits.
 
 use super::*;
+use crate::simulation::buildings::allocator::Building;
 use crate::simulation::economy::agents::{
     MODE_WALK, TRANSIT_IN_BUILDING, TRANSIT_NETWORK, transit_is_visible,
 };
@@ -28,8 +29,8 @@ impl SimulationNode {
     /// Up to `max_count` people within `radius_m` of `near` with at least `min_trip_m` to go as the
     /// crow flies: first those walking somewhere, then those at home or work who could go to the
     /// other, placed on the pavement before their door; each nearest first: `id` (the render ID),
-    /// `door` (their destination's), `place` (its asset's name), `home` (`own`, `other` or empty: a
-    /// home, and theirs), `stop` (the lane beside them), and to draw them `type` (the walker bucket)
+    /// `way` (from the kerb at their destination to its door, the way its walkers take), `place` (its
+    /// asset's name), `home` (`own`, `other` or empty: a home, and theirs), `stop` (the lane beside them), and to draw them `type` (the walker bucket)
     /// and `row` (its 16 floats).
     /// `O(agents)`, for a few calls a second.
     #[func]
@@ -47,7 +48,7 @@ impl SimulationNode {
         let agents = &core.agents;
         let door_of = |building: usize| Some(core.allocator.entrances.get(building)?.door_pos);
         let near = Vector2::new(near.x, near.z);
-        let mut found: Vec<(bool, f32, usize, Vector2, usize)> = (0..agents.len())
+        let mut found: Vec<(bool, f32, usize, usize)> = (0..agents.len())
             .filter_map(|i| {
                 let inside = agents.transit[i] == TRANSIT_IN_BUILDING;
                 let (at, door, to) = if inside {
@@ -71,18 +72,18 @@ impl SimulationNode {
                 (far <= radius_m
                     && at.distance_to(door) >= min_trip_m
                     && !core.taxi_riders.contains(&(agents.render_id[i] as i64)))
-                .then_some((inside, far, i, door, to))
+                .then_some((inside, far, i, to))
             })
             .collect();
         found.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
         found
             .into_iter()
-            .filter_map(|(inside, _, i, door, to)| {
+            .filter_map(|(inside, _, i, to)| {
                 let (key, mut row) = core.walker_row(i)?;
                 let mut at = Vector3::new(row[3], row[7], row[11]);
                 if inside {
-                    let from = door_of(agents.current_building[i])?;
-                    at = Vector3::new(from.x, 0.0, from.y);
+                    let from = core.allocator.entrances.get(agents.current_building[i])?;
+                    at = Vector3::new(from.curb_pos.x, 0.0, from.curb_pos.y);
                 }
                 let reach_m = if inside {
                     ROAD_REACH_M
@@ -104,11 +105,6 @@ impl SimulationNode {
                     (row[3], row[7], row[11]) = (kerb.x, y, kerb.z);
                 }
                 let building = core.allocator.buildings.get(to)?;
-                let place = core
-                    .allocator
-                    .registry
-                    .get(&building.asset_id)
-                    .map_or("", |entry| entry.manifest.display_name.as_str());
                 let home = if to == agents.home_building[i] {
                     "own"
                 } else if building.zone_type == ZoneType::Residential {
@@ -116,11 +112,10 @@ impl SimulationNode {
                 } else {
                     ""
                 };
-                let door_y = core.get_world_surface_height_internal(door);
                 Some(vdict! {
                     "id": agents.render_id[i] as i64,
-                    "door": Vector3::new(door.x, door_y, door.y),
-                    "place": place,
+                    "way": way_in(&core, to)?,
+                    "place": place_of(&core, building),
                     "home": home,
                     "stop": road.at + aside * (road.edge.width * 0.25),
                     "type": i64::from(key),
@@ -130,6 +125,60 @@ impl SimulationNode {
             .take(usize::try_from(max_count).unwrap_or(0))
             .collect::<Array<VarDictionary>>()
             .to_variant()
+    }
+
+    /// Places within `radius_m` of `near` that goods could go from or to: of the homes lived in, the
+    /// shops and the industry up to `per_zone` each, spread evenly over the distance, nearest first.
+    /// Each has `id` (its index now), `zone` (`residential`, `commercial` or `industrial`), `place`
+    /// (its asset's name), `way` (from the kerb to its door) and `stop` (the lane beside it).
+    /// `O(buildings)`, for when the player asks.
+    #[func]
+    pub fn get_delivery_places(&self, near: Vector3, radius_m: f32, per_zone: i64) -> Variant {
+        let Some(mut core) = self.try_lock_core() else {
+            return false.to_variant();
+        };
+        core.prepare_site_queries();
+        let near = Vector2::new(near.x, near.z);
+        let per_zone = usize::try_from(per_zone).unwrap_or(0);
+        let mut places = Array::<VarDictionary>::new();
+        for (zone, name) in [
+            (ZoneType::Residential, "residential"),
+            (ZoneType::Commercial, "commercial"),
+            (ZoneType::Industrial, "industrial"),
+        ] {
+            let mut found: Vec<(f32, usize)> = core
+                .allocator
+                .buildings
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| b.zone_type == zone && !b.is_under_construction())
+                .filter(|(_, b)| zone != ZoneType::Residential || b.occupancy > 0)
+                .map(|(i, b)| (near.distance_to(Vector2::new(b.center_x, b.center_y)), i))
+                .filter(|(far, _)| *far <= radius_m)
+                .collect();
+            found.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            let count = found.len().min(per_zone);
+            for k in 0..count {
+                let i = found[k * found.len() / count].1;
+                let Some(way) = way_in(&core, i) else {
+                    continue;
+                };
+                let kerb = way[0];
+                let Some(road) = nearest_road(&core.region_graph, kerb, PAVEMENT_REACH_M) else {
+                    continue;
+                };
+                let aside = Vector3::new(kerb.x - road.at.x, 0.0, kerb.z - road.at.z);
+                let aside = aside.try_normalized().unwrap_or(Vector3::ZERO);
+                places.push(&vdict! {
+                    "id": i as i64,
+                    "zone": name,
+                    "place": place_of(&core, &core.allocator.buildings[i]),
+                    "way": way,
+                    "stop": road.at + aside * (road.edge.width * 0.25),
+                });
+            }
+        }
+        places.to_variant()
     }
 
     /// The quickest drive from the road beside `from` to the road beside `to`: `points` in the
@@ -184,6 +233,31 @@ impl SimulationNode {
             .collect::<PackedInt64Array>()
             .to_variant()
     }
+}
+
+// The way walkers take into a building, kerb first and door last, on the ground: its paved way, or
+// the straight line where it has none.
+fn way_in(core: &SimCore, building: usize) -> Option<PackedVector3Array> {
+    let entrance = core.allocator.entrances.get(building)?;
+    if entrance.edge_idx == usize::MAX {
+        return None;
+    }
+    let paved = core.allocator.walk_ways.way(building);
+    let straight = [entrance.door_pos, entrance.curb_pos];
+    let way = if paved.len() > 1 { paved } else { &straight };
+    Some(
+        way.iter()
+            .rev()
+            .map(|&at| Vector3::new(at.x, core.get_world_surface_height_internal(at), at.y))
+            .collect(),
+    )
+}
+
+fn place_of<'a>(core: &'a SimCore, building: &Building) -> &'a str {
+    core.allocator
+        .registry
+        .get(&building.asset_id)
+        .map_or("", |entry| entry.manifest.display_name.as_str())
 }
 
 // `line`, driven along `edge` from its first point, moved to the middle of the right-hand side.

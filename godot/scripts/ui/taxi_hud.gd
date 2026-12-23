@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## The taxi's figures (docs/vehicles.md "Taxi"): at the top who rides, where to, the way left and what
+## The taxi's figures (docs/vehicles.md "Jobs"): at the top who rides, where to, the way left and what
 ## the ride pays; at the top right the money earned; and each payment and tip as it comes in.
 extends Control
 
@@ -31,8 +31,8 @@ func _init() -> void:
 	set_process(false)
 
 
-## Who rides or waves and where to, the metres left (negative: not riding yet), the pay now and its
-## multiplier. An empty name hides the card.
+## Who rides or waves and where to, the metres left (negative: not riding yet), the pay now (0:
+## none yet) and its multiplier. An empty name hides the card.
 func show_ride(person: String, place: String, left_m := -1.0, pay := 0, times := 1.0) -> void:
 	var shown := -1.0 if left_m < 0.0 else snappedf(left_m, 10.0)
 	if [person, place, shown, pay, times] == [_name, _place, _left_m, _pay, _times]:
@@ -102,7 +102,9 @@ func _card(middle: float) -> void:
 	var who := maxf(_width(_name, 18), _width(_place, 27))
 	var width := who + PAD * 2.0
 	if way != "":
-		width += GAP + _width("000 m", 27) + GAP + 34.0 + _width(str(_pay), 27) + 14.0 + _width("×0.0", 22)
+		width += GAP + _width("000 m", 27)
+	if _pay > 0:
+		width += GAP + 34.0 + _width(str(_pay), 27) + 14.0 + _width("×0.0", 22)
 	var box := Rect2(middle - width * 0.5, EDGE, width, CARD_HEIGHT)
 	_shell(box, 1.0)
 	var x := box.position.x + PAD
@@ -112,6 +114,8 @@ func _card(middle: float) -> void:
 		return
 	x += who + GAP
 	_text(Vector2(x, EDGE + 43.0), way, 27, UIStyle.TEXT_PRIMARY)
+	if _pay == 0:
+		return
 	x += _width("000 m", 27) + GAP
 	_coin(Vector2(x, EDGE + CARD_HEIGHT * 0.5), 25.0, 1.0)
 	x += 34.0

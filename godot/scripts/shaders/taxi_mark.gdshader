@@ -1,7 +1,7 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled;
 
-// The taxi's marks on the road (docs/vehicles.md "Taxi"): arrows flowing along the way there, and
+// The taxi's marks on the road (docs/vehicles.md "Jobs"): arrows flowing along the way there, and
 // the ring to stop in. UV.x runs across, -1 to 1; UV.y is metres along the way, or for the ring
 // runs -1 to 1 too.
 

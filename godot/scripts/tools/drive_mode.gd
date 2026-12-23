@@ -121,6 +121,9 @@ const MOVE_M := 0.6
 const MARK_SLIP := 0.12
 # A knock at this speed into something solid loses the drift.
 const SPOILING_MPS := 2.0
+# The controller shakes from a knock this fast, fully at the other.
+const SHAKE_FROM_MPS := 1.5
+const SHAKE_FULL_MPS := 16.0
 const MARK_WIDTH_M := 0.22
 const STICK_DEADZONE := 0.15
 # A common USB pad (2563:0575, "PS3/PC Gamepad") that the engine doesn't know on macOS. It is read
@@ -192,6 +195,8 @@ var _stick_held := false
 var _look_back := false
 var _stick_look := false
 var _wait_for_release := false
+# The controller last driven with, or -1 on the keyboard.
+var _pad := -1
 var _roll := 0.0
 var _pitch := 0.0
 var _lean := 0.0
@@ -298,18 +303,23 @@ func _placing_input(event: InputEvent) -> void:
 
 
 func _driving_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		_pad = -1
+	elif event is InputEventJoypadButton or (event is InputEventJoypadMotion and absf(event.axis_value) > 0.5):
+		_pad = event.device
 	if event is InputEventKey and not event.pressed:
 		return
 	if event is InputEventKey and (event.meta_pressed or event.keycode in [KEY_COMMA, KEY_PERIOD]):
 		return
-	if _menu.visible and _menu_input(event):
+	if (_menu.visible or _taxi.phone_open()) and _menu_input(event):
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey:
 		if not event.echo:
 			match event.keycode:
 				KEY_ESCAPE: stop()
-				KEY_C: _menu.visible = true
+				KEY_C: _open_menu(true)
+				KEY_TAB: _open_menu(false)
 				KEY_Q: _indicate(INDICATOR_LEFT)
 				KEY_E: _indicate(INDICATOR_RIGHT)
 				KEY_F: _taxi.let_out()
@@ -318,7 +328,8 @@ func _driving_input(event: InputEvent) -> void:
 			_look_back = event.pressed
 		elif event.pressed:
 			match event.button_index:
-				JOY_BUTTON_Y: _menu.visible = true
+				JOY_BUTTON_Y: _open_menu(true)
+				JOY_BUTTON_LEFT_SHOULDER: _open_menu(false)
 				JOY_BUTTON_START: stop()
 				JOY_BUTTON_B: _taxi.let_out()
 				JOY_BUTTON_DPAD_LEFT: _indicate(INDICATOR_LEFT)
@@ -332,10 +343,12 @@ func _driving_input(event: InputEvent) -> void:
 			_zoom(-1.0)
 		elif _menu.visible and _menu.get_global_rect().has_point(event.position):
 			return
+		elif _taxi.phone_covers(event.position):
+			return
 	elif event is InputEventMouseMotion:
 		if event.button_mask & MOUSE_BUTTON_MASK_MIDDLE:
 			_look_by(-event.relative.x * 0.004, -event.relative.y * 0.003)
-		elif _menu.visible:
+		elif _menu.visible or _taxi.phone_open():
 			return
 	elif event is InputEventPanGesture:
 		_zoom(-event.delta.y)
@@ -346,6 +359,7 @@ func _driving_input(event: InputEvent) -> void:
 
 # The open menu's own keys and buttons; whether `event` was one.
 func _menu_input(event: InputEvent) -> bool:
+	var on_phone: bool = _taxi.phone_open()
 	if event is InputEventJoypadMotion:
 		if event.axis != JOY_AXIS_LEFT_X and event.axis != JOY_AXIS_LEFT_Y:
 			return false
@@ -364,7 +378,13 @@ func _menu_input(event: InputEvent) -> bool:
 			KEY_DOWN, KEY_S: _menu_step(Vector2i.DOWN)
 			KEY_LEFT, KEY_A: _menu_step(Vector2i.LEFT)
 			KEY_RIGHT, KEY_D: _menu_step(Vector2i.RIGHT)
-			KEY_C, KEY_ESCAPE, KEY_ENTER, KEY_KP_ENTER: _menu.visible = event.echo
+			KEY_ENTER, KEY_KP_ENTER when on_phone:
+				if not event.echo:
+					_taxi.phone_press()
+			KEY_TAB, KEY_ESCAPE when on_phone:
+				if not event.echo:
+					_taxi.toggle_phone()
+			KEY_C, KEY_ESCAPE, KEY_ENTER, KEY_KP_ENTER when not on_phone: _menu.visible = event.echo
 			_: return false
 		return true
 	if event is InputEventJoypadButton and event.pressed:
@@ -373,7 +393,11 @@ func _menu_input(event: InputEvent) -> bool:
 			JOY_BUTTON_DPAD_DOWN: _menu_step(Vector2i.DOWN)
 			JOY_BUTTON_DPAD_LEFT: _menu_step(Vector2i.LEFT)
 			JOY_BUTTON_DPAD_RIGHT: _menu_step(Vector2i.RIGHT)
-			JOY_BUTTON_A, JOY_BUTTON_B, JOY_BUTTON_Y:
+			JOY_BUTTON_A when on_phone:
+				_taxi.phone_press()
+				_wait_for_release = true
+			JOY_BUTTON_B, JOY_BUTTON_LEFT_SHOULDER when on_phone: _taxi.toggle_phone()
+			JOY_BUTTON_A, JOY_BUTTON_B, JOY_BUTTON_Y when not on_phone:
 				_menu.visible = false
 				# The closing press must not also be the accelerator.
 				_wait_for_release = event.button_index == JOY_BUTTON_A
@@ -382,8 +406,18 @@ func _menu_input(event: InputEvent) -> bool:
 	return false
 
 
+# Opens the car menu or the phone; only one is up at a time.
+func _open_menu(cars: bool) -> void:
+	_menu.visible = cars
+	if _taxi.phone_open() == cars:
+		_taxi.toggle_phone()
+
+
 func _menu_step(step: Vector2i) -> void:
-	if step.y != 0:
+	if _taxi.phone_open():
+		if step.y != 0:
+			_taxi.phone_step(step.y)
+	elif step.y != 0:
 		_menu.move(step.y)
 	else:
 		_menu.recolour(step.x)
@@ -470,6 +504,7 @@ func start(at: Vector3, yaw: float) -> void:
 	_gears.reset()
 	_sounds.begin()
 	_taxi.end()
+	_taxi.obstacles = _obstacles
 	_taxi.begin(_hud)
 	_fall = 0.0
 	_look_yaw = 0.0
@@ -510,8 +545,8 @@ func _process(delta: float) -> void:
 	var handbrake := false
 	if get_window().has_focus():
 		var pads := Input.get_connected_joypads()
-		# The menu takes the pedals and the stick; the car rolls on meanwhile.
-		if not _menu.visible:
+		# The menu and the phone take the pedals and the stick; the car rolls on meanwhile.
+		if not _menu.visible and not _taxi.phone_open():
 			pedal = _pedal(pads)
 			turn = _turn(pads)
 			handbrake = _handbrake_held(pads)
@@ -723,6 +758,7 @@ func _collide(delta: float) -> bool:
 		if not contact.shape.sign_at.is_empty():
 			_obstacles.knock_over(contact.shape, velocity if absf(speed) > 0.5 else -contact.normal)
 			_sounds.sign_hit()
+			_shake(absf(speed) * 0.4)
 			speed *= 1.0 - SIGN_SPEED_LOSS
 			velocity *= 1.0 - SIGN_SPEED_LOSS
 			continue
@@ -735,6 +771,7 @@ func _collide(delta: float) -> bool:
 		struck = true
 		if contact.shape.is_hedge:
 			_sounds.hedge_hit(-into)
+			_shake(-into * 0.5)
 			if -into > 0.5:
 				_hedge_at = at - normal * radius
 				_hedge_push = -normal * minf(-into * HEDGE_SWAY_M, HEDGE_MOST_M)
@@ -744,6 +781,7 @@ func _collide(delta: float) -> bool:
 				_sounds.fence_hit(-into)
 			else:
 				_sounds.hit(-into)
+			_shake(-into)
 			if -into > SPOILING_MPS:
 				_drift.spoil()
 			_sounds.scrape((velocity - normal * into).length())
@@ -761,6 +799,22 @@ func _collide(delta: float) -> bool:
 			speed = -minf(speed, REVERSE_SPEED_MPS)
 			travel = atan2(velocity.x, velocity.y)
 	return struck
+
+
+# Shakes the controller for a knock at `mps`: a hard one longer and deeper.
+func _shake(mps: float) -> void:
+	if _pad < 0 or mps < SHAKE_FROM_MPS:
+		return
+	var share := clampf(inverse_lerp(SHAKE_FROM_MPS, SHAKE_FULL_MPS, mps), 0.0, 1.0)
+	Input.start_joy_vibration(_pad, lerpf(0.25, 0.8, share), lerpf(0.15, 1.0, share), lerpf(0.12, 0.4, share))
+
+
+# Two short soft pulses for a job done.
+func _shake_paid() -> void:
+	for pulse in 2:
+		if _pad >= 0:
+			Input.start_joy_vibration(_pad, 0.45, 0.15, 0.09)
+		await get_tree().create_timer(0.17).timeout
 
 
 # Shakes the hedge run into: hedge.gdshader leans its leaves by this near the knock.
@@ -974,6 +1028,7 @@ func _build_hud() -> void:
 	_gauge = DriveGauge.new()
 	_hud.add_child(_gauge)
 	_drift.landed.connect(_taxi.drifted)
+	_taxi.paid.connect(_shake_paid)
 	_gauge.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 20)
 	_menu = CarMenu.new()
 	_menu.visible = false

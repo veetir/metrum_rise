@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## Drive mode's taxi (docs/vehicles.md "Taxi"): someone at the kerb waves, the player stops in the
-## ring beside them, drives them where they were walking to and is paid.
+## Drive mode's jobs (docs/vehicles.md "Jobs"): someone at the kerb waves, the player stops in the
+## ring beside them, drives them where they were walking to and is paid. The phone offers rides,
+## food and goods from further away, and turns all of it off.
 ##
 ## The people are real walkers. From the moment one waves they are drawn here instead of by the
 ## agents' renderer, while in the simulation they walk on as if nothing had happened.
@@ -9,9 +10,14 @@ extends Node3D
 
 const TaxiMark := preload("res://scripts/shaders/taxi_mark.gdshader")
 const TaxiHud := preload("res://scripts/ui/taxi_hud.gd")
+const JobPhone := preload("res://scripts/ui/job_phone.gd")
+const GameSettings := preload("res://scripts/core/game_settings.gd")
 const UIStyle := preload("res://scripts/ui/ui_style.gd")
 
-enum State { OFF, LOOKING, BOARDING, RIDING }
+## A job was done and paid.
+signal paid
+
+enum State { OFF, LOOKING, FETCHING, BOARDING, RIDING }
 
 # People are looked for this often and this near, with a trip at least this long.
 const LOOK_S := 0.5
@@ -31,7 +37,18 @@ const STOP_MPS := 1.5
 const STOP_S := 0.2
 const WALK_MPS := 1.7
 const BOARD_S := 0.9
-const LEAVE_S := 7.0
+# Someone walking off is forgotten once the car is this far.
+const LEFT_BEHIND_M := 90.0
+# The phone's jobs: this near, this long at least, made anew after so long or so far.
+const OFFER_M := 1200.0
+const OFFER_TRIP_M := 250.0
+const OFFER_AGE_S := 120.0
+const OFFER_MOVED_M := 500.0
+const PLACES := 14
+# Their pay: this and one more for so many metres.
+const JOB_FARE := 4
+const METRES_A_COIN := 220.0
+const FOOD_WORDS: Array[String] = ["grocery", "kiosk", "grill", "pizz", "kebab", "restaurant", "cafe", "bakery", "food"]
 # How long one stride cycle carries a walker, metres.
 const STRIDE_M := 1.4
 const STAND_PHASE := 0.26
@@ -68,7 +85,9 @@ class Person:
 	var name := ""
 	var place := ""
 	var likes_drifts := false
-	var door := Vector3.ZERO
+	# From the kerb at their destination to its door, and how far along it they are.
+	var way := PackedVector3Array()
+	var on_way := 0
 	var stop := Vector3.ZERO
 	var at := Vector3.ZERO
 	var size := 1.0
@@ -76,7 +95,6 @@ class Person:
 	var look := 0.0
 	var phase := STAND_PHASE
 	var wave := 0.0
-	var left_s := LEAVE_S
 	var figure: MultiMeshInstance3D
 	var marker: MeshInstance3D
 	var ring: MeshInstance3D
@@ -87,7 +105,21 @@ var state := State.OFF
 ## Earned since the game began. The city's treasury does not get it.
 var earned := 0
 var rider: Person
+## What knows the hedges and fences, for someone let out away from a door.
+var obstacles: RefCounted
 
+# The job taken from the phone, or empty for someone who waved.
+var _job := {}
+# Who gets a delivery: waits at their kerb and walks home with it.
+var _customer: Person
+var _who := ""
+var _place := ""
+var _fare := FARE
+var _goal := Vector3.ZERO
+var _phone: JobPhone
+var _offers_at := Vector3.INF
+var _offers_s := INF
+var _peek_due := false
 var _waving: Array[Person] = []
 var _leaving: Array[Person] = []
 # Those still to be left undrawn until their own walk ends, and whether the simulation knows.
@@ -102,6 +134,7 @@ var _way_m := 0.0
 var _drift_points := 0
 var _drift_tip := 0
 var _car := Vector3.ZERO
+var _heading := Vector3.FORWARD
 var _path := PackedVector3Array()
 var _along := PackedFloat32Array()
 var _near := 0
@@ -128,22 +161,80 @@ func begin(hud: CanvasLayer) -> void:
 		_hud = TaxiHud.new()
 		hud.add_child(_hud)
 		_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_phone = JobPhone.new()
+		_phone.is_on = GameSettings.get_value("drive", "jobs", true)
+		hud.add_child(_phone)
+		_phone.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_phone.accepted.connect(_take)
+		_phone.switched.connect(_switch)
+	_offers_s = INF
+	if _phone.is_on:
+		_start()
+
+
+func _start() -> void:
 	_hud.show_total(earned)
 	state = State.LOOKING
 	_look_wait = 0.0
+	_peek_due = true
 	set_process(true)
+
+
+func _switch(on: bool) -> void:
+	GameSettings.set_value("drive", "jobs", on)
+	if on:
+		_start()
+		_peek_due = false
+	else:
+		_stop_work()
+		_hud.show_total(0)
+
+
+func phone_open() -> bool:
+	return _phone != null and _phone.is_open
+
+
+## The phone comes up, or goes away.
+func toggle_phone() -> void:
+	if _phone == null:
+		return
+	if _phone.is_open:
+		_phone.close()
+	else:
+		_phone.open()
+
+
+## The open phone's choice moves, or is taken.
+func phone_step(by: int) -> void:
+	_phone.step(by)
+
+
+func phone_press() -> void:
+	_phone.press()
+
+
+func phone_covers(at: Vector2) -> bool:
+	return _phone != null and _phone.covers(at)
 
 
 ## Closes: everyone is a walker of the city again.
 func end() -> void:
+	if _phone != null:
+		_phone.close()
+	_stop_work()
+
+
+func _stop_work() -> void:
 	if state == State.OFF:
 		return
-	for person: Person in _waving + _leaving + [rider]:
+	for person: Person in _waving + _leaving + [rider, _customer]:
 		if person != null:
 			_forget(person)
 	_waving.clear()
 	_leaving.clear()
 	rider = null
+	_customer = null
+	_job = {}
 	_hidden.clear()
 	_told = false
 	_clear_path()
@@ -152,10 +243,22 @@ func end() -> void:
 	state = State.OFF
 
 
-## The passenger gets out here, unpaid. Whether there was one.
+## The job ends here, unpaid, and a passenger gets out. Whether there was one.
 func let_out() -> bool:
+	if state == State.FETCHING:
+		for person in _waving:
+			_forget(person)
+			_hidden.erase(person.id)
+		_waving.clear()
+		_finish()
+		return true
 	if state != State.RIDING:
 		return false
+	if rider != null:
+		rider.way = PackedVector3Array()
+	if _customer != null:
+		_forget(_customer)
+		_customer = null
 	_drop()
 	return true
 
@@ -164,7 +267,12 @@ func let_out() -> bool:
 func advance(delta: float, car: Vector3, speed: float) -> void:
 	if state == State.OFF:
 		return
+	if car.distance_to(_car) > 0.05 and speed > 1.0:
+		_heading = _car.direction_to(car)
 	_car = car
+	_offers_s += delta
+	if state == State.LOOKING:
+		_make_offers()
 	var goal := Vector3.INF
 	var nearest: Person
 	if state == State.LOOKING:
@@ -175,6 +283,8 @@ func advance(delta: float, car: Vector3, speed: float) -> void:
 				nearest = person
 	elif state == State.RIDING:
 		goal = _ride(delta)
+	elif state == State.FETCHING:
+		goal = _fetch(delta)
 	elif state == State.BOARDING:
 		_board(delta)
 		return
@@ -188,6 +298,8 @@ func advance(delta: float, car: Vector3, speed: float) -> void:
 	_stopped_s = 0.0
 	if state == State.LOOKING:
 		_accept(nearest)
+	elif state == State.FETCHING:
+		_load_up()
 	else:
 		_pay()
 
@@ -207,9 +319,12 @@ func _process(delta: float) -> void:
 		person.marker.position = person.at + Vector3.UP * (2.75 + 0.12 * sin(Time.get_ticks_msec() * 0.004))
 		person.marker.rotation.y += delta * 2.0
 		_draw(person)
+	if _customer != null and state == State.RIDING:
+		_turn_to(_customer, _car)
+		_customer.wave = 1.0 if _customer.at.distance_to(_car) < GREET_M else 0.0
+		_draw(_customer)
 	for person: Person in _leaving.duplicate():
-		person.left_s -= delta
-		if person.left_s <= 0.0 or _walk(person, person.door, WALK_MPS * delta) < 1.0:
+		if _walk_in(person, WALK_MPS * delta) or person.at.distance_to(_car) > LEFT_BEHIND_M:
 			_forget(person)
 			_leaving.erase(person)
 	if state == State.BOARDING and rider != null:
@@ -251,11 +366,10 @@ func _make_person(fare: Dictionary, row: PackedFloat32Array, at: Vector3) -> Per
 	var person := Person.new()
 	person.id = fare["id"]
 	var chance := absi(hash(person.id))
-	var names := WOMEN if int(fare["type"]) >= 2 else MEN
-	person.name = names[chance % names.size()]
-	person.likes_drifts = (chance / names.size()) % DRIFT_FANS == 0
+	person.name = name_of(person.id, fare["type"])
+	person.likes_drifts = (chance / 100) % DRIFT_FANS == 0
 	person.place = place_name(fare["place"], fare["home"])
-	person.door = fare["door"]
+	person.way = fare["way"]
 	person.stop = fare["stop"]
 	person.at = at
 	person.size = Vector3(row[1], row[5], row[9]).length()
@@ -304,6 +418,24 @@ func _walk(person: Person, to: Vector3, step: float) -> float:
 	return Vector2(to.x - person.at.x, to.z - person.at.z).length()
 
 
+# One step along the way to the door; whether they are in. Someone let out elsewhere goes to the
+# roadside and stays there, this side of any hedge or fence.
+func _walk_in(person: Person, step: float) -> bool:
+	if person.on_way < person.way.size():
+		if _walk(person, person.way[person.on_way], step) < 0.15:
+			person.on_way += 1
+		return person.on_way >= person.way.size()
+	if person.way.is_empty() and person.stop != Vector3.INF:
+		var next := person.at.move_toward(person.stop, step)
+		var blocked: bool = obstacles != null \
+			and not obstacles.hit(Vector2(next.x, next.z), 0.3, next.y).is_empty()
+		if blocked or _walk(person, person.stop, step) < 0.15:
+			person.stop = Vector3.INF
+			person.phase = STAND_PHASE
+			_draw(person)
+	return false
+
+
 func _draw(person: Person) -> void:
 	var pose := Basis(Vector3.UP, person.facing).scaled(Vector3.ONE * person.size)
 	person.figure.multimesh.set_instance_transform(0, Transform3D(pose, person.at))
@@ -342,6 +474,7 @@ func _accept(person: Person) -> void:
 	_told = false
 	person.marker.visible = false
 	person.ring.visible = false
+	_fare = _job.get("fare", FARE)
 	_board_s = 0.0
 	state = State.BOARDING
 
@@ -352,12 +485,148 @@ func _board(delta: float) -> void:
 	if left > 1.3 and _board_s < BOARD_S * 2.5:
 		return
 	rider.figure.visible = false
+	_set_off(rider.name, rider.place, rider.way[0])
+
+
+# --- The phone's jobs ------------------------------------------------------------------------
+
+# Makes the phone's list anew when it is old, or was made somewhere else.
+func _make_offers() -> void:
+	if _offers_s < OFFER_AGE_S and _car.distance_to(_offers_at) < OFFER_MOVED_M:
+		return
+	# Not under the player's eyes.
+	if _phone.is_open and _offers_s < INF and not _phone.offers.is_empty():
+		return
+	var places: Variant = simulation_node.get_delivery_places(_car, OFFER_M, PLACES)
+	var callers: Variant = simulation_node.get_taxi_fares(_car, OFFER_M, OFFER_TRIP_M, LOOK_AT_MOST)
+	if places is bool or callers is bool:
+		return
+	_offers_s = 0.0
+	_offers_at = _car
+	var homes: Array = places.filter(func(p: Dictionary) -> bool: return p["zone"] == "residential")
+	var shops: Array = places.filter(func(p: Dictionary) -> bool: return p["zone"] == "commercial")
+	var works: Array = places.filter(func(p: Dictionary) -> bool: return p["zone"] == "industrial")
+	var kitchens := shops.filter(func(p: Dictionary) -> bool: return _sells_food(p["place"]))
+	var list: Array[Dictionary] = []
+	for i in 2:
+		_offer_delivery(list, "food", kitchens, homes)
+	_offer_delivery(list, "goods", works, works + shops)
+	callers = callers.filter(func(fare: Dictionary) -> bool:
+		return fare["stop"].distance_to(_car) > LOOK_M and int(fare["id"]) not in _hidden)
+	if not callers.is_empty():
+		var caller: Dictionary = callers.pick_random()
+		var metres: float = caller["stop"].distance_to(caller["way"][0]) * 1.3
+		list.append({"kind": "taxi", "title": name_of(caller["id"], caller["type"]),
+			"detail": "to " + _mid_line(place_name(caller["place"], caller["home"])),
+			"way": distance_text(metres), "fare": _job_fare(metres), "from": caller["stop"], "caller": caller})
+	_phone.show_offers(list)
+	if _peek_due:
+		_peek_due = false
+		_phone.peek()
+
+
+# Adds a delivery between two places far enough apart, if there is one not listed yet.
+func _offer_delivery(list: Array[Dictionary], kind: String, froms: Array, tos: Array) -> void:
+	for _try in 12:
+		if froms.is_empty() or tos.is_empty():
+			return
+		var from: Dictionary = froms.pick_random()
+		var to: Dictionary = tos.pick_random()
+		var metres: float = from["stop"].distance_to(to["stop"]) * 1.3
+		if from["id"] == to["id"] or metres < OFFER_TRIP_M \
+				or list.any(func(offer: Dictionary) -> bool: return offer.get("to", {}).get("id") == to["id"]):
+			continue
+		var place := place_name(to["place"], "")
+		if kind == "food":
+			place = name_of(to["id"], to["id"] % 4) + "'s home"
+		list.append({"kind": kind, "title": place_name(from["place"], ""), "detail": "to " + place,
+			"way": distance_text(metres), "fare": _job_fare(metres), "from": from["stop"], "to": to,
+			"place": place})
+		return
+
+
+static func _sells_food(place: String) -> bool:
+	return FOOD_WORDS.any(func(word: String) -> bool: return place.to_lower().contains(word))
+
+
+static func _job_fare(metres: float) -> int:
+	return JOB_FARE + roundi(metres / METRES_A_COIN)
+
+
+static func _mid_line(place: String) -> String:
+	return place.to_lower() if place in ["Home", "A friend's home", "Across town"] else place
+
+
+static func distance_text(metres: float) -> String:
+	return "%d m" % roundi(snappedf(metres, 10.0)) if metres < 995.0 else "%.1f km" % (metres / 1000.0)
+
+
+## The name someone keeps by their number; walker bodies 2 and 3 are women's.
+static func name_of(id: int, type: int) -> String:
+	var names := WOMEN if type >= 2 else MEN
+	return names[absi(hash(id)) % names.size()]
+
+
+# Takes `offer`: whoever waved is let be, and the way leads to where it starts.
+func _take(offer: Dictionary) -> void:
+	if state == State.BOARDING:
+		return
+	if state != State.LOOKING:
+		let_out()
+	for person in _waving:
+		_forget(person)
+		_hidden.erase(person.id)
+	_waving.clear()
+	_job = offer
+	_phone.show_offers(_phone.offers.filter(func(other: Dictionary) -> bool: return other != offer))
+	if offer.has("caller"):
+		var fare: Dictionary = offer["caller"]
+		var row: PackedFloat32Array = fare["row"]
+		_waving.append(_make_person(fare, row, Vector3(row[3], row[7], row[11])))
+		_hidden.append(int(fare["id"]))
+	_told = false
+	_goal = offer["from"]
+	_ask_wait = 0.0
+	_clear_path()
+	state = State.FETCHING
+
+
+# On the way to where the job starts; the place to stop.
+func _fetch(delta: float) -> Vector3:
+	var left := _follow(delta)
+	_hud.show_ride("Pick up", _job["title"], left, 0, 1.0)
+	return _path[-1] if _path.size() > 1 else _goal
+
+
+func _load_up() -> void:
+	if _job.has("caller"):
+		_accept(_waving[0])
+		return
+	_fare = _job["fare"]
+	var to: Dictionary = _job["to"]
+	if _job["kind"] == "food":
+		var type: int = to["id"] % 4
+		var at: Vector3 = to["way"][0]
+		var look := fposmod(absf(hash(to["id"])) / 1000.0, 1.0)
+		var row := PackedFloat32Array([1, 0, 0, at.x, 0, 1, 0, at.y, 0, 0, 1, at.z, 0, look, 0, 0])
+		_customer = _make_person({"id": to["id"], "type": type, "way": to["way"], "stop": to["stop"],
+			"place": "", "home": ""}, row, at)
+		_customer.marker.visible = false
+		_customer.ring.visible = false
+	_set_off(_job["title"], _job["place"], to["way"][0])
+
+
+# The passenger or the goods are in: from here on the time counts.
+func _set_off(who: String, place: String, goal: Vector3) -> void:
+	_who = who
+	_place = place
+	_goal = goal
 	_play("pickup")
 	_ride_s = 0.0
 	_ask_wait = 0.0
 	_drift_points = 0
 	_drift_tip = 0
-	_way_m = _car.distance_to(rider.door) * 1.3
+	_way_m = _car.distance_to(_goal) * 1.3
 	_clear_path()
 	state = State.RIDING
 
@@ -365,24 +634,28 @@ func _board(delta: float) -> void:
 # Moves along the way; its end, or the door until there is one.
 func _ride(delta: float) -> Vector3:
 	_ride_s += delta
+	var left := _follow(delta)
+	_hud.show_ride(_who, _place, left, _pay_now(), _times())
+	return _path[-1] if _path.size() > 1 else _goal
+
+
+# Keeps the way to the goal on the road; the metres left.
+func _follow(delta: float) -> float:
 	_ask_wait -= delta
-	var left := _car.distance_to(rider.door)
-	var goal := rider.door
+	var left := _car.distance_to(_goal)
 	var lost := true
 	if _path.size() > 1:
 		lost = _follow_path() > LOST_M
-		goal = _path[-1]
 		left = maxf(_along[-1] - _along[_near], 0.0)
 	if lost and _ask_wait <= 0.0:
 		_ask_wait = ASK_S
-		var way: Variant = simulation_node.get_taxi_route(_car, rider.door)
+		var way: Variant = simulation_node.get_taxi_route(_car, _goal)
 		if way is Dictionary and not way.is_empty():
 			var first := _path.is_empty()
 			_lay_path(way["points"])
 			if first:
 				_way_m = _along[-1]
-	_hud.show_ride(rider.name, rider.place, left, _pay_now(), _times())
-	return goal
+	return left
 
 
 # The fare's multiplier if the ride ended now, to one decimal: it falls as the seconds pass.
@@ -392,12 +665,12 @@ func _times() -> float:
 
 
 func _pay_now() -> int:
-	return roundi(FARE * _times()) + _drift_tip
+	return roundi(_fare * _times()) + _drift_tip
 
 
 ## A drift of `points` was driven: a passenger who likes that tips for it. Nobody pays less for one.
 func drifted(points: int) -> void:
-	if state != State.RIDING or not rider.likes_drifts:
+	if state != State.RIDING or rider == null or not rider.likes_drifts:
 		return
 	_drift_points += points
 	_drift_tip = mini(_drift_points / DRIFT_POINTS, MOST_DRIFT_TIP)
@@ -407,6 +680,7 @@ func _pay() -> void:
 	var pay := _pay_now()
 	earned += pay
 	_play("paid")
+	paid.emit()
 	var times := _times()
 	_hud.show_money(pay, "×%.1f for speed" % times if times > 1.0 else "")
 	_hud.show_total(earned)
@@ -431,15 +705,32 @@ static func place_name(place: String, home: String) -> String:
 
 
 func _drop() -> void:
-	var person := rider
-	rider = null
-	person.at = _car + (person.door - _car).limit_length(1.4)
-	person.at.y = _car.y
-	person.figure.visible = true
-	_leaving.append(person)
+	if rider != null:
+		var out := Vector3.ZERO
+		if rider.way.is_empty():
+			# To the right, where the pavement is.
+			out = Vector3(-_heading.z, 0.0, _heading.x) * 1.4
+			rider.stop = _car + out * 3.0
+		else:
+			out = (rider.way[0] - _car).limit_length(1.4)
+		rider.at = _car + Vector3(out.x, 0.0, out.z)
+		rider.figure.visible = true
+		_leaving.append(rider)
+		rider = null
+	if _customer != null:
+		_leaving.append(_customer)
+		_customer = null
+	_finish()
+
+
+# Free for the next job.
+func _finish() -> void:
+	_job = {}
 	_clear_path()
 	_hud.show_ride("", "")
 	_look_wait = 2.0
+	_peek_due = true
+	_offers_s = INF
 	_told = false
 	state = State.LOOKING
 

@@ -1556,15 +1556,24 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
   vehicle added by a pack appears by itself, and the paints of a look that takes paint. The choice
   applies at once to the car on the road.
 
-### Taxi
+### Jobs
 
-`godot/scripts/tools/drive_taxi.gd`, on whenever the player drives. Someone walking to a place at
-least 180 m away stops at the kerb and waves, with a ring on the road beside them; where nobody
-walks, someone at home or at work comes out to be driven to the other. Stopping in the
-ring takes them in. Arrows on the road lead to a ring at their destination, and stopping there pays.
-The card at the top shows who it is and where they are going, from the moment the car is near them.
+`godot/scripts/tools/drive_taxi.gd`, while the player drives. Someone walking to a place at least
+180 m away stops at the kerb and waves, with a ring on the road beside them; where nobody walks,
+someone at home or at work comes out to be driven to the other. Stopping in the ring takes them in.
+Arrows on the road lead to a ring at their destination, and stopping there pays. The card at the top
+shows who it is and where they are going, from the moment the car is near them.
 
-- **The pay** is 5, times up to 3 for a fast drive: the multiplier falls as the seconds pass.
+- **The phone** (`job_phone.gd`) comes up at the bottom left with jobs from up to 1.2 km away: food
+  from a shop to a home, goods between industry and shops, and people calling a taxi. Arrows lead to
+  where a job starts, then to where it ends. New jobs are drawn after two minutes, 500 m or a job
+  done, and it peeks up to tell of them. They are made up from the buildings standing
+  (`get_delivery_places`); no goods move in the economy.
+- **Off.** The phone's switch ends all of it, waving people included, and is kept in the settings
+  (`drive/jobs`).
+- **On foot.** People go from the car to the kerb of their building and in by its walked way
+  (`walk_ways.rs`), as the city's walkers do.
+- **The pay** is 5, or 4 and one more for every 220 m for a job from the phone, times up to 3 for a fast drive: the multiplier falls as the seconds pass.
 - **Drift tips.** Every other passenger likes a drift and tips for one, up to 6 a ride. Nobody pays
   less for being thrown about.
 - **Names.** The simulation has none; each person keeps one by their render ID. The destination is
@@ -1580,6 +1589,9 @@ The card at the top shows who it is and where they are going, from the moment th
   treasury.
 - **The way** is the quickest drive by the traffic's own route search (`get_taxi_route`), in the
   right-hand lanes. It is looked for again when the car is 18 m off it.
+
+The controller, when the player drives with one, shakes at a knock by its speed, and twice softly when
+a job is paid.
 
 #### Drifts
 
@@ -1598,7 +1610,8 @@ Only the taxi's tips use the points; the screen does not show them.
 | Look back | press the right stick | none |
 | Indicators | pad left and right | Q and E |
 | Camera distance | pad up and down | wheel |
-| Let the passenger out | right button | F |
+| Jobs phone | left shoulder button | Tab |
+| Give the job up, let the passenger out | right button | F |
 | Leave | Start | Esc |
 
 In the menu, up and down choose the vehicle and left and right its paint. The game reads a gamepad
