@@ -50,7 +50,7 @@ use crate::simulation::resources::ResourceDepositSystem;
 use crate::simulation::terrain::{TerrainSystem, terrain_local_sample_margin_m};
 use crate::simulation::vegetation::{VegetationConfig, VegetationGenerator};
 use crate::simulation::water::WaterSystem;
-use crate::simulation::world_definition::{AuthoredLakeFill, AuthoredOpenWaterFill};
+use crate::simulation::world_definition::{AuthoredLakeFill, AuthoredOpenWaterFill, StartingRoad};
 use crate::simulation::zoning::{
     ZoneType, ZoningProfileRegistry, load_builtin_profile_registry,
 };
@@ -288,6 +288,9 @@ pub struct SimCore {
     pub(crate) world_lake_fills: Vec<AuthoredLakeFill>,
     /// Authored-world edge-connected open-water fills when editing or playing from a `WorldDefinition`.
     pub(crate) world_open_water_fills: Vec<AuthoredOpenWaterFill>,
+    /// The loaded world definition's starting roads (`TERRAIN-99`), which a new game lays and the
+    /// world editor writes back; not saved in a game.
+    pub(crate) world_starting_roads: Vec<StartingRoad>,
     /// Authored natural-resource deposit layers when editing or playing from a `WorldDefinition`.
     pub(crate) resource_deposits: ResourceDepositSystem,
     /// Authored biome classes from the world definition (`VEG-53`); what a world-definition
@@ -512,6 +515,7 @@ impl SimCore {
             undo_batch_group: None,
             world_lake_fills: Vec::new(),
             world_open_water_fills: Vec::new(),
+            world_starting_roads: Vec::new(),
             resource_deposits: ResourceDepositSystem::from_world_config(&config),
             authored_biomes: AuthoredBiomes::from_world_config(&config),
             biome_map: Arc::new(BiomeMap::from_world_config(&config)),

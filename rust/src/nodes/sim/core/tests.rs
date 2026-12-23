@@ -38,6 +38,7 @@ mod surface_over_tunnels;
 mod road_tunnels;
 mod strand_dump;
 mod stranded_fixture;
+mod starting_roads;
 mod terrain_edit_bounds;
 mod routing_adoption;
 
