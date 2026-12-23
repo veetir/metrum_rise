@@ -24600,6 +24600,7 @@ Current defaults:
 
 - fallback gameplay world: `20_480 m × 20_480 m`
 - editor sandbox: `512 m × 512 m` (the shipped blank `test.sqlite` too)
+- the shipped hand-authored `lakeside.sqlite`: `2048 m × 2048 m` on a 4 m cell
 - default terrain sample cell: `8 m`
 - terrain render patch and storage chunk: `512 m` (`WorldConfig::TERRAIN_CHUNK_M`), not
   configurable
@@ -25208,8 +25209,10 @@ Current deterministic rules:
   - source terrain chunks
   - authored water records
   - authored coal deposit chunks
+  - authored biome chunks (format 7)
+  - starting roads (format 8, [below](#starting-roads-and-the-lakeside-map-terrain-99))
 - the current `WorldDefinition` format does not store:
-  - roads
+  - a road network (a starting road is a stroke the new game draws)
   - zoning paint
   - water runtime state
   - agents
@@ -29106,6 +29109,26 @@ Deterministic non-goals of this refactor:
 - no automatic river extraction from imported DEMs
 - no automatic hydrology extraction from hydrography vectors or rasters
 - no full river-channel authoring tool yet
+
+### Starting roads and the lakeside map (`TERRAIN-99`)
+
+- World format 8 adds `world_starting_roads` (`road`, `point`, `world_x`, `world_z`, `fwd_lanes`,
+  `bkw_lanes`; one row a point, at least two points a road, at most the road tool's lanes each
+  way). Formats 1 to 7 still load and have none; a game before format 8 refuses a format-8 world
+  as newer. The city save format is unchanged: a laid road is saved as any road.
+- `SimulationNode::start_new_game` lays them after the land, water and biomes
+  (`SimCore::lay_starting_roads_internal`): each is committed as a road tool stroke that follows
+  the ground, and an end within the border threshold of the world's edge becomes a border
+  connection. They cost nothing and leave nothing to undo. A road the tool would refuse is left
+  out, and the player reads that the map's road could not be built.
+- `load_world_definition` (the world editor, benchmarks, probes) loads the land alone; the core
+  keeps the strokes and the editor's save writes them back. The editor has no tool for them.
+- `godot/bootstrap/worlds/lakeside.sqlite` is the first hand-authored map: 2,048 m square on a 4 m
+  cell, invented land with no surveyed data. `tools/author_lake_world.py` holds its shapes and
+  writes it (numpy, scipy). A lake with a sandy beach (biome `Beach`, stored painted) beside open
+  ground near the centre, a river in from the north and out to the south-east at the lake's level,
+  low forested hills with clearings in the north, a pond at its own level, a granite knoll in the
+  east, and a two-lane road in from the west edge.
 
 ### 4. Gameplay `New Game` Now Loads A Selected `WorldDefinition`
 

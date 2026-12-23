@@ -138,10 +138,11 @@ impl SimulationNode {
     /// gameplay uses.
     #[func]
     pub fn load_world_definition(&mut self, path: GString) -> bool {
-        self.load_world_definition_with_vegetation(path, VegetationConfig::default())
+        self.load_world_definition_with_vegetation(path, VegetationConfig::default(), false)
     }
 
-    /// Starts a game on a world definition with player-chosen vegetation parameters.
+    /// Starts a game on a world definition with player-chosen vegetation parameters and the
+    /// world's starting roads (`TERRAIN-99`).
     ///
     /// `vegetation_seed` is taken as a 64-bit integer because that is what GDScript has, and
     /// wrapped into the generator's 32-bit seed. The remaining values are sanitised in Rust, so
@@ -161,21 +162,35 @@ impl SimulationNode {
             coverage: vegetation_coverage,
             canopy_stems_per_ha: vegetation_canopy_stems_per_ha,
         };
-        self.load_world_definition_with_vegetation(path, vegetation)
+        self.load_world_definition_with_vegetation(path, vegetation, true)
     }
 
     fn load_world_definition_with_vegetation(
         &mut self,
         path: GString,
         vegetation: VegetationConfig,
+        starting_roads: bool,
     ) -> bool {
         let result = {
             let mut core = self.lock_core();
             core.load_world_definition_internal(&path.to_string(), vegetation)
+                .map(|()| {
+                    if !starting_roads {
+                        return 0;
+                    }
+                    let left_out = core.lay_starting_roads_internal();
+                    core.finalize_network_render_products();
+                    left_out
+                })
         };
         match result {
-            Ok(()) => {
+            Ok(roads_left_out) => {
                 self.world_load_error.clear();
+                self.world_load_notice = if roads_left_out > 0 {
+                    "This map's road could not be built. Draw one in from the map's edge.".to_owned()
+                } else {
+                    String::new()
+                };
                 self.clear_runtime_render_async_jobs();
                 self.refresh_snapshot_from_core();
                 if let Some(mut camera) = self.active_game_camera() {
