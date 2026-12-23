@@ -42,6 +42,8 @@ const POSITIONAL_REACH := 4.0
 const ZOOM_QUIET_DB_PER_DOUBLING := 3.0
 const ZOOM_QUIET_FROM_M := 200.0
 const NO_CLICK_META := &"no_click_sound"
+## A button's own hover event, instead of `ui.hover`.
+const HOVER_META := &"hover_sound"
 
 var bank := SoundBank.new()
 
@@ -417,8 +419,14 @@ func _on_focus_changed(_control: Control) -> void:
 		play("ui.move")
 
 func _on_node_added(node: Node) -> void:
-	if node is BaseButton and not node.has_meta(NO_CLICK_META):
-		(node as BaseButton).pressed.connect(_on_button_pressed.bind(node), CONNECT_DEFERRED)
+	if node is BaseButton:
+		# A button moved to another parent enters the tree again, still connected.
+		var hover := _on_button_hovered.bind(node)
+		if not node.mouse_entered.is_connected(hover):
+			node.mouse_entered.connect(hover)
+		var press := _on_button_pressed.bind(node)
+		if not node.has_meta(NO_CLICK_META) and not node.pressed.is_connected(press):
+			node.pressed.connect(press, CONNECT_DEFERRED)
 	elif node.name == &"InputManager" and node.has_signal("tool_changed"):
 		node.tool_changed.connect(_on_tool_changed)
 		if node.has_signal("simulation_speed_changed"):
@@ -438,6 +446,10 @@ func _on_speed_changed(previous: float, current: float) -> void:
 		id = "ui.resume"
 	if bank.events.has(id) and play(id):
 		_ui_action_frame = Engine.get_process_frames()
+
+func _on_button_hovered(button: BaseButton) -> void:
+	if not button.disabled:
+		play(button.get_meta(HOVER_META, "ui.hover"))
 
 ## Deferred so a tool or speed change from this press can play its own sound first.
 func _on_button_pressed(_button: BaseButton) -> void:

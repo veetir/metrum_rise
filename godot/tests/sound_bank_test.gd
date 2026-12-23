@@ -140,6 +140,28 @@ func _test_autoload(workshop: String) -> void:
 	_expect(sound.is_playing("ambience.forest.near"), "the loop keeps playing with the new file")
 	sound.stop()
 	_expect(not sound.is_playing("ambience.forest.near"), "stop silences every event")
+	_test_hover(sound)
+
+## The pointer over a button plays its hover sound, its own when it names one; a disabled button is
+## silent, and one moved to another parent is still connected once.
+func _test_hover(sound: Node) -> void:
+	var button := Button.new()
+	root.add_child(button)
+	root.remove_child(button)
+	root.add_child(button)
+	_expect(button.mouse_entered.get_connections().size() == 1 and button.pressed.get_connections().size() == 1,
+		"a moved button is connected once")
+	button.disabled = true
+	button.mouse_entered.emit()
+	_expect(not sound.is_playing("ui.hover"), "a disabled button is silent under the pointer")
+	button.disabled = false
+	button.mouse_entered.emit()
+	_expect(sound.is_playing("ui.hover"), "a button is heard under the pointer")
+	button.set_meta(SoundScript.HOVER_META, "ui.hover_rock")
+	button.mouse_entered.emit()
+	_expect(sound.is_playing("ui.hover_rock"), "a button's own hover sound plays")
+	button.free()
+	sound.stop()
 
 ## A bus volume in percent is a square curve on the bus, 0 mutes it, and it is saved.
 func _test_volumes() -> void:

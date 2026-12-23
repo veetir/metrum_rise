@@ -32,6 +32,8 @@ const SIGN_RADIUS_M := 0.1
 const HEDGE_HALF_WIDTH_M := 0.45
 # A thing lower than this is driven over.
 const LOWEST_M := 0.35
+# Codes from here on are yard props, below it a fence's own pieces (lot_fences.rs).
+const YARD_PROP_CODE := 16
 # A shape this far above or below the car is on another level.
 const LEVEL_M := 3.0
 # Trees in the nine squares round the car that make it a forest.
@@ -47,6 +49,8 @@ class Shape:
 	# A road sign: its chunk, kind and place among the chunk's signs of that kind.
 	var sign_at: Array = []
 	var is_hedge := false
+	# A yard's metal fence: post, bay or gate.
+	var is_fence := false
 
 
 ## A building part waiting for the car to come near.
@@ -377,8 +381,10 @@ func _read_fences(chunk: Vector2i) -> void:
 		var z := Vector2(rows[i + 2], rows[i + 10])
 		var at := Vector2(rows[i + 3], rows[i + 11])
 		var middle := box.get_center()
-		_add(_box(at + x * middle.x + z * middle.z, x * box.size.x * 0.5, z * maxf(box.size.z * 0.5, 0.05),
-			rows[i + 7]), _key(at))
+		var shape := _box(at + x * middle.x + z * middle.z, x * box.size.x * 0.5,
+			z * maxf(box.size.z * 0.5, 0.05), rows[i + 7])
+		shape.is_fence = int(rows[i + 12]) < YARD_PROP_CODE
+		_add(shape, _key(at))
 
 
 func _circle(centre: Vector2, radius: float, base_y: float) -> Shape:

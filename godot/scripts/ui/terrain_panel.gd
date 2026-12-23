@@ -29,11 +29,20 @@ const TerrainBrushTool := preload("res://scripts/tools/terrain_brush_tool.gd")
 const VegetationTool = preload("res://scripts/tools/vegetation_tool.gd")
 const BiomeBrushTool = preload("res://scripts/tools/biome_brush_tool.gd")
 ## The open category id of the biome brush's land types.
+const SoundScript := preload("res://scripts/audio/sound.gd")
 const BIOME_GROUP := "biome"
 const BEDROCK_GROUP := "bedrock"
 const BIOME_PICTURE_DIR := "res://assets/ui/biomes/"
 ## Where the baked pictures live; see `picture_path`.
 const PICTURE_DIR := "res://assets/ui/vegetation/"
+
+## What a category's tiles, and a kind of land's, sound like under the mouse; any other tile has the
+## plain hover sound.
+const HOVER_SOUNDS: Dictionary[String, String] = {
+	"trees": "ui.hover_tree", "shrubs": "ui.hover_shrub", "flowers": "ui.hover_shrub",
+	"hedges": "ui.hover_shrub", "rocks": "ui.hover_rock", BEDROCK_GROUP: "ui.hover_rock",
+	"mesic_forest": "ui.hover_tree", "dry_heath": "ui.hover_tree", "rocky_forest": "ui.hover_rock",
+	"lakeshore": "ui.hover_shrub", "meadow": "ui.hover_shrub"}
 
 ## Categories in menu order: id, title, and the option whose picture is the category's tile.
 ## Each lists the options whose "group" is its id.
@@ -101,6 +110,7 @@ func build(input_manager: Node) -> void:
 		button.toggle_mode = true
 		_show_picture(button, VegetationTool.BRUSH_OPTIONS.map(func(o): return o.label).find(group[2]))
 		button.pressed.connect(func(): _on_group_pressed(id))
+		_give_hover_sound(button, id)
 		categories.add_child(button)
 		_group_buttons[id] = button
 	categories.add_child(VSeparator.new())
@@ -123,6 +133,7 @@ func build(input_manager: Node) -> void:
 	bedrock.toggle_mode = true
 	HudIcons.set_picture(bedrock, _biome_picture(BiomeBrushTool.ROCK_PICTURES[BiomeBrushTool.ROCK_ADD]))
 	bedrock.pressed.connect(func(): _on_group_pressed(BEDROCK_GROUP))
+	_give_hover_sound(bedrock, BEDROCK_GROUP)
 	categories.add_child(bedrock)
 	_group_buttons[BEDROCK_GROUP] = bedrock
 
@@ -314,6 +325,7 @@ func _open(id: String) -> void:
 			button.toggle_mode = true
 			HudIcons.set_picture(button, _biome_picture(BiomeBrushTool.ROCK_PICTURES[key]))
 			button.pressed.connect(_on_option_pressed.bind(key))
+			_give_hover_sound(button, id)
 			_option_row.add_child(button)
 			_option_buttons[key] = button
 		_options_panel.show()
@@ -325,6 +337,7 @@ func _open(id: String) -> void:
 			button.toggle_mode = true
 			HudIcons.set_picture(button, _biome_picture(option.picture))
 			button.pressed.connect(func(): _on_option_pressed(index))
+			_give_hover_sound(button, option.picture)
 			_option_row.add_child(button)
 			_option_buttons[index] = button
 		_options_panel.show()
@@ -335,6 +348,7 @@ func _open(id: String) -> void:
 		button.toggle_mode = true
 		_show_picture(button, index)
 		button.pressed.connect(func(): _on_option_pressed(index))
+		_give_hover_sound(button, id)
 		_option_row.add_child(button)
 		_option_buttons[index] = button
 	_options_panel.show()
@@ -342,6 +356,10 @@ func _open(id: String) -> void:
 func _close_group() -> void:
 	_open_group = ""
 	_options_panel.hide()
+
+func _give_hover_sound(button: Button, kind: String) -> void:
+	if HOVER_SOUNDS.has(kind):
+		button.set_meta(SoundScript.HOVER_META, HOVER_SOUNDS[kind])
 
 func _biome_picture(name: String) -> Texture2D:
 	return load(BIOME_PICTURE_DIR + name + ".svg") as Texture2D

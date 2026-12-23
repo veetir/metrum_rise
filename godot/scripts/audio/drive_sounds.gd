@@ -13,7 +13,8 @@ const DriveGears := preload("res://scripts/tools/drive_gears.gd")
 const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
 
 const PREFIX := "world.drive."
-const BEDS: Array[String] = ["screech", "scrub", "dirt", "roll", "wind", "scrape", "turbo"]
+const BEDS: Array[String] = ["screech", "scrub", "dirt", "grass", "forest", "roll", "wind", "scrape",
+	"turbo"]
 const BUS := "Drive"
 # How fast a level follows its target, 1/s, and the level that counts as silence.
 const LEVEL_RATE := 14.0
@@ -27,6 +28,13 @@ const GROUND_INTERVAL_S := 0.12
 # Milliseconds to a wall's echo on the left and the right; unequal, so they don't merge.
 const LEFT_ECHO_MS := 68.0
 const RIGHT_ECHO_MS := 109.0
+# What a ground off the road sounds like, by its biome's name; any other is dirt.
+const GROUND_BEDS: Dictionary[String, String] = {
+	"meadow": "grass", "mesic_forest": "forest", "herb_rich_forest": "forest",
+	"dry_heath_forest": "forest", "rocky_forest": "forest"}
+# The turbo lets its pressure out loudest when the driver lifts, and only a little at a gear change.
+const SHIFT_BLOW := 0.45
+const BLOW_FROM := 0.4
 # The knock from which a hit is a crash, m/s into the wall.
 const CRASH_MPS := 6.0
 
@@ -46,11 +54,14 @@ var _delay: AudioEffectDelay
 var _reverb: AudioEffectReverb
 var _running := false
 var _boost := 0.0
+# The boost while the engine last pulled, 0 once it is let out.
+var _held_boost := 0.0
 var _scrape := 0.0
 var _ray := 0
 var _walls := PackedFloat32Array()
 var _ground_elapsed := 0.0
 var _paved := true
+var _ground := "dirt"
 var _covered := false
 var _open := Vector4.ZERO
 
@@ -75,6 +86,7 @@ func _exit_tree() -> void:
 func begin() -> void:
 	_running = _sound != null
 	_boost = 0.0
+	_held_boost = 0.0
 	_scrape = 0.0
 	_walls.fill(0.0)
 	_ground_elapsed = GROUND_INTERVAL_S
@@ -89,7 +101,7 @@ func shifted(up: bool) -> void:
 	_shot("shift")
 	# The pressure let out as the throttle closes.
 	if up and _boost > 0.55:
-		_shot("blow_off", linear_to_db(_boost))
+		_shot("blow_off", linear_to_db(_boost * SHIFT_BLOW))
 
 
 ## Something solid met at `into` m/s.
@@ -98,6 +110,14 @@ func hit(into: float) -> void:
 		_shot("crash", linear_to_db(clampf(into / 20.0, 0.35, 1.0)))
 	elif into > 0.8:
 		_shot("bump", linear_to_db(clampf(into / CRASH_MPS, 0.2, 1.0)))
+
+
+## A metal fence run into at `into` m/s: the mesh springs and rings, and a hard hit is a crash too.
+func fence_hit(into: float) -> void:
+	if into > 0.8:
+		_shot("fence", linear_to_db(clampf(into / 12.0, 0.25, 1.0)))
+	if into > CRASH_MPS:
+		_shot("crash", linear_to_db(clampf(into / 40.0, 0.15, 0.5)))
 
 
 ## Metal along a wall this frame, at `pace` m/s.
@@ -123,6 +143,12 @@ func follow(delta: float, car: Node3D, gears: DriveGears, obstacles: DriveObstac
 	_look_round(delta, car, obstacles)
 	_boost = move_toward(_boost, gears.load * clampf((gears.rpm / gears.red_line - 0.3) / 0.4, 0.0, 1.0),
 		delta * (1.4 if gears.load > 0.5 else 5.0))
+	if gears.load > 0.7:
+		_held_boost = _boost
+	elif gears.load < 0.4:
+		if _held_boost > BLOW_FROM and not gears.is_shifting() and not truck:
+			_shot("blow_off", linear_to_db(_held_boost))
+		_held_boost = 0.0
 	_mix_engine(gears, "truck" if truck else "car")
 	var skid: float = car.skid()
 	var hard: float = smoothstep(0.75, 1.0, absf(car.yaw_rate) / car.MAX_TURN_RATE) * smoothstep(10.0, 20.0, pace)
@@ -132,7 +158,10 @@ func follow(delta: float, car: Node3D, gears: DriveGears, obstacles: DriveObstac
 	var paved := 1.0 if _paved else 0.0
 	_bed("screech", skid * paved, 0.86 + 0.2 * clampf(pace / 30.0, 0.0, 1.0))
 	_bed("scrub", maxf(maxf(hard * 0.55, braking * 0.8), launch * 0.7) * (1.0 - skid * 0.6) * paved, 0.85 + pace / 90.0)
-	_bed("dirt", (1.0 - paved) * clampf(pace / 14.0 + skid * 0.5, 0.0, 1.0), 0.85 + pace / 80.0)
+	var rough := (1.0 - paved) * clampf(pace / 14.0 + skid * 0.5, 0.0, 1.0)
+	for name: String in ["dirt", "grass", "forest"]:
+		# A slide tears up the soil under the grass and moss.
+		_bed(name, rough * (1.0 if name == _ground else (0.5 * skid if name == "dirt" else 0.0)), 0.85 + pace / 80.0)
 	_bed("roll", smoothstep(1.0, 35.0, pace) * paved, 0.75 + pace / 60.0)
 	_bed("wind", pow(clampf(pace / 50.0, 0.0, 1.0), 1.6), 0.7 + pace / 80.0)
 	_bed("scrape", _scrape, 0.8 + pace / 60.0)
@@ -206,6 +235,8 @@ func _look_round(delta: float, car: Node3D, obstacles: DriveObstacles) -> void:
 		_ground_elapsed = 0.0
 		var simulation: Node = car.simulation_node
 		_paved = simulation.get_hovered_edge(at.x, at.y) >= 0 or simulation.pick_building_at(at.x, at.y) != null
+		if not _paved:
+			_ground = GROUND_BEDS.get(simulation.get_biome_at(at.x, at.y).get("primary_name", ""), "dirt")
 		_covered = simulation.get_world_surface_height(at) > car.car_position.y + car.STEP_UP_M
 	var right := Vector2(cos(car.heading), -sin(car.heading))
 	var left_wall := 0.0

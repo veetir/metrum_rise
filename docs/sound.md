@@ -59,8 +59,9 @@ The next play of that event uses the new file, and a running loop restarts with 
 Every shipped sound is synthesized, so its source is text that can be changed and rendered again.
 `tools/sounds/workshop/` holds the Csound instruments of the interface, tool, street and building
 sounds; `render.py` there, run from `godot/assets/sounds/`, renders them. `tools/sounds/drive_sounds.py
-godot/assets/sounds/world/drive` renders the driven vehicle's. A new event needs a line in
-`credits.txt`. `tools/sounds/drive_preview.py` mixes a short drive from the latter without the
+godot/assets/sounds/world/drive` renders the driven vehicle's, and `tools/sounds/extra_sounds.py
+godot/assets/sounds` its fence, meadow and forest floor and the hover sounds. A new event needs a line in
+`credits.txt`. `tools/sounds/drive_preview.py` mixes a short drive without the
 game.
 
 ## Where sounds are heard
@@ -82,7 +83,9 @@ Hooked so far:
 |---|---|
 | `ui.click` | Any button is pressed, unless the press played a tool or speed cue or the button has the meta `no_click_sound`. |
 | `ui.tool_select` | A tool is picked. |
-| `ui.move` | The pointer enters a main menu button, or the keyboard moves between menu items or list rows. |
+| `ui.hover` | The pointer enters a button that is not disabled. |
+| `ui.hover_tree`, `ui.hover_shrub`, `ui.hover_rock` | The same, for the plants, rocks and kinds of land of the Terrain menu. A button names its own hover event in the meta `hover_sound`. |
+| `ui.move` | The keyboard moves between menu items or list rows. |
 | `ui.error` | A road is refused. |
 | `ui.speed_up`, `ui.speed_down` | The running clock changes speed by button or shortcut. |
 | `ui.pause`, `ui.resume` | The clock enters or leaves pause. Resetting the clock on load stays quiet. |
@@ -146,8 +149,12 @@ Drive mode ([`vehicles.md`](vehicles.md#drive-mode)) has its own sounds under `w
   them, and the accelerator fades between pulling and rolling. A folder with another number adds
   another step.
 - **Tyres and wind.** `screech` follows the drift, `scrub` hard bends, braking and setting off,
-  `roll` the road, `dirt` the ground off it, `scrape` a wall alongside, `wind` the speed.
-- **Knocks.** `shift`, `blow_off`, `crash`, `bump`, `sign` and `hedge`.
+  `roll` the road, `scrape` a wall alongside, `wind` the speed.
+- **Ground.** Off the road the biome under the car picks the loop: `grass` in a meadow, `forest` on
+  a forest floor, `dirt` elsewhere and under a slide.
+- **Turbo.** `turbo` rises with the boost, which builds up under power. `blow_off` lets it out:
+  loudest when the driver lifts, quietly at a change up.
+- **Knocks.** `shift`, `crash`, `bump`, `fence`, `sign` and `hedge`.
 - **Echo.** All of it plays on the `Drive` bus, made under World when the mode starts. Two rays a
   frame look for building walls up to 40 m away: a wall answers from its own side with a delay,
   walls all round and trees add reverb, and a tunnel or a deck overhead adds the most.

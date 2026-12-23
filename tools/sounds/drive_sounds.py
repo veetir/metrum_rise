@@ -84,56 +84,48 @@ def engine(rpm, load, cylinders, diesel=False, seconds=3.0, seed=1):
         def unit(v):
             return v / v.std()
 
-        # Unequal header lengths and a second bank arriving through the collector.
-        exhaust = np.zeros(n)
-        intake = np.zeros(n)
+        fires = 2 * round(1.5 * cycles)
+        gap = n / fires
         idle = np.clip((1900-rpm)/950, 0, 1)
-        flutter = slow(rng, n, 5)
-        lope = np.sin(2*np.pi*round(cycles/3)*np.arange(n)/n + 0.48*flutter)
-        surge = slow(rng, n, 4)
-        k = np.arange(int(2 * gap))
+        surge = slow(rng,n,4)
+        phase = 2*np.pi*np.arange(n)/n
+        lope = np.sin(round(cycles/3)*phase + 0.4*surge)
+        drift = slow(rng,n,7)
+        exhaust = np.zeros(n)
+        k = np.arange(int(2*gap))
         for i in range(fires):
-            j = i % cylinders
-            t = int(i * gap)
-            bank = (-1) ** j
-            delay = bank * 0.058 + 0.026 * np.sin(2*np.pi*j/cylinders)
-            wobble = (0.014 + 0.026*idle)*flutter[t] + 0.073*idle*lope[t] + rng.normal(0, 0.036 - 0.017*load)
-            at = (i + delay + wobble) * gap
+            t = int(i*gap)
+            bank = (-1)**i
+            at = gap*(i + 0.056*bank + 0.018*drift[t] + idle*0.085*lope[t]
+                      + rng.normal(0,0.026-0.014*load))
             start = int(np.floor(at))
-            u = np.maximum(0, (k - (at - start))/gap)
-            strength = 1 + 0.32*bank + 0.18*np.cos(2*np.pi*j/cylinders)
-            strength *= rng.uniform(0.76, 1.24)*(1 + idle*(0.29*lope[t] + 0.12*bank))
+            u = np.maximum(0,k-(at-start))/SR
+            strength = (1 + 0.54*bank)*rng.uniform(0.85,1.15)
+            strength *= np.clip(1 + 0.32*idle*lope[t] + (0.22-0.14*load)*surge[t],0.2,1.6)
+            width = min(0.003,0.21*gap/SR)*rng.uniform(0.85,1.15)
+            front = (1-np.exp(-u/0.00023))*np.exp(-u/width)
+            exhaust[(start+k)%n] += strength*(front-0.38*u/width*np.exp(-u/(1.45*width)))
 
-            if not load:
-                strength *= np.clip(0.74 + (0.28-0.15*idle)*surge[t] + rng.normal(0, 0.29), 0.08, 1.6)
-            pulse = (1-np.exp(-u/(0.024-0.014*load)))*np.exp(-u/0.145)
-            idx = (start+k)%n
-            exhaust[idx] += strength*(pulse - 0.23*u*10*np.exp(-u/0.31))
-            intake[(idx + int((0.31-1.6*delay)*gap))%n] += pulse*(1-0.44*bank)*strength**0.35
-
-        # Keep the firing harmonics in phase across rpm layers.
-        def magnitude(response):
-            return np.abs(response)
-
-        # Short pressure fronts in the header, then the darker tailpipe reflection.
-        chest = unit(circle(exhaust, high(f, 54)*low(f, 420, 2)
-                            *peak_at(f, 152, 1.1, 1.8)*magnitude(pipe(f, 1.68, 0.38, 850))))
-        header = unit(circle(exhaust, high(f, 290)*low(f, 3100, 2)
-                             *magnitude(pipe(f, 0.69, 0.52, 2200))*peak_at(f, 780, 1.2, 2)))
-        bark = unit(circle(intake, high(f, 260)*low(f, 2200, 2)
-                           *peak_at(f, 470+190*rev, 1.35, 2.4)
-                           *peak_at(f, 1190+310*rev, 1.7, 2.2)))
-        flow = np.clip(0.76 + 0.48*unit(exhaust) + 0.17*surge, 0.12, 2)
-        grit = unit(circle(noise(rng,n), high(f, 430)*low(f, 3450, 2)
-                           *peak_at(f, 1250, 1, 2.1)))
-        growl = unit(circle(noise(rng,n), high(f, 185)*low(f, 820, 2)
-                            *peak_at(f, 405, 1.6, 2.6)))
-        edge = np.tanh(1.75*header + 0.45*chest + 0.26*flow*grit)
-        y = 0.78*chest + (0.32+0.48*load)*bark
-        y += (0.35+load*(0.62+0.42*rev))*edge
-        y = 0.32*y + np.tanh((1.05+0.55*load)*y+0.15*load)
-        y += (0.15+0.23*load)*growl*(0.56+0.44*flow)
-        y += (0.085+load*(0.18+0.11*rev))*grit*flow
+        bass = unit(circle(exhaust, high(f,43)*low(f,190,3)*peak_at(f,89,1,1.8)))
+        chest = unit(circle(exhaust, high(f,95)*low(f,340,3)
+                            *np.abs(pipe(f,1.85,0.36,550))*peak_at(f,176,1.1,2)))
+        throat = unit(circle(exhaust, high(f,225)*low(f,720,3)
+                             *peak_at(f,355+65*rev,1.3,2.4)))
+        flow = np.clip(0.8 + 0.52*unit(exhaust) + 0.16*surge,0.1,2.4)
+        roar = unit(circle(noise(rng,n),high(f,115)*low(f,680,2)
+                           *peak_at(f,270,1.1,2.2)))
+        rasp = unit(circle(noise(rng,n),high(f,560)*low(f,1550,3)))
+        # Phase-lock the collector thump to each pair of firings.
+        crank = (fires//2)*phase - np.pi*(0.018*drift + idle*0.085*lope)
+        beat = np.sin(crank+0.12) + 0.56*np.sin(2*crank-0.38)
+        thump = circle(beat,high(f,37)*low(f,200,3))
+        body = 0.85*bass + 0.85*chest + 0.92*thump
+        snarl = unit(circle(exhaust, high(f,390)*low(f,950,3)
+                            *peak_at(f,570,1.4,2)))
+        bark = np.tanh((1.1+0.85*load)*(0.55*body + 0.88*throat
+                       + (0.13+0.32*load)*snarl + 0.14*flow*roar))
+        y = 0.63*body + (0.52+0.74*load)*bark + (0.16+0.24*load)*throat
+        y += flow*((0.07+0.13*load)*roar + (0.018+0.035*load)*rasp)
         if not load:
             pops = np.zeros(n)
             r = np.arange(int(SR*0.065))
@@ -144,7 +136,7 @@ def engine(rpm, load, cylinders, diesel=False, seconds=3.0, seed=1):
                         np.sin(2*np.pi*(105*r/SR+1.4*(1-np.exp(-r/310)))) + rng.standard_normal(len(r)))
             y += (0.35+2.25*rev)*circle(pops, high(f, 65)*low(f, 1350, 2)*pipe(f, 1.5, 0.43, 950))
         y *= 1 + idle*(0.21*lope + 0.08*np.tanh(surge))
-        return circle(y, high(f, 38)*low(f, 1950+2450*load, 2))
+        return circle(y, high(f, 38)*low(f, 850+330*load, 3))
 
     # Each cylinder has its own strength and timing, the same every cycle: the engine's lope.
     own = 1 + rng.normal(0, 0.07, cylinders)
@@ -247,6 +239,26 @@ def hit(rng, seconds, tones, crunch, dull, thump):
     return np.tanh(y * 1.3) * ramp
 
 
+def blow_off(rng):
+    n = int(0.72*SR)
+    t = np.arange(n)/SR
+    f = freqs(n)
+    scale = rng.uniform(0.88,1.12)
+    def band(hz,q):
+        x = circle(noise(rng,n),high(f,hz*0.55)*low(f,hz*1.65,3)*peak_at(f,hz*scale,q,5))
+        return x/x.std()
+    y = 0.62*band(3650,1.4)*np.exp(-t/0.115) + 0.52*band(1750,2)*np.exp(-t/0.17)
+    at = rng.uniform(0.054,0.074)
+    for i in range(4):
+        u = np.maximum(t-at,0)
+        env = (1-np.exp(-u/0.006))*np.exp(-u/0.026)
+        hz = scale*(1380-155*i)
+        chirp = np.sin(2*np.pi*hz*(u+0.012*(1-np.exp(-u/0.022))))
+        y += 2.65*0.79**i*env*(band(hz,4)+0.58*chirp)
+        at += scale*(0.078+0.017*i)
+    return y*np.minimum(1,t/0.016)*np.minimum(1,(0.72-t)/0.06)
+
+
 def gust(rng, seconds, start_hz, end_hz, width, flutter):
     """Air let out: a band of noise falling from `start_hz` to `end_hz`."""
     n = int(seconds * SR)
@@ -285,9 +297,13 @@ def main():
           {**loop, "volume_db": -12.0}, rms=0.2)
     n = 3 * SR
     t = np.arange(n) / SR
-    whistle = np.sin(2 * np.pi * 2400 * t + 0.5 * np.sin(2 * np.pi * 6 * t)) + 0.3 * np.sin(2 * np.pi * 3600 * t)
-    air = bed(11, 3, lambda f: peak_at(f, 2400, 6, 8) * high(f, 1200) * low(f, 4000, 2))
-    write(out, "turbo", 0.5 * whistle + 0.8 * air, {**loop, "volume_db": -27.0}, rms=0.2)
+    rng_air = np.random.default_rng(11)
+    phase = 2*np.pi*1820*t + 1.7*slow(rng_air,n,12)
+    whistle = np.sin(phase)*(0.85+0.15*slow(rng_air,n,6))
+    f = freqs(n)
+    air = circle(noise(rng_air,n), high(f,860)*low(f,4200,3)
+                 *peak_at(f,1820,9,6)*peak_at(f,2700,2,1.7))
+    write(out, "turbo", 0.95*whistle + air/air.std(), {**loop, "volume_db": -28.0}, rms=0.2)
     once = {"pitch_semitones": 0.8, "max_voices": 2}
     for v in range(1, 5):
         rng = np.random.default_rng(100 + v)
@@ -299,8 +315,8 @@ def main():
               {**once, "volume_db": -7.0}, peak=0.7, name=f"sign_{v}")
         write(out, "shift", hit(rng, 0.16, [(190, .5, .025), (720, .15, .012)], 0.02, 1500, 0.5),
               {**once, "volume_db": -15.0}, peak=0.7, name=f"shift_{v}")
-        write(out, "blow_off", gust(rng, 0.45, 2300, 750, 0.55, 0.5),
-              {**once, "volume_db": -17.0, "cooldown_ms": 250}, peak=0.7, name=f"blow_off_{v}")
+        write(out, "blow_off", blow_off(rng),
+              {**once, "volume_db": -14.0, "cooldown_ms": 250}, peak=0.7, name=f"blow_off_{v}")
         # Leaves and twigs pushed aside: a soft rush with small dry ticks in it.
         n = int(0.9 * SR)
         t = np.arange(n) / SR

@@ -720,7 +720,10 @@ func _collide(delta: float) -> bool:
 				_hedge_push = -normal * minf(-into * HEDGE_SWAY_M, HEDGE_MOST_M)
 				_hedge_time = 0.0
 		else:
-			_sounds.hit(-into)
+			if contact.shape.is_fence:
+				_sounds.fence_hit(-into)
+			else:
+				_sounds.hit(-into)
 			_sounds.scrape((velocity - normal * into).length())
 		velocity -= normal * into * (1.0 + (HEDGE_BOUNCE if contact.shape.is_hedge else BOUNCE))
 		velocity *= exp(-SCRAPE_DRAG * delta)

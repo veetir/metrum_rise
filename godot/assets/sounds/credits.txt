@@ -6,12 +6,16 @@ e.g. ui.click); sound_bank_test.gd fails for a shipped event that is not. Placeh
 other people's recordings (a source.txt in the event folder) stay in the sound workshop and are
 never added here.
 
-Synthesized with tools/sounds/workshop and tools/sounds/drive_sounds.py:
+Synthesized with tools/sounds/workshop, tools/sounds/drive_sounds.py and tools/sounds/extra_sounds.py:
 ambience.homes.near
 ambience.industry.near
 ambience.shops.near
 ui.click
 ui.error
+ui.hover
+ui.hover_rock
+ui.hover_shrub
+ui.hover_tree
 ui.move
 ui.pause
 ui.redo
@@ -38,6 +42,9 @@ world.drive.car_on.6800
 world.drive.car_on.950
 world.drive.crash
 world.drive.dirt
+world.drive.fence
+world.drive.forest
+world.drive.grass
 world.drive.hedge
 world.drive.roll
 world.drive.scrape
