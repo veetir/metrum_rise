@@ -20,6 +20,7 @@ const KEY_WINDOW_HEIGHT := "window_height"
 const KEY_WINDOW_X := "window_x"
 const KEY_WINDOW_Y := "window_y"
 const KEY_FULLSCREEN := "fullscreen"
+const KEY_SCREEN := "screen"
 const KEY_BUILDING_LOD_QUALITY := "building_lod_quality"
 const KEY_VSYNC := "vsync"
 const KEY_MAX_FPS := "max_fps"
@@ -133,6 +134,12 @@ static func get_fullscreen_enabled() -> bool:
 static func save_fullscreen_enabled(enabled: bool) -> Error:
 	return set_value(SECTION_GRAPHICS, KEY_FULLSCREEN, enabled)
 
+## The screen the game opens on; the main one when the saved one is not connected.
+static func get_screen() -> int:
+	var primary := DisplayServer.get_primary_screen()
+	var screen := int(_graphics_value(KEY_SCREEN, primary))
+	return screen if screen >= 0 and screen < DisplayServer.get_screen_count() else primary
+
 static func get_building_lod_quality() -> int:
 	var value := int(_graphics_value(KEY_BUILDING_LOD_QUALITY, DEFAULT_BUILDING_LOD_QUALITY))
 	return value if value >= 0 and value <= 2 else DEFAULT_BUILDING_LOD_QUALITY
@@ -225,6 +232,7 @@ static func set_menu_frame_cap(enabled: bool) -> void:
 	apply_max_fps()
 
 static func apply_display_settings() -> void:
+	await apply_screen(get_screen())
 	apply_fullscreen_enabled(get_fullscreen_enabled())
 	apply_frame_settings()
 	var root := (Engine.get_main_loop() as SceneTree).root
@@ -306,6 +314,18 @@ static func temporal_upscaler() -> Viewport.Scaling3DMode:
 static func draws_motion_vectors(viewport: Viewport) -> bool:
 	return viewport.use_taa or viewport.scaling_3d_mode in [
 		Viewport.SCALING_3D_MODE_FSR2, Viewport.SCALING_3D_MODE_METALFX_TEMPORAL]
+
+## Moves the window to `screen`. A fullscreen window leaves fullscreen first: macOS keeps it on its
+## own screen otherwise. Wayland places windows itself.
+static func apply_screen(screen: int) -> void:
+	if _is_benchmark_run() or _is_wayland() or DisplayServer.get_screen_count() < 2 \
+			or screen == DisplayServer.window_get_current_screen():
+		return
+	if is_window_fullscreen():
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+		await (Engine.get_main_loop() as SceneTree).create_timer(1.2, true, false, true).timeout
+	DisplayServer.window_set_current_screen(screen)
+	fit_launch_window()
 
 static func apply_fullscreen_enabled(enabled: bool) -> void:
 	if enabled != is_window_fullscreen():

@@ -40,6 +40,8 @@ func _build_ui() -> void:
 
 	add_child(OptionsRows.heading("Screen"))
 	_add_choice("Fullscreen", GameSettings.KEY_FULLSCREEN, ON_OFF, "")
+	if DisplayServer.get_screen_count() > 1:
+		_add_choice("Display", GameSettings.KEY_SCREEN, _screen_labels(), "")
 	_add_choice("V-Sync", GameSettings.KEY_VSYNC, ON_OFF,
 		"Waits for the display refresh before showing a frame, which prevents tearing.")
 	_max_fps = _add_choice("Max FPS", GameSettings.KEY_MAX_FPS, MAX_FPS_LABELS,
@@ -66,6 +68,12 @@ func _build_ui() -> void:
 	memory_labels[0] = memory_labels[0] % GameSettings.automatic_terrain_memory_mb()
 	_add_choice("Terrain memory", GameSettings.KEY_TERRAIN_MEMORY, memory_labels,
 		"A target for how much of the map stays loaded around the camera. More keeps places you have left ready to show again. Fast camera moves can go briefly over it.")
+
+func _screen_labels() -> Array:
+	return range(DisplayServer.get_screen_count()).map(func(screen: int) -> String:
+		# As the system names it: a Retina screen counts more pixels.
+		var size := Vector2i(DisplayServer.screen_get_size(screen) / DisplayServer.screen_get_scale(screen))
+		return "%d: %d × %d" % [screen + 1, size.x, size.y])
 
 ## Which installed vegetation pack draws (`VEG-54`), and which one draws now.
 func _vegetation_hint() -> String:
@@ -115,6 +123,7 @@ func apply_changes() -> Error:
 func reset_defaults() -> void:
 	_pending = {
 		GameSettings.KEY_FULLSCREEN: GameSettings.DEFAULT_FULLSCREEN,
+		GameSettings.KEY_SCREEN: DisplayServer.get_primary_screen(),
 		GameSettings.KEY_VSYNC: GameSettings.DEFAULT_VSYNC,
 		GameSettings.KEY_SHOW_FPS: GameSettings.DEFAULT_SHOW_FPS,
 		GameSettings.KEY_MAX_FPS: GameSettings.DEFAULT_MAX_FPS,
@@ -134,6 +143,7 @@ func _persisted_values() -> Dictionary:
 		# The window itself, not the saved value: the player can leave or enter fullscreen
 		# outside Options, and Apply must not undo that.
 		GameSettings.KEY_FULLSCREEN: GameSettings.is_window_fullscreen(),
+		GameSettings.KEY_SCREEN: DisplayServer.window_get_current_screen(),
 		GameSettings.KEY_VSYNC: GameSettings.get_vsync_enabled(),
 		GameSettings.KEY_SHOW_FPS: GameSettings.get_show_fps(),
 		GameSettings.KEY_MAX_FPS: GameSettings.get_max_fps(),
