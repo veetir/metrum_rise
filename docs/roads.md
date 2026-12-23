@@ -2309,7 +2309,7 @@ These defaults apply unless the user overrides them:
 | D3 | Preview modes | One mode, road and terrain together. The `ROAD-29` "Road only" mode is removed in `ROAD-68-E`. |
 | D4 | Width change on a straight side | A linear taper along both approaches, implemented pre-D ([open question 9](#road-68-open-questions)); `ROAD-68-C` built a radial step at the node. |
 | D5 | Footpath meeting a road junction | It joins the sidewalk ring at sidewalk height, with its end pinned there by the profile solve. Its ribbon ends at the sidewalk outer edge on shared vertices. Built pre-D (2026-10-24, [footpath junctions](#footpath-junctions-and-the-bend-crossing-fallback-pre-d)): the ribbon stands at `P + raised` from the outer boundary to a mouth 1 m beyond its farther edge point, so there is no ramp or step at the sidewalk; the mouth of an arm the footpath meets lies at least 1 m beyond it (its zebra stays at the corner, D8). |
-| D6 | Roads without sidewalks | Keep the current raised 0.75 m shoulder. |
+| D6 | Roads without sidewalks | Keep the current raised 0.75 m shoulder in the roadbed. It is drawn as gravel sloping down to the asphalt (`ROAD-56`, `shoulder.rs`). |
 | D7 | Routing at commit | Confirmed by the user, 2026-10-23. Rebuild the CCH on an immutable graph snapshot as a scheduled job and adopt it at a fixed tick offset. Route queries issued meanwhile wait for adoption. If the job is late, the simulation blocks at the adoption tick, so results do not depend on machine speed. Revisit if the query backlog at adoption is too large at 100k buildings. |
 | D8 | Crosswalks | Right outside the curve (user-confirmed 2026-10-24). On crossable arms the mouth moves 3 m beyond the corner tangent station, and the 3 m zebra fills that straight approach: its inner edge is where the curb stops curving. The crossing is square to the road at the strip's middle, its kerb points at the two carriageway edges; sidewalk lanes end on that line, as `ROAD-64` requires. A footpath beside a crossable arm moves only its mouth; the zebra stays right outside the curve, and the node piece covers the run between them (user, 2026-10-24, [open question 17](#road-68-open-questions)). Which arms cross (user-confirmed 2026-10-24, "keep the old behaviour"): every arm of a junction of three or more; exactly one arm of every degree-two node, bend or pass-through, as the legacy `ROAD-64` rule did; none at a road end, whose sidewalk wraps the cap. Only car roads with sidewalks cross, and node overrides adjust the rule. A pass-through node has no node piece, so its crossing is span-owned: it lies on the arm's span from the node out to 3 m, where the span keeps a section row on the crossing line; that row's carriageway-edge vertices are the kerb points. No other zebra sits on a span. |
 | D9 | Preview ghost style (`ROAD-73`, todo) | A product decision for the road preview only (the user, 2026-10-29): where terrain or buildings hide the preview, it draws a translucent blue pass with a rim glow, optionally blurred; drawing it through terrain only via the stencil is a design choice left to `ROAD-73`. It is not rule 5's render masking: the committed road and the terrain stay unmasked, and the probes check the raw state. |
@@ -20170,6 +20170,14 @@ they do: it stops at junction mouths, span-owned crossings and give-way rows. Ro
 all have edge lines, and beside a kerb in a town they may be left out (Liikennevirasto, Ohjeita
 25/2015, "Tiemerkintöjen suunnittelu", p. 24); an unmarked street and a side with a parking lane have
 none.
+
+The shoulder is drawn as crushed stone sloping from the asphalt's edge up to the ground, 0.12 m over
+0.75 m (`standard_surface/shoulder.rs`). Only the drawn mesh differs from the roadbed, whose raised
+band, outer chains, terrain cut and height queries stay (D6): the band's vertices on the asphalt are
+drawn at the asphalt's height and the kerb face below them drops out. The share a vertex goes down
+follows the band's width there, 0 at a 0.15 m kerb and 1 at a shoulder, so a span and its node agree
+bitwise and a shoulder rises into a kerb. A bridge, a tunnel and a roundabout keep stone on the
+slope. An object placed on the shoulder by a height query stands up to 0.12 m above it.
 
 Warning lines (K4), wetness from weather, gravel roads and footpath surface variants are not wired yet.
 

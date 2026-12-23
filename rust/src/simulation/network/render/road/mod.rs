@@ -814,6 +814,12 @@ pub(super) fn curb_color() -> Color {
     Color::from_rgba(0.56, 0.55, 0.53, 1.0)
 }
 
+// The kerb layer's gravel: alpha 0 tells the shader that the UVs are a shoulder's
+// (`ShoulderSlope::gravel_uv`).
+pub(super) fn shoulder_color() -> Color {
+    Color::from_rgba(0.56, 0.55, 0.53, 0.0)
+}
+
 pub(super) fn sidewalk_color() -> Color {
     Color::from_rgba(0.0, 0.0, 0.0, 1.0)
 }
