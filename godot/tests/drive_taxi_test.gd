@@ -135,6 +135,19 @@ func _run() -> void:
 	expect(taxi.state == DriveTaxi.State.RIDING, "the passenger is in")
 	taxi._process(0.1)
 	expect(city.riders == PackedInt64Array([1]), "only the passenger is left undrawn")
+	var face: Control = taxi._face
+	expect(face.visible and face.anger == 0.0, "the passenger's face shows, content")
+	taxi.knocked(1.0)
+	expect(face.anger == 0.0, "a touch is nothing")
+	taxi.knocked(12.0)
+	var annoyed: float = face.anger
+	expect(annoyed > 0.1, "a knock annoys")
+	face.drive_on(true)
+	face._process(2.0)
+	expect(face.anger > annoyed, "so does leaving the road")
+	face.drive_on(false)
+	face._process(4.0)
+	expect(face.anger < annoyed + 0.2, "the road calms")
 	expect(taxi._path_mesh.visible and absf(taxi._along[-1] - 360.0) < 1.0, "the way lies on the road")
 
 	var asked := city.routes
