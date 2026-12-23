@@ -1407,7 +1407,7 @@ fn a_spawned_house_lays_its_yard_hedge_which_bulldozing_takes_and_undo_returns()
         .manifest
         .clone();
     manifest.building.as_mut().unwrap().yard_hedge = Some(crate::assets::asset::YardHedge {
-        hedge: crate::assets::asset::YardHedgeKind::Medium,
+        hedge: crate::assets::asset::YardHedgeKind::Clipped,
         edges: crate::assets::asset::LotEdge::ALL.to_vec(),
     });
     core.allocator

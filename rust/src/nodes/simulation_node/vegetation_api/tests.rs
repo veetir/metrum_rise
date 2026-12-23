@@ -1802,7 +1802,7 @@ fn a_hedge_row_ends_flush_and_joins_the_hedge_it_is_drawn_onto() {
     let a = row(&core);
     assert!(a.iter().any(|&(x, _)| (x - 0.5).abs() < 1e-4));
     assert!(a.iter().any(|&(x, _)| (x - 9.0).abs() < 1e-4));
-    // A corner drawn 0.5 m off the row's end moves onto it and runs on by half the low hedge's
+    // A corner drawn 0.5 m off the row's end moves onto it and runs on by half the hedge's
     // 0.6 m width, so its first module's back face is flush with the first row's outer side.
     assert_eq!(
         hedge_end_at(&core, Vector2::new(9.8, 0.4)),
@@ -1853,7 +1853,7 @@ fn hedge_rows_merge_into_runs_that_stop_at_their_ends_and_at_sixteen_metres() {
         5
     );
     let runs = hedge_runs::hedge_runs(&core, Vector2::new(-64.0, -64.0), 128.0);
-    let mut runs: Vec<_> = runs.as_chunks::<7>().0.iter().map(|r| r.to_vec()).collect();
+    let mut runs: Vec<_> = runs.as_chunks::<6>().0.iter().map(|r| r.to_vec()).collect();
     runs.sort_by(|a, b| a[0].total_cmp(&b[0]));
     // The long row splits at 16 m and the two pieces cover exactly the drawn 20 m.
     assert_eq!(runs.len(), 3, "{runs:?}");
@@ -1865,7 +1865,6 @@ fn hedge_rows_merge_into_runs_that_stop_at_their_ends_and_at_sixteen_metres() {
         (runs[1][4] - 4.0).abs() < 1e-4 && (runs[1][0] - 18.0).abs() < 1e-4,
         "{runs:?}"
     );
-    assert_eq!((runs[0][6], runs[2][6]), (0.0, 1.0));
     assert!(
         (runs[2][4] - 5.0).abs() < 1e-4 && (runs[2][2] - 4.5).abs() < 1e-4,
         "{runs:?}"
@@ -1873,7 +1872,7 @@ fn hedge_rows_merge_into_runs_that_stop_at_their_ends_and_at_sixteen_metres() {
     // A patch only draws the modules whose centres it contains.
     let left = hedge_runs::hedge_runs(&core, Vector2::new(-64.0, -64.0), 74.0);
     assert_eq!(
-        left.as_chunks::<7>().0.iter().map(|r| r[4]).sum::<f32>(),
+        left.as_chunks::<6>().0.iter().map(|r| r[4]).sum::<f32>(),
         10.0
     );
 }
@@ -1884,7 +1883,7 @@ fn hedge_modules(core: &SimCore) -> Vec<Plant> {
         .sorted_cells()
         .into_iter()
         .flat_map(|cell| core.vegetation_edits.cell(cell).1.to_vec())
-        .filter(|plant| brush::hedge_index(plant.species, plant.variant).is_some())
+        .filter(|plant| brush::is_hedge(plant.species, plant.variant))
         .collect()
 }
 
@@ -1899,7 +1898,7 @@ pub(super) fn square_yard(key: (u64, u32), min: Vector2, max: Vector2) -> YardEv
     ];
     YardEvent::Placed {
         key,
-        hedge: Some(crate::assets::asset::YardHedgeKind::Medium),
+        hedge: Some(crate::assets::asset::YardHedgeKind::Clipped),
         rows: (0..4)
             .map(|i| YardHedgeRowWorld {
                 from: corners[i],
@@ -1981,7 +1980,7 @@ fn a_yard_row_stays_on_its_line_where_a_neighbours_corner_juts_past_it() {
     let before = hedge_modules(&core).len();
     core.allocator.pending_yards.push(YardEvent::Placed {
         key: (2, 0),
-        hedge: Some(crate::assets::asset::YardHedgeKind::Medium),
+        hedge: Some(crate::assets::asset::YardHedgeKind::Clipped),
         rows: vec![YardHedgeRowWorld {
             from: Vector2::new(20.0, 29.25),
             to: Vector2::new(30.0, 29.25),
@@ -2005,7 +2004,7 @@ fn a_yard_row_stays_on_its_line_where_a_neighbours_corner_juts_past_it() {
         .iter()
         .map(|plant| plant.x)
         .fold(f32::INFINITY, f32::min);
-    assert!((first - (20.0 - 0.4 + 0.5)).abs() < 1e-4, "{row:?}");
+    assert!((first - (20.0 - 0.3 + 0.5)).abs() < 1e-4, "{row:?}");
 }
 
 #[test]
@@ -2089,12 +2088,12 @@ fn preset_samples_show_what_each_preset_plants() {
     assert_eq!(pine.len(), 1);
     assert_eq!(pine[0].species, 0);
     assert!(brush_variant_is_pine(pine[0].variant));
-    let hedge = preset(brush::HEDGE_LOW_PRESET).unwrap().sample();
+    let hedge = preset(brush::HEDGE_PRESET).unwrap().sample();
     assert_eq!(hedge.len(), 4);
     assert!(
         hedge
             .iter()
-            .all(|p| brush::hedge_index(p.species, p.variant) == Some(0) && p.z == 0.0)
+            .all(|p| brush::is_hedge(p.species, p.variant) && p.z == 0.0)
     );
     let forest = preset(8).unwrap().sample();
     assert_eq!(forest.len(), 7);
@@ -2318,6 +2317,37 @@ fn a_patch_biome_texture_matches_sample_grid_on_the_land_cover_texels() {
     }
     // The stripes reach the patch: more than one class.
     assert!(bytes.iter().any(|&b| b != bytes[0]));
+}
+
+// `VEG-58`: a painted beach takes the reeds and lilies off the water beside it and no others.
+#[test]
+fn a_beach_clears_the_water_plants_beside_it_only() {
+    use crate::simulation::biome::{Biome, BiomeMap};
+    let core = super::super::tests::vegetation_test_core(Default::default());
+    let mut map = BiomeMap::from_world_config(&core.config);
+    let bounds = Vector4::new(-64.0, -64.0, 128.0, 128.0);
+    let full = || (vec![200u8; 256], vec![90u8; 256]);
+    let (mut reed, mut lily) = full();
+    let sand = beach_water(&map, bounds, 16, &mut reed, &mut lily);
+    assert_eq!((reed, lily), full(), "no beach");
+    assert_eq!(sand, [0; 256]);
+    let (w, h) = map.grid_dimensions();
+    // Water everywhere but a beach west of x = -48.
+    let dense: Vec<u8> = (0..w * h)
+        .map(|i| match map.sample_position(i % w, i / w).0 < -48.0 {
+            true => Biome::Beach as u8,
+            false => Biome::Water as u8,
+        })
+        .collect();
+    map.replace_from_dense(&dense).unwrap();
+    let (mut reed, mut lily) = full();
+    let sand = beach_water(&map, bounds, 16, &mut reed, &mut lily);
+    assert!(sand.chunks(16).all(|row| row[0] > 200 && row[8..] == [0; 8]));
+    for row in reed.chunks(16).chain(lily.chunks(16)) {
+        assert_eq!(row[..3], [0, 0, 0], "beside the beach");
+        assert_eq!(row[8..], [row[15]; 8], "open water keeps its beds");
+        assert!(row[15] > 0);
+    }
 }
 
 // `VEG-53`: the CPU biome grid on a world without imported biomes gives the rules' classes (an

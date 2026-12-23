@@ -679,7 +679,7 @@ fn a_painted_town_grows_with_yards() {
             f32::from(building.lot_depth_cells) * 5.0,
         );
         building.yard_hedge = Some(crate::assets::asset::YardHedge {
-            hedge: crate::assets::asset::YardHedgeKind::Low,
+            hedge: crate::assets::asset::YardHedgeKind::Clipped,
             edges: crate::assets::asset::LotEdge::ALL.to_vec(),
         });
         building.yard_planting = vec![YardPlanting {

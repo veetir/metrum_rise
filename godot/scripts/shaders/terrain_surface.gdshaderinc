@@ -438,9 +438,11 @@ const float UNDERSTORY_FAR_AMBIENT = 0.348;
 const vec3 LAKE_BED_COLOR = vec3(0.040, 0.041, 0.029);
 const float GRANITE_DRY_ROUGHNESS = 0.69;
 const float LAKE_BED_DEPTH_M = 0.25;
+#include "res://scripts/shaders/beach_edge.gdshaderinc"
+#include "res://scripts/shaders/beach_sand.gdshaderinc"
 
 // One colour per biome class id, in id order (rust/src/simulation/biome.rs).
-const vec3 BIOME_DEBUG_COLORS[14] = vec3[14](
+const vec3 BIOME_DEBUG_COLORS[15] = vec3[15](
 	vec3(0.18, 0.48, 0.18), // mesic forest
 	vec3(0.48, 0.80, 0.22), // herb-rich forest
 	vec3(0.66, 0.46, 0.22), // dry heath forest
@@ -454,7 +456,8 @@ const vec3 BIOME_DEBUG_COLORS[14] = vec3[14](
 	vec3(0.88, 0.16, 0.16), // clearcut
 	vec3(0.08, 0.22, 0.70), // water
 	vec3(0.37, 0.74, 0.46), // lawn
-	vec3(0.10, 0.63, 0.45)  // kept lawn
+	vec3(0.10, 0.63, 0.45), // kept lawn
+	vec3(0.91, 0.82, 0.69)  // beach
 );
 
 // The biome class colour of the sample nearest a world point, shaded by the surface normal so
@@ -467,7 +470,7 @@ vec3 terrain_biome_debug_color(vec2 world_xz, vec3 normal) {
 	vec2 uv = (world_xz - terrain_biome_debug_bounds.xy) / terrain_biome_debug_bounds.zw;
 	ivec2 texel = clamp(ivec2(floor(uv * vec2(size))), ivec2(0), size - 1);
 	int id = int(round(texelFetch(terrain_biome_debug_map, texel, 0).r * 255.0));
-	vec3 color = id >= 0 && id < 14 ? BIOME_DEBUG_COLORS[id] : vec3(1.0, 0.0, 1.0);
+	vec3 color = id >= 0 && id < 15 ? BIOME_DEBUG_COLORS[id] : vec3(1.0, 0.0, 1.0);
 	float shade = clamp(dot(normalize(normal), normalize(vec3(-0.5, 0.8, -0.3))), 0.0, 1.0);
 	return color * mix(0.55, 1.05, shade);
 }
@@ -774,6 +777,8 @@ varying float paved_surface;
 // The share of the ground standing in for the forest floor's plants (understory_share), for
 // light(): that share takes the plants' Lambert facing (RENDER-88).
 varying float var_understory_share;
+// A beach's sand (VEG-58) for light(): the slope of its dents and its share.
+varying vec3 var_sand;
 
 #include "res://scripts/shaders/street_lamp_light.gdshaderinc"
 
@@ -803,6 +808,7 @@ float quad_mixed(float v) {
 
 void fragment() {
 	var_understory_share = 0.0;
+	var_sand = vec3(0.0);
 #ifdef TERRAIN_BACKDROP
 	backdrop_water = 0.0;
 #endif
@@ -968,13 +974,28 @@ void fragment() {
 		// The exposed bedrock's share (VEG-48): it takes no grass detail, turf or shore green below
 		// and is composited over the finished soil ground.
 		float granite = understory_rock_share(var_world_pos.xz, land_cover_texel);
+		vec4 care_texel = textureLod(grass_care, cover_uv, 0.0);
+		// A painted beach's sand (VEG-58): it takes no turf, floor or rock below and is composited
+		// over the finished soil ground. Nothing more is read where there is none.
+#ifdef TERRAIN_BACKDROP
+		ivec2 biome_texel = ivec2((var_world_pos.xz - biome_world_bounds.xy)
+			/ max(biome_world_bounds.zw, vec2(0.001)) * vec2(textureSize(biome_texture, 0)));
+		float beach = float(int(texelFetch(biome_texture, biome_texel, 0).a * 255.0 + 0.5) == BEACH_CLASS);
+#else
+		float beach = 1.0 - care_texel.a;
+		if (beach > 0.0) {
+			beach = beach_edge(beach, var_world_pos.xz,
+				smoothstep(0.0, 0.5, textureLod(watermap, var_water_uv, 0.0).r));
+		}
+#endif
+		granite *= 1.0 - beach;
 		// A lone crown fills at most about 0.45 of its 8 m texel, and bilinear filtering spreads it
 		// over 16 m. Its own shadow is smaller than that and lies off to one side, so as floor it
 		// drew a blurred brown disc larger than the tree. Litter and shade therefore follow only
 		// ground where crowns close up; a closed stand saturates near 1 and keeps its full floor.
 		// The occupied footprint is sampled without the cosmetic turf jitter.
 		// Keep crown lighting independent from the litter and duff layers.
-		float wild_ground = 1.0 - textureLod(grass_care, cover_uv, 0.0).b;
+		float wild_ground = (1.0 - care_texel.b) * (1.0 - beach);
 		float floor_cover = wild_ground * land_cover * smoothstep(CANOPY_FLOOR_OPEN_COVER, CANOPY_FLOOR_CLOSED_COVER, land_cover);
 		// Sky light that reaches the ground under the published crown coverage. A crown blocks a
 		// sight line to the sky as it blocks one from a far camera (see the far canopy term below),
@@ -1033,7 +1054,7 @@ void fragment() {
 			cliff_face,
 			shore_mask * shore_flatness
 		);
-		float grass_detail_mask = (1.0 - rock_mask) * (1.0 - cliff_face * 0.80) * (1.0 - granite);
+		float grass_detail_mask = (1.0 - rock_mask) * (1.0 - cliff_face * 0.80) * (1.0 - granite) * (1.0 - beach);
 		grass_detail_mask *= 1.0 - shore_mask * shore_flatness * terrain_shore_blend_strength;
 		if (terrain_visual_debug_mode > 0) {
 			vec3 debug_color = terrain_visual_debug_color(
@@ -1099,14 +1120,20 @@ void fragment() {
 #endif
 				understory_share *= wild_ground * weights.r * (1.0 - clearing);
 			}
-			// Granite, or the lake bed under LAKE_BED_DEPTH_M of water, replaces every colour below;
+			vec2 ground_dx = dFdx(var_world_pos.xz);
+			vec2 ground_dy = dFdy(var_world_pos.xz);
+			vec2 sand_tilt = vec2(0.0);
+			float sand_film = 0.0;
+			float sand_specular = 0.08;
+			float sand_roughness = 0.96;
+			// Granite, sand, or the lake bed under LAKE_BED_DEPTH_M of water, replaces every colour below;
 			// a fully opaque floor replaces the turf's. Keep the normal tilt and all partial
 			// blends, including the last tufts at the forest edge.
 			float bed = 0.0;
 #ifndef TERRAIN_BACKDROP
 			bed = smoothstep(-0.05, LAKE_BED_DEPTH_M, terrain_bed_depth(var_water_uv, var_world_pos.y));
 #endif
-			bool covered = max(granite, bed) >= 1.0;
+			bool covered = max(max(granite, bed), beach) >= 1.0;
 			bool turf_hidden = covered || understory_share >= 0.999;
 			// The turf's twelve reads run in every lane of a quad where any lane shows it.
 			float turf_edge = quad_mixed(float(turf_hidden));
@@ -1176,6 +1203,21 @@ void fragment() {
 			// margin 5 cm above the level (terrain_bed_depth).
 			color = mix(color, LAKE_BED_COLOR, bed);
 #endif
+			if (beach > 0.0) {
+#ifdef TERRAIN_BACKDROP
+				vec2 waterline = vec2(-1000.0, 0.0);
+#else
+				vec2 waterline = beach_waterline(var_water_uv, var_world_pos.y);
+#endif
+				BeachSand sand = beach_sand(var_world_pos.xz, waterline,
+					sqrt(length(ground_dx) * length(ground_dy)));
+				color = mix(color, sand.albedo, beach);
+				turf_tilt = mix(turf_tilt, sand.tilt, beach);
+				sand_tilt = sand.tilt * beach;
+				sand_film = sand.film * beach;
+				sand_specular = mix(0.08, sand.specular, beach);
+				sand_roughness = mix(0.96, sand.roughness, beach);
+			}
 			// Past the cascades there are no tree shadows left to supply it, and the floor of a
 			// closed stand returned to open-meadow brightness while the crowns standing on it kept
 			// their own replacement term. That is the pale far field: lit field with dark specks,
@@ -1319,7 +1361,7 @@ void fragment() {
 			// Wind waves rolling over the grass and grain; the forest floor is sheltered and the
 			// coal pit bare.
 			color *= mix(grass_wind_sheen(var_world_pos.xz, length(fwidth(var_world_pos.xz)),
-				field_mask, floor_cover), 1.0, max(coal_pit_mask, granite));
+				field_mask, floor_cover), 1.0, max(max(coal_pit_mask, granite), beach));
 			float hillshade = hillshade_mask(normal);
 			color = mix(color, cliff_face_color, cliff_face * cliff_face_strength * (1.0 - granite));
 			vec3 hillshade_tint = mix(hillshade_shadow_tint, hillshade_light_tint, hillshade);
@@ -1383,18 +1425,21 @@ void fragment() {
 			// its green blue as it does theirs. Washed grey it drew the bright meadow grass
 			// near-white beside green trees (RENDER-88).
 			// Wet before the ambient floor is emitted from it, so rain darkens both.
-			float ground_roughness = mix(mix(mix(0.96, 0.76, rock_mask), 0.90, cliff_face * 0.70),
+			float ground_roughness = mix(mix(mix(sand_roughness, 0.76, rock_mask), 0.90, cliff_face * 0.70),
 				GRANITE_DRY_ROUGHNESS, granite);
-			weather_wet_surface(weather_wetness((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y), 1.0,
+			weather_wet_surface(weather_wetness((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y), 1.0 - sand_film,
 				color, ground_roughness);
+			// The strip the waves reach mirrors the sky a little.
+			RADIANCE.a = 1.0 - sand_film;
 			ALBEDO = color;
 			// The ambient floor goes in as the engine's ambient, which multiplies it by ALBEDO and by
 			// the contact shadow; emitted, no contact shadow reached the ground.
 			IRRADIANCE = vec4(clamp(ground_shadow_ambient, 0.0, 1.0) * floor_sky
 				* scene_floor_ambient_light.rgb * mix(1.0, UNDERSTORY_FAR_AMBIENT, understory_share), 1.0);
 			var_understory_share = understory_share;
+			var_sand = vec3(sand_tilt, beach);
 			ROUGHNESS = ground_roughness;
-			SPECULAR = 0.08;
+			SPECULAR = sand_specular;
 			// light() reads the turf's lean, so the sun rakes it.
 			NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(turf_tilt.x, 0.0, turf_tilt.y, 0.0)).xyz);
 #ifdef TERRAIN_BACKDROP
@@ -1575,7 +1620,14 @@ void light() {
 		// lift was fitted at (RENDER-88).
 		soft_facing = mix(soft_facing, facing * (mix(0.82, 1.0, sin(radians(42.0))) / sin(radians(42.0))),
 			var_understory_share);
-		DIFFUSE_LIGHT += ALBEDO
+		// Sand is bare, so its dents (VEG-58) take the sun as they face it, about the flat sand's
+		// own light: soft at noon, raking when the sun is low.
+		float sand_lean = dot(var_sand.xy, (INV_VIEW_MATRIX * vec4(LIGHT, 0.0)).xz);
+		soft_facing *= clamp(1.0 + 1.4 * sand_lean / max(facing - sand_lean, 0.30), 0.0, 2.2);
+		// The ground's own albedo is counted twice, here and by the engine, which doubles its hue:
+		// sand turned orange in a low sun. It takes its brightness here and its hue once.
+		vec3 ground_tone = mix(ALBEDO, vec3(dot(ALBEDO, vec3(0.2126, 0.7152, 0.0722))), var_sand.z);
+		DIFFUSE_LIGHT += ground_tone
 			* LIGHT_COLOR
 			* sun_strength
 			* shadow_visibility

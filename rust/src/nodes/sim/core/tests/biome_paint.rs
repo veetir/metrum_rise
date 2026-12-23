@@ -216,7 +216,12 @@ fn the_brush_leaves_water_alone_and_says_why_it_painted_nothing() {
         BiomePaintRefusal::Class
     );
     assert_eq!(
-        refuse(&mut core, Vector2::ZERO, 20.0, 14),
+        refuse(
+            &mut core,
+            Vector2::ZERO,
+            20.0,
+            crate::simulation::biome::BIOME_COUNT as u8
+        ),
         BiomePaintRefusal::Class
     );
 }

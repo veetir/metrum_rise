@@ -22,6 +22,7 @@ const RenderDebug := preload("res://scripts/renderers/render_debug.gd")
 const WaterReflection := preload("res://scripts/renderers/water_reflection.gd")
 const WaterWaves := preload("res://scripts/renderers/water_waves.gd")
 const WaterPlantTint := preload("res://scripts/renderers/water_plant_tint.gd")
+const BeachLitter := preload("res://scripts/renderers/beach_litter.gd")
 const TerrainRenderer := preload("res://scripts/renderers/terrain.gd")
 const PipelineTemplate := preload("res://scripts/renderers/pipeline_template.gd")
 const BORDER_CURTAIN_SHADER := preload("res://scripts/renderers/water_border.gdshader")
@@ -206,6 +207,12 @@ func _ready() -> void:
 	tint.name = "WaterPlantTint"
 	tint.simulation_node = simulation_node
 	add_child(tint)
+	# The pebbles, twigs and needles of the painted beaches (`VEG-58`).
+	var litter := BeachLitter.new()
+	litter.name = "BeachLitter"
+	litter.simulation_node = simulation_node
+	litter.terrain = get_node_or_null("../Terrain")
+	add_child(litter)
 
 ## The menu's pipeline prewarm template (`RENDER-43`): a patch mesh's vertex format (positions,
 ## normals, UVs, indices; `_baked_water_patch_mesh`) with the water shader.

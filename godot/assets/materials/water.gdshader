@@ -590,6 +590,27 @@ vec3 water_visual_debug_color(vec2 patch_uv, float depth_m, float shore_mask) {
 global uniform sampler2D water_reed_map : filter_linear, repeat_disable;
 global uniform sampler2D water_lily_map : filter_linear, repeat_disable;
 global uniform vec4 water_plant_bounds;
+// The painted beaches' sand under the water, 0 to 1 (VEG-58), over the same bounds.
+global uniform sampler2D water_sand_map : filter_linear, repeat_disable;
+// Over sand the brown lake water is seen into further, and its body is the colour of weak tea
+// before the depth takes it.
+const float BEACH_VISIBILITY_M = 3.2;
+const vec3 BEACH_WATER_COLOR = vec3(0.074, 0.060, 0.026);
+const vec2 BEACH_WATER_DEEP_M = vec2(0.7, 3.4);
+const float BEACH_WATER_ALPHA = 0.16;
+
+// The sand's share under a point of the water; read in the shallows only.
+float water_beach_share(vec2 world_xz, float depth_m) {
+	if (water_plant_bounds.z <= 0.0 || depth_m >= BEACH_WATER_DEEP_M.y) {
+		return 0.0;
+	}
+	vec2 uv = (world_xz - water_plant_bounds.xy) / water_plant_bounds.zw;
+	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+		return 0.0;
+	}
+	return textureLod(water_sand_map, uv, 0.0).r
+		* (1.0 - smoothstep(BEACH_WATER_DEEP_M.x, BEACH_WATER_DEEP_M.y, depth_m));
+}
 // The floor draws the plants themselves out to PATCH_END_M (understory_floor.gd); the water draws
 // the same plants as its own colour from there on, coming in over the band they dissolve over.
 const vec2 WATER_PLANT_TINT_M = vec2(216.0, 270.0);
@@ -785,7 +806,9 @@ void fragment() {
 		+ max(ripple_variance - chop_variance, 0.0) * (1.0 - bend_keep * bend_keep));
 	vec3 world_normal = normalize(vec3(-ripple_slope.x, 1.0, -ripple_slope.y));
 	float normal_debug_strength = clamp(length(ripple_slope) * 5.0, 0.0, 1.0);
-	vec3 depth_tint = mix(shallow_water_color.rgb, deep_water_color.rgb, depth_factor);
+	float beach = water_beach_share(world_xz, contour_depth_m);
+	vec3 depth_tint = mix(mix(shallow_water_color.rgb, deep_water_color.rgb, depth_factor),
+		BEACH_WATER_COLOR, beach);
 	// Froth along the lapping edge, only where the wind drives waves onto the shore.
 	float edge_m = contour_depth_m - lap;
 	float shore_foam = smoothstep(0.0, 0.02, edge_m)
@@ -794,8 +817,9 @@ void fragment() {
 	float foam_amount = clamp(shore_foam * 0.30, 0.0, 0.34);
 	// Light from the bed decays with the water it crosses; the colour ramp alone capped opacity
 	// below one, so tree shadows on the bed showed through even deep water.
-	float absorbed = 1.0 - exp(-thickness / max(water_visibility_m, 0.01));
-	float tint_alpha = mix(shallow_water_color.a, deep_water_color.a, depth_factor);
+	float absorbed = 1.0 - exp(-thickness / max(mix(water_visibility_m, BEACH_VISIBILITY_M, beach), 0.01));
+	float tint_alpha = mix(mix(shallow_water_color.a, deep_water_color.a, depth_factor),
+		BEACH_WATER_ALPHA, beach);
 	float contact = smoothstep(0.0, max(0.55, shore_softness_m), thickness);
 	float final_alpha = max(tint_alpha * contact, absorbed) * shore_mask;
 	final_alpha = clamp(final_alpha, 0.0, WATER_MAX_ALPHA);

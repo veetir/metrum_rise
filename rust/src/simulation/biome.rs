@@ -19,6 +19,7 @@
 //!   stores it, so a loaded game reads exactly the map it was saved with, whatever terrain edits
 //!   happened since the world was created.
 
+pub(crate) mod beach;
 pub(crate) mod bedrock;
 pub(crate) mod derive;
 
@@ -88,7 +89,7 @@ pub(crate) fn decode_authored(byte: u8) -> Option<(Biome, bool)> {
 const GENERATION_BLOCK: usize = 16;
 
 /// Number of biome classes; class ids are `0..BIOME_COUNT`.
-pub(crate) const BIOME_COUNT: usize = 14;
+pub(crate) const BIOME_COUNT: usize = 15;
 
 /// The debug view's colour of each class, in id order: the terrain shader's
 /// `BIOME_DEBUG_COLORS` (`terrain_surface.gdshaderinc`) and `metrum-game biomes` draw these.
@@ -107,6 +108,7 @@ pub(crate) const BIOME_DEBUG_RGB: [[u8; 3]; BIOME_COUNT] = [
     [20, 56, 178],
     [95, 188, 118],
     [25, 160, 115],
+    [232, 208, 176],
 ];
 
 /// The natural site type of one terrain sample. Ids are save data: append, never renumber.
@@ -142,6 +144,9 @@ pub(crate) enum Biome {
     Lawn = 12,
     /// Upper endpoint of the saved grass care scale.
     KeptLawn = 13,
+    /// A sandy lake beach, bare sand from the back edge into the shallows (`VEG-58`). Only the
+    /// brush makes one.
+    Beach = 14,
 }
 
 impl Biome {
@@ -161,6 +166,7 @@ impl Biome {
         Biome::Water,
         Biome::Lawn,
         Biome::KeptLawn,
+        Biome::Beach,
     ];
 
     /// The class with this id, or `None` for an id no class has.
@@ -185,6 +191,7 @@ impl Biome {
             Biome::Water => "water",
             Biome::Lawn => "lawn",
             Biome::KeptLawn => "kept_lawn",
+            Biome::Beach => "beach",
         }
     }
 

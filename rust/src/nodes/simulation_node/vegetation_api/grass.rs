@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Grass maintenance from saved paint, occupied lots and exposed road bands.
+//! Grass maintenance from saved paint, occupied lots and exposed road bands, and the painted
+//! beaches' sand.
 
 use super::{VegetationWorld, land_cover, world::VegetationPatchInputs};
 use crate::simulation::biome::Biome;
+use crate::simulation::biome::beach::BeachField;
 use crate::simulation::network::roadbed::RoadVec2;
 use crate::simulation::vegetation::value_noise;
 use godot::prelude::Vector2;
@@ -20,6 +22,9 @@ const VERGE: [u8; 2] = [106, 22];
 const EDGE_WARP_M: f32 = 3.2;
 const EDGE_WAVE_M: f32 = 11.0;
 
+/// Four bytes a sample: care, height in centimetres, forest exclusion, and the ground that is not
+/// beach sand (255 everywhere but on a beach, so the renderer's opaque default texture means no
+/// sand). Empty where nothing maintains the ground, no road runs and no beach is in reach.
 pub(super) fn bake(world: &VegetationPatchInputs, origin: Vector2, span: f32) -> Vec<u8> {
     let (first, end) = land_cover::texel_span(origin, span);
     let width = (end.x - first.x) as usize;
@@ -48,11 +53,11 @@ pub(super) fn bake(world: &VegetationPatchInputs, origin: Vector2, span: f32) ->
         ],
         |_| true,
     );
-    if !painted && lots.is_empty() && !paved {
+    let beach = BeachField::over(map, (low.x, low.y), (high.x, high.y));
+    if !painted && lots.is_empty() && !paved && beach.is_none() {
         return Vec::new();
     }
-    // The third channel excludes forest only. Keep both grass channels unchanged.
-    let stride = width * N * 3;
+    let stride = width * N * 4;
     let mut field = vec![0; stride * height * N];
     crate::thread_pools::install(|| {
         field
@@ -98,9 +103,11 @@ pub(super) fn bake(world: &VegetationPatchInputs, origin: Vector2, span: f32) ->
                             if care[0] == 0 && (verge || world.on_lot(p)) {
                                 care = if verge { VERGE } else { Biome::Lawn.grass_care() };
                             }
-                            let k = j * stride + 3 * (x * N + i);
+                            let k = j * stride + 4 * (x * N + i);
                             rows[k..k + 2].copy_from_slice(&care);
                             rows[k + 2] = if verge { 255 } else { 255 - lots.share(p) };
+                            let sand = beach.as_ref().map_or(0.0, |field| field.share(p.x, p.y));
+                            rows[k + 3] = 255 - (sand * 255.0).round() as u8;
                         }
                     }
                 }
@@ -128,10 +135,20 @@ mod tests {
         core.paint_biome_internal(Vector2::ZERO, 16.0, Biome::Lawn as u8, 0)
             .unwrap();
         let lawn = build(&mut core);
-        let lawn_texels = lawn.as_chunks::<3>().0;
+        let lawn_texels = lawn.as_chunks::<4>().0;
         assert!(lawn_texels.iter().any(|t| t[..2] == Biome::Lawn.grass_care()));
-        assert!(lawn_texels.iter().all(|t| t[2] == 0));
+        assert!(lawn_texels.iter().all(|t| t[2] == 0 && t[3] == 255));
         assert_eq!(lawn, build(&mut core));
+        assert!(core.undo_action_internal());
+        assert_eq!(before, build(&mut core));
+        // A beach bakes sand and no mown grass, and its undo leaves nothing.
+        core.paint_biome_internal(Vector2::ZERO, 16.0, Biome::Beach as u8, 0)
+            .unwrap();
+        let beach = build(&mut core);
+        let beach_texels = beach.as_chunks::<4>().0;
+        assert!(beach_texels.iter().any(|t| t[3] < 10));
+        assert!(beach_texels.iter().any(|t| t[3] == 255));
+        assert!(beach_texels.iter().all(|t| t[0] == 0));
         assert!(core.undo_action_internal());
         assert_eq!(before, build(&mut core));
         commit_vegetation_test_road(
@@ -143,7 +160,7 @@ mod tests {
         );
         core.precompute_road_mesh_data();
         let verge = build(&mut core);
-        let texels = verge.as_chunks::<3>().0;
+        let texels = verge.as_chunks::<4>().0;
         assert!(texels.iter().any(|t| t[..2] == VERGE && t[2] == 255));
         assert!(texels.iter().any(|t| t[..2] == Biome::Meadow.grass_care() && t[2] == 0));
         assert!(core.undo_action_internal());

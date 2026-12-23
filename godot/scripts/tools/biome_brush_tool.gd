@@ -2,8 +2,9 @@
 
 ## The biome brush (`VEG-53`): paints the land's natural type (forest site types, mires, meadow
 ## and the rest) in a disc, with the terrain's biome view on while the tool is active so the
-## player sees the classes they paint. A press opens a stroke and a drag continues it; Rust paints,
-## keeps one undo entry a stroke and moves the map's revision when the stroke ends.
+## player sees the classes they paint; a beach is painted in the natural view, on its own sand.
+## A press opens a stroke and a drag continues it; Rust paints, keeps one undo entry a stroke and
+## moves the map's revision when the stroke ends.
 ## Rust methods called: paint_biome(), end_biome_stroke(), get_biome_brush_max_radius(),
 ## get_biome_debug_colors(), intersect_world_surface(), hover_world_surface().
 extends Node
@@ -25,9 +26,13 @@ const OPTIONS := [
 	{"class": 8, "label": "Meadow", "detail": "Grass and herbs, no forest", "picture": "meadow"},
 	{"class": 12, "label": "Lawn", "detail": "Short grass with worn patches", "picture": "lawn"},
 	{"class": 13, "label": "Kept lawn", "detail": "Even, closely cut grass", "picture": "kept_lawn"},
+	{"class": 14, "label": "Beach", "detail": "Bare sand running into the water", "picture": "beach"},
 ]
 ## The terrain debug view that colours the land by class (`terrain_biome_debug.gd`).
 const BIOME_VIEW := "15"
+## The class painted in the natural view, with its own radius: a beach is narrower than a stand.
+const BEACH_CLASS := 14
+const BEACH_RADIUS_M := 12.0
 # Wire values of the exposure instructions in simulation/biome.rs.
 const ROCK_ADD := 16
 const ROCK_ERASE := 32
@@ -48,23 +53,32 @@ const REFUSALS := {
 
 static var _session_option := 0
 static var _session_radius := DEFAULT_RADIUS_M
+static var _session_beach_radius := BEACH_RADIUS_M
 
 var option_index := _session_option:
 	set(value):
 		value = posmod(value, OPTIONS.size())
 		if option_index == value:
 			return
+		var was_beach := _is_beach()
 		option_index = value
 		_session_option = value
 		_preview_color_set = false
+		if _is_beach() != was_beach:
+			radius = _session_beach_radius if _is_beach() else _session_radius
+			if active:
+				_set_view()
 		option_changed.emit(option_index)
-var radius := _session_radius:
+var radius := _session_beach_radius if _is_beach() else _session_radius:
 	set(value):
 		radius = clampf(value, MIN_RADIUS_M, _max_radius())
-		_session_radius = radius
+		if _is_beach():
+			_session_beach_radius = radius
+		else:
+			_session_radius = radius
 var stroke_button := MOUSE_BUTTON_NONE
 var active := false
-# Zero selects ordinary land paint. Exposed rock keeps the natural view.
+# Zero selects ordinary land paint. Exposed rock and beaches keep the natural view.
 var rock_mode := 0:
 	set(value):
 		if value == rock_mode:
@@ -147,7 +161,11 @@ func set_active(enabled: bool) -> void:
 func _set_view() -> void:
 	var console := get_node_or_null("/root/DebugConsole")
 	if console != null:
-		console.set_visual_mode("terrain_visual", BIOME_VIEW if rock_mode == 0 else _previous_view)
+		console.set_visual_mode("terrain_visual",
+			BIOME_VIEW if rock_mode == 0 and not _is_beach() else _previous_view)
+
+func _is_beach() -> bool:
+	return OPTIONS[option_index]["class"] == BEACH_CLASS
 
 ## Ctrl (radius) or Shift (land type) with a wheel or a two-finger scroll; whether it was one.
 func apply_gesture(event: InputEvent) -> bool:

@@ -449,6 +449,9 @@ func _check_geometry_budget(counts: Array) -> void:
 				# A garden member's tiers keep the models' contract's ceilings, which the converter
 				# (tools/prepare_garden_models.py) refuses past; garden_plant_test.gd draws them.
 				continue
+			elif Species.is_hedge(species, variant) and Species.has_hedge_model():
+				# The three levels merged, the last alone, the two last (model_hedge.py).
+				assert(levels[0][1] <= 2600 and levels[1][1] <= 150 and levels[2][1] <= 650)
 			elif variant >= Species.LANDSCAPE_FIRST_VARIANT:
 				assert(levels[0][1] <= 2500)
 			elif Species.has_scatter_model(variant):
@@ -511,11 +514,13 @@ func _check_meshes(meshes: Array) -> void:
 			var bounds: AABB = levels[0].get_aabb()
 			models[levels[0]] = true
 			silhouettes[bounds] = true
-			if species == Species.BUSH and variant >= Species.GARDEN_FIRST_VARIANT \
-					and variant < Species.HEDGE_MODEL_FIRST_VARIANT:
+			if species == Species.BUSH and variant >= Species.GARDEN_FIRST_VARIANT:
 				# A garden member's near slots (merged, last tier, merged) on the garden shaders:
 				# garden_plant_test.gd checks them.
 				assert(levels.size() == 3)
+				continue
+			if Species.is_hedge(species, variant) and Species.has_hedge_model():
+				_check_hedge_levels(levels)
 				continue
 			if species == Species.BUSH and Species.has_scatter_model(variant):
 				_check_scatter_levels(levels)
@@ -547,16 +552,32 @@ func _check_meshes(meshes: Array) -> void:
 				else:
 					assert(surfaces == 1 and mesh.surface_get_material(0) == shared)
 					_check_sway_weights(mesh, 0, 1.0, 1.0)
-		# Canopy variants cycle over fewer models, so only the others are all distinct. A hedge
-		# kind's further models keep its bounds, so that any one joins any other, and differ only
-		# inside them.
+		# Canopy variants cycle over fewer models, so only the others are all distinct. A pack
+		# from before the one hedge draws one model for its three variants.
 		if species >= Species.BUSH:
-			var drawn: int = Species.VARIANT_COUNTS[species] \
+			var repeats: int = 0 if species != Species.BUSH or Species.has_hedge_model() else Species.HEDGE_MODELS - 1
+			var drawn: int = Species.VARIANT_COUNTS[species] - repeats \
 				- (Species.SCATTER_FIRST_VARIANT if species == Species.BUSH else 0)
 			assert(models.size() == drawn)
-			var shared_bounds: int = Species.VARIANT_COUNTS[species] - Species.HEDGE_MODEL_FIRST_VARIANT \
-				if species == Species.BUSH else 0
-			assert(silhouettes.size() == drawn - shared_bounds)
+			assert(silhouettes.size() == drawn)
+
+## The hedge's merged levels: one surface each on the one leaf material, ranges that meet, and a
+## module that spans its metre with the same end profile in every model.
+func _check_hedge_levels(levels: Array) -> void:
+	assert(levels.size() == 3)
+	for mesh: ArrayMesh in levels:
+		assert(mesh.get_surface_count() == 1)
+		assert(mesh.surface_get_material(0).shader == preload("res://scripts/shaders/hedge.gdshader"))
+		var bounds := mesh.get_aabb()
+		# The leaves reach a third of a metre past the module's own metre, into the next module.
+		assert(bounds.position.x <= -0.5 and bounds.end.x >= 0.5 and bounds.position.x > -0.85 and bounds.end.x < 0.85)
+		assert(bounds.position.y >= -0.001 and bounds.end.y > 1.5 and bounds.end.y < 2.0)
+	var ranges := {}
+	var custom: PackedFloat32Array = levels[0].surface_get_arrays(0)[Mesh.ARRAY_CUSTOM0]
+	for vertex in range(0, custom.size(), 4):
+		ranges[custom[vertex]] = Vector2(custom[vertex + 1], custom[vertex + 2])
+	assert(ranges.size() == 3 and ranges[0.0].x == 0.0)
+	assert(ranges[0.0].y == ranges[1.0].x and ranges[1.0].y == ranges[2.0].x)
 
 ## A pack's scattered juniper or sapling: the merged levels, the last alone and the two last, whose
 ## ranges meet, so a plant draws one level at every distance outside a switch's dissolve.
