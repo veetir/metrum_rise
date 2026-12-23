@@ -16,7 +16,7 @@ use crate::simulation::parcels::plot::garden::{
     GardenInputs, GardenKind, GardenPlan, plan_garden, row_pick,
 };
 use crate::simulation::parcels::plot::yard_props::{TURNS, YardPlan, yard_frame};
-use crate::simulation::vegetation::edits::{garden_member, garden_variant};
+use crate::simulation::vegetation::edits::{ROWAN_FIRST_VARIANT, garden_member, garden_variant};
 
 // One planting pass over an area: a candidate per `spacing_m` grid cell, kept with chance
 // `accept` and planted from one of `presets`. The pick is shared by each `drift` by `drift`
@@ -265,7 +265,8 @@ fn garden_room(plant: &Plant) -> f32 {
 /// one of the canopy's yard forms the scattered trees' mix (brush preset 9) plants, by its
 /// weights: the yard birch (`birch_2`, broadleaf variants 3 and 7) 45 in 55, the yard spruce
 /// (`spruce_2`, conifer variant 8) 10 in 55 (aspen has no yard form; the third pine model is a
-/// young edge pine); at mature size, scale 1.10 to 1.30 in steps of 0.01 (the yard birch's
+/// young edge pine), and the many-stemmed rowan (`VEG-60`) in place of a quarter of the birches,
+/// 9 to 10 m tall; at mature size, scale 1.10 to 1.30 in steps of 0.01 (the yard birch's
 /// 17.5 m model 19.3 to 22.8 m tall); turned by a whole degree. An apple tree is a member of
 /// `APPLE_MEMBERS` by `pick % 100`, a currant row's every bush the member of `CURRANT_MEMBERS` by
 /// `row % 4` (round V41c, `VEG-41`): turned by one of the props' 24 turns of 15 degrees
@@ -273,7 +274,9 @@ fn garden_room(plant: &Plant) -> f32 {
 fn garden_form(kind: GardenKind, pick: u32, row: u32, x: f32, z: f32) -> Option<(Plant, f32)> {
     match kind {
         GardenKind::Tree => {
-            let (species, variant) = if pick % 55 < 45 {
+            let (species, variant) = if pick % 55 < 45 && (pick >> 26).is_multiple_of(4) {
+                (1, ROWAN_FIRST_VARIANT)
+            } else if pick % 55 < 45 {
                 (1, [3, 7][(pick >> 8) as usize % 2])
             } else {
                 (0, 8)
@@ -568,6 +571,30 @@ mod tests {
             let (apple, _) = garden_form(GardenKind::Apple, pick, 0, 1.0, 2.0).unwrap();
             assert_eq!(apple.variant, tree);
         }
+    }
+
+    // A garden's large tree: a rowan in place of about a quarter of the birches (`VEG-60`), the
+    // spruces and every tree's place, turn and size unmoved.
+    #[test]
+    fn a_garden_tree_is_a_birch_a_spruce_or_a_rowan() {
+        let mut counts = [0u32; 3];
+        for i in 0..20_000 {
+            let pick = crate::simulation::vegetation::hash(i, 3, 9);
+            let (plant, room) = garden_form(GardenKind::Tree, pick, 0, 1.0, 2.0).unwrap();
+            assert_eq!((plant.x, plant.z, room), (1.0, 2.0, TREE_RADIUS_M));
+            assert!((1.099..=1.301).contains(&plant.scale));
+            let kind = match (plant.species, plant.variant - 1) {
+                (1, 3 | 7) => 0,
+                (0, 8) => 1,
+                (1, ROWAN_FIRST_VARIANT) => 2,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(kind == 1, pick % 55 >= 45);
+            counts[kind] += 1;
+        }
+        let share = |n: u32| f64::from(n) / 20_000.0;
+        assert!((share(counts[1]) - 10.0 / 55.0).abs() < 0.01, "{counts:?}");
+        assert!((share(counts[2]) - 0.25 * 45.0 / 55.0).abs() < 0.01, "{counts:?}");
     }
 
     #[test]

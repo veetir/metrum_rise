@@ -20293,8 +20293,8 @@ while the building box is placed, never mirrored, 18.1: `p = W - S - w - A0`):
    plot, each standing inside the parcel 2 m from its edges, off the paving and the building, on
    level enough ground; the open planting keeps clear of their footprints grown by 0.5 m. Drawn,
    never simulated, never saved. Since round P13y ([21.34](#2134-as-built-round-p13y)) the back
-   yard then takes its garden by its own hash: a large tree 15 houses in 100 (a yard birch or a
-   yard spruce at mature size), apple trees 30 one and 20 two, a row of two to four red currant
+   yard then takes its garden by its own hash: a large tree 15 houses in 100 (a yard birch, a
+   yard spruce or, since `VEG-60`, a many-stemmed rowan at mature size), apple trees 30 one and 20 two, a row of two to four red currant
    bushes 50, each clear of the props, the paving, the building and the parcel's edges by exact
    integer rules; planted as yard vegetation and saved in the yard's planting record (the apple
    tree and the currant bush planted since round V41c, [21.35](#2135-as-built-round-v41c),
