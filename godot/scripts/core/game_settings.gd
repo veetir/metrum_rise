@@ -90,6 +90,8 @@ const MIN_UI_SCALE := 0.8
 const MAX_UI_SCALE := 2.0
 const UI_SCALE_STEP := 0.05
 
+# Whether apply_screen() is at work.
+static var _moving_screen := false
 static var _menu_frame_cap := false
 ## A session override of the relief light from the debug console or METRUM_TERRAIN_RELIEF
 ## (any strength and form, never saved); null leaves the stored setting in charge.
@@ -232,8 +234,11 @@ static func set_menu_frame_cap(enabled: bool) -> void:
 	apply_max_fps()
 
 static func apply_display_settings() -> void:
-	await apply_screen(get_screen())
-	apply_fullscreen_enabled(get_fullscreen_enabled())
+	if not _moving_screen:
+		if not _can_move_screens() or DisplayServer.window_get_current_screen() == get_screen():
+			apply_fullscreen_enabled(get_fullscreen_enabled())
+		else:
+			apply_screen()
 	apply_frame_settings()
 	var root := (Engine.get_main_loop() as SceneTree).root
 	apply_display_scale()
@@ -315,17 +320,64 @@ static func draws_motion_vectors(viewport: Viewport) -> bool:
 	return viewport.use_taa or viewport.scaling_3d_mode in [
 		Viewport.SCALING_3D_MODE_FSR2, Viewport.SCALING_3D_MODE_METALFX_TEMPORAL]
 
-## Moves the window to `screen`. A fullscreen window leaves fullscreen first: macOS keeps it on its
-## own screen otherwise. Wayland places windows itself.
-static func apply_screen(screen: int) -> void:
-	if _is_benchmark_run() or _is_wayland() or DisplayServer.get_screen_count() < 2 \
-			or screen == DisplayServer.window_get_current_screen():
+## The screen the window is on, or is on its way to.
+static func current_screen() -> int:
+	return get_screen() if _moving_screen else DisplayServer.window_get_current_screen()
+
+## Whether the window is fullscreen, or will be once it reaches its screen.
+static func current_fullscreen() -> bool:
+	return get_fullscreen_enabled() if _moving_screen else is_window_fullscreen()
+
+## Moves the window to the saved screen and gives it the saved fullscreen state there. macOS keeps a
+## fullscreen window on its own screen and ignores a request made while it animates one, so each
+## step waits until the window rests, and the result is checked. Wayland places windows itself.
+static func apply_screen() -> void:
+	if _moving_screen or not _can_move_screens():
 		return
-	if is_window_fullscreen():
-		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
-		await (Engine.get_main_loop() as SceneTree).create_timer(1.2, true, false, true).timeout
-	DisplayServer.window_set_current_screen(screen)
-	fit_launch_window()
+	_moving_screen = true
+	for attempt in 3:
+		var screen := get_screen()
+		if DisplayServer.window_get_current_screen() == screen and is_window_fullscreen() == get_fullscreen_enabled() \
+				and _fills_screen_as_told():
+			break
+		if is_window_fullscreen():
+			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+			await _window_rests()
+			if is_window_fullscreen():
+				continue
+		if DisplayServer.window_get_current_screen() != screen:
+			DisplayServer.window_set_current_screen(screen)
+			fit_launch_window()
+			await _window_rests()
+		apply_fullscreen_enabled(get_fullscreen_enabled())
+		await _window_rests()
+	_moving_screen = false
+	if DisplayServer.window_get_current_screen() != get_screen():
+		push_warning("The window did not move to display %d." % (get_screen() + 1))
+
+static func _can_move_screens() -> bool:
+	return DisplayServer.get_screen_count() > 1 and not _is_benchmark_run() and not _is_wayland()
+
+# Whether a window that says it is fullscreen really covers its screen (bar a notch).
+static func _fills_screen_as_told() -> bool:
+	return not is_window_fullscreen() or DisplayServer.window_get_size().y \
+		>= DisplayServer.screen_get_size(DisplayServer.window_get_current_screen()).y * 0.9
+
+# Returns once the window has kept its place, size and mode for half a second, at least a second
+# after the request; after six seconds in any case.
+static func _window_rests() -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	var begun := Time.get_ticks_msec()
+	var still_since := begun
+	var last := []
+	while Time.get_ticks_msec() - begun < 6000:
+		await tree.process_frame
+		var now := [DisplayServer.window_get_mode(), DisplayServer.window_get_position(), DisplayServer.window_get_size()]
+		if now != last:
+			last = now
+			still_since = Time.get_ticks_msec()
+		if Time.get_ticks_msec() - begun > 1000 and Time.get_ticks_msec() - still_since > 500:
+			return
 
 static func apply_fullscreen_enabled(enabled: bool) -> void:
 	if enabled != is_window_fullscreen():

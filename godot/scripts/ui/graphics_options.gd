@@ -142,8 +142,8 @@ func _persisted_values() -> Dictionary:
 	return {
 		# The window itself, not the saved value: the player can leave or enter fullscreen
 		# outside Options, and Apply must not undo that.
-		GameSettings.KEY_FULLSCREEN: GameSettings.is_window_fullscreen(),
-		GameSettings.KEY_SCREEN: DisplayServer.window_get_current_screen(),
+		GameSettings.KEY_FULLSCREEN: GameSettings.current_fullscreen(),
+		GameSettings.KEY_SCREEN: GameSettings.current_screen(),
 		GameSettings.KEY_VSYNC: GameSettings.get_vsync_enabled(),
 		GameSettings.KEY_SHOW_FPS: GameSettings.get_show_fps(),
 		GameSettings.KEY_MAX_FPS: GameSettings.get_max_fps(),
