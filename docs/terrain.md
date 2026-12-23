@@ -26126,6 +26126,13 @@ under a closed deck. After a jump in time the reflected clouds keep the old ligh
 for some seconds, because the panorama refreshes a quarter of its texels a frame into a long
 history; a clock that runs shows none of it.
 
+By day the water does not take the clear sky from that map at all. The drawn sky pales as the tone
+curve brightens it, but the few per cent a lake mirrors stay dark and kept the full blue, so lakes
+were ultramarine. `water_day_sky` (`sky_atmosphere.gdshaderinc`) gives the engine a sky that has
+lost `WATER_DAY_SKY_GREY` of its colour and keeps 0.7 of its light, for the water and for the
+backdrop's far lakes. It fades in with the sun from 4 to 16 degrees and out under a closed deck.
+At 14:00 the open lake went from (18, 58, 121) to (65, 85, 125); 22:00 is unchanged.
+
 Closed decks attenuate and cool distant air in the sky, fog and cloud panorama.
 A single additional regional field read per grazing closed-deck ray varies
 the unresolved edge beyond the march. The same field and body shape control

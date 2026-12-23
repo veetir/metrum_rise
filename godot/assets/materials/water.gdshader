@@ -44,6 +44,7 @@ global uniform vec4 scene_sky_state;
 // xyz: gain. w: share of the visible sky the radiance map keeps.
 global uniform vec4 scene_sky_gain;
 global uniform vec3 scene_sky_twilight;
+global uniform vec2 scene_water_sky_grey; // the colour lost, the weight
 global uniform float scene_ambient_strength;
 // Water is lit normally, so it darkens with the environment on its own. This is used only to
 // scale the sun glitter, whose strength is otherwise a fixed constant: without it the moon lays
@@ -951,12 +952,14 @@ void fragment() {
 		// The engine reflects a radiance map dimmed for leaves and roofs, while the clouds above come
 		// at full strength. At sunset that left the clear sky near black between glowing clouds, so
 		// the sky there is topped up to the weight the clouds take.
-		if (scene_sky_state.w > 0.0) {
+		if (max(scene_sky_state.w, scene_water_sky_grey.y) > 0.0) {
 			float grazing = 1.0 - eye_sine;
 			float engine = scene_sky_gain.w * (0.02 + 0.98 * pow(grazing, 5.0));
 			vec3 clear_sky = sky_atmosphere(scene_sky_view, reflected_world, weather_sun.xyz,
 				scene_sky_state.x, scene_sky_gain.xyz, scene_sky_state.y, scene_sky_state.z,
 				scene_sky_twilight);
+			RADIANCE = vec4(water_day_sky(clear_sky, scene_water_sky_grey.x),
+				scene_water_sky_grey.y);
 			EMISSION += clear_sky * scene_sky_state.w * max(fresnel_mix - engine, 0.0)
 				* (1.0 - reflection_weight) * (1.0 - reflected_cloud.a);
 		}

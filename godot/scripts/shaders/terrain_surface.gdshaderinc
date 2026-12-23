@@ -207,6 +207,7 @@ global uniform sampler2D scene_sky_view : filter_linear, repeat_disable;
 global uniform vec4 scene_sky_state;
 global uniform vec4 scene_sky_gain;
 global uniform vec3 scene_sky_twilight;
+global uniform vec2 scene_water_sky_grey;
 // water.gd's SKY_REFLECTION_COLOR, as the water's materials take it.
 uniform vec4 backdrop_sky_reflection : source_color = vec4(0.38, 0.56, 0.72, 1.0);
 #endif
@@ -1488,17 +1489,22 @@ void fragment() {
 					REFLECTION_SPREAD * sigma)
 					* mix(1.0, WATER_ROUGH_CLOUD, smoothstep(0.01, 0.08, sigma));
 				EMISSION = reflected_cloud.rgb * fresnel_mix;
-				// The clear sky the engine's dimmed radiance map lacks at dusk (water.gdshader).
-				if (scene_sky_state.w > 0.0) {
+				vec4 day_sky = vec4(0.0);
+				// The clear sky the engine's dimmed radiance map lacks at dusk, and the blue it has too
+				// much of by day (water.gdshader).
+				if (max(scene_sky_state.w, scene_water_sky_grey.y) > 0.0) {
 					float engine = scene_sky_gain.w
 						* (0.02 + 0.98 * pow(1.0 - clamp(dot(up_view, normalize(-VERTEX)), 0.02, 1.0), 5.0));
-					EMISSION += sky_atmosphere(scene_sky_view, normalize(reflected_world), weather_sun.xyz,
+					vec3 clear_sky = sky_atmosphere(scene_sky_view, normalize(reflected_world), weather_sun.xyz,
 						scene_sky_state.x, scene_sky_gain.xyz, scene_sky_state.y, scene_sky_state.z,
-						scene_sky_twilight) * scene_sky_state.w * max(fresnel_mix - engine, 0.0)
+						scene_sky_twilight);
+					day_sky = vec4(water_day_sky(clear_sky, scene_water_sky_grey.x),
+						scene_water_sky_grey.y);
+					EMISSION += clear_sky * scene_sky_state.w * max(fresnel_mix - engine, 0.0)
 						* (1.0 - reflected_cloud.a);
 				}
 				IRRADIANCE = vec4(0.0);
-				RADIANCE = vec4(0.0);
+				RADIANCE = day_sky;
 				ROUGHNESS = water_wave_roughness(sigma);
 				SPECULAR = 0.25 * (1.0 - reflected_cloud.a);
 				backdrop_water = 1.0;

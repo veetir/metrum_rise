@@ -13,6 +13,10 @@
 extends Node
 class_name SceneLighting
 
+# Share of its colour the clear day sky loses in a lake's mirror, and the sun elevations over which
+# that comes in: dawn and dusk keep theirs.
+const WATER_DAY_SKY_GREY := 0.65
+const WATER_SKY_GREY_DEG := Vector2(4.0, 16.0)
 const DayCycleConfig := preload("res://scripts/core/day_cycle.gd")
 const GameSettings := preload("res://scripts/core/game_settings.gd")
 const SKY_CLOUD_SHADER := preload("res://scripts/shaders/sky_cloud_cover.gdshader")
@@ -483,7 +487,9 @@ func _apply_weather_globals(sample: DayCycleConfig.Sample, air: Vector3, clouds:
 		Vector4(sun.x, sun.y, sun.z, sun_lit if simulated and cloud_shadows_allowed else 0.0)
 	)
 	_apply_cloud_shadow_window(clouds, sun, simulated)
-	_apply_water_sky(sample, sample.afterglow * (1.0 - deck))
+	_apply_water_sky(sample, sample.afterglow * (1.0 - deck),
+		smoothstep(WATER_SKY_GREY_DEG.x, WATER_SKY_GREY_DEG.y,
+			sample.sun_elevation_deg) * (1.0 - deck))
 	_apply_mist(sample, wind, high_clouds.w)
 	if _cloud_effect != null:
 		_cloud_effect.clouds = clouds
@@ -500,12 +506,16 @@ func _apply_weather_globals(sample: DayCycleConfig.Sample, air: Vector3, clouds:
 # The clear sky the lakes mirror, for water.gdshader. The engine's own reflection of it comes from
 # the radiance map, dimmed to `sky_radiance_scale` for leaves and roofs, while the reflected clouds
 # are not. By day the water keeps that; `share` (the afterglow under a broken deck) brings the
-# clear sky up to the clouds. Globals, so nothing here dirties the radiance map.
-func _apply_water_sky(sample: DayCycleConfig.Sample, share: float) -> void:
+# clear sky up to the clouds. The drawn sky pales as the tone curve brightens it, but the few per
+# cent of it a lake mirrors stay dark and kept its full blue: with `day` the water mirrors a sky
+# that has lost WATER_DAY_SKY_GREY of its colour. Globals, so nothing here dirties the radiance map.
+func _apply_water_sky(sample: DayCycleConfig.Sample, share: float, day: float) -> void:
+	RenderingServer.global_shader_parameter_set("scene_water_sky_grey",
+		Vector2(WATER_DAY_SKY_GREY, day))
 	RenderingServer.global_shader_parameter_set("scene_sky_state", Vector4(
 		DayCycleConfig.air.slice_coordinate(sample.sun_elevation_deg), DayCycleConfig.SATURATION,
 		sample.haze, share))
-	if share <= 0.0:
+	if share <= 0.0 and day <= 0.0:
 		return
 	# Setting a texture global rebuilds every material that reads it, so not every frame.
 	if not _water_sky_bound:

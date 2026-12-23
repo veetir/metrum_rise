@@ -45,4 +45,15 @@ vec3 sky_atmosphere(sampler2D sky_view, vec3 eye, vec3 sun_disk_direction, float
 	sky = sky * max(vec3(0.025), 1.0 - belt * extinction) + scatter * belt;
 	return sky * (1.0 + min(eye.y, 0.0) * 0.65);
 }
+
+// The clear sky as a lake mirrors it by day, in place of the engine's radiance map (RADIANCE):
+// `grey` of its colour gone, and more of its light than the map keeps, which is dimmed for leaves
+// and roofs and left the lake near black. A pure grey turned the dark lake violet, so what the
+// colour goes to leans a little to green, as lakes do.
+const vec3 WATER_DAY_GREY = vec3(0.88, 1.04, 0.96);
+const float WATER_DAY_MIRROR = 0.7;
+vec3 water_day_sky(vec3 clear_sky, float grey) {
+	float light = dot(clear_sky, vec3(0.2126, 0.7152, 0.0722));
+	return mix(clear_sky, light * WATER_DAY_GREY, grey) * WATER_DAY_MIRROR;
+}
 #endif

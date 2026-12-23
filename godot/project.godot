@@ -267,6 +267,10 @@ scene_sky_twilight={
 "type": "vec3",
 "value": Vector3(0, 0, 0)
 }
+scene_water_sky_grey={
+"type": "vec2",
+"value": Vector2(0, 0)
+}
 scene_ambient_strength={
 "type": "float",
 "value": 0.44
