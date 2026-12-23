@@ -158,17 +158,20 @@ BeachSand beach_sand(vec2 xz, vec2 line, float pixel_m) {
 		// Clods a few centimetres wide, for the eye close by.
 		if (grains_near > 0.0) {
 			crumbs += beach_noise_slope(TURN_B * bent / 0.045 + vec2(3.0, 17.0))
-				* vec3(vec2(0.0065 / 0.045), 0.0065) * grains_near;
+				* vec3(vec2(0.0085 / 0.045), 0.0085) * grains_near;
 		}
 		// Low wind ripples where fewer feet go, their crests bent and broken.
-		float ripple = cos(TAU / 0.16 * ((TURN_B * bent).x + 2.2 * mid + 0.25 * fine))
-			* (TAU / 0.16 * 0.006) * (1.0 - smoothstep(0.20, 0.75, trodden));
+		float crest = TAU / 0.16 * ((TURN_B * bent).x + 2.2 * mid + 0.25 * fine);
+		float blown = 0.006 * (1.0 - smoothstep(0.20, 0.75, trodden));
+		float ripple = cos(crest) * TAU / 0.16 * blown;
 		// Slopes turned back from each lattice to the world.
 		vec2 slope = steps.xy * TURN_A + (scuffs.xy + crumbs.xy + vec2(ripple, 0.0)) * TURN_B;
 		float strength = worn * dents_near;
 		sand.tilt = -slope * strength;
-		// A hollow sees less sky than a rim.
-		color *= clamp(1.0 + 3.2 * (steps.z + scuffs.z + crumbs.z) * strength, 0.72, 1.08);
+		// A hollow sees less sky than a rim, the less the deeper it is for its width; all the relief
+		// there is under a cloud.
+		float open = 3.4 * steps.z + 5.5 * scuffs.z + 6.0 * crumbs.z + 9.0 * blown * sin(crest);
+		color *= clamp(1.0 + open * strength, 0.68, 1.10);
 	}
 
 	color *= mix(vec3(1.0), BEACH_DAMP, damp);

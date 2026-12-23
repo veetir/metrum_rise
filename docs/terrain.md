@@ -29631,7 +29631,9 @@ inside one branch that ground without a beach never enters:
   soft sun term keeps at least 0.82 of the light on any slope and hid them, so `light()` scales the
   sand's by how each slope faces the sun against flat sand (0 to 2.2): soft at noon, raking when the sun
   is low. That term also counts the ground's albedo twice; sand takes only its brightness the second
-  time, or a low sun turned it orange. The relief stands in dry sand only, more in some parts than
+  time, or a low sun turned it orange. Each hollow also
+  loses light by its depth for its width, which is all the relief there is under a cloud. The relief
+  stands in dry sand only, more in some parts than
   others, and goes as a pixel grows from 3 to 10 cm, into slightly darker sand.
 - Cost: no texture read more than the beach's share and its waterline; the work of about twelve noise
   reads a pixel close by and four in the distance, and five more along the edge and under the water.
