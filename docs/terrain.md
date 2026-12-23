@@ -26002,6 +26002,12 @@ takes a gentler edge (gain 1.4 against the view's 2.6), and light scattered many
 that falls with depth as `1 / (1 + 0.3 depth)` rather than exponentially, in the sun's colour. It
 reuses the optical depth already read; closed decks do not take it.
 
+2026-12-23 (RENDER-104). A few solid white lumps still hung in clear skies: a lone noise peak reached
+full density where the map barely holds cloud, and the few small clouds of a clear sky were as dense
+as fair-weather cumulus. Density now follows the column's presence up to 0.5, and falls to a tenth
+at the cover of a clear sky (0.08), rising to its old value by a cover of 0.35. Fair weather loses
+only its smallest flecks. Not timed; it adds no texture reads.
+
 ### Summer looks (RENDER-93)
 
 2026-12-21. Tools > Looks and stills share the same seven entries in

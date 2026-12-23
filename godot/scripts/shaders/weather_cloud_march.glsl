@@ -183,6 +183,10 @@ float cloud_density(vec3 p, float lod, bool detail, vec3 regional, float ceiling
 	float rise = smoothstep(base, base + mix(0.045, 0.13, closed), height);
 	float broken = max(0.9 * shape + local - carve, 0.0);
 	float layer = local * (0.32 + 0.68 * shape);
+	// Where the map barely holds cloud, a lone noise peak is a thin wisp, not a solid white scrap,
+	// and so are the few small clouds of a nearly clear sky.
+	broken *= smoothstep(0.0, 0.5, presence)
+		* mix(0.1, 1.0, smoothstep(0.05, 0.35, params.clouds.z));
 	float density = mix(broken, layer, closed);
 	// The steepening comes after the erosion, which needs the soft edge to bite into.
 	if (density <= 0.0 || !detail || closed >= 1.0) {
