@@ -35,7 +35,7 @@ fn test_patch() -> TerrainPatchSnapshot {
     }
 }
 
-fn test_snap_graph() -> crate::simulation::network::graph::RegionGraph {
+pub(super) fn test_snap_graph() -> crate::simulation::network::graph::RegionGraph {
     use crate::simulation::network::graph::Edge;
     use crate::simulation::network::types::{
         EdgeClass, NodeType, TransitFlags, TransitType, VehicleFrontageAccess,

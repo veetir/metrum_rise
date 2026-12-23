@@ -66,6 +66,8 @@ world.footstep
 world.road_drag
 world.road_place
 world.road_snap
+world.taxi.paid
+world.taxi.pickup
 world.tree_plant
 world.truck
 world.zone_paint

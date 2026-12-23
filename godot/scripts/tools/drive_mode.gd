@@ -37,6 +37,8 @@ const TyreMarks := preload("res://scripts/tools/tyre_marks.gd")
 const DriveGears := preload("res://scripts/tools/drive_gears.gd")
 const DriveGauge := preload("res://scripts/ui/drive_gauge.gd")
 const DriveSounds := preload("res://scripts/audio/drive_sounds.gd")
+const DriveTaxi := preload("res://scripts/tools/drive_taxi.gd")
+const DriftMeter := preload("res://scripts/tools/drift_meter.gd")
 
 enum State { OFF, PLACING, DRIVING }
 
@@ -117,6 +119,8 @@ const DYNAMICS_STEP := 1.0 / 120.0
 const MOVE_M := 0.6
 # The slip from which a sliding tyre marks the road, and a mark's width.
 const MARK_SLIP := 0.12
+# A knock at this speed into something solid loses the drift.
+const SPOILING_MPS := 2.0
 const MARK_WIDTH_M := 0.22
 const STICK_DEADZONE := 0.15
 # A common USB pad (2563:0575, "PS3/PC Gamepad") that the engine doesn't know on macOS. It is read
@@ -194,6 +198,7 @@ var _lean := 0.0
 var _fall := 0.0
 var _braking := false
 var _drifting := false
+var _drift := DriftMeter.new()
 var _handbrake := false
 var _yaw_push := 0.0
 var _yaw_weight := CAR_YAW_RATE
@@ -215,6 +220,7 @@ var _hud: CanvasLayer
 var _gauge: DriveGauge
 var _gears := DriveGears.new()
 var _sounds: DriveSounds
+var _taxi: DriveTaxi
 # The hedge last run into: where, which way, how far and since when it sways.
 var _hedge_at := Vector2.ZERO
 var _hedge_push := Vector2.ZERO
@@ -259,6 +265,7 @@ func stop() -> void:
 	_light.visible = false
 	_hud.visible = false
 	_sounds.end()
+	_taxi.end()
 	_hedge_push = Vector2.ZERO
 	_sway_hedge(0.0)
 	_menu.visible = false
@@ -305,6 +312,7 @@ func _driving_input(event: InputEvent) -> void:
 				KEY_C: _menu.visible = true
 				KEY_Q: _indicate(INDICATOR_LEFT)
 				KEY_E: _indicate(INDICATOR_RIGHT)
+				KEY_F: _taxi.let_out()
 	elif event is InputEventJoypadButton:
 		if event.button_index == JOY_BUTTON_RIGHT_STICK:
 			_look_back = event.pressed
@@ -312,6 +320,7 @@ func _driving_input(event: InputEvent) -> void:
 			match event.button_index:
 				JOY_BUTTON_Y: _menu.visible = true
 				JOY_BUTTON_START: stop()
+				JOY_BUTTON_B: _taxi.let_out()
 				JOY_BUTTON_DPAD_LEFT: _indicate(INDICATOR_LEFT)
 				JOY_BUTTON_DPAD_RIGHT: _indicate(INDICATOR_RIGHT)
 				JOY_BUTTON_DPAD_UP: _zoom(2.0)
@@ -455,10 +464,13 @@ func start(at: Vector3, yaw: float) -> void:
 	yaw_rate = 0.0
 	slide = 0.0
 	_drifting = false
+	_drift.spoil()
 	_yaw_push = 0.0
 	_marks.lift()
 	_gears.reset()
 	_sounds.begin()
+	_taxi.end()
+	_taxi.begin(_hud)
 	_fall = 0.0
 	_look_yaw = 0.0
 	_look_pitch = 0.0
@@ -476,7 +488,8 @@ func start(at: Vector3, yaw: float) -> void:
 	state = State.DRIVING
 	camera.cancel_motion()
 	camera.set_distance_bounds(NEAR_M, input_manager.WORLD_CAMERA_MAX_DISTANCE_M)
-	for path in ["../MainUI", "../TopMenu"]:
+	# The city's windows and warnings.
+	for path in ["../MainUI", "../TopMenu", "../GridlockDisplay", "../StrandedDisplay"]:
 		var node := input_manager.get_node_or_null(path)
 		if node != null and node.visible:
 			node.visible = false
@@ -597,6 +610,8 @@ func advance(delta: float, pedal: float, turn: float, handbrake := false) -> voi
 	_mark_road()
 	_follow(delta)
 	_sway_hedge(delta)
+	_drift.advance(delta, slip_angle(), speed)
+	_taxi.advance(delta, car_position, speed)
 	_sounds.follow(delta, self, _gears, _obstacles, _is_truck())
 	_gauge.show_state(roundi(absf(speed) * 3.6), _gears.gear, _gears.rpm)
 
@@ -729,6 +744,8 @@ func _collide(delta: float) -> bool:
 				_sounds.fence_hit(-into)
 			else:
 				_sounds.hit(-into)
+			if -into > SPOILING_MPS:
+				_drift.spoil()
 			_sounds.scrape((velocity - normal * into).length())
 		velocity -= normal * into * (1.0 + (HEDGE_BOUNCE if contact.shape.is_hedge else BOUNCE))
 		velocity *= exp(-SCRAPE_DRAG * delta)
@@ -871,6 +888,10 @@ func _build() -> void:
 		add_child(_marks)
 		_sounds = DriveSounds.new()
 		add_child(_sounds)
+		_taxi = DriveTaxi.new()
+		_taxi.simulation_node = simulation_node
+		_taxi.agents = input_manager.get("agents_node")
+		add_child(_taxi)
 		_gears.shifted.connect(_sounds.shifted)
 		_light = SpotLight3D.new()
 		_light.shadow_enabled = false
@@ -952,6 +973,7 @@ func _build_hud() -> void:
 	add_child(_hud)
 	_gauge = DriveGauge.new()
 	_hud.add_child(_gauge)
+	_drift.landed.connect(_taxi.drifted)
 	_gauge.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 20)
 	_menu = CarMenu.new()
 	_menu.visible = false

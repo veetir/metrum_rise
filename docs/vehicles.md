@@ -1556,6 +1556,37 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
   vehicle added by a pack appears by itself, and the paints of a look that takes paint. The choice
   applies at once to the car on the road.
 
+### Taxi
+
+`godot/scripts/tools/drive_taxi.gd`, on whenever the player drives. Someone walking to a place at
+least 180 m away stops at the kerb and waves, with a ring on the road beside them; where nobody
+walks, someone at home or at work comes out to be driven to the other. Stopping in the
+ring takes them in. Arrows on the road lead to a ring at their destination, and stopping there pays.
+The card at the top shows who it is and where they are going, from the moment the car is near them.
+
+- **The pay** is 5, times up to 3 for a fast drive: the multiplier falls as the seconds pass.
+- **Drift tips.** Every other passenger likes a drift and tips for one, up to 6 a ride. Nobody pays
+  less for being thrown about.
+- **Names.** The simulation has none; each person keeps one by their render ID. The destination is
+  its asset's name without size, side and number, "Home", or "A friend's home".
+
+- **One at a time.** Those who wave are at least 80 m apart, and the others stop waving once someone
+  gets in.
+- **Outside the simulation.** The passenger is a real walker, left out of the snapshot
+  (`set_taxi_riders` in `taxi_api.rs`) and drawn by the taxi, who meanwhile walks the whole way in
+  the simulation. Whoever is driven quickly is there before their own walk ends, and stays undrawn
+  until it does.
+- **The money** is a figure of its own on the screen. It is not saved and does not reach the
+  treasury.
+- **The way** is the quickest drive by the traffic's own route search (`get_taxi_route`), in the
+  right-hand lanes. It is looked for again when the car is 18 m off it.
+
+#### Drifts
+
+`drift_meter.gd` counts points while the car slides at more than 6 m/s: more for speed and angle.
+Slides less than 0.9 s apart are one drift, a stop ends it, and running into something solid loses it.
+Only the taxi's tips use the points; the screen does not show them.
+
 | Action | Gamepad | Keyboard and mouse |
 | --- | --- | --- |
 | Accelerate | bottom button, right trigger | W, up |
@@ -1567,6 +1598,7 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
 | Look back | press the right stick | none |
 | Indicators | pad left and right | Q and E |
 | Camera distance | pad up and down | wheel |
+| Let the passenger out | right button | F |
 | Leave | Start | Esc |
 
 In the menu, up and down choose the vehicle and left and right its paint. The game reads a gamepad

@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+## The taxi's figures (docs/vehicles.md "Taxi"): at the top who rides, where to, the way left and what
+## the ride pays; at the top right the money earned; and each payment and tip as it comes in.
+extends Control
+
+const UIStyle := preload("res://scripts/ui/ui_style.gd")
+const Coin := preload("res://assets/ui/icons/money.svg")
+
+const EDGE := 26.0
+## Below the frame rate at the top right.
+const TOTAL_TOP := 52.0
+const POP_S := 2.6
+const CARD_HEIGHT := 66.0
+const PAD := 26.0
+const GAP := 34.0
+
+var _name := ""
+var _place := ""
+var _left_m := -1.0
+var _pay := 0
+var _times := 1.0
+var _total := 0
+var _pop := ""
+var _pop_note := ""
+var _pop_s := POP_S
+
+
+func _init() -> void:
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	set_process(false)
+
+
+## Who rides or waves and where to, the metres left (negative: not riding yet), the pay now and its
+## multiplier. An empty name hides the card.
+func show_ride(person: String, place: String, left_m := -1.0, pay := 0, times := 1.0) -> void:
+	var shown := -1.0 if left_m < 0.0 else snappedf(left_m, 10.0)
+	if [person, place, shown, pay, times] == [_name, _place, _left_m, _pay, _times]:
+		return
+	_name = person
+	_place = place
+	_left_m = shown
+	_pay = pay
+	_times = times
+	queue_redraw()
+
+
+func show_total(total: int) -> void:
+	_total = total
+	queue_redraw()
+
+
+## Money coming in, with a short note under it.
+func show_money(amount: int, note: String) -> void:
+	_pop = "+%d" % amount
+	_pop_note = note
+	_pop_s = 0.0
+	set_process(true)
+
+
+func _process(delta: float) -> void:
+	_pop_s += delta
+	if _pop_s >= POP_S:
+		set_process(false)
+	queue_redraw()
+
+
+func _draw() -> void:
+	var unit := UIStyle.ui_scale()
+	var wide := size.x / unit
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE * unit)
+	if _name != "":
+		_card(wide * 0.5)
+	if _total > 0:
+		var width := 24.0 + 8.0 + _width(str(_total), 24)
+		var box := Rect2(wide - EDGE - width - 32.0, TOTAL_TOP, width + 32.0, 38.0)
+		_shell(box, 1.0)
+		_coin(Vector2(box.position.x + 16.0, box.get_center().y), 22.0, 1.0)
+		_text(Vector2(box.position.x + 48.0, box.position.y + 27.0), str(_total), 24, UIStyle.TEXT_PRIMARY)
+	if _pop_s < POP_S:
+		# It springs up, stays and floats away.
+		var grown := 1.0 - pow(1.0 - minf(_pop_s / 0.25, 1.0), 3.0)
+		var alpha := 1.0 - smoothstep(POP_S * 0.7, POP_S, _pop_s)
+		var middle := Vector2(wide * 0.5, size.y / unit * 0.3 - 30.0 * (1.0 - alpha))
+		var letters := int(lerpf(30.0, 56.0, grown))
+		var note := _width(_pop_note, 22)
+		var inner := letters * 1.05 + _width(_pop, letters)
+		var box := Rect2(0.0, middle.y, maxf(inner, note) + 60.0, letters * 1.4 + (36.0 if note > 0.0 else 6.0))
+		box.position.x = middle.x - box.size.x * 0.5
+		_shell(box, alpha)
+		_coin(Vector2(middle.x - inner * 0.5, box.position.y + letters * 0.76), letters * 0.8, alpha)
+		_text(Vector2(middle.x - inner * 0.5 + letters * 1.05, box.position.y + letters * 1.12), _pop, letters, Color(UIStyle.SIGN_YELLOW, alpha))
+		_text(Vector2(middle.x - note * 0.5, box.end.y - 14.0), _pop_note, 22, Color(UIStyle.TEXT_PRIMARY, alpha))
+
+
+# The name over the destination, then the way left, then the pay with its multiplier.
+func _card(middle: float) -> void:
+	var way := ""
+	if _left_m >= 0.0:
+		way = "%d m" % int(_left_m) if _left_m < 1000.0 else "%.1f km" % (_left_m / 1000.0)
+	var times := "×%.1f" % _times if _left_m >= 0.0 else ""
+	var who := maxf(_width(_name, 18), _width(_place, 27))
+	var width := who + PAD * 2.0
+	if way != "":
+		width += GAP + _width("000 m", 27) + GAP + 34.0 + _width(str(_pay), 27) + 14.0 + _width("×0.0", 22)
+	var box := Rect2(middle - width * 0.5, EDGE, width, CARD_HEIGHT)
+	_shell(box, 1.0)
+	var x := box.position.x + PAD
+	_text(Vector2(x, EDGE + 25.0), _name, 18, UIStyle.TEXT_DIM)
+	_text(Vector2(x, EDGE + 53.0), _place, 27, UIStyle.TEXT_PRIMARY)
+	if way == "":
+		return
+	x += who + GAP
+	_text(Vector2(x, EDGE + 43.0), way, 27, UIStyle.TEXT_PRIMARY)
+	x += _width("000 m", 27) + GAP
+	_coin(Vector2(x, EDGE + CARD_HEIGHT * 0.5), 25.0, 1.0)
+	x += 34.0
+	_text(Vector2(x, EDGE + 43.0), str(_pay), 27, UIStyle.TEXT_PRIMARY)
+	x += _width(str(_pay), 27) + 14.0
+	_text(Vector2(x, EDGE + 42.0), times, 22, UIStyle.SIGN_YELLOW if _times > 1.0 else UIStyle.TEXT_DIM)
+
+
+func _width(text: String, letters: int) -> float:
+	return get_theme_default_font().get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, letters).x
+
+
+func _text(at: Vector2, text: String, letters: int, colour: Color) -> void:
+	draw_string(get_theme_default_font(), at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, letters, colour)
+
+
+func _shell(box: Rect2, alpha: float) -> void:
+	var shell := StyleBoxFlat.new()
+	shell.bg_color = Color(UIStyle.BG_HUD_SHELL, UIStyle.BG_HUD_SHELL.a * alpha)
+	shell.set_corner_radius_all(int(minf(box.size.y * 0.5, 33.0)))
+	draw_style_box(shell, box)
+
+
+# The coin from `at`, its left middle.
+func _coin(at: Vector2, wide: float, alpha: float) -> void:
+	draw_texture_rect(Coin, Rect2(at.x, at.y - wide * 0.5, wide, wide), false, Color(1.0, 1.0, 1.0, alpha))

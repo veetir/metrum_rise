@@ -60,8 +60,9 @@ Every shipped sound is synthesized, so its source is text that can be changed an
 `tools/sounds/workshop/` holds the Csound instruments of the interface, tool, street and building
 sounds; `render.py` there, run from `godot/assets/sounds/`, renders them. `tools/sounds/drive_sounds.py
 godot/assets/sounds/world/drive` renders the driven vehicle's, `tools/sounds/ground_sounds.py
-godot/assets/sounds` its fence, meadow and forest floor, and `tools/sounds/hover_sounds.py
-godot/assets/sounds` the hover sounds. A new event needs a line in
+godot/assets/sounds` its fence, meadow and forest floor, `tools/sounds/hover_sounds.py
+godot/assets/sounds` the hover sounds, and `tools/sounds/taxi_sounds.py
+godot/assets/sounds/world/taxi` the taxi's. A new event needs a line in
 `credits.txt`. `tools/sounds/drive_preview.py` mixes a short drive without the
 game.
 

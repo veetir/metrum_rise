@@ -452,8 +452,23 @@ impl SimCore {
         self.snapshot_agent_scratch = scratch;
     }
 
+    // Whether drive mode draws walker `i` itself. O(riders): none but while the taxi is driven.
+    fn is_taxi_rider(&self, i: usize) -> bool {
+        !self.taxi_riders.is_empty() && self.taxi_riders.contains(&(self.agents.render_id[i] as i64))
+    }
+
+    /// Walker `i`'s bucket and drawn row wherever the camera is; `None` for a car. `O(1)` on a lane.
+    pub(crate) fn walker_row(&self, i: usize) -> Option<(u8, [f32; 16])> {
+        let everywhere = AgentView { rect: None, eye: None };
+        let agent = self.pose_agent(i, everywhere).ok().filter(|agent| !agent.car)?;
+        let mut row = [0.0; 16];
+        row[..12].copy_from_slice(&agent.transform);
+        row[12..14].copy_from_slice(&[agent.walk_phase, agent.look]);
+        Some((agent.key, row))
+    }
+
     fn cull_and_pose_agent(&self, i: usize, view: AgentView) -> Result<PosedAgent, Cut> {
-        if !transit_is_visible(self.agents.transit[i]) {
+        if !transit_is_visible(self.agents.transit[i]) || self.is_taxi_rider(i) {
             return Err(Cut::Hidden);
         }
         if view.cuts_anything()

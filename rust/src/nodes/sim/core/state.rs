@@ -422,6 +422,9 @@ pub struct SimCore {
     /// distances measure from it (`RENDER-28`). Render-consumer state; the simulation never
     /// reads it.
     pub(crate) agent_draw_eye: Option<Vector3>,
+    /// Render IDs of the walkers drive mode's taxi draws itself (`taxi_api`), left out of the
+    /// snapshot. Presentation only: never saved, and the simulation never reads it.
+    pub(crate) taxi_riders: Vec<i64>,
     /// Horizontal radius in which off-lane vehicle rendering uses the exact support solve.
     pub(crate) vehicle_ground_full_detail_m: f32,
     /// Counts the changes of the ground a vehicle stands on (`RENDER-28`): every record of the
@@ -562,6 +565,7 @@ impl SimCore {
             camera_aabb: (0.0, 0.0, 0.0, 0.0), // 0.0 == 0.0 → cull disabled by default
             render_camera_position: None,
             agent_draw_eye: None,
+            taxi_riders: Vec::new(),
             vehicle_ground_full_detail_m:
                 crate::nodes::sim::render::vehicle_ground::VEHICLE_GROUND_FULL_DETAIL_M,
             vehicle_ground_generation: 0,

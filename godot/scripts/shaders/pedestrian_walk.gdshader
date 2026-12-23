@@ -46,6 +46,17 @@ uniform float specular = 0.5;
 #include "res://scripts/shaders/standard_light.gdshaderinc"
 #include "res://scripts/shaders/agent_draw_fade.gdshaderinc"
 
+// Phase [0,1] → a position between two baked rows; blend the pair so the legs move
+// smoothly between the cycle's 30 baked poses instead of snapping from one to the next.
+vec3 walk_offset(float vat_u, float phase) {
+	float frame = phase * (num_frames - 1.0);
+	float row0 = floor(frame);
+	float row1 = min(row0 + 1.0, num_frames - 1.0);
+	vec3 offset0 = texture(vat_texture, vec2(vat_u, (row0 + 0.5) / num_frames)).rgb;
+	vec3 offset1 = texture(vat_texture, vec2(vat_u, (row1 + 0.5) / num_frames)).rgb;
+	return mix(offset0, offset1, frame - row0);
+}
+
 void vertex() {
 	// walk_phase [0..1] passed from Rust via INSTANCE_CUSTOM.x
 	float phase = reverse_phase ? fract(1.0 - INSTANCE_CUSTOM.x) : INSTANCE_CUSTOM.x;
@@ -54,18 +65,30 @@ void vertex() {
 	// This is baked into the GLTF by bake_vat_blend.py via a "UVMap_VertexID" layer.
 	float vat_u = UV2.x;
 
-	// Phase [0,1] → a position between two baked rows; blend the pair so the legs move
-	// smoothly between the cycle's 30 baked poses instead of snapping from one to the next.
-	float frame = phase * (num_frames - 1.0);
-	float row0 = floor(frame);
-	float row1 = min(row0 + 1.0, num_frames - 1.0);
-	vec3 offset0 = texture(vat_texture, vec2(vat_u, (row0 + 0.5) / num_frames)).rgb;
-	vec3 offset1 = texture(vat_texture, vec2(vat_u, (row1 + 0.5) / num_frames)).rgb;
-	vec3 offset = mix(offset0, offset1, frame - row0);
+	vec3 offset = walk_offset(vat_u, phase);
+	// INSTANCE_CUSTOM.z: standing still with the right arm up, waving. The mean of two opposite
+	// steps has both feet side by side.
+	if (INSTANCE_CUSTOM.z > 0.0) {
+		vec3 standing = 0.5 * (walk_offset(vat_u, 0.26) + walk_offset(vat_u, 0.76));
+		standing.y -= 0.08;
+		offset = mix(offset, standing, INSTANCE_CUSTOM.z);
+	}
+	// The right arm in the rest pose: all of the shoulder, below it only skin (the palette's first
+	// texel), as the clothes hang beside the hand.
+	float out_m = -VERTEX.x;
+	float arm = VERTEX.y > 1.2 ? step(VERTEX.y, 1.45) * smoothstep(0.13, 0.2, out_m)
+		: step(UV.x, 0.15) * step(0.63, VERTEX.y) * step(VERTEX.y > 0.8 ? 0.14 : 0.18, out_m);
 	vat_id_debug = vat_u;
 	vat_offset_debug = length(offset);
 	if (debug_mode != 1 && debug_mode != 2) {
 		VERTEX += offset;
+	}
+	if (INSTANCE_CUSTOM.z > 0.0) {
+		const vec2 SHOULDER = vec2(-0.2, 1.4);
+		float angle = -INSTANCE_CUSTOM.z * arm * (2.6 + 0.3 * sin(TIME * 7.0));
+		mat2 turn = mat2(vec2(cos(angle), sin(angle)), vec2(-sin(angle), cos(angle)));
+		VERTEX.xy = SHOULDER + turn * (VERTEX.xy - SHOULDER);
+		NORMAL.xy = turn * NORMAL.xy;
 	}
 	look = INSTANCE_CUSTOM.y;
 	draw_fade = agent_draw_fade(MODEL_MATRIX, MAIN_CAM_INV_VIEW_MATRIX, draw_fade_m);

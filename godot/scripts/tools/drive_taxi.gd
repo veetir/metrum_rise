@@ -1,0 +1,540 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+## Drive mode's taxi (docs/vehicles.md "Taxi"): someone at the kerb waves, the player stops in the
+## ring beside them, drives them where they were walking to and is paid.
+##
+## The people are real walkers. From the moment one waves they are drawn here instead of by the
+## agents' renderer, while in the simulation they walk on as if nothing had happened.
+extends Node3D
+
+const TaxiMark := preload("res://scripts/shaders/taxi_mark.gdshader")
+const TaxiHud := preload("res://scripts/ui/taxi_hud.gd")
+const UIStyle := preload("res://scripts/ui/ui_style.gd")
+
+enum State { OFF, LOOKING, BOARDING, RIDING }
+
+# People are looked for this often and this near, with a trip at least this long.
+const LOOK_S := 0.5
+const LOOK_M := 150.0
+const TRIP_M := 180.0
+const LOOK_AT_MOST := 40
+# One person waves on a stretch this long, so it is always plain who gets in.
+const APART_M := 80.0
+const AT_MOST := 3
+# Nobody begins to wave this near, where they would be seen to change.
+const NOT_BESIDE_M := 14.0
+const FORGET_M := 200.0
+const RING_M := 3.4
+# Stopped: this near the ring's middle, this slow, for this long.
+const STOP_M := 5.5
+const STOP_MPS := 1.5
+const STOP_S := 0.2
+const WALK_MPS := 1.7
+const BOARD_S := 0.9
+const LEAVE_S := 7.0
+# How long one stride cycle carries a walker, metres.
+const STRIDE_M := 1.4
+const STAND_PHASE := 0.26
+const PATH_WIDTH_M := 1.7
+const PATH_STEP_M := 1.5
+const LIFT_M := 0.14
+# Off the path by this much, the way is looked for afresh.
+const LOST_M := 18.0
+const ASK_S := 1.0
+const FARE := 5
+# The fare is multiplied by up to this, for a drive at `FAST_MPS` or more on average after a moment
+# to get going; at `SLOW_MPS` or less it is the plain fare.
+const MOST_TIMES := 3.0
+const FAST_MPS := 17.0
+const SLOW_MPS := 6.0
+const START_S := 6.0
+# One passenger in so many likes a drift, and tips one for so many points, up to so much a ride.
+const DRIFT_FANS := 2
+const DRIFT_POINTS := 150
+const MOST_DRIFT_TIP := 6
+# Someone who waves this near is shown at the top with where they are going.
+const GREET_M := 45.0
+# The people have no names in the simulation: each keeps one by their number.
+const MEN: Array[String] = ["Antti", "Arvo", "Eero", "Eino", "Esa", "Hannu", "Heikki", "Ilkka", "Jari",
+	"Jukka", "Kalle", "Kari", "Lauri", "Mikko", "Niilo", "Olavi", "Onni", "Otto", "Pekka", "Petri",
+	"Reijo", "Sami", "Seppo", "Tapio", "Teemu", "Toivo", "Tuomas", "Urho", "Veikko", "Ville"]
+const WOMEN: Array[String] = ["Aila", "Aino", "Anneli", "Eeva", "Elina", "Emilia", "Hanna", "Helmi",
+	"Hilkka", "Iida", "Inkeri", "Irma", "Johanna", "Kaisa", "Katri", "Kerttu", "Laura", "Leena", "Lempi",
+	"Maija", "Marjatta", "Minna", "Oona", "Pirkko", "Ritva", "Saara", "Sanni", "Tuula", "Venla", "Vieno"]
+
+## Someone who waves, rides or walks off.
+class Person:
+	var id := 0
+	var name := ""
+	var place := ""
+	var likes_drifts := false
+	var door := Vector3.ZERO
+	var stop := Vector3.ZERO
+	var at := Vector3.ZERO
+	var size := 1.0
+	var facing := 0.0
+	var look := 0.0
+	var phase := STAND_PHASE
+	var wave := 0.0
+	var left_s := LEAVE_S
+	var figure: MultiMeshInstance3D
+	var marker: MeshInstance3D
+	var ring: MeshInstance3D
+
+var simulation_node: Node
+var agents: Node
+var state := State.OFF
+## Earned since the game began. The city's treasury does not get it.
+var earned := 0
+var rider: Person
+
+var _waving: Array[Person] = []
+var _leaving: Array[Person] = []
+# Those still to be left undrawn until their own walk ends, and whether the simulation knows.
+var _hidden: Array[int] = []
+var _told := true
+var _look_wait := 0.0
+var _ask_wait := 0.0
+var _stopped_s := 0.0
+var _board_s := 0.0
+var _ride_s := 0.0
+var _way_m := 0.0
+var _drift_points := 0
+var _drift_tip := 0
+var _car := Vector3.ZERO
+var _path := PackedVector3Array()
+var _along := PackedFloat32Array()
+var _near := 0
+var _path_mesh: MeshInstance3D
+var _goal_ring: MeshInstance3D
+var _hud: TaxiHud
+
+
+func _ready() -> void:
+	set_process(false)
+	_path_mesh = MeshInstance3D.new()
+	_path_mesh.material_override = _mark(UIStyle.HUD_ACCENT, false)
+	_path_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_path_mesh)
+	_goal_ring = _make_ring(UIStyle.HUD_ACCENT, RING_M * 1.25)
+	_goal_ring.visible = false
+
+
+## Opens for business; `hud` is the layer its figures are shown on.
+func begin(hud: CanvasLayer) -> void:
+	if not simulation_node.has_method("get_taxi_fares"):
+		return
+	if _hud == null:
+		_hud = TaxiHud.new()
+		hud.add_child(_hud)
+		_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_hud.show_total(earned)
+	state = State.LOOKING
+	_look_wait = 0.0
+	set_process(true)
+
+
+## Closes: everyone is a walker of the city again.
+func end() -> void:
+	if state == State.OFF:
+		return
+	for person: Person in _waving + _leaving + [rider]:
+		if person != null:
+			_forget(person)
+	_waving.clear()
+	_leaving.clear()
+	rider = null
+	_hidden.clear()
+	_told = false
+	_clear_path()
+	if _hud != null:
+		_hud.show_ride("", "")
+	state = State.OFF
+
+
+## The passenger gets out here, unpaid. Whether there was one.
+func let_out() -> bool:
+	if state != State.RIDING:
+		return false
+	_drop()
+	return true
+
+
+## Whether the car, here and this fast, picks someone up or arrives.
+func advance(delta: float, car: Vector3, speed: float) -> void:
+	if state == State.OFF:
+		return
+	_car = car
+	var goal := Vector3.INF
+	var nearest: Person
+	if state == State.LOOKING:
+		_look(delta)
+		for person in _waving:
+			if goal == Vector3.INF or car.distance_to(person.stop) < car.distance_to(goal):
+				goal = person.stop
+				nearest = person
+	elif state == State.RIDING:
+		goal = _ride(delta)
+	elif state == State.BOARDING:
+		_board(delta)
+		return
+	if state == State.LOOKING:
+		var greets := nearest != null and nearest.at.distance_to(car) < GREET_M
+		_hud.show_ride(nearest.name if greets else "", nearest.place if greets else "")
+	var there := goal != Vector3.INF and Vector2(car.x - goal.x, car.z - goal.z).length() < STOP_M
+	_stopped_s = _stopped_s + delta if there and absf(speed) < STOP_MPS else 0.0
+	if _stopped_s < STOP_S:
+		return
+	_stopped_s = 0.0
+	if state == State.LOOKING:
+		_accept(nearest)
+	else:
+		_pay()
+
+
+# --- People ----------------------------------------------------------------------------------
+
+func _process(delta: float) -> void:
+	if not _told:
+		_tell()
+	if state == State.OFF:
+		if _told:
+			set_process(false)
+		return
+	for person in _waving:
+		_turn_to(person, _car)
+		person.wave = move_toward(person.wave, 1.0, delta * 3.0)
+		person.marker.position = person.at + Vector3.UP * (2.75 + 0.12 * sin(Time.get_ticks_msec() * 0.004))
+		person.marker.rotation.y += delta * 2.0
+		_draw(person)
+	for person: Person in _leaving.duplicate():
+		person.left_s -= delta
+		if person.left_s <= 0.0 or _walk(person, person.door, WALK_MPS * delta) < 1.0:
+			_forget(person)
+			_leaving.erase(person)
+	if state == State.BOARDING and rider != null:
+		_draw(rider)
+
+
+func _look(delta: float) -> void:
+	_look_wait -= delta
+	if _look_wait > 0.0:
+		return
+	_look_wait = LOOK_S
+	# Those who walk off after a ride are the city's again once their own walk ends.
+	if _hidden.size() > _waving.size():
+		_told = false
+	for person: Person in _waving.duplicate():
+		if person.at.distance_to(_car) > FORGET_M:
+			_forget(person)
+			_waving.erase(person)
+			_hidden.erase(person.id)
+			_told = false
+	if _waving.size() >= AT_MOST:
+		return
+	var found: Variant = simulation_node.get_taxi_fares(_car, LOOK_M, TRIP_M, LOOK_AT_MOST)
+	if found is bool:
+		return
+	for fare: Dictionary in found:
+		var row: PackedFloat32Array = fare["row"]
+		var at := Vector3(row[3], row[7], row[11])
+		var far := at.distance_to(_car)
+		if far < NOT_BESIDE_M or _waving.size() >= AT_MOST or int(fare["id"]) in _hidden \
+				or _waving.any(func(other: Person) -> bool: return other.at.distance_to(at) < APART_M):
+			continue
+		_waving.append(_make_person(fare, row, at))
+		_hidden.append(int(fare["id"]))
+		_told = false
+
+
+func _make_person(fare: Dictionary, row: PackedFloat32Array, at: Vector3) -> Person:
+	var person := Person.new()
+	person.id = fare["id"]
+	var chance := absi(hash(person.id))
+	var names := WOMEN if int(fare["type"]) >= 2 else MEN
+	person.name = names[chance % names.size()]
+	person.likes_drifts = (chance / names.size()) % DRIFT_FANS == 0
+	person.place = place_name(fare["place"], fare["home"])
+	person.door = fare["door"]
+	person.stop = fare["stop"]
+	person.at = at
+	person.size = Vector3(row[1], row[5], row[9]).length()
+	person.look = row[13]
+	person.facing = atan2(row[2], row[10])
+	person.figure = MultiMeshInstance3D.new()
+	person.figure.multimesh = MultiMesh.new()
+	person.figure.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	person.figure.multimesh.use_custom_data = true
+	if agents != null and agents.walker_mmis.has(int(fare["type"])):
+		var drawn: MultiMeshInstance3D = agents.walker_mmis[int(fare["type"])]
+		person.figure.multimesh.mesh = drawn.multimesh.mesh
+		person.figure.material_override = drawn.material_override
+	person.figure.multimesh.instance_count = 1
+	add_child(person.figure)
+	person.marker = MeshInstance3D.new()
+	var gem := SphereMesh.new()
+	gem.radial_segments = 4
+	gem.rings = 1
+	gem.radius = 0.22
+	gem.height = 0.62
+	person.marker.mesh = gem
+	var paint := StandardMaterial3D.new()
+	paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	paint.albedo_color = UIStyle.SIGN_YELLOW
+	person.marker.material_override = paint
+	person.marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(person.marker)
+	person.ring = _make_ring(UIStyle.SIGN_YELLOW, RING_M)
+	person.ring.position = person.stop + Vector3.UP * LIFT_M
+	_draw(person)
+	return person
+
+
+func _turn_to(person: Person, to: Vector3) -> void:
+	person.facing = lerp_angle(person.facing, atan2(to.x - person.at.x, to.z - person.at.z), 0.15)
+
+
+# Walks `person` that far on towards `to`; the metres left.
+func _walk(person: Person, to: Vector3, step: float) -> float:
+	_turn_to(person, to)
+	person.at = person.at.move_toward(to, step)
+	person.phase = fposmod(person.phase + step / STRIDE_M, 1.0)
+	person.wave = 0.0
+	_draw(person)
+	return Vector2(to.x - person.at.x, to.z - person.at.z).length()
+
+
+func _draw(person: Person) -> void:
+	var pose := Basis(Vector3.UP, person.facing).scaled(Vector3.ONE * person.size)
+	person.figure.multimesh.set_instance_transform(0, Transform3D(pose, person.at))
+	person.figure.multimesh.set_instance_custom_data(0, Color(person.phase, person.look, person.wave, 0.0))
+
+
+func _forget(person: Person) -> void:
+	for node: Node in [person.figure, person.marker, person.ring]:
+		if is_instance_valid(node):
+			node.queue_free()
+
+
+# Tells the simulation whom not to draw, and forgets those whose own walk has ended.
+func _tell() -> void:
+	var walking: Variant = simulation_node.set_taxi_riders(PackedInt64Array(_hidden))
+	if walking is bool:
+		return
+	_told = true
+	var kept: Array[int] = []
+	for id in _hidden:
+		if id in walking or (rider != null and rider.id == id):
+			kept.append(id)
+	_hidden = kept
+
+
+# --- The ride --------------------------------------------------------------------------------
+
+func _accept(person: Person) -> void:
+	rider = person
+	_waving.erase(person)
+	# The others give up: one passenger at a time.
+	for other in _waving:
+		_forget(other)
+		_hidden.erase(other.id)
+	_waving.clear()
+	_told = false
+	person.marker.visible = false
+	person.ring.visible = false
+	_board_s = 0.0
+	state = State.BOARDING
+
+
+func _board(delta: float) -> void:
+	_board_s += delta
+	var left := _walk(rider, Vector3(_car.x, rider.at.y, _car.z), WALK_MPS * 2.0 * delta)
+	if left > 1.3 and _board_s < BOARD_S * 2.5:
+		return
+	rider.figure.visible = false
+	_play("pickup")
+	_ride_s = 0.0
+	_ask_wait = 0.0
+	_drift_points = 0
+	_drift_tip = 0
+	_way_m = _car.distance_to(rider.door) * 1.3
+	_clear_path()
+	state = State.RIDING
+
+
+# Moves along the way; its end, or the door until there is one.
+func _ride(delta: float) -> Vector3:
+	_ride_s += delta
+	_ask_wait -= delta
+	var left := _car.distance_to(rider.door)
+	var goal := rider.door
+	var lost := true
+	if _path.size() > 1:
+		lost = _follow_path() > LOST_M
+		goal = _path[-1]
+		left = maxf(_along[-1] - _along[_near], 0.0)
+	if lost and _ask_wait <= 0.0:
+		_ask_wait = ASK_S
+		var way: Variant = simulation_node.get_taxi_route(_car, rider.door)
+		if way is Dictionary and not way.is_empty():
+			var first := _path.is_empty()
+			_lay_path(way["points"])
+			if first:
+				_way_m = _along[-1]
+	_hud.show_ride(rider.name, rider.place, left, _pay_now(), _times())
+	return goal
+
+
+# The fare's multiplier if the ride ended now, to one decimal: it falls as the seconds pass.
+func _times() -> float:
+	var pace := _way_m / maxf(_ride_s - START_S, 0.1)
+	return snappedf(clampf(remap(pace, SLOW_MPS, FAST_MPS, 1.0, MOST_TIMES), 1.0, MOST_TIMES), 0.1)
+
+
+func _pay_now() -> int:
+	return roundi(FARE * _times()) + _drift_tip
+
+
+## A drift of `points` was driven: a passenger who likes that tips for it. Nobody pays less for one.
+func drifted(points: int) -> void:
+	if state != State.RIDING or not rider.likes_drifts:
+		return
+	_drift_points += points
+	_drift_tip = mini(_drift_points / DRIFT_POINTS, MOST_DRIFT_TIP)
+
+
+func _pay() -> void:
+	var pay := _pay_now()
+	earned += pay
+	_play("paid")
+	var times := _times()
+	_hud.show_money(pay, "×%.1f for speed" % times if times > 1.0 else "")
+	_hud.show_total(earned)
+	_drop()
+
+
+## What the player reads for a destination: a building's name without its size, side or number, their
+## own home, or someone else's.
+static func place_name(place: String, home: String) -> String:
+	if home == "own":
+		return "Home"
+	if home == "other":
+		return "A friend's home"
+	if place.strip_edges() == "":
+		return "Across town"
+	var words := Array(place.split(" ", false))
+	while words.size() > 1 and (str(words[-1]).is_valid_int() or words[-1] in ["Left", "Right"]):
+		words.pop_back()
+	if words.size() > 1 and words[0] == "Small":
+		words.pop_front()
+	return " ".join(PackedStringArray(words))
+
+
+func _drop() -> void:
+	var person := rider
+	rider = null
+	person.at = _car + (person.door - _car).limit_length(1.4)
+	person.at.y = _car.y
+	person.figure.visible = true
+	_leaving.append(person)
+	_clear_path()
+	_hud.show_ride("", "")
+	_look_wait = 2.0
+	_told = false
+	state = State.LOOKING
+
+
+func _play(id: String) -> void:
+	var sound := get_node_or_null("/root/Sound")
+	if sound != null:
+		sound.play("world.taxi." + id)
+
+
+# --- Marks on the road -----------------------------------------------------------------------
+
+func _mark(colour: Color, ring: bool) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = TaxiMark
+	material.set_shader_parameter("colour", Vector3(colour.r, colour.g, colour.b))
+	material.set_shader_parameter("ring", ring)
+	return material
+
+
+func _make_ring(colour: Color, radius: float) -> MeshInstance3D:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+		tool.set_uv(corner)
+		tool.add_vertex(Vector3(corner.x, 0.0, corner.y) * radius)
+	var ring := MeshInstance3D.new()
+	ring.mesh = tool.commit()
+	ring.material_override = _mark(colour, true)
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(ring)
+	return ring
+
+
+func _clear_path() -> void:
+	_path.clear()
+	_along.clear()
+	_near = 0
+	_path_mesh.visible = false
+	_goal_ring.visible = false
+
+
+# How far the car is from the way, having moved on along it.
+func _follow_path() -> float:
+	var best := INF
+	for i in range(maxi(_near - 4, 0), mini(_near + 40, _path.size())):
+		var far := Vector2(_path[i].x - _car.x, _path[i].z - _car.z).length()
+		if far < best:
+			best = far
+			_near = i
+	_path_mesh.material_override.set_shader_parameter("car_m", _along[_near])
+	return best
+
+
+# Lays the arrows along `line`, its corners rounded.
+func _lay_path(line: PackedVector3Array) -> void:
+	_clear_path()
+	if line.size() < 2:
+		line = PackedVector3Array([line[0], line[0] + Vector3(0.1, 0.0, 0.0)]) if line.size() == 1 else line
+	var points := PackedVector3Array([line[0]])
+	var spare := 0.0
+	for i in range(1, line.size()):
+		var length := line[i - 1].distance_to(line[i])
+		var at := PATH_STEP_M - spare
+		while at < length:
+			points.append(line[i - 1].lerp(line[i], at / length))
+			at += PATH_STEP_M
+		spare = length - (at - PATH_STEP_M)
+	points.append(line[-1])
+	for _pass in 4:
+		var before := points.duplicate()
+		for i in range(1, points.size() - 1):
+			points[i] = (before[i - 1] + before[i] + before[i + 1]) / 3.0
+	_path = points
+	var vertices := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var along := 0.0
+	for i in points.size():
+		if i > 0:
+			along += points[i].distance_to(points[i - 1])
+		_along.append(along)
+		var way := points[mini(i + 1, points.size() - 1)] - points[maxi(i - 1, 0)]
+		var side := Vector3(-way.z, 0.0, way.x).normalized() * PATH_WIDTH_M * 0.5
+		for across: float in [-1.0, 1.0]:
+			vertices.append(points[i] + side * across + Vector3.UP * LIFT_M)
+			uvs.append(Vector2(across, along))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLE_STRIP, arrays)
+	_path_mesh.mesh = mesh
+	_path_mesh.material_override.set_shader_parameter("car_m", 0.0)
+	_path_mesh.material_override.set_shader_parameter("end_m", along)
+	_path_mesh.visible = true
+	_goal_ring.position = points[-1] + Vector3.UP * LIFT_M
+	_goal_ring.visible = true

@@ -47,6 +47,8 @@ func _ready() -> void:
 	add_child(mesh_instance)
 	var layer := CanvasLayer.new()
 	add_child(layer)
+	# A canvas layer does not follow its parent's visibility.
+	visibility_changed.connect(func() -> void: layer.visible = visible)
 	_notice = GridlockNotice.new()
 	_notice.row = notice_row
 	layer.add_child(_notice)
