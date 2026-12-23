@@ -217,6 +217,8 @@ void vertex() {
 	care = 0.0;
 	root_color = vec3(0.0);
 	float maintained_height = 0.0;
+	float tall_shade = 0.0;
+	vec3 state = vec3(1.0, 0.0, 0.0);
 	float edge_growth = 0.0;
 	forest_cover = 0.0;
 	grass_sheen = 1.0;
@@ -244,9 +246,10 @@ void vertex() {
 		vec4 land = textureLod(land_cover_texture, land_uv, 0.0);
 		float cover = land.r;
 		if (even) {
-			growth = grass_growth(xz, land_uv, land_cover_world_bounds.zw);
+			growth = grass_growth(xz, land_uv, land_cover_world_bounds.zw, weather_sun.xyz, tall_shade);
 			care = growth.r;
-			maintained_height = mix(growth.g * 2.55, mix(0.115, 0.085, care), smoothstep(0.32, 0.62, care));
+			state = grass_states(care);
+			maintained_height = mix(growth.g * 2.55, mix(0.10, 0.06, state.z), smoothstep(0.32, 0.62, care));
 		}
 		// Keep the crushed shoulder clear only where there is exposed rock.
 		if (land.a > 0.16) {
@@ -305,7 +308,7 @@ void vertex() {
 		meadow *= 1.0 - mown;
 		forest_cover *= 1.0 - mown;
 		root_share *= mix(1.0, 0.43 + 0.57 * growth.b, meadow);
-		root_share = mix(root_share, 0.83 + 0.17 * care, mown) * (1.0 - growth.a * 0.67);
+		root_share = mix(root_share, mix(0.76, 1.0, state.z), mown) * (1.0 - max(growth.a, 0.0) * 0.67);
 		if (land.a < 0.10) floor_ground *= 1.0 - max(mown, margin);
 		keep = cell_random(cell, 347u + part_salt) >= floor_ground && natural > 0.99
 			// Dry where the water as drawn does not reach: the bilinear depth is above zero over
@@ -329,20 +332,23 @@ void vertex() {
 			float macro = macro_variation(root_position.xz);
 			vec3 color = terrain_surface_color(root_position.y, macro, 0.0);
 			color = apply_natural_land_variation(color, root_position.xz, 0.0, 0.0, 0.0, 0.0, 0.0);
-			color = cared_turf(grass_ground_mean(color, root_position, blade_tone), growth);
+			color = cared_turf(grass_ground_mean(color, root_position, blade_tone), growth,
+				tall_shade, distance_m);
 			color *= mown_pattern(root_position.xz, care, growth.b, max(log2(distance_m * 0.06), 0.0));
 			vec3 floor_color = mix(vec3(0.26, 0.33, 0.20), vec3(0.25, 0.37, 0.24), macro);
 			floor_color *= dot(color, vec3(0.2126, 0.7152, 0.0722)) / dot(floor_color, vec3(0.2126, 0.7152, 0.0722));
 			root_color = mix(color, floor_color * 0.72, forest_cover);
 			float stem = cell_random(cell, 229u + part_salt);
-			float tall = mix(0.57, 1.06, blade_tone) * mix(0.64, 1.27, stem) * mix(0.66, 1.25, growth.b);
+			float tall = mix(0.57, 1.06, blade_tone) * mix(0.64, 1.27, stem) * mix(0.62, 1.55, growth.b);
 			// Longer unmown stems among the last shrubs. Care below still sets the cut.
-			tall *= 1.0 + 0.42 * edge_growth;
+			tall = min(tall * (1.0 + 0.42 * edge_growth), 1.9);
 			height = mix(mix(0.27, 0.48, blade_tone) * mix(0.9, 1.1, stem), tall, meadow)
 				* mix(1.0, 0.55, forest_cover) * smoothstep(0.0, 0.85, density);
-			float cut = maintained_height * (1.0 - 0.38 * growth.a)
-				* (1.0 + (stem + growth.b - 1.0) * (1.0 - smoothstep(0.3, 0.75, care)))
-				* smoothstep(0.0, 0.85, density);
+			float cut = maintained_height * (1.0 - 0.38 * max(growth.a, 0.0))
+				* (1.0 + (stem + growth.b - 1.0) * (1.0 - smoothstep(0.62, 0.95, care)));
+			// A poor lawn's weeds stand up out of the cut.
+			cut += state.y * smoothstep(0.48, 0.80, growth.b) * mix(0.05, 0.22, stem);
+			cut *= smoothstep(0.0, 0.85, density);
 			height = mix(height, cut, smoothstep(0.0, 0.60, care));
 		}
 		float angle = cell_random(cell, 293u + part_salt) * TAU;
@@ -350,7 +356,7 @@ void vertex() {
 		// A card spans most of its cell; its row of thin blades is drawn in fragment(). A meadow
 		// card stands alone about its own root, on its own angle; grain's three cross at their
 		// cell's root.
-		float card_width = sparse ? 0.80 : cell_m * CARD_WIDTH_CELLS;
+		float card_width = sparse ? mix(0.80, 1.15, meadow) : cell_m * CARD_WIDTH_CELLS;
 		if (even) {
 			float close = 1.0 - smoothstep(5.0, 19.0, distance_m);
 			card_width *= near_fade_m.y > 0.0 ? 0.54 : mix(1.0, 0.57, close);
@@ -407,6 +413,7 @@ void fragment() {
 	float blade_px = max(fwidth(across), 1e-4);
 	float slot_w = exp2(ceil(log2(max(blade_px * 1.5, 1.0))));
 	float slot_x = across / slot_w;
+	float lawn_flowers = field_cover > 0.5 ? 0.0 : grass_states(care).y;
 	float cover = 0.0;
 	float blade_id = 0.0;
 	float relative_tip = 0.0;
@@ -429,11 +436,14 @@ void fragment() {
 			half_width = mix(0.36, 0.05, t) * step(t, 1.0);
 		}
 		// An irregular broken panicle, with a different length on each stem.
-		float tip = (1.0 - t) * mix(5.5, 10.0, h.y);
+		float tip = (1.0 - t) * mix(8.0, 14.0, h.y);
 		float branch = abs(fract(tip * 3.0 + h.y) - 0.5);
-		float spike = max(0.0, 1.0 - abs(tip - 0.5) * 2.0) * step(0.93 - 0.075 * blade_tone, h.x);
-		float bloom = max(0.0, 1.0 - abs(t - 0.965) * 30.0) * step(0.998, h.x);
-		half_width += meadow * ((0.09 + 0.33 * branch) * spike + 0.66 * bloom);
+		float spike = max(0.0, 1.0 - abs(tip - 0.5) * 2.0) * step(0.90 - 0.09 * blade_tone, h.x);
+		// A round head about 3 cm across on a tall stem or a mown one.
+		float petal = (t - 1.0) * mix(75.0, 9.0, lawn_flowers) + 1.0;
+		float bloom = sqrt(max(0.0, 1.0 - petal * petal)) * step(0.995, h.x);
+		half_width += meadow * ((0.09 + 0.33 * branch) * spike + 0.72 * bloom)
+			+ lawn_flowers * 0.8 * bloom;
 		float c = half_width - abs(slot_x - centre);
 		if (c > cover) {
 			cover = c;
@@ -453,12 +463,17 @@ void fragment() {
 	}
 	// A card's thin blades differ a little among themselves.
 	color *= mix(0.93 - 0.08 * care, 1.07 + 0.04 * care, blade_id);
-	color *= mix(1.0, mix(0.57, 1.12 - 0.20 * care, sqrt(relative_tip)), blade_near * (1.0 - field_cover));
+	color *= mix(1.0, mix(mix(0.57, 0.72, grass_states(care).z), 1.12 - 0.20 * care, sqrt(relative_tip)), blade_near * (1.0 - field_cover));
 	// Drier tips where the patch is tall; grain is its own colour.
 	vec3 dry = color * vec3(1.18, 1.10, 0.72);
 	color = mix(color, dry, (0.05 + 0.2 * blade_tone) * blade_height * (1.0 - field_cover) * blade_near);
 	color = mix(color, vec3(0.45, 0.35, 0.19), meadow * blade_near * head.x);
-	color = mix(color, vec3(0.86, 0.81, 0.64), meadow * blade_near * min(1.0, head.y * 3.0));
+	// Buttercup and dandelion yellow, or the white of cow parsley and oxeye, one kind a card.
+	vec3 petals = lawn_flowers > 0.0 || fract(card_blade.y * 7.31) < 0.42
+		? vec3(0.74, 0.55, 0.08) : vec3(0.84, 0.82, 0.70);
+	color = mix(color, petals, max(meadow, lawn_flowers) * blade_near * min(1.0, head.y * 3.0));
+	// The yellow eye of a daisy.
+	color = mix(color, vec3(0.62, 0.46, 0.08), meadow * blade_near * smoothstep(0.90, 0.97, head.y));
 	// From the sward's shade at the base, the ground's own value under the blades, to a light tip,
 	// toned by the patch; a blade that has shrunk with distance is the ground's mean colour.
 	color *= mix(1.0, mix(GRASS_TURF_SHADE, BLADE_TIP_VALUE, blade_height) * mix(0.96, 1.04, blade_tone),

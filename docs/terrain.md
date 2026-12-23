@@ -30044,6 +30044,21 @@ share one mild mown pattern, and the turf keeps round 1's tint (round 2's
 weaker tint showed the land's macro patches as a dark ring where the blades
 end). Mown blades end with the turf detail at 52 m and draw no sparse cards.
 
+Grass states (2026-12-22). The care scale is drawn as three looks a player can tell apart from
+street level to about 250 m up, `grass_states()` in `ground_grass.gdshaderinc`: meadow at 0, a
+poor lawn about 165/255, a kept lawn at 255. Verges (106/255) lie between the first two. A
+meadow has taller, more uneven tussocks with seed heads and flowers, dark hollows and straw
+crowns. A poor lawn is short, pale yellow-green and patchy, with moss, thin spots a few metres
+across, dandelions and darker weeds that stand out of the cut. A kept lawn is short, dense and
+an even fresh green, with a faint wavering hint of mower's lanes gone by 170 m. Where a kept
+lawn meets a meadow the edge steps over the poor lawn's care (`grass_growth`). Taller grass
+shades the mown ground on the side away from the sun (one more read of the care field, only
+where it is mown). The ground and the blades take colour, lanes and shade from the same
+functions, so the end of the blade window draws no ring. The states come from the existing rules
+only: every built lot is an ordinary (poor) lawn until a player paints Kept lawn over it, and
+that lawn covers the building's own rectangle (`lot_footprint_world`): the rest of a built
+parcel, inside its hedge, stays meadow. The building's level, use and desertion are not read.
+
 Biome edges (`VEG-48`, 2026-12-20). Native floor weights blend material and
 plant density across the same borders. Meadow candidates beside forest can grow
 young birch and shrubs within the existing brush invalidation margin. Unmown
