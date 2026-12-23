@@ -290,9 +290,9 @@ def main():
           {**loop, "volume_db": -11.0}, rms=0.2)
     write(out, "dirt", dirt(7), {**loop, "volume_db": -9.0}, rms=0.2)
     write(out, "roll", bed(8, 6, lambda f: peak_at(f, 160, 1, 2.5) * high(f, 50) * low(f, 700, 1)),
-          {**loop, "volume_db": -17.0}, rms=0.2)
+          {**loop, "volume_db": -13.0}, rms=0.2)
     write(out, "wind", bed(9, 7, lambda f: peak_at(f, 520, 0.8, 2.5) * high(f, 180) * low(f, 1500, 1), 0.2, 1.5),
-          {**loop, "volume_db": -17.0}, rms=0.2)
+          {**loop, "volume_db": -14.0}, rms=0.2)
     write(out, "scrape", bed(10, 4, lambda f: peak_at(f, 870, 5, 5) * peak_at(f, 1630, 7, 4) * high(f, 250) * low(f, 3000, 2), 0.5, 18),
           {**loop, "volume_db": -12.0}, rms=0.2)
     n = 3 * SR
@@ -310,9 +310,9 @@ def main():
         write(out, "crash", hit(rng, 0.9, [(310, .3, .16), (545, .22, .12), (910, .14, .08), (1480, .07, .05)], 0.16, 2600, 1.1),
               {**once, "volume_db": -3.0, "cooldown_ms": 180}, peak=0.8, name=f"crash_{v}")
         write(out, "bump", hit(rng, 0.35, [(240, .25, .05), (430, .12, .03)], 0.045, 1300, 0.9),
-              {**once, "volume_db": -7.0, "cooldown_ms": 160}, peak=0.7, name=f"bump_{v}")
+              {**once, "volume_db": -5.0, "cooldown_ms": 160}, peak=0.7, name=f"bump_{v}")
         write(out, "sign", hit(rng, 0.8, [(620, .35, .2), (1013, .3, .15), (1690, .2, .1), (2480, .08, .06)], 0.05, 3000, 0.35),
-              {**once, "volume_db": -7.0}, peak=0.7, name=f"sign_{v}")
+              {**once, "volume_db": -5.0}, peak=0.7, name=f"sign_{v}")
         write(out, "shift", hit(rng, 0.16, [(190, .5, .025), (720, .15, .012)], 0.02, 1500, 0.5),
               {**once, "volume_db": -15.0}, peak=0.7, name=f"shift_{v}")
         write(out, "blow_off", blow_off(rng),
@@ -328,7 +328,7 @@ def main():
             if i < n - 600:
                 ticks[i:i + 600] += rng.uniform(0.2, 0.7) * noise(rng, 600) * np.exp(-np.arange(600) / 90)
         write(out, "hedge", rush / np.abs(rush).max() + 0.35 * ticks / np.abs(ticks).max(),
-              {**once, "volume_db": -8.0, "cooldown_ms": 220}, peak=0.7, name=f"hedge_{v}")
+              {**once, "volume_db": -4.0, "cooldown_ms": 220}, peak=0.7, name=f"hedge_{v}")
 
 
 if __name__ == "__main__":

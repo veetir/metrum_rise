@@ -21,9 +21,12 @@ const LEVEL_RATE := 14.0
 const SILENT := 0.002
 const PITCH_BOUNDS := Vector2(0.4, 2.2)
 # Echoes: rays round the car, how many are cast a frame and how far a wall is heard.
-const RAYS := 12
-const RAYS_A_FRAME := 2
-const ECHO_M := 40.0
+const RAYS := 24
+const RAYS_A_FRAME := 4
+const ECHO_M := DriveObstacles.WALLS_AHEAD_M
+# The echo's level beside a wall, and how it falls with the distance: 1 is evenly.
+const ECHO_LEVEL := 0.7
+const ECHO_FALL := 1.3
 const GROUND_INTERVAL_S := 0.12
 # Milliseconds to a wall's echo on the left and the right; unequal, so they don't merge.
 const LEFT_ECHO_MS := 68.0
@@ -262,9 +265,9 @@ func _look_round(delta: float, car: Node3D, obstacles: DriveObstacles) -> void:
 	if _covered:
 		now = Vector4(1.0, 1.0, 1.0, 0.0)
 	_open = _open.lerp(now, 1.0 - exp(-4.0 * delta))
-	_delay.tap1_level_db = linear_to_db(0.0001 + 0.42 * _open.x * _open.x)
-	_delay.tap2_level_db = linear_to_db(0.0001 + 0.42 * _open.y * _open.y)
-	_reverb.wet = 0.03 + 0.20 * _open.z + 0.14 * _open.w + (0.18 if _covered else 0.0)
+	_delay.tap1_level_db = linear_to_db(0.0001 + ECHO_LEVEL * pow(_open.x, ECHO_FALL))
+	_delay.tap2_level_db = linear_to_db(0.0001 + ECHO_LEVEL * pow(_open.y, ECHO_FALL))
+	_reverb.wet = 0.03 + 0.36 * _open.z + 0.22 * _open.w + (0.18 if _covered else 0.0)
 	_reverb.room_size = lerpf(0.35, 0.8, _open.z)
 	_reverb.damping = lerpf(0.35, 0.85, _open.w / (_open.w + _open.z + 0.05))
 

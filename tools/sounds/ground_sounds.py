@@ -60,12 +60,12 @@ def _ground(forest):
     return roll * (.62 + .42 * pressure) + _band(rng, n, 105, 315, 5) * pressure + .32 * brush
 
 def main(out):
-    fence = {"volume_db": -8.0, "pitch_semitones": 0.8, "max_voices": 1, "cooldown_ms": 350}
+    fence = {"volume_db": -5.0, "pitch_semitones": 0.8, "max_voices": 1, "cooldown_ms": 350}
     for v in range(1, 6):
         write(out, "world/drive/fence", _mesh(v), fence, peak=.7, name=f"fence_{v}")
     for surface in ("grass", "forest"):
         write(out, "world/drive/" + surface, _ground(surface == "forest"),
-              {"loop": "true", "volume_db": -13.0}, rms=.2)
+              {"loop": "true", "volume_db": -7.0}, rms=.2)
 
 if __name__ == "__main__":
     main(Path(sys.argv[1]))

@@ -25,6 +25,8 @@ const BUMPER_M := 0.6
 # Walls are kept in squares this size; no vehicle is wider than twice the reach.
 const WALL_CELL_M := 4.0
 const WALL_REACH_M := 1.6
+# Building walls are read this far round the car, for the echo of a drive.
+const WALLS_AHEAD_M := 96.0
 const TRUNK_RADIUS_M := 0.22
 const ROCK_RADIUS_M := 0.5
 const LAMP_RADIUS_M := 0.12
@@ -73,6 +75,8 @@ var _outlines: Dictionary[Array, PackedVector3Array] = {}
 var _wall_shape := Shape.new()
 # The trees in each square read.
 var _trees: Dictionary[Vector2i, int] = {}
+# The squares whose building walls are read.
+var _walled: Dictionary[Vector2i, bool] = {}
 var _signs: Node
 var _lamps: Node
 var _cells: Dictionary[Vector2i, Array] = {}
@@ -91,6 +95,7 @@ func begin(simulation: Node, tree: SceneTree, at: Vector2) -> void:
 	_buildings = tree.root.find_child("Buildings", true, false) if simulation.has_method("get_building_part_rows") else null
 	_parts.clear()
 	_part_chunks.clear()
+	_walled.clear()
 	_walls.clear()
 	_trees.clear()
 	_cells.clear()
@@ -112,6 +117,16 @@ func follow(at: Vector2, velocity: Vector2) -> void:
 					if not _cells.has(centre + Vector2i(x, z)):
 						_read(centre + Vector2i(x, z))
 						return
+	if _buildings == null:
+		return
+	# Nothing left to run into: the walls further out, nearest first.
+	var home := _key(at)
+	for ring in range(2, ceili(WALLS_AHEAD_M / CELL_M) + 1):
+		for x in range(-ring, ring + 1):
+			for z in range(-ring, ring + 1):
+				if maxi(absi(x), absi(z)) == ring and not _walled.has(home + Vector2i(x, z)):
+					_read_buildings(home + Vector2i(x, z), Vector2(home + Vector2i(x, z)) * CELL_M)
+					return
 
 
 ## The first shape a circle at `at` (height `y`) overlaps: `{shape, normal, depth}`, or empty.
@@ -249,6 +264,9 @@ func _part_mesh(id: int) -> ArrayMesh:
 
 
 func _read_buildings(key: Vector2i, origin: Vector2) -> void:
+	if _walled.has(key):
+		return
+	_walled[key] = true
 	for corner: Vector2 in [Vector2(-1.0, -1.0), Vector2(1.0, -1.0), Vector2(-1.0, 1.0), Vector2(1.0, 1.0)]:
 		_find_parts(Vector2i(((origin + Vector2.ONE * CELL_M * 0.5 + corner * PART_REACH_M) / BUILDING_CHUNK_M).floor()))
 	for part: Part in _parts.get(key, []):

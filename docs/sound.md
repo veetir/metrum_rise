@@ -156,8 +156,8 @@ Drive mode ([`vehicles.md`](vehicles.md#drive-mode)) has its own sounds under `w
 - **Turbo.** `turbo` rises with the boost, which builds up under power. `blow_off` lets it out:
   loudest when the driver lifts, quietly at a change up.
 - **Knocks.** `shift`, `crash`, `bump`, `fence`, `sign` and `hedge`.
-- **Echo.** All of it plays on the `Drive` bus, made under World when the mode starts. Two rays a
-  frame look for building walls up to 40 m away: a wall answers from its own side with a delay,
+- **Echo.** All of it plays on the `Drive` bus, made under World when the mode starts. Four rays a
+  frame look for building walls up to 96 m away: a wall answers from its own side with a delay,
   walls all round and trees add reverb, and a tunnel or a deck overhead adds the most. The fence skips it:
   repeated, its jingle sounds like several.
 
