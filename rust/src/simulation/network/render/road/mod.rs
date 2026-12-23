@@ -876,6 +876,7 @@ pub(super) fn marking_dash_color() -> Color {
 mod tests {
     use super::{marking_dash_color, road_space_color};
     use crate::simulation::network::graph::{Edge, RoadMedian, RoadParking, SidewalkSides};
+    use crate::simulation::network::types::TransitFlags;
     use godot::prelude::Color;
 
     #[test]
@@ -954,6 +955,7 @@ mod tests {
         let mut edge = Edge {
             fwd_lanes: 2,
             bkw_lanes: 1,
+            allowed_types: TransitFlags::CAR,
             ..Default::default()
         };
         let plain = road_space_color(&edge);

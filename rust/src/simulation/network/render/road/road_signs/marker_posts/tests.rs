@@ -9,7 +9,7 @@ use super::*;
 fn country(mut f: Fixture, change: impl Fn(usize, &mut Edge)) -> Fixture {
     for id in 0..f.0.edges().len() {
         let edge = f.0.edge_mut(id);
-        edge.sidewalks = SidewalkSides::NONE;
+        edge.set_sidewalks(SidewalkSides::NONE);
         edge.speed_limit = 80.0 / 3.6;
         edge.no_street_lights = true;
         change(id, edge);
@@ -89,8 +89,10 @@ fn streets_and_structures_have_no_posts() {
     type Change = fn(&mut Edge);
     let cases: [(&str, Change); 6] = [
         ("60 km/h", |edge| edge.speed_limit = 60.0 / 3.6),
-        ("sidewalks", |edge| edge.sidewalks = SidewalkSides::BOTH),
-        ("one sidewalk", |edge| edge.sidewalks = SidewalkSides::RIGHT),
+        ("sidewalks", |edge| edge.set_sidewalks(SidewalkSides::BOTH)),
+        ("one sidewalk", |edge| {
+            edge.set_sidewalks(SidewalkSides::RIGHT)
+        }),
         ("bridge", |edge| edge.class = EdgeClass::Bridge),
         ("tunnel", |edge| edge.class = EdgeClass::Tunnel),
         ("walkway", |edge| edge.primary_type = TransitType::Foot),
@@ -250,7 +252,7 @@ fn a_split_road_keeps_its_posts_and_a_sidewalk_removes_them() {
     }
     let town = country(split(), |id, edge| {
         if id == 1 {
-            edge.sidewalks = SidewalkSides::BOTH;
+            edge.set_sidewalks(SidewalkSides::BOTH);
         }
     });
     let left = posts(&town);
