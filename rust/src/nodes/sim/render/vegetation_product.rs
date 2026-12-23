@@ -43,7 +43,7 @@ const SPECIES_COUNT: usize = 4;
 const CANOPY_SPECIES: usize = 2;
 /// Mesh variants per species (`TreeSpecies.VARIANT_COUNTS`): the pinnable ones (the garden plants
 /// included), then the bush's further hedge models, which only a module's position picks.
-pub(crate) const VARIANT_COUNTS: [usize; SPECIES_COUNT] = [12, 15, 32, 6];
+pub(crate) const VARIANT_COUNTS: [usize; SPECIES_COUNT] = [12, 18, 32, 6];
 // Clipped hedge modules (`TreeSpecies.HEDGE_FIRST_VARIANT`, `HEDGE_VARIANTS`).
 const HEDGE_FIRST_VARIANT: usize = 12;
 const HEDGE_VARIANTS: usize = 3;
@@ -573,6 +573,7 @@ fn canopy_height_ratio(species: usize, variant: usize, height_scale: f64) -> f64
         CanopyKind::Pine => (28.0, 4.0),
         CanopyKind::Spruce => (28.0, 7.0),
         CanopyKind::Alder => (16.0, 4.0),
+        CanopyKind::Rowan => (12.0, 3.0),
     };
     let height = f64::from(model_height) * height_scale;
     let excess = height - knee;

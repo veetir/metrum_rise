@@ -27,6 +27,8 @@ const SPRUCE_OR_ASPEN: &[u8] = &[2, 5, 8, 11];
 
 // The grey alder's models, `edits::ALDER_FIRST_VARIANT` on.
 const GREY_ALDER: &[u8] = &[12, 13, 14];
+// The rowan's, `edits::ROWAN_FIRST_VARIANT` on.
+const ROWAN: &[u8] = &[15, 16, 17];
 // The wild juniper and the spruce sapling (`vegetation_product::SCATTER_VARIANTS`).
 const SCATTERED: &[u8] = &[4, 5];
 // Landscape plants are the bush variants past those; tree_species.gd lists them in
@@ -452,6 +454,16 @@ pub(super) const PRESETS: &[BrushPreset] = &[
             weight: 1,
             species: 1,
             variants: GREY_ALDER,
+        }],
+    },
+    // 32 Rowan.
+    BrushPreset {
+        accept: 0.36,
+        scale: DEFAULT_SCALE,
+        mix: &[MixEntry {
+            weight: 1,
+            species: 1,
+            variants: ROWAN,
         }],
     },
 ];

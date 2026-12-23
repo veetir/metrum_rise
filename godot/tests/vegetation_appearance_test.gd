@@ -441,7 +441,7 @@ func _check_geometry_budget(counts: Array) -> void:
 				# A grey alder forks low, and every stem keeps its own tube in the reduced level:
 				# 1076 triangles at most, where a single stem stays under 1000.
 				assert(levels[0][1] <= 4000)
-				assert(levels[1][1] <= (1100 if Species.is_alder(species, variant) else 1000))
+				assert(levels[1][1] <= (1100 if Species.canopy_model(species, variant).begins_with("alder") else 1000))
 				assert(levels[1][1] * 3 < levels[0][1])
 			elif species == Species.ROCK:
 				assert(levels[0][1] <= 600)
@@ -458,17 +458,18 @@ func _check_geometry_budget(counts: Array) -> void:
 				assert(levels[0][0] <= 160)
 
 ## Two of each three variants take the species' major form, and every variant of one form
-## cycles through its authored models. The grey alders past them have a model each.
+## cycles through its authored models. The named trees past them have a model each.
 func _check_canopy_forms(meshes: Array) -> void:
 	for species in [Species.CONIFER, Species.BROADLEAF]:
 		var models := {}
 		for variant in range(Species.VARIANT_COUNTS[species]):
 			var model := Species.canopy_model(species, variant)
-			assert(Species.is_alder(species, variant) == (variant >= Species.SEED_VARIANT_COUNTS[species]))
-			if Species.is_alder(species, variant):
-				assert(model == "alder_%d" % (variant - Species.ALDER_FIRST_VARIANT))
+			assert(Species.is_named_tree(species, variant) == (variant >= Species.SEED_VARIANT_COUNTS[species]))
+			if Species.is_named_tree(species, variant):
+				var index := variant - Species.NAMED_FIRST_VARIANT
+				assert(model == "%s_%d" % [Species.NAMED_TREES[index / Species.FORM_MODELS], index % Species.FORM_MODELS])
 				var height: float = meshes[species][variant][0].get_aabb().size.y
-				assert(absf(height - Species.ALDER_HEIGHTS_M[variant - Species.ALDER_FIRST_VARIANT]) < 0.05)
+				assert(absf(height - Species.NAMED_HEIGHTS_M[index]) < 0.05)
 				models[model] = meshes[species][variant][0]
 				continue
 			assert(model.begins_with(Species.CANOPY_FORMS[species][1 if variant % 3 == 2 else 0] + "_"))

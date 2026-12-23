@@ -299,8 +299,9 @@ fn a_scripted_sequence_draws_one_version_and_its_command_digest_is_pinned() {
 // `0x381253406b7dfc6f`). The near batches of the scattered junipers and saplings gained a crown
 // cover lane, which re-pinned it (it was `0x1df905e86afc3f3d`). The grey alders (`VEG-59`) took the
 // broadleaf buckets from 12 to 15, so every later mesh registers 9 places later (with 12 the
-// sequence gives `0x685ec4f7c95c6f3b`).
-const GOLDEN_DIGEST: u64 = 0x6729_1f5b_dbff_8dc7;
+// sequence gives `0x685ec4f7c95c6f3b`), and the rowans (`VEG-60`) to 18, 9 more (it was
+// `0x67291f5bdbff8dc7`).
+const GOLDEN_DIGEST: u64 = 0x15b7_8fbb_b0da_4f9c;
 
 #[test]
 fn installs_take_class_then_distance_then_key_order_within_the_budget() {

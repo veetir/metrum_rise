@@ -267,12 +267,13 @@ pub(super) fn plan_add_pick(
     let scale = if let Some((kind, mut model_height)) =
         canopy_model(usize::from(species), usize::from(variant - 1))
     {
-        // Pine and spruce share a band, as do birch and aspen; the low grey alder has its own.
+        // Pine and spruce share a band, as do birch and aspen; the low grey alder and the rowan have their own.
         let conifer = species == SPECIES_CONIFER as u8;
         let increment = match kind {
             CanopyKind::Pine | CanopyKind::Spruce => 6,
             CanopyKind::Birch | CanopyKind::Aspen => 5,
             CanopyKind::Alder => 3,
+            CanopyKind::Rowan => 2,
         };
         let height = (4 + step * increment) as f32;
         if kind == CanopyKind::Pine {
