@@ -283,16 +283,22 @@ day.
 | `health_essentials` (5) | service | — | Aggregate service capacity, never freight |
 | `personal_services` (6) | service | — | Aggregate service capacity, never freight |
 | `machinery` (7) | kg | 40 | Equipment and spare parts |
-| `steel` (8) | kg | 100 | Import-only, 3.2/kg reference price |
+| `steel` (8) | kg | 100 | Made by `steel_mill_basic`, which owns the 3.2/kg price; a city without a mill buys it at the outside 4.0 |
 | `metals` (9) | kg | 100 | Import-only, 6.4/kg reference price |
+| `iron_ore` (10) | kg | 100 | Import-only, 0.4/kg reference price (`ECON-35` chain 1) |
+| `components` (11) | kg | 100 | Import-only, 24/kg reference price (`ECON-35` chain 2) |
+| `electronics` (12) | kg | 100 | Made by `electronics_plant_basic`, which owns the 80/kg price; no import price, export only |
 | Electricity | kWh | — | Utility layer; MWh in large displays |
 | Water / sewage | m³ | — | Utility layer |
 
 `runtime_tuning.logistics.truck_payload_kg = 20000` caps every shipment. `shipment_batch_kg` is
-the per-resource minimum and rounding quantum: a 400 kg order travels in one truck without waiting
+the per-resource minimum and rounding quantum: a 400 kg order travels in one vehicle without waiting
 for a full load. Quantization rounds down the smallest of requested stock, available stock,
-affordability and payload, with O(1) arithmetic per candidate. Vehicle volume and heterogeneous
-vehicles are not modeled.
+affordability and payload, with O(1) arithmetic per candidate. A shipment of at most
+`runtime_tuning.logistics.van_payload_kg = 1200` goes by delivery van, any other by truck: one
+comparison when the shipment is created (`CarrierClass::for_load`), saved with it. The quote and the
+timeout do not depend on the vehicle; the van's lane length and picture are in
+[`vehicles.md`](vehicles.md#lane-length-by-body-class-traffic-38). Vehicle volume is not modeled.
 
 ### Profile kinds
 
@@ -319,6 +325,8 @@ At full operation, before staffing, input, stock, deposit and customer limits:
 | `grocery_basic` | 15 | 200 kg packaged food | 200 kg household supplies | 25 |
 | `grocery_kiosk` | 2 | 25 kg packaged food | 25 kg household supplies | 25 |
 | `machinery_factory_basic` | 4 | 30 kg steel + 10 kg metals + 2 kg machinery | 42 kg machinery (40 net) | 20 |
+| `steel_mill_basic` | 12 | 1,600 kg iron ore + 800 kg coal + 4 kg machinery | 1,000 kg steel | 3.2 |
+| `electronics_plant_basic` | 20 | 60 kg components + 20 kg metals + 1 kg machinery | 80 kg electronics | 80 |
 | `personal_service_small` | 4 | — | 80 service | 20 |
 | `health_essentials_small` | 6 | — | 120 service | 14 |
 | `power_plant_basic` | 20 | up to 10,800 kg coal + 4 kg machinery | up to 24,000 kWh (1,000 kW) | 0.20/kWh |
@@ -584,11 +592,49 @@ freight_cost = dispatch_fee (4) + round_trip_vehicle_hours × vehicle_hour_cost 
   household waits for a shopper without reserving stock or money.
 - Candidate stores must pass both directed trips, `Home → Store` and `Store → Home`, under the
   shopper's real trip planner. Walking proofs answer most candidates from cached pedestrian
-  components with identical results. Store discovery continues past depleted nearest stores
-  through a deterministic cursor that wraps.
-- A household shops at the nearest stocked store whatever the census claimed for it, so a
-  household the census assigned to a distant store walks there when its own neighbourhood's
-  stores are unfunded (`ECON-22`).
+  components with identical results.
+- The household's census claimer comes first (`ECON-22` part C and part S step 1): the store
+  whose receipts give it the most household supplies in the census last published (ties to the
+  lower building index), written at the publication, saved in the household row (`supply_store`,
+  save format 140) and kept in step as the reserved store (cleared when the store is removed,
+  retargeted on a building remap, also in the census input copy). If it sells supplies now and
+  the round trip passes, it is the only candidate: one round-trip test, no scan.
+- Otherwise the quickest stocked stores replace nearest-first (`ECON-22` part S step 2): the
+  ring scan of the hour's stocked-store index keeps the four with the lowest estimated trip
+  seconds in the shopper's mode (car when the household's car can be borrowed now, else foot;
+  the estimate the leg deadline reads), ties to the lower building index, among stores whose
+  round trip passes; the purchase tries them in that order. A store is not estimated when its
+  door-to-door straight line at the mode's top speed (`HouseholdTopology::max_commute_speeds`)
+  cannot beat the fourth kept time, and the scan stops when the next ring's nearest point,
+  less the home's and the largest listed store's centre-to-door offsets, cannot either. The
+  kept stores equal a ranking of every stocked store by the same estimate (oracle test
+  `quickest_store_scan_matches_a_ranking_of_every_stocked_store`). Cost per search: one
+  estimate per store inside that bound and the existing inspection caps, no allocation (a
+  stack shortlist, the worker's reused visit labels and trip scratch); the batch reads the
+  stores' offsets once, O(stores). Measured before step 2 (round B2, the 10k | 30k
+  baseline cities at day 17): shopping legs at the household's claimer 36.0 | 24.9 % (5.1 |
+  5.2 % at any claiming store in round B1); the rest came from the nearest-first search, with
+  30 | 76 groceries holding stock at the reading of 61 | 171 funded (`ECON-25`); zero-stock
+  households 365 | 1,602 (B1 362 | 1,451; `dev` 409 | 1,847), `failed_terminal` 319 | 1,489
+  (B1 311 | 1,293).
+- A household waits for its car when that brings the supplies home sooner (`ECON-37`). When the
+  shopper is at home and the household's car is out with another member, the dispatch reads
+  `wait`, the car's return: the driver's shift end plus the driver's commute estimate, less now
+  (`car_return_minutes`, from the scheduler's own seeded shift minutes and cached commute, all
+  saved), in the trip estimates' clock seconds (`seconds_per_day / 1440` per authored minute).
+  Without one (no live driver, no commuting job, no work schedule, or the driver off the shift
+  and not on the road home: out on another errand, kept late, or the return time passed) the
+  shopper walks now, as before. Else `walk` is the quickest store's time on foot from the usual
+  search (the claimer's estimate on the claimer path; no store on foot is an endless walk), and
+  when `wait < 2 x walk`, `drive` is the same search by car with the car taken as parked free at
+  home, in the bay a driver arriving now would book (`ResidentMobility::assumed_at_home`; no
+  free bay or no store by car walks). The household waits when `wait + 2 x drive < 2 x walk`
+  (strict): it stays in `waiting_for_shopper`, no stock or money reserved, no failure counted,
+  and its next hourly phase decides again with the clock moved on; a car back home makes the
+  ordinary car trip, a late car (past its estimate) means walking. Nothing new is saved. Cost:
+  O(1) for the estimate, plus at most one more store search (the same bounds as above) while
+  the wait could still win. Unsaved counters since load in the `shoppers` query summary
+  (`car_wait_work`), and each household row's `car_return_s` (or `car_return_none`, the cause).
 - An unaffordable full refill becomes the largest affordable partial basket.
 - The reservation moves stock and money; supplies rise only when the shopper returns home.
   Shopping owns both legs and the wait for pickup and delivery acknowledgement; the work
@@ -614,7 +660,9 @@ pool. The pool is saved and counted with city cash by the money-conservation che
 A service store's active worker slots follow its own funded census activity: the share of output
 its reachable, affordable households reserved. There is no inventory, freight, VAT or
 liquidation for services. Personal services also schedule capped representative visits for
-visible city life (`households/service_visits.rs`); these never change accounting.
+visible city life (`households/service_visits.rs`); these never change accounting. A visit goes
+to the quickest hosting store in the visitor's mode by the same scan as the restock's (`ECON-22`
+part S step 2, its own eight kept, no claimer).
 
 ### Household housing affordability, relocation, and eviction
 
@@ -635,7 +683,8 @@ the residential upgrade's occupant check, displaced workforce matching and the d
 reads this one measure. O(1).
 
 - **Staying:** `reserve_days ≥ stay threshold[level]` (0.5 / 3 / 6 days for levels 1–3).
-- **Moving in:** `reserve_days ≥ move-in threshold[level]` (0.5 / 6 / 12 days).
+- **Moving in:** `reserve_days ≥ move-in threshold[level]` (0.5 / 6 / 12 days), and the recurring
+  income of [the income test](#income-test-for-a-home-level-econ-40) (`ECON-40`).
 - After 2 consecutive stay failures (`stay_failure_days_before_eviction`), the household moves to
   the first affordable vacant home. Candidates are ordered by higher level, then shorter
   distance, then lower building ID, and found by chunk-ring search. A household that still
@@ -656,6 +705,46 @@ reads this one measure. O(1).
   An unhoused household buys no services. The record of a day counts a household unhoused only
   if it is unhoused at that midnight, so a household evicted and rehoused within the same day
   does not show in it.
+
+#### Income test for a home level (`ECON-40`)
+
+A home's level means wealth, but reserves only grow, so on savings alone every household that saves
+reaches level 3 sooner or later. Moving into a home of level `L` therefore also asks for the income
+that sustains it (`households/home_level.rs`):
+
+```text
+qualifies(household, L) = reserve_days ≥ move-in threshold[L]
+                          and recurring_net_income ≥ income_ratio[L] × essential_cost(L)
+
+recurring_net_income = gross daily wages × (1 − income tax)
+                       + pension × elders + child support × children
+essential_cost(L)    = members × essentials + home electricity + residential property tax at L
+```
+
+The essentials are `HouseholdEssentials`, the figures admission and `ECON-23` price a family with;
+unemployment benefit and savings do not count. The ratios are
+`runtime_tuning.households.residential_income_ratio_min_by_level`, shipped `[0.0, 2.0, 3.5]`: one
+finite, non-negative entry per move-in level, at most three. Level 1 asks for no income.
+
+| Household | Income / essential cost | Level |
+|---|---:|---:|
+| Single adult, wage 90 | 79.2 / 39.1 = 2.03 | 2 |
+| Couple and two children, both 90 | 198.4 / 145.1 = 1.37 | 1 |
+| Couple, both 180 | 316.8 / 77.0 = 4.11 | 3 |
+
+- **Staying is unchanged** (reserve days only): the test opens a door and never evicts. It never
+  changes a building's level by itself.
+- It holds wherever a household may take a home of a level: rehousing, the housing review's moves,
+  the residential upgrade's occupant check and the workforce calendar's displaced households.
+  Admission offers homes to arriving families by its own rule
+  ([`demand.md`](demand.md#household-admission)) and does not ask it.
+- The demand snapshot holds the answer as one bit per level (`income_levels`): of a displaced
+  household its own, of a building the AND over its households, so an upgrade needs every household
+  in it to pass. Both are folded by the function a move calls, O(levels) per household, under the
+  fiscal policy at the fold; they are saved with the snapshot (save format 142).
+- The calendar matches displaced households through one maxima tree per level, holding only the
+  households that pass it: O(levels × U) to build and O(levels × log U) a claim for `U` displaced
+  households, in reused buffers.
 
 #### The eviction cycle of solvent families (`ECON-31`)
 
@@ -752,15 +841,28 @@ answer to "how much of this operation can run":
   Round M1c's rule (one worker above the sales between the reorder line and the stock target)
   opened and closed that job with the shelf; its worker's family then lost its wage, and the
   calendar never charged the job, so the scarce-labour expansion ended one adult short.
-- **Customers:** each store, in stable building order, claims its output from the nearest
-  reachable households with exact directed shopping access (`reserve_consumer_outputs` →
-  `ConsumerMarket::claim_reachable`, `customers/routing.rs`), with no distance bound, from
-  recurring after-tax wages and funded permanent transfers after housing and utility costs.
-  Savings and temporary benefits are excluded. With spare store capacity the first-built stores
-  claim every household in the city (`ECON-22`).
+- **Customers:** stores claim their output in rounds of rising ring (`ECON-22`, below): in each
+  round every store with room, in stable building order, claims from the nearest reachable
+  households within the round's ring cap around its own chunk, with exact directed shopping
+  access (`reserve_consumer_outputs` → `ConsumerMarket::claim_reachable_in_rings`,
+  `customers/routing.rs`), from after-tax wages and the transfers the treasury pays after
+  housing and utility costs. The unemployment benefit counts while it is paid (`ECON-25`): the
+  budget walk (`ConsumerBudgetTerms::budget`) claims it on its running treasury in settlement
+  order, for a housed family's adults without a job while `unemployment_days_elapsed` is below
+  `unemployment_max_days`, and a short treasury pays less and counts what it pays. It is income
+  the family spends at its store every day; when it ends, the claim leaves in the next census.
+  Savings are excluded. O(1) per household in the existing walk, no state. The last round has no
+  cap, so there is no distance limit: a household is claimed by a near store with room, and by
+  a far one only when no nearer store had room. Service stores keep their own step.
 - **Business buyers:** business buyers claim inputs from local suppliers in recipe order, with
   jointly checked financing (`customers/business.rs`). Suppliers of buyers that cannot pay are
   withdrawn; cyclic groups resolve in stable building order (`hiring/closure.rs`).
+- **One share expression (`ECON-22`):** a store's activity is its customers' share of its full
+  output. For an output with no staffed business need, the provisional share and the joint proof
+  both compute it as `min(quota as f32, full) / full` (`household_units`, `output_share`), so an
+  unchanged household quota never reads as a lost customer and costs no second closure pass. An
+  output businesses need keeps the provisional `(household + business) / capacity`, and a
+  business service (`ECON-41`) its aggregate share. O(1), no state.
 - **Up-front proofs:** an operation gets a zero ceiling before the first pass when it cannot fund
   one worker, or when its best possible revenue per unit of activity does not exceed its
   cheapest possible purchased inputs. The best revenue counts every net output at the better of
@@ -774,10 +876,111 @@ answer to "how much of this operation can run":
   private employers advertise no live jobs.
 - **Unfunded shoppers (`ECON-28`):** the households its copy holds and, from the same budget walk,
   the residents of housed families with an adult whose wage it does not count (no job, or hired
-  since the family last counted its wages) whose basket the family's budget leaves unfunded. The
+  since the family last counted its wages) whose basket the family's budget, the unemployment
+  benefit included, leaves unfunded. The
   [workforce calendar](demand.md#workforce-calendar) charges their store labor, and that of
   every family that arrived after the copy, until a census funds them. O(1) per household,
   derived with each census and never saved.
+
+**Claims in rounds (`ECON-22`).** The household-claims step (`census_household_claims`,
+`hiring/claim_rounds.rs`) runs passes over the buildings with ring caps of 0, 1, 2 chunks
+(512 m), then doubling while the cap is below the widest household index's extent in chunks,
+then one pass with no cap: at most log2(extent) + 3 passes, 8 for an 18 km city. Each consumer
+store is in one of three stages between passes:
+
+- **Open** (no accepted claim): it claims its whole output, nearest first, from the households
+  with budget left in rings 0 to the cap, then today's financing decision. Accepted, it is
+  full (every consumed port at its output, done) or holds a partial claim. Refused, its claims
+  go back exactly; refused at full output it is done for the census (more customers cannot
+  help), otherwise it claims again at the next cap.
+- **Held** (a partial claim): it keeps what it holds and claims only the missing units, from the
+  rings past the cap of its last accepted claim up to the new cap (it took everything it could
+  reach inside that cap); the pass with no cap scans from ring 0 again. Financing decides on
+  the total; a refusal leaves the held claim and its financing standing (the funded workers,
+  activity, headroom, import plan row and shares, import memo). A top-up that finds nothing
+  new skips financing. A store never releases and claims again what it holds.
+- **Done:** full, refused at full output, or not a live consumer store.
+
+A household is left unclaimed only when no reachable store has output and financing left, as
+before. Inside one cap the lower building index claims first. Determinism: fixed caps, building
+order, the index's own ring and bucket order, no sort. The ring range is a parameter of the
+household index's existing ring traversal (`ReachableBucketIndex::scan_nearest_in_rings`); the
+extent is its member envelope, fixed for the census. A top-up's commit appends its receipts after
+the owner's held ones (`accept_adding_for`).
+
+Slices: the step's cursor runs over passes x buildings and the stages are census scratch, so
+nothing is saved; a census in progress is recomputed whole on load, as before. The first pass
+counts every row's work, later passes only the stores still claiming. The quote replay
+(`HouseholdQuotes`) records the sequence of (pass, building) quotes with each quote's rings and
+asked units, and the rejected-quote memo's key carries the rings. Cost per census: O(buildings +
+passes x consumer stores) calls, each O(1) when no budget is left in reach, plus the claim
+visits, which the economy performance contract counts.
+Measured (round B1, the 10k | 30k baseline cities at day 17, `metrum-game query SAVE
+stores|shoppers`): claimed supplies units beyond a 10 minute walk from their claimer 0 % |
+0.03 % (`dev` 14.7 | 51.6 %), mean 2.5 | 2.4 min; unclaimed units 742 | 3,226 (790 | 3,360);
+funded groceries 61 | 171 (47 | 134), pharmacies 40 | 120 (13 | 36), barbers 41 | 120
+(12 | 34); employed 6,722 | 18,725 (6,648 | 18,546); claim work over the load and two
+censuses 33,162 | 97,640 households visited (33,108 | 97,464) in 8,704 | 26,538 claim calls.
+
+**Claim tags and class masks (`ECON-36` round A).** The census also leaves two products on the
+customer book, which nothing but the tools and tests reads yet. Each household account (household
+x consumed category, beside its funds) carries a tag, the claim pass that first claimed it in
+this census (255 for a whole claim of the staffing sweeps, so it ranks last), and the funds its
+accepted claims hold; the book keeps the census's pass count. Only the household-claims step's
+accepts write them (`household_claims.rs`, whole claims and top-ups alike; a refused claim
+changes neither, the planner's accepts never touch them); the claims' reset clears them with the
+funds, and they live and die with the receipts, never saved. At the census's publication each
+category's two mode indices get class masks from the tags (bit `min(tag, 63)`, none while the
+account holds nothing; an index rebuild sets them again), and a debug check asserts that every
+account's held funds equal its receipts. `ReachableBucketIndex::scan_class_in_rings` visits the
+members of given classes in the ring order of `scan_nearest_in_rings`, pruned by the class masks
+alone, not by availability, and stops at the components' last class member. Costs: O(1) per
+accepted claim, O(H x K) for the masks at publication, 17 bytes an account.
+
+**Contest rounds (`ECON-36` round B).** A store the planner proposes is proven in the census's
+own rounds when today's proof refuses it ([demand](demand.md#contest-rounds-econ-36)). The
+customer book gives such a proof, in contest round `a`, first the free budget of rings 0 to the
+census's cap of pass `a`, then the **contested claim**: the households the class visit finds in
+those rings with a class above `a` (`ConsumerMarket::claim_contested`, the free claim's reach test,
+visit stamp and ring order, both modes), each giving at most what its held funds afford at the
+store's price, when the census first claimed the account in a later pass than `a`. Those units
+move from the account's held funds to its free funds and are claimed there; the journals of a
+quote, a revalidation and the planning pass keep the held funds beside the free ones, so a
+rejection and the end of every pass restore the book bit for bit (the test builds' live-book
+fingerprints after each pass include `tags` and `held`). The class masks are not touched in a
+pass: a stale bit costs one visit. A release of an incumbent's receipts (a replacement's proof)
+gives each account its receipt back in full, less what contests have moved off that account in
+this pass (`customers/contested.rs`), so budget a contest has moved to a new store is not brought
+back twice; without a contest the release is exact for every receipt. A new store proven in round
+`a` is Open in pass `a` of the next census and claims, after every older store's turn, what is
+unclaimed in those rings: the budget the proof contested is what the census then offers it.
+
+**The gate rule.** The census finances a household claim at import prices of its own hour, while
+the proof may quote a cheaper local source at the proof's hour. A store the census refused there
+would lose the contested households to the top-up of the store that held them, so a contest proof
+must also pay its own plan at that gate **plus one worker's daily wage**:
+`OperatingCosts::for_plan`, the census's own cost function, with the proof's workers, activity,
+utilities, tax and carrier quote and with inputs at the dearest receiving hour, the import tariff
+times max(1, the freight profile's `outside_window_cost_multiplier`), and the profile's average
+daily wage, which the census pays every worker, the first one included
+(`SiteSupply::pays_census_gate`). It is one comparison a proof, O(recipe ports), with no state. A
+store proven on free budget is proven as before: nobody else claims its households.
+
+The margin is for the units a census quotes the store later: wages, and so the households' budgets,
+move with the staffing the store changes itself. A store on the gate's edge would then be refused
+outside the receiving window (without the margin the starter town opened a second grocery on 26.0
+units against about 25.9, refused every second night). A contest store keeps its claim at every hour
+while the sales a census quotes it fall short of the proof's by less than one daily wage at the
+same carrier fee.
+
+One limit is open (`ECON-36`): a proof in round `a` holds only that round's budget, while the census
+gives the open store the later rounds' budget too, so a second store of the same good could be
+proven on that rest and then find no customers. No scene does this with the margin.
+
+Cost of a round: a contested visit is O(1) plus an ordinary claim's reach test; a round walks only
+the rings inside its cap, and the caps double. The book counts contested households visited and
+contest proofs quoted (`contest_work`, monotonic like `claim_work`; `metrum-game query SAVE
+stores`).
 
 Hiring, daily payroll, worker shedding, store output, construction viability and household
 admission all read this census. Each census copies every building's funded jobs onto it
@@ -896,6 +1099,40 @@ job is at home are assigned first; all others apply in agent order against live 
 worker who keeps its job, including one whose better options filled before it applied, is
 locked again.
 
+### Education tier (`ECON-35`)
+
+A workplace may require a schooling level of its workers. The tier is authored per profile, one
+for all of a workplace's jobs, as the optional key `education` in `economy/profiles.toml`:
+
+| Value | Tier |
+| --- | --- |
+| `none` (default) | `EducationTier::None` (0) |
+| `secondary` | `EducationTier::Secondary` (1) |
+| `higher` | `EducationTier::Higher` (2) |
+
+The tiers are ordered. Any other value (for example `"phd"`) fails the catalog load. The value is
+compiled to `EconomyProfileRuntime::education`; nothing is saved, because a building or agent
+stores nothing new.
+
+`open_job` copies the workplace's tier into the open job, and where a home key's options are
+collected an open job is an option only if its tier is at most the searcher's. The filter runs
+before the commute is routed and before ranking, so the ring stop and the 24 best options stay
+exact. It is one comparison per option, O(1), with no allocation.
+
+Until the education track exists every searcher is `none` and every shipped profile is `none`
+(a catalog test pins it), so every option passes and job search is unchanged. A profile above
+`none` today would be built and never staffed: the workforce calendar counts adults, not adults
+by tier. The education track fills in:
+
+- an agent column for an adult's tier (a save format step) and the applicant stream's tier mix;
+- the tier in `HomeJobOptionsKey`, so the 24 best options are kept per `(home, car, tier)`: at
+  most three times the keys;
+- the workforce calendar and admission counting adults at or above a project's tier
+  (`net_open_jobs`);
+- a preference for a job that uses the adult's tier, beside the carrying rule (`ECON-23`);
+- the intended tiers: `secondary` for the power, water and sewage plants, the pharmacy and the
+  steel mill; `higher` for the electronics plant and the office; `none` for the rest.
+
 ## Production
 
 ### Building throughput depends on staffing
@@ -965,6 +1202,54 @@ operation and power generation need machinery stock as well as staff.
 
 Deposits: new full-richness coal deposits hold 480 kg/m², or 500 full-production days; older
 saves keep 6 kg/m². Editing a mine keeps its cumulative extraction and never replenishes it.
+
+### Business services (`ECON-41`)
+
+A business may buy a service from offices, as households buy theirs from service stores
+(round L5b, 2026-12-22). No shipped profile has one yet: the data comes with `ECON-35` round L6.
+
+- **The input**: an ordinary `inputs` port whose resource has `quantity_unit = "service"`, on a
+  processor, store or service store, with `units_per_day` the need at full authored staffing.
+  The catalog moves it out of `inputs` into `EconomyProfileRuntime::service_inputs`, so `inputs`
+  stays physical (inventory slots, freight, suppliers and the business book never see it); a
+  demand sink keeps its ports. Each need carries the catalog price (the first seller's in file
+  order, or the import price) and the outside price, that times the `OWA` import multiplier.
+  `RuntimeEconomyCatalog::business_service(resource)` says whether some business needs it.
+- **Load failures**, each naming profile and service: a service input on any other kind; on a
+  profile with no worker capacity; on a profile that outputs the same service; a service with
+  no price; a service that a demand sink also consumes (households or businesses, never both,
+  or the pool's capacity and the planner's unmet need would count it twice).
+- **The need**: `service_need_units_per_day` = need x staffed share of physical jobs (capped at
+  1) x the output area scale, 0 unless the building is live. The census, the demand snapshot
+  and the hourly pool read this one value.
+- **The pool** (`households/business_services.rs`; three vectors per resource added to
+  `ServiceSales`, the [service pool](#services)): at its hourly phase, after production and before
+  service stores settle, a buyer adds its hourly need to this hour's total and pays it at the
+  last finished hour's local share `f = min(office capacity / business need, 1)`: `need x f x
+  price` into the resource's pool, `need x (1 - f) x outside price` to the `OWA`
+  (`MoneyFlow::OutsideUtilities`). A buyer short of cash pays the local part in proportion and
+  goes into deficit for the rest, as for electricity: a service is a cost, never a production
+  limit. At the hour's end the payments join the pool's undrawn money and the hour's need
+  becomes the next hour's; offices draw the pool by recorded capacity with the existing draw.
+  O(service inputs) per building-hour, O(resources) at the hour's end, no allocation once the
+  vectors are sized. `ServiceSales::money()` counts the payments, so the conservation checks
+  count the pool unchanged.
+- **The census share**: the market loop adds each live building's staffed need to the
+  resource's business total; an office's provisional share and its joint proof read
+  `min(need / office capacity, 1)` of the city, the same for every office (capacity share),
+  in place of a routed account. One office of 120 a day with buyers needing 60 is funded at
+  0.5 (10 of 20 workers); two such offices at 0.25 each.
+- **The planner**: an office proposal claims `min(output - household claims, unmet need)` from
+  the pass's output market (the snapshot adds the staffed need as business demand), at its
+  unit price; no reachability, no freight. Acceptance reserves its full output, so a second
+  proposal finds no unmet need. The proposal's storage retry quotes against the same market.
+- **The cost line**: `OperatingCosts::overhead` adds need x `min(workers, worker capacity) /
+  worker capacity` x outside price a day, whatever the local offices cover: local supply is
+  profit, never a condition of funding. Every solvency reader (census, closure, planner) sees
+  it with no further edit.
+- **Books**: none of the customer, business or input books changes, so no `journal_*` hook.
+- **Save format 141**: `service_sales_resources` gains `business_need`, `hour_business_need`
+  and `hour_business_collected` (one row per resource); older saves are refused.
 
 ### Utility service layer
 
@@ -1284,6 +1569,60 @@ limit, and a `cch_searches` result within about 0.2 % of its limit (0.1 % on eac
 count, twice the measured spread) is printed as a `NOTE` and kept under `spread_notes` in the
 report, because a rerun may flip it. Neither run came near: baseline 2.88 against 3.50; the fiscal day's
 3.54 against 3.50 fails with equal counts in both runs (`PERF-42`).
+
+#### Landing of `int-econ2` (`ECON-22`, `ECON-41`)
+
+Level L, 2026-12-22, `dev` `2422104d3` (test binary `5050e10f67019497`) against `6525f3854`
+(`70d22227f94da22c`), eight workers on the P-cores, `./run.sh --timing --level L`, unprofiled release
+builds, C B B C at 32x and C B B at 1x. The misses are accepted by the user; `PERF-43` keeps them.
+
+| 30k city | `dev` | `int-econ2` | Change (tolerance) |
+| --- | ---: | ---: | --- |
+| 32x mean frame | 3.503 ms | 3.592 ms | +2.5 % (1.4 %), missed |
+| 32x hourly slot, mean a frame | 1.053 ms | 1.350 ms | +28.3 % (2.5 %), missed |
+| 32x worst unpreempted frame | 10.73 ms | 11.41 ms | +6.4 % (6.0 %), missed |
+| 32x p99, p99.9 | 7.84, 9.52 ms | 8.06, 9.68 ms | level |
+| 1x mean frame | 1.189 ms | 0.965 ms | -18.8 %, better |
+| 1x worst unpreempted frame | 8.80 ms | 7.38 ms | -16.2 %, better |
+| 1x hourly slot, mean a frame | 0.0440 ms | 0.0532 ms | +20.9 % (6.1 %), missed |
+| K22 road commit | 7.95 ms | 7.91 ms | level |
+
+One of the two 1x branch rows was noisy, so the 1x tolerances are the doubled ones. The first
+session of the branch missed by more (32x mean +12.2 %, slot +58 %). An attribution put 70-80 % of the
+slot's rise in the route estimates of the quickest-store ranking and 15-20 % in a second closure
+pass of every census over a rounding step. Two fixes with equal results (all 56 `SIM-02` days) followed:
+the one share expression (closure passes of the 30k day's 25 censuses 50 to 25, supplier searches 63,474 to
+31,901) and the kept route sweeps ([routing](entrance_and_exit.md), sweeps of a day's store scans 221,898 to
+105,579). The economy contract: `buyer_sites_built` per rebuild grows 1.00 to 3.67 from 10k to 30k
+against a 3.605x limit (new on the branch); the fiscal day's `cch_searches` fails on both sides (`PERF-42`).
+
+#### Landing of `int-econ3` (`ECON-36`, `ECON-37`, `ECON-40`)
+
+Level L, 2026-12-22, `dev` `6525f3854` (test binary `70d22227f94da22c`) against `220d7fb5b`
+(`5089cd2ee0dee6a8`), eight workers on the P-cores, `./run.sh --timing --level L`, unprofiled release
+builds, C B B C at 32x and C B B at 1x, each side on its own prepared cities. The three misses are
+accepted by the user; `PERF-44` keeps them.
+
+| 30k city | `dev` | `int-econ3` | Change (tolerance) |
+| --- | ---: | ---: | --- |
+| 32x mean frame | 3.547 ms | 3.629 ms | +2.3 % (1.4 %), missed |
+| 32x hourly slot, mean a frame | 1.348 ms | 1.419 ms | +5.3 % (2.5 %), missed |
+| 32x p99 | 7.91 ms | 7.27 ms | -8.0 %, better |
+| 32x p99.9, worst unpreempted frame | 9.61, 11.44 ms | 9.77, 11.02 ms | level |
+| 32x frames over 8 ms | 25 | 16.5 | reported |
+| 1x mean frame, worst unpreempted frame | 0.985, 7.44 ms | 0.989, 7.63 ms | level |
+| 1x p99.9 | 4.13 ms | 3.32 ms | -19.5 %, better |
+| K22 road commit | 8.07 ms | 8.25 ms | +2.2 %, one row a side |
+
+The 32x acceptance (worst frame 8 ms) fails on both sides, as before (`PERF-38`). The economy contract:
+the baseline day's `cch_searches` grow 3.77 times from 10k to 30k against a 3.605x limit (new on the branch;
+`dev` 3.57), `buyer_sites_built` per rebuild no longer fails, and the fiscal day's `cch_searches` fails on
+both sides (4.43 times on `dev`, 3.97 on the branch; `PERF-42`). The 30k baseline day has 9,448 shopper
+dispatches for `dev`'s 8,369 (+13 %) and 412,840 point searches for 373,519 (+11 %); its hour mean is 2.70
+for 2.93 ms. More shopping is the likely cause of the misses, not profiled. In the 30k fiscal-stress day the
+hour mean rises from 11.44 to 24.67 ms, which no limit covers: planning takes 517 for 193 ms of the day,
+2,266 residents are employed for 634 and 2,546 shoppers leave for 348. That the busier city explains the
+whole rise is not shown.
 
 **Commit breakdown cities (`ROAD-68-K22`).** The same snapshot code saves the cities of the road
 commit breakdown ([`roads.md`](roads.md#method)): the city as `PopulatedCity::build` leaves it, at

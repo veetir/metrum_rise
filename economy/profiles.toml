@@ -47,7 +47,6 @@ id = "steel"
 quantity_unit = "kg"
 shipment_batch_kg = 100.0
 runtime_id = 8
-import_unit_price_currency = 3.2
 
 [[resources]]
 id = "metals"
@@ -55,6 +54,26 @@ quantity_unit = "kg"
 shipment_batch_kg = 100.0
 runtime_id = 9
 import_unit_price_currency = 6.4
+
+[[resources]]
+id = "iron_ore"
+quantity_unit = "kg"
+shipment_batch_kg = 100.0
+runtime_id = 10
+import_unit_price_currency = 0.4
+
+[[resources]]
+id = "components"
+quantity_unit = "kg"
+shipment_batch_kg = 100.0
+runtime_id = 11
+import_unit_price_currency = 24.0
+
+[[resources]]
+id = "electronics"
+quantity_unit = "kg"
+shipment_batch_kg = 100.0
+runtime_id = 12
 
 [[profiles]]
 id = "grain_farm_basic"
@@ -444,6 +463,81 @@ units_per_day = 25.0
 resource = "household_supplies"
 units_per_day = 25.0
 
+# Steel's price is the mill's: the resource carries no import price of its own.
+[[profiles]]
+id = "steel_mill_basic"
+# A blast furnace and rolling line: heavy against the machinery factory's 26 kWh.
+electricity = { idle_kwh_per_day = 40.0, operating_kwh_per_day = 160.0, per_resident_kwh_per_day = 0.0 }
+display_name = "Steel Mill"
+kind = "processor"
+description = "Steel mill smelting imported iron ore with coal into steel for machinery factories."
+education = "none"
+worker_capacity = 12
+base_rate_units_per_day = 1000.0
+wage_min_currency_per_day = 110.0
+wage_max_currency_per_day = 140.0
+unit_price_currency = 3.2
+stock_target_days = 4.0
+reorder_threshold_days = 2.0
+critical_threshold_days = 1.0
+consumption_rate_per_resident = 0.0
+starting_inventory_days = 0.0
+work_schedule_profile = "three_shift_work"
+freight_timing_profile = "always_open"
+
+[[profiles.inputs]]
+resource = "iron_ore"
+units_per_day = 1600.0
+
+[[profiles.inputs]]
+resource = "coal"
+units_per_day = 800.0
+
+[[profiles.inputs]]
+resource = "machinery"
+units_per_day = 4.0
+
+[[profiles.outputs]]
+resource = "steel"
+units_per_day = 1000.0
+
+[[profiles]]
+id = "electronics_plant_basic"
+# A clean assembly plant: light against the steel mill's 160 kWh.
+electricity = { idle_kwh_per_day = 20.0, operating_kwh_per_day = 100.0, per_resident_kwh_per_day = 0.0 }
+display_name = "Electronics Plant"
+kind = "processor"
+description = "Electronics plant assembling imported components with metals into electronics for export."
+education = "none"
+worker_capacity = 20
+base_rate_units_per_day = 80.0
+wage_min_currency_per_day = 160.0
+wage_max_currency_per_day = 200.0
+unit_price_currency = 80.0
+stock_target_days = 4.0
+reorder_threshold_days = 2.0
+critical_threshold_days = 1.0
+consumption_rate_per_resident = 0.0
+starting_inventory_days = 0.0
+work_schedule_profile = "daytime_work"
+freight_timing_profile = "always_open"
+
+[[profiles.inputs]]
+resource = "components"
+units_per_day = 60.0
+
+[[profiles.inputs]]
+resource = "metals"
+units_per_day = 20.0
+
+[[profiles.inputs]]
+resource = "machinery"
+units_per_day = 1.0
+
+[[profiles.outputs]]
+resource = "electronics"
+units_per_day = 80.0
+
 [runtime_tuning]
 owa_import_price_multiplier = 1.25
 owa_export_price_multiplier = 1.0
@@ -457,6 +551,8 @@ child_support_daily_benefit_per_child = 20.0
 [runtime_tuning.logistics]
 # Maximum cargo mass for one simulated freight vehicle; batching is per resource.
 truck_payload_kg = 20000.0
+# A shipment of at most this mass goes by delivery van, any other by truck.
+van_payload_kg = 1200.0
 dispatch_fee_currency = 4.0
 vehicle_hour_cost_currency = 4.0
 terminal_failure_attempts = 3
@@ -568,6 +664,11 @@ residential_move_in_min_reserve_days_by_level = [
     0.5,
     6.0,
     12.0,
+]
+residential_income_ratio_min_by_level = [
+    0.0,
+    2.0,
+    3.5,
 ]
 residential_stay_min_reserve_days_by_level = [
     0.5,

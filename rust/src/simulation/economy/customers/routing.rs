@@ -41,6 +41,8 @@ pub(crate) struct DirectConsumerQuoteKey {
     requested: u64,
     gross_price: u32,
     origin_chunk: (i32, i32),
+    // The claim's first and last chunk ring, `u32::MAX` for no cap (`ECON-22`).
+    rings: [u32; 2],
     components: [[u32; 2]; 2],
     origin_groups: [usize; 2],
     destination_groups: [usize; 2],
@@ -136,6 +138,10 @@ pub(crate) struct ConsumerMarket {
     // Households visited and trip fallbacks tried by claims so far, which the funding census
     // counts as work (`SIM-02-K`); monotonic, never read by any result.
     claim_work: [u64; 2],
+    // Claim calls so far, for the tools (`ECON-22`); monotonic, never read by any result.
+    claim_calls: u64,
+    // Contested households visited and contest proofs quoted (`ECON-36`), monotonic.
+    contest_work: [u64; 2],
     // A refresh begun and not finished (`SIM-02-K`): its rows are partly rewritten, so the
     // next refresh begun withdraws the book first.
     refreshing: bool,
@@ -153,6 +159,11 @@ impl ConsumerMarket {
     /// work units (`SIM-02-K`). Monotonic counters; O(1).
     pub(crate) fn claim_work(&self) -> [u64; 2] {
         self.claim_work
+    }
+
+    /// Household claim calls so far, for the tools (`ECON-22`). Monotonic; O(1).
+    pub(crate) fn claim_calls(&self) -> u64 {
+        self.claim_calls
     }
 
     fn bump_quote_revision(&mut self) {
@@ -203,12 +214,14 @@ impl ConsumerMarket {
     }
 
     /// Builds the direct-only quote key when no staged account mutation is pending.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn direct_quote_key(
         &self,
         entrance: &BuildingEntrance,
         resource: u16,
         requested: f64,
         gross_price: f32,
+        rings: (u32, Option<u32>),
         network: &TransitNetwork,
         graph: &RegionGraph,
     ) -> Option<DirectConsumerQuoteKey> {
@@ -251,6 +264,7 @@ impl ConsumerMarket {
             requested: requested.to_bits(),
             gross_price: gross_price.to_bits(),
             origin_chunk: chunk_for_point(entrance.door_pos.x, entrance.door_pos.y),
+            rings: [rings.0, rings.1.unwrap_or(u32::MAX)],
             components: [
                 direct_component_key(mode_components[0]),
                 direct_component_key(mode_components[1]),
@@ -850,11 +864,16 @@ impl ConsumerMarket {
     }
 
     /// The refresh's end (`SIM-02-K`): the owners' receipt storage and the refresh's
-    /// revisions; the book is whole again. Returns whether the preceding book survived. O(1)
-    /// amortized.
+    /// revisions, and after an index rebuild the class masks (`ECON-36`); the book is whole
+    /// again. Returns whether the preceding book survived. O(1) amortized without a rebuild.
     pub(crate) fn end_refresh(&mut self, state: &RefreshState, inputs: &RefreshInputs<'_>) -> bool {
         self.budgets
             .prepare_owners(inputs.allocator.buildings.len(), state.output_ports);
+        if state.rebuilds_indices {
+            // Rebuilt indices hold no class masks: set them again from the book's tags
+            // (`ECON-36`), O(H × K) after a rebuild that cost O(H log H) a mode.
+            self.set_class_masks();
+        }
         self.visited.resize(inputs.households.len(), 0);
         self.revision = Some(state.revision);
         self.frontage_revision = inputs.network.frontage_delay_revision;
@@ -978,6 +997,110 @@ impl ConsumerMarket {
                     });
                 }
             });
+        self.set_class_masks();
+    }
+
+    /// Tags the staged claims of a census household quote in claim pass `pass` before its
+    /// accept (`ECON-36`): only the census's household quotes call this, never the planner.
+    /// O(staged claims).
+    pub(crate) fn tag_census_claims(&mut self, pass: u8) {
+        self.budgets.tag_staged(pass);
+    }
+
+    /// Publishes the census's class products (`ECON-36`): its claim pass count `passes` and
+    /// every index's class masks from the tags. Debug builds first check that every account's
+    /// held funds equal its receipts. O(H × K), the indices in parallel.
+    pub(crate) fn publish_class_masks(&mut self, passes: usize) {
+        self.budgets.claim_passes = u8::try_from(passes).unwrap_or(u8::MAX);
+        #[cfg(debug_assertions)]
+        self.budgets.check_held();
+        self.set_class_masks();
+    }
+
+    // Sets each category's two mode indices' class masks from the accounts' tags (`ECON-36`).
+    // O(H × K), the indices in parallel.
+    fn set_class_masks(&mut self) {
+        let count = self.budgets.categories.len();
+        let budgets = &self.budgets;
+        let indices = self.indices.as_flattened_mut();
+        crate::thread_pools::install(|| {
+            indices
+                .par_iter_mut()
+                .enumerate()
+                .for_each(|(offset, index)| {
+                    let category = offset / 2;
+                    index.reset_query_masks(|household| {
+                        budgets.class_mask(household * count + category)
+                    });
+                })
+        });
+    }
+
+    /// The tag of `household`'s account for `resource` while it holds a census claim, for
+    /// the tools (`ECON-36`). O(1).
+    pub(crate) fn claim_tag_for_tool(&self, household: usize, resource: u16) -> Option<u8> {
+        let slot = self.budgets.slot(household, resource)?;
+        (self.budgets.held.get(slot)?.units > 0.0).then(|| self.budgets.tags[slot])
+    }
+
+    /// The claim pass count of the census that wrote the tags, for the tools (`ECON-36`).
+    pub(crate) fn claim_passes_for_tool(&self) -> u8 {
+        self.budgets.claim_passes
+    }
+
+    /// The households of `resource`'s indices the class visit finds for `mask` from any of
+    /// `entrances`, in either mode, over every ring (`ECON-36`).
+    #[cfg(test)]
+    pub(crate) fn class_members_for_test(
+        &self,
+        entrances: &[&BuildingEntrance],
+        resource: u16,
+        mask: u64,
+        graph: &RegionGraph,
+    ) -> std::collections::BTreeSet<usize> {
+        let mut found = std::collections::BTreeSet::new();
+        let category = self.budgets.category_by_resource[resource as usize];
+        let components = self.components.as_ref().unwrap();
+        for entrance in entrances {
+            for (mode, flag) in [TransitFlags::FOOT, TransitFlags::CAR]
+                .into_iter()
+                .enumerate()
+            {
+                let reached = components[mode].entrance_components(entrance, graph, flag);
+                self.indices[category][mode].scan_class_in_rings(
+                    reached,
+                    entrance.door_pos.x,
+                    entrance.door_pos.y,
+                    (0, None),
+                    mask,
+                    |event| {
+                        if let ReachableBucketScanEvent::Item { item_idx } = event {
+                            found.insert(item_idx);
+                        }
+                        true
+                    },
+                );
+            }
+        }
+        found
+    }
+
+    /// Asserts that every index member's class mask is its account's class (`ECON-36`).
+    #[cfg(test)]
+    pub(crate) fn assert_class_masks_match_tags_for_test(&self) {
+        let count = self.budgets.categories.len();
+        for (category, indices) in self.indices.iter().enumerate() {
+            for (mode, index) in indices.iter().enumerate() {
+                index.visit_entries(|entry| {
+                    let (_, _, household) = entry.parts();
+                    assert_eq!(
+                        index.query_mask_for_test(entry),
+                        self.budgets.class_mask(household * count + category),
+                        "category {category}, mode {mode}, household {household}"
+                    );
+                });
+            }
+        }
     }
 
     /// Temporarily returns only this incumbent's accepted purchases for a replacement quote.
@@ -1051,6 +1174,63 @@ impl ConsumerMarket {
         }
         self.sync_staged(false);
         self.budgets.accept_for(owner);
+    }
+
+    /// [`Self::accept_growing_for`] for a top-up (`ECON-22`): the staged claims join the
+    /// owner's accepted receipts, which stay, instead of replacing them. O(the owner's
+    /// receipts + staged claims); grows the arena exactly as a census commit does.
+    pub(crate) fn accept_adding_for(&mut self, owner: usize) {
+        self.bump_quote_revision();
+        #[cfg(test)]
+        trace_consumer_book_changed("accept_adding_for");
+        if let Err(required) = self.budgets.check_add_capacity() {
+            self.budgets.reserve_receipts(required);
+        }
+        self.sync_staged(false);
+        self.budgets.accept_adding_for(owner);
+    }
+
+    /// The widest chunk extent of any household index (`ECON-22`): the census's ring caps
+    /// double up to it. Membership only, so it holds for a whole census. O(indices).
+    pub(crate) fn claim_ring_extent(&self) -> u32 {
+        self.indices
+            .iter()
+            .flatten()
+            .map(ReachableBucketIndex::chunk_extent)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Every committed household purchase as `(owner, household, resource, units)`, owners in
+    /// ascending building index: for the households' claimers at a publication and the tools
+    /// (`ECON-22`). O(receipts).
+    pub(crate) fn visit_committed(&self, mut visit: impl FnMut(usize, usize, u16, f64)) {
+        let categories = self.budgets.categories.len();
+        for (owner, &first) in self.budgets.owners.iter().enumerate() {
+            let mut cell = first;
+            while cell != usize::MAX {
+                let receipt = self.budgets.committed[cell];
+                visit(
+                    owner,
+                    receipt.slot / categories,
+                    self.budgets.categories[receipt.slot % categories].resource,
+                    receipt.acquired.units,
+                );
+                cell = receipt.next;
+            }
+        }
+    }
+
+    /// The units of each category `household` still has unclaimed, as `(resource, units)`,
+    /// for the tools (`ECON-22`). O(categories).
+    pub(crate) fn unclaimed_for_tool(&self, household: usize) -> Vec<(u16, f64)> {
+        let categories = self.budgets.categories.len();
+        (0..categories)
+            .filter_map(|category| {
+                let funds = self.budgets.funds.get(household * categories + category)?;
+                Some((self.budgets.categories[category].resource, funds.units))
+            })
+            .collect()
     }
 
     /// Starts every census from an empty receipt arena to exercise exact commit growth.
@@ -1132,6 +1312,141 @@ impl ConsumerMarket {
         network: &TransitNetwork,
         graph: &RegionGraph,
     ) -> f64 {
+        self.claim_reachable_in_rings(
+            entrance,
+            resource,
+            requested,
+            gross_price,
+            (0, None),
+            allocator,
+            network,
+            graph,
+        )
+    }
+
+    /// [`Self::claim_reachable`] from the households in chunk rings `rings` around the
+    /// entrance's chunk only (`ECON-22`: the census claims in rounds of rising ring), in the
+    /// same order. Cost is the visited candidates of those rings plus their route queries.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn claim_reachable_in_rings(
+        &mut self,
+        entrance: &BuildingEntrance,
+        resource: u16,
+        requested: f64,
+        gross_price: f32,
+        rings: (u32, Option<u32>),
+        allocator: &BuildingAllocator,
+        network: &TransitNetwork,
+        graph: &RegionGraph,
+    ) -> f64 {
+        self.claim_calls += 1;
+        self.claim_in_rings(
+            entrance,
+            resource,
+            requested,
+            gross_price,
+            rings,
+            None,
+            allocator,
+            network,
+            graph,
+        )
+    }
+
+    /// The contested claim of contest round `round` (`ECON-36`): as
+    /// [`Self::claim_reachable_in_rings`] (the same reach test and visit stamp, both modes, the
+    /// same ring order), over the households the class visit finds with a class above `round`
+    /// in `rings`, each giving at most the units its census-held funds afford when the census
+    /// first claimed it in a later round than `round`. Those units move from the held funds to
+    /// the free ones and are claimed there, so `reject`, the revalidation and the end of the
+    /// pass restore the book bit for bit. The class masks stay as published: a stale bit costs
+    /// one visit. O(visited contested households plus their route queries), no allocation.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn claim_contested(
+        &mut self,
+        entrance: &BuildingEntrance,
+        resource: u16,
+        requested: f64,
+        gross_price: f32,
+        round: u8,
+        rings: (u32, Option<u32>),
+        allocator: &BuildingAllocator,
+        network: &TransitNetwork,
+        graph: &RegionGraph,
+    ) -> f64 {
+        self.claim_in_rings(
+            entrance,
+            resource,
+            requested,
+            gross_price,
+            rings,
+            Some(round),
+            allocator,
+            network,
+            graph,
+        )
+    }
+
+    /// Whether any household of either mode's components at `entrance` holds a census claim
+    /// of `resource` first made in a later round than `round` (`ECON-36`), by the class
+    /// masks. O(log components).
+    pub(crate) fn holds_class_above(
+        &self,
+        entrance: &BuildingEntrance,
+        resource: u16,
+        round: u8,
+        graph: &RegionGraph,
+    ) -> bool {
+        let Some(&category) = self.budgets.category_by_resource.get(resource as usize) else {
+            return false;
+        };
+        let Some(components) = self.components.as_ref() else {
+            return false;
+        };
+        category < self.indices.len()
+            && [TransitFlags::FOOT, TransitFlags::CAR]
+                .into_iter()
+                .enumerate()
+                .any(|(mode, flag)| {
+                    self.indices[category][mode].has_class_members(
+                        components[mode].entrance_components(entrance, graph, flag),
+                        classes_above(round),
+                    )
+                })
+    }
+
+    /// The contest work so far (`ECON-36`): contested households visited and contest proofs
+    /// quoted. Monotonic, like [`Self::claim_work`]. O(1).
+    pub(crate) fn contest_work(&self) -> [u64; 2] {
+        self.contest_work
+    }
+
+    /// Counts one contest proof's household quote (`ECON-36`). O(1).
+    pub(crate) fn count_contest_proof(&mut self) {
+        self.contest_work[1] += 1;
+    }
+
+    /// The claim pass count of the census that wrote the book's tags (`ECON-36`): the
+    /// contest rounds of a store proof. O(1).
+    pub(crate) fn claim_passes(&self) -> u8 {
+        self.budgets.claim_passes
+    }
+
+    // The free claim (`contest` `None`) or the contested claim of a contest round over
+    // `rings`; see [`Self::claim_reachable_in_rings`] and [`Self::claim_contested`].
+    #[allow(clippy::too_many_arguments)]
+    fn claim_in_rings(
+        &mut self,
+        entrance: &BuildingEntrance,
+        resource: u16,
+        requested: f64,
+        gross_price: f32,
+        rings: (u32, Option<u32>),
+        contest: Option<u8>,
+        allocator: &BuildingAllocator,
+        network: &TransitNetwork,
+        graph: &RegionGraph,
+    ) -> f64 {
         self.last_claim_direct = true;
         let Some(&category) = self.budgets.category_by_resource.get(resource as usize) else {
             return 0.0;
@@ -1146,9 +1461,10 @@ impl ConsumerMarket {
         let Some(components) = self.components.as_ref() else {
             return 0.0;
         };
-        if !self.indices[category]
-            .iter()
-            .any(ReachableBucketIndex::has_available)
+        if contest.is_none()
+            && !self.indices[category]
+                .iter()
+                .any(ReachableBucketIndex::has_available)
         {
             return 0.0;
         }
@@ -1188,102 +1504,110 @@ impl ConsumerMarket {
             {
                 reached_components[mode] = reached;
             }
-            self.indices[category][mode].scan_nearest(
-                reached,
-                entrance.door_pos.x,
-                entrance.door_pos.y,
-                |event| {
-                    if claimed >= requested {
-                        return false;
+            let visitor = |event| {
+                if claimed >= requested {
+                    return false;
+                }
+                let ReachableBucketScanEvent::Item {
+                    item_idx: household,
+                } = event
+                else {
+                    return true;
+                };
+                if self.visited[household] == self.visit {
+                    return true;
+                }
+                self.visited[household] = self.visit;
+                match contest {
+                    None => self.claim_work[0] += 1,
+                    Some(_) => self.contest_work[0] += 1,
+                }
+                #[cfg(test)]
+                if trace {
+                    candidates += 1;
+                }
+                let open = match contest {
+                    None => self.budgets.available(household, resource, gross_price),
+                    Some(round) => {
+                        self.budgets
+                            .contestable(household, resource, round, gross_price)
                     }
-                    let ReachableBucketScanEvent::Item {
-                        item_idx: household,
-                    } = event
-                    else {
-                        return true;
-                    };
-                    if self.visited[household] == self.visit {
-                        return true;
+                };
+                if open <= 0.0 {
+                    return true;
+                }
+                let access = self.access[household];
+                let outward = shares_walk_group(
+                    access.walk_origins,
+                    access.walk_nodes,
+                    destination_groups,
+                    nodes,
+                );
+                let homeward = shares_walk_group(
+                    origin_groups,
+                    nodes,
+                    access.walk_destinations,
+                    access.walk_nodes,
+                );
+                let take = |budgets: &mut super::ConsumerBudgets, units| match contest {
+                    None => budgets.claim(household, resource, units, gross_price),
+                    Some(round) => {
+                        budgets.claim_contested(household, resource, round, units, gross_price)
                     }
-                    self.visited[household] = self.visit;
-                    self.claim_work[0] += 1;
+                };
+                if outward && homeward {
+                    let added = take(&mut self.budgets, requested - claimed);
+                    claimed += added;
                     #[cfg(test)]
-                    if trace {
-                        candidates += 1;
+                    if trace && added > 0.0 {
+                        direct_claims += 1;
                     }
-                    if self.budgets.available(household, resource, gross_price) <= 0.0 {
+                    return claimed < requested;
+                }
+                self.last_claim_direct = false;
+                self.claim_work[1] += 1;
+                #[cfg(test)]
+                if trace {
+                    fallback_needed += 1;
+                }
+                let [origin, destination] = fallback_ends.get_or_insert_with(|| {
+                    [
+                        BuildingTripEnds::at_entrance(entrance, true, network, graph),
+                        BuildingTripEnds::at_entrance(entrance, false, network, graph),
+                    ]
+                });
+                let home_origin = BuildingTripEnds::origin(access.home, allocator, network, graph);
+                let home_destination =
+                    BuildingTripEnds::destination(access.home, allocator, network, graph);
+                let mut reachable = |from: &BuildingTripEnds, to: &BuildingTripEnds| {
+                    if from.has_proven_walk_to(to, &self.walking) {
                         return true;
                     }
-                    let access = self.access[household];
-                    let outward = shares_walk_group(
-                        access.walk_origins,
-                        access.walk_nodes,
-                        destination_groups,
-                        nodes,
-                    );
-                    let homeward = shares_walk_group(
-                        origin_groups,
-                        nodes,
-                        access.walk_destinations,
-                        access.walk_nodes,
-                    );
-                    if outward && homeward {
-                        let added = self.budgets.claim(
-                            household,
-                            resource,
-                            requested - claimed,
-                            gross_price,
-                        );
-                        claimed += added;
-                        #[cfg(test)]
-                        if trace && added > 0.0 {
-                            direct_claims += 1;
-                        }
-                        return claimed < requested;
-                    }
-                    self.last_claim_direct = false;
-                    self.claim_work[1] += 1;
-                    #[cfg(test)]
-                    if trace {
-                        fallback_needed += 1;
-                    }
-                    let [origin, destination] = fallback_ends.get_or_insert_with(|| {
-                        [
-                            BuildingTripEnds::at_entrance(entrance, true, network, graph),
-                            BuildingTripEnds::at_entrance(entrance, false, network, graph),
-                        ]
-                    });
-                    let home_origin =
-                        BuildingTripEnds::origin(access.home, allocator, network, graph);
-                    let home_destination =
-                        BuildingTripEnds::destination(access.home, allocator, network, graph);
-                    let mut reachable = |from: &BuildingTripEnds, to: &BuildingTripEnds| {
-                        if from.has_proven_walk_to(to, &self.walking) {
-                            return true;
-                        }
-                        self.frontage_sensitive = true;
-                        from.can_reach(
-                            to,
-                            access.has_car,
-                            network,
-                            graph,
-                            &mut self.walking,
-                            &mut self.query,
-                        )
-                    };
-                    if (outward || reachable(&home_origin, destination))
-                        && (homeward || reachable(origin, &home_destination))
-                    {
-                        claimed += self.budgets.claim(
-                            household,
-                            resource,
-                            requested - claimed,
-                            gross_price,
-                        );
-                    }
-                    claimed < requested
-                },
-            );
+                    self.frontage_sensitive = true;
+                    from.can_reach(
+                        to,
+                        access.has_car,
+                        network,
+                        graph,
+                        &mut self.walking,
+                        &mut self.query,
+                    )
+                };
+                if (outward || reachable(&home_origin, destination))
+                    && (homeward || reachable(origin, &home_destination))
+                {
+                    claimed += take(&mut self.budgets, requested - claimed);
+                }
+                claimed < requested
+            };
+            let index = &self.indices[category][mode];
+            let (x, y) = (entrance.door_pos.x, entrance.door_pos.y);
+            match contest {
+                None => index.scan_nearest_in_rings(reached, x, y, rings, visitor),
+                Some(round) => {
+                    index.scan_class_in_rings(reached, x, y, rings, classes_above(round), visitor)
+                }
+            }
         }
         #[cfg(test)]
         if trace {
@@ -1365,6 +1689,7 @@ impl ConsumerMarket {
         let b = &self.budgets;
         crate::exact_fingerprint!("categories" => b.categories, "previous_categories" => b.previous_categories,
             "category_by_resource" => b.category_by_resource, "households" => b.households, "funds" => b.funds,
+            "tags" => b.tags, "held" => b.held, "claim_passes" => b.claim_passes,
             "staged_slots" => b.staged_slots, "committed" => b.committed, "owners" => b.owners,
             "free_receipt" => b.free_receipt, "affordable_residents" => b.affordable_residents.to_bits(),
             "unfunded_wageless_residents" => b.unfunded_wageless_residents.to_bits(),
@@ -1424,6 +1749,12 @@ struct PassWalking {
     revision: Option<(u32, u64, u64)>,
     frontage_sensitive: bool,
     open: bool,
+}
+
+// The class mask of the census claim rounds after `round` (`ECON-36`): bits `round + 1` to
+// 63, the last of which also holds the whole claims of the staffing sweeps.
+fn classes_above(round: u8) -> u64 {
+    u64::MAX.checked_shl(u32::from(round) + 1).unwrap_or(0)
 }
 
 fn sync_account(

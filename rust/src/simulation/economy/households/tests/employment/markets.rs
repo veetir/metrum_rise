@@ -1044,9 +1044,9 @@ fn financing_links(
             "",
         );
     let mut catalog = authored.to_owned();
-    catalog.push_str("\n[[resources]]\nid = \"chain_feed\"\nquantity_unit = \"kg\"\nshipment_batch_kg = 50.0\nruntime_id = 10\nimport_unit_price_currency = 0.01\n");
+    catalog.push_str("\n[[resources]]\nid = \"chain_feed\"\nquantity_unit = \"kg\"\nshipment_batch_kg = 50.0\nruntime_id = 13\nimport_unit_price_currency = 0.01\n");
     for index in 0..length - usize::from(!cyclic) {
-        writeln!(catalog, "\n[[resources]]\nid = \"chain_goods_{index}\"\nquantity_unit = \"kg\"\nshipment_batch_kg = 50.0\nruntime_id = {}\nimport_unit_price_currency = {}.0", index + 11, 2 * (index + 1)).unwrap();
+        writeln!(catalog, "\n[[resources]]\nid = \"chain_goods_{index}\"\nquantity_unit = \"kg\"\nshipment_batch_kg = 50.0\nruntime_id = {}\nimport_unit_price_currency = {}.0", index + 14, 2 * (index + 1)).unwrap();
     }
     for index in 0..length {
         let input = if index > 0 {
@@ -1958,4 +1958,460 @@ fn a_census_in_slices_or_restarted_equals_one_run_bit_for_bit() {
         most_passes > 2,
         "the fixtures must close over several passes"
     );
+}
+
+// One district whose homes stand in two groups four chunks apart, the first group by the
+// district's grocery and the second by a second grocery, whose index is higher (`ECON-22`).
+fn two_grocery_groups() -> MarketFixture {
+    let mut market = MarketFixture::new(&[0]);
+    let near = market.allocator.buildings[HOMES + 2].clone();
+    market.allocator.buildings.push(near);
+    for home in &mut market.allocator.buildings[HOMES / 2..HOMES] {
+        home.center_x += 2_048.0;
+    }
+    market.allocator.rebuild_zone_index();
+    market
+        .allocator
+        .rebuild_entrance_cache(&market.graph, &market.network.lane_system);
+    market.allocator.entrances[DISTRICT].door_pos.x += 2_048.0;
+    market.allocator.bump_entrance_ref_revision();
+    market
+}
+
+// `ECON-22` part R: the census claims in rounds of rising ring (0, 1, 2 chunks, then no cap).
+// The lower-index grocery no longer takes the far group's households while the grocery beside
+// them has room, a household is left unclaimed only while no grocery in reach has room and
+// financing, and the rounds in slices, restarted, or quoted without the replay equal one run
+// bit for bit, across a second census with changed incomes.
+#[test]
+fn census_claims_grow_in_rounds_of_rising_ring() {
+    // Imports at their price, so the groceries are financed in the household-claims step.
+    let mut tuning = (*load_runtime_economy_tuning().unwrap()).clone();
+    tuning.owa_export_price_multiplier = 0.0;
+    let mut reference = two_grocery_groups();
+    let mut ordinary = two_grocery_groups();
+    ordinary.funding.disable_household_quote_replay();
+    let slicings = [(1, None), (5, Some(3)), (37, None), (37, Some(1))];
+    let mut sliced: Vec<_> = slicings.iter().map(|_| two_grocery_groups()).collect();
+    for wages in [240.0, 90.0] {
+        for market in std::iter::once(&mut reference)
+            .chain(std::iter::once(&mut ordinary))
+            .chain(&mut sliced)
+        {
+            for family in &mut market.families {
+                family.gross_daily_wages = wages;
+            }
+        }
+        reference.refresh(&tuning);
+        assert!(reference.funding.customers.claim_ring_extent() >= 4);
+        ordinary.refresh(&tuning);
+        reference.assert_same_census(&ordinary, &format!("wages {wages}, no replay"));
+        for (market, &(budget, restart)) in sliced.iter_mut().zip(&slicings) {
+            let slices = market.refresh_in_slices(&tuning, budget, restart);
+            assert!(slices > 1);
+            reference.assert_same_census(
+                market,
+                &format!("wages {wages}, {budget} rows, restart {restart:?}"),
+            );
+        }
+
+        let profile = reference.catalog.profile_for_id("grocery_basic").unwrap();
+        let port = &profile.outputs[0];
+        let resource = port.resource_runtime_id;
+        let output = f64::from(profile.net_output_units_per_day(port));
+        let book = &reference.funding.customers;
+        let (far, near) = (HOMES + 2, DISTRICT);
+        let held = |owner| book.reserved_units(owner, resource);
+        let room = |owner| held(owner) < output - 1e-6;
+        let mut far_claims_near_group = 0;
+        let mut near_claims = 0;
+        book.visit_committed(|owner, household, claimed, units| {
+            if claimed == resource && units > 0.0 && household >= HOMES / 2 {
+                far_claims_near_group += usize::from(owner == far);
+                near_claims += usize::from(owner == near);
+            }
+        });
+        assert!(
+            near_claims > 0,
+            "wages {wages}: the near grocery claims its group (held: far {}, near {}, output {output})",
+            held(far),
+            held(near)
+        );
+        assert!(
+            far_claims_near_group == 0 || !room(near),
+            "wages {wages}: the far grocery claims the near group while the near one has room"
+        );
+        let unclaimed = (0..HOMES).any(|household| {
+            book.unclaimed_for_tool(household)
+                .iter()
+                .any(|&(claimed, units)| claimed == resource && units > 1e-9)
+        });
+        for owner in [far, near] {
+            assert!(
+                !unclaimed || held(owner) == 0.0 || !room(owner),
+                "wages {wages}: a household is unclaimed while grocery {owner} has room"
+            );
+        }
+        // The far grocery had room for the near group: claims in building order would have
+        // taken it.
+        assert!(room(far) && held(far) > 0.0, "wages {wages}: {}", held(far));
+    }
+}
+
+// `ECON-22`: funding and the joint proof read a household-only output's share by one expression.
+// Stores staffed below capacity on a fractional household quota keep their ceilings and the
+// census ends after one closure pass, whichever way the quota rounds.
+#[test]
+fn a_fractional_household_quota_passes_the_proof_in_one_closure_pass() {
+    let mut tuning = (*load_runtime_economy_tuning().unwrap()).clone();
+    tuning.owa_export_price_multiplier = 0.0;
+    let mut market = MarketFixture::new(&[0]);
+    for firm in [0, 1, 4] {
+        market.allocator.buildings[HOMES + firm].operating_budget = 0.0;
+        market.allocator.buildings[HOMES + firm].worker_count = 0;
+    }
+    let outputs = ["grocery_basic", "personal_service_small"].map(|store| {
+        let profile = market.catalog.profile_for_id(store).unwrap();
+        profile.outputs[0].resource_runtime_id
+    });
+    let mut partial = [0; 2];
+    for step in 0..40 {
+        for family in &mut market.families {
+            family.gross_daily_wages = 60.0 + step as f32 * 3.7;
+        }
+        market.refresh(&tuning);
+        assert_eq!(market.funding.closure_passes, 1, "step {step}");
+        for resource in outputs {
+            assert_eq!(market.funding.market_for_test(resource)[1], 0.0, "no business need");
+        }
+        for (partial, owner) in partial.iter_mut().zip([HOMES + 2, HOMES + 3]) {
+            let activity = market.funding.activities()[owner];
+            *partial += usize::from(activity > 0.0 && activity < 1.0);
+            assert_eq!(
+                market.funding.closure_activity_for_test(owner),
+                1.0,
+                "step {step}, owner {owner}, activity {activity}"
+            );
+        }
+    }
+    assert_eq!(partial, [40; 2], "every step sells a fractional share");
+}
+
+// `ECON-41`: the census funds every business-service office at the city's staffed need over the
+// city's office capacity. Ten staffed buyers need 60 a day; one office of 120 is funded at 0.5
+// (10 of 20 workers), two at 0.25 each (5 workers each).
+#[test]
+fn the_census_funds_offices_at_the_citywide_business_service_share() {
+    use crate::simulation::economy::definitions::{
+        business_service_town_source, compile_test_catalog,
+    };
+    let catalog = std::sync::Arc::new(compile_test_catalog(&business_service_town_source()).unwrap());
+    let svc = catalog.resource_runtime_id_for_id("svc").unwrap();
+    let tuning = load_runtime_economy_tuning().unwrap();
+    for (offices, crew, activity) in [(1, 10, 0.5), (2, 5, 0.25)] {
+        let mut graph = RegionGraph::new();
+        let a = graph.add_node(Vector3::ZERO, NodeType::Border);
+        let b = graph.add_node(Vector3::new(1_000.0, 0.0, 0.0), NodeType::Junction);
+        graph.add_edge(make_road_edge(a, b, 0.0, 1_000.0));
+        let mut allocator = BuildingAllocator::new();
+        let shop = register_test_asset(&mut allocator, "test", "svc_shop", ZoneClass::Commercial);
+        let factory =
+            register_test_asset(&mut allocator, "test", "svc_factory", ZoneClass::Industrial);
+        let home = register_test_asset(&mut allocator, "test", "svc_home", ZoneClass::Residential);
+        for index in 0..offices {
+            let mut office = make_building(20.0 + index as f32 * 4.0, ZoneType::Commercial, &shop, 0.0);
+            office.economy_profile_runtime_id =
+                catalog.profile_for_id("svc_office").unwrap().runtime_id;
+            office.worker_count = 20;
+            office.operating_budget = 1_000_000.0;
+            allocator.buildings.push(office);
+        }
+        let buyer = catalog.profile_for_id("svc_buyer").unwrap();
+        for index in 0..10 {
+            let mut building =
+                make_building(100.0 + index as f32 * 4.0, ZoneType::Industrial, &factory, 0.0);
+            building.economy_profile_runtime_id = buyer.runtime_id;
+            building.worker_count = buyer.worker_capacity;
+            building.operating_budget = 1_000_000.0;
+            allocator.buildings.push(building);
+        }
+        allocator
+            .buildings
+            .push(make_building(10.0, ZoneType::Residential, &home, 0.0));
+        let mut family = make_household(allocator.buildings.len() - 1, 400, 0.0, 0.0);
+        family.employed_adults = 400;
+        family.gross_daily_wages = 1_000_000.0;
+        family.budget = 1_000_000.0;
+        let mut network = TransitNetwork::new();
+        network.lane_system.rebuild(&mut graph);
+        network.cch_graph = CchGraph::build(&graph);
+        allocator.rebuild_zone_index();
+        allocator.rebuild_entrance_cache(&graph, &network.lane_system);
+        let mut market = MarketFixture {
+            catalog: catalog.clone(),
+            graph,
+            network,
+            allocator,
+            families: vec![family],
+            funding: JobFunding::default(),
+            logistics: ShipmentSystem::new(),
+        };
+        market.refresh(&tuning);
+        assert_eq!(market.funding.market_for_test(svc), [120.0 * offices as f64, 60.0]);
+        for office in 0..offices {
+            assert_eq!(
+                (market.funding.capacities[office], market.funding.activities()[office]),
+                (crew, activity),
+                "{offices} offices"
+            );
+        }
+    }
+}
+
+// The households' tags of `resource` in `book`, as `(household, tag)` (`ECON-36`).
+fn census_tags(
+    book: &crate::simulation::economy::customers::ConsumerMarket,
+    resource: u16,
+) -> Vec<(usize, u8)> {
+    (0..HOMES)
+        .filter_map(|household| {
+            book.claim_tag_for_tool(household, resource)
+                .map(|tag| (household, tag))
+        })
+        .collect()
+}
+
+// `ECON-36` round A: the census tags every account its accepted claims hold with a claim
+// pass of the census (or the whole claims' 255), and the class masks equal the tags after the
+// publication and after a census that rebuilt the indices.
+#[test]
+fn census_class_masks_equal_the_tags_after_publication_and_a_rebuild() {
+    let mut tuning = (*load_runtime_economy_tuning().unwrap()).clone();
+    tuning.owa_export_price_multiplier = 0.0;
+    let mut market = two_grocery_groups();
+    let resource = market.catalog.profile_for_id("grocery_basic").unwrap().outputs[0]
+        .resource_runtime_id;
+    market.refresh(&tuning);
+    let book = &market.funding.customers;
+    let passes = book.claim_passes_for_tool();
+    let tags = census_tags(book, resource);
+    assert!(passes > 1 && !tags.is_empty());
+    assert!(
+        tags.iter().all(|&(_, tag)| tag < passes || tag == u8::MAX),
+        "{tags:?}, {passes} passes"
+    );
+    book.assert_class_masks_match_tags_for_test();
+
+    // A home a chunk away changes the index membership: the next census rebuilds the indices.
+    let builds = market.funding.customers.index_builds_for_test();
+    market.allocator.buildings[HOMES - 1].center_x += 512.0;
+    market.allocator.rebuild_zone_index();
+    market
+        .allocator
+        .rebuild_entrance_cache(&market.graph, &market.network.lane_system);
+    market.allocator.bump_entrance_ref_revision();
+    market.refresh(&tuning);
+    let book = &market.funding.customers;
+    assert!(book.index_builds_for_test() > builds);
+    assert!(!census_tags(book, resource).is_empty());
+    book.assert_class_masks_match_tags_for_test();
+}
+
+// `ECON-36` round A, the census's accept sequence on the book: an accepted claim tags the
+// accounts it takes with its pass; a refused claim changes no tag; a top-up keeps the tags of
+// the accounts already held and tags the new ones with its own pass; a whole claim (pass 255)
+// tags its new accounts last (class bit 63). The class visit then finds exactly each pass's
+// accounts.
+#[test]
+fn census_tags_follow_refused_topped_up_and_whole_claims() {
+    let mut tuning = (*load_runtime_economy_tuning().unwrap()).clone();
+    tuning.owa_export_price_multiplier = 0.0;
+    let mut market = two_grocery_groups();
+    market.refresh(&tuning);
+    let profile = market.catalog.profile_for_id("grocery_basic").unwrap();
+    let resource = profile.outputs[0].resource_runtime_id;
+    let price = profile.unit_price_currency;
+    let MarketFixture {
+        allocator,
+        network,
+        graph,
+        funding,
+        ..
+    } = &mut market;
+    let (allocator, network, graph) = (&*allocator, &*network, &*graph);
+    let book = &mut funding.customers;
+    let (far, near) = (HOMES + 2, DISTRICT);
+    let claim = |book: &mut crate::simulation::economy::customers::ConsumerMarket,
+                 owner: usize,
+                 units,
+                 rings| {
+        book.claim_reachable_in_rings(
+            &allocator.entrances[owner],
+            resource,
+            units,
+            price,
+            rings,
+            allocator,
+            network,
+            graph,
+        )
+    };
+    book.reset_claims();
+    assert!(census_tags(book, resource).is_empty());
+
+    // Pass 0: a few units in the near grocery's own chunk.
+    assert!(claim(book, near, 3.0, (0, Some(0))) > 0.0);
+    book.tag_census_claims(0);
+    book.accept_growing_for(near);
+    let first = census_tags(book, resource);
+    assert!(!first.is_empty() && first.iter().all(|&(_, tag)| tag == 0));
+
+    // A refused claim in pass 1 changes no tag.
+    assert!(claim(book, far, 1e6, (0, None)) > 0.0);
+    book.reject();
+    assert_eq!(census_tags(book, resource), first);
+
+    // Pass 2: the near grocery tops up in rings 0 to 2.
+    assert!(claim(book, near, 40.0, (0, Some(2))) > 0.0);
+    book.tag_census_claims(2);
+    book.accept_adding_for(near);
+    let topped = census_tags(book, resource);
+    for &(household, tag) in &topped {
+        let before = first.iter().find(|&&(h, _)| h == household);
+        assert_eq!(tag, before.map_or(2, |&(_, tag)| tag), "household {household}");
+    }
+    assert!(topped.len() > first.len());
+
+    // A whole claim of the staffing sweeps: its new accounts are tagged 255.
+    assert!(claim(book, far, 1e6, (0, None)) > 0.0);
+    book.tag_census_claims(u8::MAX);
+    book.accept_growing_for(far);
+    let whole = census_tags(book, resource);
+    assert!(whole.len() > topped.len());
+    for &(household, tag) in &whole {
+        let before = topped.iter().find(|&&(h, _)| h == household);
+        assert_eq!(tag, before.map_or(u8::MAX, |&(_, tag)| tag), "household {household}");
+    }
+
+    // Publication: held equals the receipts (debug check) and the masks equal the tags.
+    book.publish_class_masks(3);
+    assert_eq!(book.claim_passes_for_tool(), 3);
+    book.assert_class_masks_match_tags_for_test();
+    let entrances = [&allocator.entrances[near], &allocator.entrances[far]];
+    for (tag, bit) in [(0, 0), (2, 2), (u8::MAX, 63)] {
+        let expected: std::collections::BTreeSet<usize> = whole
+            .iter()
+            .filter(|&&(_, t)| t == tag)
+            .map(|&(household, _)| household)
+            .collect();
+        let found = book.class_members_for_test(&entrances, resource, 1 << bit, graph);
+        assert_eq!(found, expected, "tag {tag}");
+    }
+}
+
+// One grocery by the first half of the homes; the second half stands four chunks away, so the
+// census claims it for that grocery in its last round (`ECON-36`).
+fn far_homes_one_grocery() -> MarketFixture {
+    let mut market = MarketFixture::new(&[0]);
+    for home in &mut market.allocator.buildings[HOMES / 2..HOMES] {
+        home.center_x += 2_048.0;
+    }
+    market.allocator.rebuild_zone_index();
+    market
+        .allocator
+        .rebuild_entrance_cache(&market.graph, &market.network.lane_system);
+    market.allocator.bump_entrance_ref_revision();
+    market
+}
+
+// `ECON-36` round B: from a door among the far homes, contest round 0 finds no free budget and
+// takes the budget the census first claimed in a later round; a rejection restores the book; a
+// release of the old grocery after an accepted contest gives its receipts back less what the
+// contest moved, so no budget is claimed twice; the end of the pass restores the live book bit for bit.
+// The contested visits stay within the far homes.
+#[test]
+fn a_contested_claim_takes_late_claimed_budget_and_the_pass_restores_the_book() {
+    let mut tuning = (*load_runtime_economy_tuning().unwrap()).clone();
+    tuning.owa_export_price_multiplier = 0.0;
+    let mut market = far_homes_one_grocery();
+    market.refresh(&tuning);
+    let profile = market.catalog.profile_for_id("grocery_basic").unwrap();
+    let resource = profile.outputs[0].resource_runtime_id;
+    let price = profile.unit_price_currency;
+    let MarketFixture {
+        allocator,
+        network,
+        graph,
+        funding,
+        ..
+    } = &mut market;
+    let (allocator, network, graph) = (&*allocator, &*network, &*graph);
+    let book = &mut funding.customers;
+    let grocery = HOMES + 2;
+    let passes = book.claim_passes();
+    let far = HOMES / 2..HOMES;
+    let tags = census_tags(book, resource);
+    let far_tags: Vec<u8> = tags
+        .iter()
+        .filter(|(household, _)| far.contains(household))
+        .map(|&(_, tag)| tag)
+        .collect();
+    assert!(!far_tags.is_empty() && far_tags.iter().all(|&tag| tag > 0), "{tags:?}");
+    let latest = *far_tags.iter().max().unwrap();
+    let door = allocator.entrances[HOMES - 1].clone();
+    assert!(book.holds_class_above(&door, resource, 0, graph));
+    assert!(!book.holds_class_above(&door, resource, latest, graph));
+    let mut far_receipts = 0.0;
+    book.visit_committed(|owner, household, claimed, units| {
+        if owner == grocery && claimed == resource && far.contains(&household) {
+            far_receipts += units;
+        }
+    });
+    let free = |book: &crate::simulation::economy::customers::ConsumerMarket| {
+        far.clone()
+            .flat_map(|household| book.unclaimed_for_tool(household))
+            .filter(|&(claimed, _)| claimed == resource)
+            .map(|(_, units)| units)
+            .sum::<f64>()
+    };
+    let free_before = free(book);
+    let project = allocator.buildings.len();
+    book.prepare_project_owners(project + 1, 4);
+    let live = book.live_fingerprint_for_test();
+
+    book.begin_pass();
+    let rings = crate::simulation::economy::hiring::contest_rings(0, usize::from(passes));
+    let contest = |book: &mut crate::simulation::economy::customers::ConsumerMarket| {
+        let free = book.claim_reachable_in_rings(
+            &door, resource, 1e6, price, rings, allocator, network, graph,
+        );
+        let work = book.contest_work()[0];
+        let contested = book.claim_contested(
+            &door, resource, 1e6, price, 0, rings, allocator, network, graph,
+        );
+        (free, contested, book.contest_work()[0] - work)
+    };
+    let (unheld, contested, visits) = contest(book);
+    assert_eq!(unheld, 0.0);
+    assert!(contested > 0.0 && contested <= far_receipts + 1e-9, "{contested} {far_receipts}");
+    assert!(visits > 0 && visits as usize <= far.len(), "{visits} visits");
+    book.reject();
+    assert!((free(book) - free_before).abs() < 1e-9);
+    let (_, again, _) = contest(book);
+    assert_eq!(again.to_bits(), contested.to_bits(), "a rejection restores the book");
+    book.accept_for(project);
+    book.release_owner(grocery);
+    let given_back = free(book) - free_before;
+    assert!(
+        (given_back - (far_receipts - contested)).abs() < 1e-6,
+        "the release gives back {given_back}, held {far_receipts} less contested {contested}"
+    );
+    book.reject();
+    // The rejected release withheld nothing for good: a second one gives the same back.
+    book.release_owner(grocery);
+    let again = free(book) - free_before;
+    assert!((again - given_back).abs() < 1e-9, "{again} {given_back}");
+    book.reject();
+    book.end_pass();
+    assert_eq!(book.live_fingerprint_for_test(), live);
 }

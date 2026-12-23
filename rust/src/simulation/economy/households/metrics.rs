@@ -10,7 +10,7 @@ use crate::simulation::economy::agents::{
 use crate::simulation::economy::definitions::{
     EconomyProfileRuntime, EconomyProfileRuntimeKind, HOUSEHOLD_DEMAND_PROFILE_ID,
     HOUSEHOLD_SUPPLY_RESOURCE_ID, ResourceRuntimeId, RuntimeEconomyCatalog, RuntimeEconomyTuning,
-    RuntimeResourcePort,
+    RuntimeResourcePort, RuntimeServiceNeed,
 };
 use crate::simulation::economy::reduction::ordered_fold;
 use crate::simulation::economy::resource_totals::add_resource_amount;
@@ -102,9 +102,10 @@ pub(super) fn household_supply_unit_price(catalog: &RuntimeEconomyCatalog) -> f3
         })
 }
 
-/// Household-sized recurring baskets financed by wages and permanent transfers.
-/// Each family's desired category shares scale together within its own disposable income.
-/// Savings and temporary benefits are bridges, not recurring sales promised to a new employer.
+/// Household-sized baskets financed by wages and the transfers the treasury pays, the
+/// unemployment benefit while it lasts among them (`ECON-25`). Each family's desired category
+/// shares scale together within its own disposable income. Savings are a bridge, not sales
+/// promised to an employer.
 /// O(households + profile ports), allocation-free. The ordered pass is deliberate: households
 /// share a finite treasury in the same unemployment/pension/child-support order as settlement.
 pub(crate) fn affordable_consumer_residents(
@@ -177,7 +178,8 @@ impl ConsumerBudgetTerms {
     }
 
     // One household's step of the walk: its transfer claims on `treasury`, then, when housed,
-    // its recurring goods budget including VAT.
+    // its goods budget including VAT: net wages and the transfers the walk pays it, the
+    // unemployment benefit among them, less its bills. Savings stay out.
     fn budget(
         &self,
         household: &Household,
@@ -193,12 +195,17 @@ impl ConsumerBudgetTerms {
         let unemployed = household
             .adult_count
             .saturating_sub(household.employed_adults);
-        if housed && household.unemployment_days_elapsed < policy.unemployment_max_days {
-            super::benefits::pay_transfer_claim(
-                treasury,
-                f32::from(unemployed) * policy.unemployment_benefit_per_adult_per_day.max(0.0),
-            );
-        }
+        // The unemployment benefit the walk pays is income while it lasts (`ECON-25`): a short
+        // treasury pays less, and the budget counts what it pays.
+        let unemployment =
+            if housed && household.unemployment_days_elapsed < policy.unemployment_max_days {
+                super::benefits::pay_transfer_claim(
+                    treasury,
+                    f32::from(unemployed) * policy.unemployment_benefit_per_adult_per_day.max(0.0),
+                )
+            } else {
+                0.0
+            };
         let pension = super::benefits::pay_transfer_claim(
             treasury,
             f32::from(household.elder_count) * policy.pension_per_elder_per_day.max(0.0),
@@ -213,6 +220,7 @@ impl ConsumerBudgetTerms {
         let members = f64::from(household.member_count);
         let gross = household.gross_daily_wages.max(0.0);
         let income = f64::from(gross - tax_amount(gross, policy.income_tax_rate))
+            + f64::from(unemployment)
             + f64::from(pension)
             + f64::from(child_support);
         let home = &allocator.buildings[household.home_building_id];
@@ -314,8 +322,8 @@ impl HouseholdEssentials {
 
 /// Visits each housed family's recurring goods budget after taxes, utilities and property, for
 /// the households in `range`. The callback receives household index, desired resident count and
-/// gross spending including VAT. Savings and temporary benefits do not enter the budget; finite
-/// benefit claims draw on the walk's running `treasury` (start it at the balance clamped to
+/// gross spending including VAT. The benefits the walk pays enter the budget, savings do not;
+/// finite benefit claims draw on the walk's running `treasury` (start it at the balance clamped to
 /// zero) in settlement's deterministic household order, so consecutive ranges visited in order
 /// visit exactly what one walk over every household does, bit for bit (`SIM-02-K`).
 /// O(range + profile ports), allocation-free.
@@ -578,6 +586,24 @@ pub(crate) fn physical_worker_capacity_for_profile(
     } else {
         profile.worker_capacity
     }
+}
+
+/// A business's daily need of one service (`ECON-41`): the authored need at full staffing scaled
+/// by its staffed share of physical jobs, as the census scales staffed buyers' goods; 0 unless
+/// the building is live. The census, the demand snapshot and the hourly pool read this one
+/// value. O(1).
+pub(crate) fn service_need_units_per_day(
+    building: &Building,
+    profile: &EconomyProfileRuntime,
+    need: &RuntimeServiceNeed,
+) -> f32 {
+    if !crate::simulation::economy::hiring::live(building) {
+        return 0.0;
+    }
+    let physical = physical_worker_capacity_for_profile(building, profile);
+    need.units_per_day
+        * (building.worker_count as f32 / physical.max(1) as f32).min(1.0)
+        * output_area_scale_for_building(building, profile)
 }
 
 /// A workplace's activity cap from its funded census `activity` (`DEM-02`): goods and service
@@ -1485,7 +1511,7 @@ mod tests {
             reserved_total_cost: 0.0,
             shopping_agent: crate::simulation::economy::agents::AgentHandle::NONE,
             shopping_timeout_hours_remaining: 0,
-            replenishment_search_cursor: 0,
+            supply_store: usize::MAX,
             stay_failure_days: 0,
             unhoused_days_elapsed: 0,
             replenishment_offset_hours: 0,

@@ -3,6 +3,7 @@
 //! Capacity preflight and full-proposal replay shared by new and replacement operations.
 
 use super::*;
+use crate::simulation::economy::logistics::dearest_freight_goods_multiplier;
 
 /// Exact arena size requested before publishing an otherwise valid provisional operation.
 pub(super) enum StorageRequirement {
@@ -47,14 +48,16 @@ impl SiteSupply<'_> {
     }
 
     /// Uses the same replay boundary for private sales and already funded public invoices.
+    /// `market`, the output market a private quote read, is `None` for a public invoice.
     pub(super) fn fund_operation(
         &mut self,
         profile: &EconomyProfileRuntime,
         prices: OperationPrices,
         mut costs: OperatingCosts,
         capital: f64,
-        public: bool,
+        market: Option<OutputMarket<'_>>,
     ) -> bool {
+        let public = market.is_none();
         loop {
             self.reservations.staged_operation = None;
             if !costs.inputs.is_finite() || !costs.freight.is_finite() {
@@ -69,6 +72,9 @@ impl SiteSupply<'_> {
                 ]
             };
             if !(headroom[0] > 0.0 && headroom[1] >= 0.0) {
+                return false;
+            }
+            if self.contest.is_some() && !self.pays_census_gate(profile, prices) {
                 return false;
             }
             let prices = OperationPrices {
@@ -95,17 +101,43 @@ impl SiteSupply<'_> {
             match result {
                 Ok(funded) => return funded,
                 Err(required) => {
-                    costs = self.retry_project(profile, prices, public, required);
+                    costs = self.retry_project(profile, prices, market, required);
                 }
             }
         }
+    }
+
+    // The gate of a contest store proof (`ECON-36`): its quoted sales must also pay its own plan
+    // at the cost function of the census's household-claim financing, at the dearest receiving
+    // hour. That census prices inputs as imports at its own hour, while the proof may quote a
+    // cheaper local source at the proof's hour; a store it refused would lose the contested
+    // households back to their old store's top-up. The margin, one worker's daily wage, is what
+    // funds the store's first worker again after the quote has moved by that much. `prices` are
+    // the proof's own, its carrier quote included, but for the goods price. O(recipe ports).
+    fn pays_census_gate(&self, profile: &EconomyProfileRuntime, prices: OperationPrices) -> bool {
+        let gate = OperatingCosts::for_plan(
+            profile,
+            self.catalog,
+            self.plan,
+            OperationPrices {
+                imports: self.tuning.owa_import_price_multiplier
+                    * dearest_freight_goods_multiplier(
+                        profile,
+                        crate::simulation::zoning::ZoneType::Commercial,
+                        self.tuning,
+                    ),
+                ..prices
+            },
+            |_, _| 0.0,
+        );
+        self.customer_quote.revenue > gate.total() + f64::from(profile.average_daily_wage())
     }
 
     fn retry_project(
         &mut self,
         profile: &EconomyProfileRuntime,
         prices: OperationPrices,
-        public: bool,
+        market: Option<OutputMarket<'_>>,
         required: StorageRequirement,
     ) -> OperatingCosts {
         let owner = self.reservations.staged_owner.unwrap();
@@ -141,8 +173,8 @@ impl SiteSupply<'_> {
         self.replacement = replacement;
         self.buyer_site = buyer_site;
         self.replacement_source = source;
-        if !public {
-            self.customers(profile, plan.area, prices, exports);
+        if let Some(market) = market {
+            self.customers(profile, plan.area, prices, exports, market);
         }
         self.set_supported_plan(plan);
         let mut costs = OperatingCosts::for_plan_with_input_quotes(

@@ -578,6 +578,30 @@ format-137 file and its `save_meta` set to 138, then `record_kuopio_reference_sa
 `KUOPIO_RESAVE`; against the format-137 file only `save_meta` and the dropped tables differ;
 `placements.json` re-pinned.
 
+Save format 139 (`PARCEL-82`, 2026-12-21) retires the land use ids 8 and 9 (industrial medium and
+high; [`parcels.md` 5](parcels.md#5-profiles-and-what-a-building-needs)): `parcel_lines.value`,
+`parcel_built.land_use` and `parcel_supply_owners.land_use` no longer accept them, and a row
+holding one is refused as any unknown code is. No table or column changes. Saves of format 138
+and older are refused. The Kuopio reference save (no lines, no built parcels) is re-saved at
+format 139 as at 137: its `save_meta` set to 139, then `record_kuopio_reference_save` with
+`KUOPIO_RESAVE`; a second run writes the same bytes; against the format-138 file only `save_meta`
+differs; `placements.json` re-pinned.
+
+Save format 140 (`ECON-22` part C, 2026-12-21) replaces the household row's
+`replenishment_search_cursor` with `supply_store`, the household's census claimer (a building
+index, none as the absent reference; [`economy.md`](economy.md#household-replenishment)); the
+census input copy's household rows carry the claimer in place of the cursor. Saves of format 139
+and older are refused. The Kuopio reference save (no households) is re-saved at format 140 as at
+139: its `save_meta` set to 140 and its empty `households` table given the new column in place of
+the old, then `record_kuopio_reference_save` with `KUOPIO_RESAVE`; a second run writes the same
+bytes; against the format-139 file only `save_meta` and the `households` table's schema differ;
+`placements.json` re-pinned.
+
+Save format 143 (2026-12-24) is the merge of two branches that had both used 139: the biome map
+(`biome_state`, `biome_chunks`, `VEG-53`) and formats 139 to 142 above. No older save loads.
+`tools/convert_save_139_to_143.py` writes a format-143 copy of a save made by the biome branch at
+its format 139. The Kuopio reference save is the format-142 file with the two biome tables, empty.
+
 ## Scheduler
 
 Every system registers a declaration. The dispatcher runs declarations in one fixed order per

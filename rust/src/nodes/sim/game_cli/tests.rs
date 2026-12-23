@@ -379,6 +379,67 @@ fn a_run_records_each_day_it_enters() {
     assert_eq!(now["parts"].as_object().unwrap().len(), 7);
 }
 
+// `ECON-36` round B: a scene's world takes its size, `move_in` houses a family of two in every
+// free household place, as a street scene's border-less world admits nobody, and `border`
+// connects a road end at the world's edge.
+#[test]
+fn a_scene_world_takes_its_size_and_families_move_in() {
+    let dir = scratch("move_in");
+    let spec = SceneSpec::parse(
+        r#"{"v": 1, "world": {"size": 1536}, "streets": [{"points": [[-80, 0], [767, 0]]}],
+        "packs": ["test"], "lots": [{"asset": "building.residential.house_1", "side": 1, "along": 300}],
+        "ops": ["move_in", "move_in", {"op": "border", "at": [767, 0]}]}"#,
+    )
+    .unwrap();
+    let (entries, _) = load_packs(&spec.packs, &dir).unwrap();
+    let built = build(&spec, &dir, &entries).unwrap();
+    assert_eq!(built.lots[0]["verdict"], "built", "{}", built.lots[0]);
+    let families = built.stage[0]["families"].as_u64().unwrap();
+    assert!(families > 0, "{}", built.stage[0]);
+    assert_eq!(built.stage[1]["families"], 0, "a full home takes nobody more");
+    assert_eq!(built.core.households.households.len() as u64, families);
+    assert_eq!(built.core.agents.len() as u64, 2 * families);
+    // The road end at the world's edge becomes a border connection.
+    assert!(built.stage[2]["node"].as_i64().unwrap() >= 0, "{}", built.stage[2]);
+    assert!(SceneSpec::parse(r#"{"v": 1, "world": {"size": 100}}"#).is_err()
+        || build(&SceneSpec::parse(r#"{"v": 1, "world": {"size": 100}}"#).unwrap(), &dir, &entries).is_err());
+}
+
+// `ECON-22`: the stores query has a row per commercial store with what the published census
+// claimed for it, the shoppers query a row per housed household with its claims; the two
+// agree on every claim.
+#[test]
+fn the_stores_and_shoppers_queries_agree_on_the_census_claims() {
+    let dir = scratch("stores");
+    let spec = SceneSpec::parse(
+        r#"{"v": 1, "streets": [{"points": [[-120, 0], [120, 0]]}], "packs": ["test"],
+        "lots": [{"asset": "building.residential.house_1", "side": 1, "along": -40},
+                 {"asset": "building.residential.house_1", "side": 1, "along": -20},
+                 {"asset": "building.commercial.kiosk_1", "side": -1, "along": 20}],
+        "ops": [{"op": "run", "until": "2:00:10"}]}"#,
+    )
+    .unwrap();
+    let (entries, _) = load_packs(&spec.packs, &dir).unwrap();
+    let mut built = build(&spec, &dir, &entries).unwrap();
+    let (stores, summary) = query::run(&mut built.core, &built.clock, "stores", false, None).unwrap();
+    assert_eq!(summary["stores"].as_u64(), Some(stores.len() as u64), "{summary}");
+    assert!(stores.iter().any(|row| row["kind"] == "store"), "{stores:?}");
+    let (shoppers, summary) =
+        query::run(&mut built.core, &built.clock, "shoppers", false, None).unwrap();
+    assert_eq!(summary["households"].as_u64(), Some(shoppers.len() as u64), "{summary}");
+    for store in &stores {
+        let mut claimed = 0.0;
+        for row in &shoppers {
+            for claim in row["claims"].as_array().unwrap() {
+                if claim[0] == store["building"] {
+                    claimed += claim[2].as_f64().unwrap();
+                }
+            }
+        }
+        assert!((claimed - store["claimed"].as_f64().unwrap()).abs() < 1e-9, "{store}");
+    }
+}
+
 // `PARK-41`: a truck each way between two machinery factories, followed through its joins: a row
 // per tick near each lane point with the drawn pose, and per truck each join's largest turn in
 // one tick, the largest of its rows'.

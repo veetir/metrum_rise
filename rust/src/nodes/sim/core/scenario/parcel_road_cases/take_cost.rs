@@ -207,9 +207,16 @@ fn a_takes_entrance_work_follows_its_neighbourhood() {
 // live outer street corners (the corner's two pieces share the fan), so the town grows one
 // building fewer (the earlier pair: `d91fb4974d92aada` and `12ee96aa6a1e05a8` after the edits,
 // `60598d7248801fdd` after either undo); the two undos still give the same bytes.
+// Recorded again at the landing of round L2 (`ECON-35`): the catalog's new resource
+// `iron_ore` gives every building's resource inventory a tenth slot (zero here), which the
+// semantic fingerprint's buildings part hashes; with that slot left out the products equal the
+// record before (were `0x425d23ab895cafbb`, `0xae214cf5ef448be3` and `0x61739e65c88694df`).
+// Recorded again in round L3 (`ECON-35`, chain 2: `components` and `electronics` add two more slots,
+// twelve in all; with the slots after the ninth left out of the hash the products equal the
+// record before round L2; were `0x4ed189372f13c209`, `0xc279f7faecfe488b`, `0x301293fab29c5f04`).
 const PRODUCTS: [(&str, u64, u64); 2] = [
-    ("stroke", 0x425d23ab895cafbb, 0x61739e65c88694df),
-    ("widening", 0xae214cf5ef448be3, 0x61739e65c88694df),
+    ("stroke", 0xe911687d9453f22d, 0xbe951aa9b539bb08),
+    ("widening", 0x827f80d1028332e1, 0xbe951aa9b539bb08),
 ];
 
 /// Bar R1b-1, the city left: the stroke through the house block and the south street widened,
@@ -391,7 +398,11 @@ const REHOUSING_JOURNALS: [(&[usize], u64); 6] = [
 // the other drive side now (byte 4 to 5, its centre 3 m along), every place proven. The homes and
 // the journals did not move. Recorded again in round P80-L4 (`PARCEL-80`, the town's strips
 // parted at its outer street corners; were `1b2a55db93314b95` and `e02895289d791459`).
-const REHOUSING_PRODUCTS: (u64, u64) = (0xb19d7cf71c287ea4, 0x82ec9be4896b75de);
+// Recorded again at the landing of round L2 (`ECON-35`, the resource inventory's tenth slot as
+// for `PRODUCTS`; were `b19d7cf71c287ea4` and `82ec9be4896b75de`).
+// Recorded again in round L3 (`ECON-35`, twelve inventory slots as for `PRODUCTS`; were
+// `1a3facbf3fb432fd` and `d9494b43b4ecdadc`).
+const REHOUSING_PRODUCTS: (u64, u64) = (0x38d2b8c6e18fa9be, 0xd784e65827d48ff2);
 
 // The trunk west of the benchmark city's grid: its z and the x of the grid's westmost node
 // (as `routing_benchmark::trunk_branch_starts_at` finds them).

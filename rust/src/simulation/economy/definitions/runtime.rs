@@ -90,6 +90,8 @@ pub(crate) struct OperationalClockRuntimeTuning {
 pub(crate) struct LogisticsRuntimeTuning {
     /// Maximum cargo mass carried by one physical freight vehicle, independent of batching.
     pub truck_payload_kg: f32,
+    /// Heaviest shipment a delivery van carries, kg; a heavier one goes by truck.
+    pub van_payload_kg: f32,
     /// Carrier contract fee per dispatched vehicle, independent of cargo mass.
     pub dispatch_fee_currency: f32,
     /// Carrier price per operational vehicle-hour, including the return journey.
@@ -174,6 +176,9 @@ pub(crate) struct FreightTimingProfile {
     pub outside_window_cost_multiplier: f32,
 }
 
+/// Residential levels the income test tells apart (`ECON-40`); a higher level counts as the last.
+pub(crate) const HOME_LEVELS: usize = 3;
+
 /// Household-side runtime tuning values derived from `economy/profiles.toml`.
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub(crate) struct HouseholdRuntimeTuning {
@@ -187,6 +192,9 @@ pub(crate) struct HouseholdRuntimeTuning {
     pub water_sewage_cost_per_member_per_day: f32,
     /// Minimum reserve-days required to move into each residential level.
     pub residential_move_in_min_reserve_days_by_level: Vec<f32>,
+    /// Minimum recurring net income required to move into each residential level, as a multiple
+    /// of the household's essential daily cost there (`ECON-40`); one entry per move-in level.
+    pub residential_income_ratio_min_by_level: Vec<f32>,
     /// Minimum reserve-days required to remain in each residential level.
     pub residential_stay_min_reserve_days_by_level: Vec<f32>,
     /// Number of consecutive failed stay checks before eviction is allowed.
@@ -229,6 +237,23 @@ pub(crate) enum QuantityUnit {
     Service,
 }
 
+/// Schooling a workplace requires of its workers (`ECON-35`); ordered, so a searcher of a tier
+/// qualifies for every job at or below it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[repr(u8)]
+pub(crate) enum EducationTier {
+    /// No requirement; every shipped profile and, until the education track, every searcher.
+    #[default]
+    #[serde(rename = "none")]
+    None = 0,
+    /// Secondary schooling.
+    #[serde(rename = "secondary")]
+    Secondary = 1,
+    /// Higher education.
+    #[serde(rename = "higher")]
+    Higher = 2,
+}
+
 impl QuantityUnit {
     /// Display symbol for an already canonical quantity; no numeric conversion is needed.
     pub(crate) fn symbol(self) -> &'static str {
@@ -259,6 +284,22 @@ pub(crate) struct RuntimeResourcePort {
     pub units_per_day: f32,
     /// Resource-specific ordinary freight batch, precompiled to avoid hot-path lookups.
     pub shipment_batch_kg: f32,
+}
+
+/// One compiled business-service need (`ECON-41`): an authored input whose resource is a service
+/// unit, on a business. It is a cost and an aggregate need, never an inventory slot or a routed
+/// supplier claim.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RuntimeServiceNeed {
+    /// Service resource bought.
+    pub resource_runtime_id: ResourceRuntimeId,
+    /// Units a day at full authored staffing; the hourly need follows staffed workers.
+    pub units_per_day: f32,
+    /// Local price per unit: the resource's catalog price.
+    pub unit_price_currency: f32,
+    /// Price per unit of the share no local office covers: the catalog price times the `OWA`
+    /// import multiplier.
+    pub outside_unit_price_currency: f32,
 }
 
 /// Broad runtime behavior class compiled from one authored economy profile.
@@ -319,6 +360,8 @@ pub(crate) struct EconomyProfileRuntime {
     pub wage_min_currency_per_day: f32,
     /// Fixed maximum daily wage offered by this profile.
     pub wage_max_currency_per_day: f32,
+    /// Schooling every job of this profile requires; a searcher below it is not offered them.
+    pub education: EducationTier,
     /// Authored worker slots, per staffing reference area for field/extraction profiles.
     pub worker_capacity: u32,
     /// Precompiled field/extraction worker density, independent of output per hectare.
@@ -355,6 +398,9 @@ pub(crate) struct EconomyProfileRuntime {
     pub inputs: Vec<RuntimeResourcePort>,
     /// Compiled typed output ports used by the live runtime.
     pub outputs: Vec<RuntimeResourcePort>,
+    /// Business-service needs (`ECON-41`), moved out of the authored inputs so that
+    /// [`Self::inputs`] stays physical. Empty for a demand sink, whose ports stay in `inputs`.
+    pub service_inputs: Vec<RuntimeServiceNeed>,
     /// False when the authored profile exists but the live runtime cannot execute it yet.
     pub runtime_supported: bool,
 }
@@ -544,6 +590,8 @@ pub(crate) struct RuntimeEconomyCatalog {
     pub(super) funding_phase_count: usize,
     /// Lowest authored seller price of each output resource, indexed by runtime id.
     pub(super) cheapest_seller_prices: Vec<f32>,
+    /// Whether some business needs the resource as a service input, by slot `runtime id - 1`.
+    pub(super) business_services: Vec<bool>,
 }
 
 impl RuntimeEconomyCatalog {
@@ -628,6 +676,16 @@ impl RuntimeEconomyCatalog {
             .get(usize::from(resource))
             .copied()
             .unwrap_or(f32::INFINITY)
+    }
+
+    /// Whether some business needs `resource` as a service input (`ECON-41`); such a resource is
+    /// never household demand. O(1).
+    pub(crate) fn business_service(&self, resource: ResourceRuntimeId) -> bool {
+        resource
+            .checked_sub(1)
+            .and_then(|slot| self.business_services.get(usize::from(slot)))
+            .copied()
+            .unwrap_or(false)
     }
 }
 

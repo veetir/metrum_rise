@@ -20,13 +20,13 @@ mod tests;
 mod validation;
 
 pub(crate) use runtime::{
-    EconomyProfileRuntime, EconomyProfileRuntimeKind, FreightTimingProfile, HouseholdRuntimeTuning,
-    LogisticsRuntimeTuning, MinuteWindow, OperationalClockRuntimeTuning, QuantityUnit,
-    ResourceRuntimeId, RuntimeEconomyCatalog, RuntimeEconomyTuning, RuntimeResourcePort,
-    WorkTimingProfile,
+    EconomyProfileRuntime, EconomyProfileRuntimeKind, EducationTier, FreightTimingProfile,
+    HOME_LEVELS, HouseholdRuntimeTuning, LogisticsRuntimeTuning, MinuteWindow,
+    OperationalClockRuntimeTuning, QuantityUnit, ResourceRuntimeId, RuntimeEconomyCatalog,
+    RuntimeEconomyTuning, RuntimeResourcePort, RuntimeServiceNeed, WorkTimingProfile,
 };
 #[cfg(test)]
-pub(crate) use runtime_loader::compile_test_catalog;
+pub(crate) use runtime_loader::{business_service_town_source, compile_test_catalog};
 pub(crate) use runtime_loader::{load_runtime_economy_catalog, load_runtime_economy_tuning};
 pub(crate) use serde_helpers::deserialize_unsigned_from_number;
 

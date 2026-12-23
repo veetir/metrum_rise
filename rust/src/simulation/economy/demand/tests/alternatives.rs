@@ -614,8 +614,8 @@ fn replacement_prices_revalidate_downstream_buyers_and_restore_failed_joint_proo
         if changed_inputs {
             recipe = recipe.replace("\"grain\"", "\"steel\"");
         }
-        let resource = "[[resources]]\nid = \"replacement_output\"\nquantity_unit = \"kg\"\nshipment_batch_kg = 50.0\nruntime_id = 10\nimport_unit_price_currency = 20.0\n";
-        let feed = "[[resources]]\nid = \"replacement_feed\"\nquantity_unit = \"kg\"\nshipment_batch_kg = 50.0\nruntime_id = 11\nimport_unit_price_currency = 0.01\n";
+        let resource = "[[resources]]\nid = \"replacement_output\"\nquantity_unit = \"kg\"\nshipment_batch_kg = 50.0\nruntime_id = 13\nimport_unit_price_currency = 20.0\n";
+        let feed = "[[resources]]\nid = \"replacement_feed\"\nquantity_unit = \"kg\"\nshipment_batch_kg = 50.0\nruntime_id = 14\nimport_unit_price_currency = 0.01\n";
         let upstream = authored[start..end]
             .replace("food_processor_basic", "dependent_grain")
             .replace("\"grain\"", "\"replacement_feed\"")
@@ -1330,7 +1330,7 @@ fn cyclic_replacement_preserves_both_financing_proofs_and_exact_rejection() {
         .replace("unit_price_currency = 12.0", "unit_price_currency = 30.0");
     // Imported feed balances B's exports. Neither full recipe can finance imported cycle
     // inputs; the accepted live book must prove the two local purchases together.
-    let feed = "[[resources]]\nid = \"cycle_feed\"\nquantity_unit = \"kg\"\nshipment_batch_kg = 10.0\nruntime_id = 10\nimport_unit_price_currency = 0.01\n";
+    let feed = "[[resources]]\nid = \"cycle_feed\"\nquantity_unit = \"kg\"\nshipment_batch_kg = 10.0\nruntime_id = 13\nimport_unit_price_currency = 0.01\n";
     // A factory's plot takes its places from its profile in the shipped catalog (round
     // p12-P1-2c): the cycle's three recipes go by shipped profiles' ids, and those shipped
     // recipes stay in this test's catalog under other ids. Old and target have equal shipped
@@ -2496,7 +2496,7 @@ fn business_projects_share_financed_customers_through_replay_and_rollback() {
                 before
             );
             supply.begin(LandId::from_raw(supplier_parcel), &action.asset_id);
-            let quote = supply.customers(&supplier, 100.0, prices, 0.0).unwrap();
+            let quote = supply.customers(&supplier, 100.0, prices, 0.0, OutputAbsorptionContext::empty(0).market()).unwrap();
             assert_eq!(
                 quote.revenue, 0.0,
                 "a rejected project must not advertise future purchases"
@@ -2590,7 +2590,7 @@ fn business_projects_share_financed_customers_through_replay_and_rollback() {
             let storage = supply.reservations().unwrap().business.account_storage();
             for _ in 0..16 {
                 supply.begin(LandId::from_raw(supplier_parcel), &action.asset_id);
-                let quote = supply.customers(&supplier, 100.0, prices, 0.0).unwrap();
+                let quote = supply.customers(&supplier, 100.0, prices, 0.0, OutputAbsorptionContext::empty(0).market()).unwrap();
                 assert!(
                     (quote.revenue
                         - grain_units * f64::from(supplier.unit_price_currency * multiplier))
@@ -2710,7 +2710,7 @@ fn business_projects_share_financed_customers_through_replay_and_rollback() {
         );
         supply.begin(LandId::from_raw(supplier_parcel), &action.asset_id);
         let prices = supply.prices(&catalog, ZoneType::Industrial, 1, &policy, None);
-        let quote = supply.customers(&supplier, 100.0, prices, 0.0).unwrap();
+        let quote = supply.customers(&supplier, 100.0, prices, 0.0, OutputAbsorptionContext::empty(0).market()).unwrap();
         assert_eq!(
             quote.revenue,
             200.0 * f64::from(supplier.unit_price_currency),
@@ -3035,7 +3035,7 @@ fn service_projects_share_live_customers_and_replacement_rollback() {
         );
         supply.begin(action.parcel_id, &shop_asset);
         assert_eq!(
-            supply.customers(profile, 1.0, prices, 0.0).unwrap(),
+            supply.customers(profile, 1.0, prices, 0.0, OutputAbsorptionContext::empty(0).market()).unwrap(),
             Default::default(),
             "failed replacement cannot free either live or constructing customers"
         );
@@ -3070,7 +3070,7 @@ fn service_projects_share_live_customers_and_replacement_rollback() {
     );
     supply.begin(action.parcel_id, &shop_asset);
     assert_eq!(
-        supply.customers(profile, 1.0, prices, 0.0).unwrap(),
+        supply.customers(profile, 1.0, prices, 0.0, OutputAbsorptionContext::empty(0).market()).unwrap(),
         Default::default()
     );
     supply.reject();
@@ -3094,6 +3094,7 @@ fn replacement_payroll_caps_retained_workers_at_target_slots() {
             _: f32,
             _: OperationPrices,
             _: f32,
+            _: super::super::spawn_need::OutputMarket<'_>,
         ) -> Option<ProjectCustomers> {
             Some(ProjectCustomers {
                 activity: 0.25,
@@ -4842,22 +4843,41 @@ fn plan_slot(
     workers: u32,
     sales: &[(&str, f32)],
 ) {
+    let tuning = load_runtime_economy_tuning().unwrap();
+    let fee = tuning.logistics.dispatch_fee_currency;
+    plan_slot_on(
+        demand,
+        slot,
+        world,
+        &planning_snapshot(workers, sales),
+        &load_runtime_economy_catalog().unwrap(),
+        &mut |_: LandId, _: &str| Some(fee),
+    );
+}
+
+// Runs planning slot `slot` of `demand` on `snapshot`, `catalog` and `supply`.
+fn plan_slot_on(
+    demand: &mut DemandSystem,
+    slot: crate::simulation::economy::demand::PlanningSlot,
+    world: (&BuildingAllocator, &RegionGraph, PlanLand<'_>),
+    snapshot: &DailyDemandSnapshot,
+    catalog: &crate::simulation::economy::definitions::RuntimeEconomyCatalog,
+    supply: &mut impl super::super::supply::ProjectSupply,
+) {
     let (allocator, graph, (profiles, parcels)) = world;
-    let catalog = load_runtime_economy_catalog().unwrap();
     let tuning = load_runtime_economy_tuning().unwrap();
     let terrain = TerrainSystem::new(4, 4);
     let mut surface = RoadbedSystem::new(512.0);
     surface.compile_dirty(graph);
-    let fee = tuning.logistics.dispatch_fee_currency;
     demand.plan_private_building_actions(
         slot,
         allocator,
         graph,
         WorldConfig::default().zone_cell_m,
         profiles,
-        &planning_snapshot(workers, sales),
+        snapshot,
         &Default::default(),
-        &catalog,
+        catalog,
         &tuning,
         &CityFiscalPolicy::default(),
         &ResidentialOccupantSnapshot::from_runtime(allocator, &HouseholdSystem::new()),
@@ -4867,7 +4887,7 @@ fn plan_slot(
             terrain: &terrain,
             parcels,
         },
-        &mut |_: LandId, _: &str| Some(fee),
+        supply,
         None,
         None,
     );
@@ -4984,4 +5004,200 @@ fn failed_reproofs_leave_the_plan_and_free_their_workers_for_later_slots() {
     assert_eq!(dropped.upgrade_action_credit.commercial, credit + 1.0);
     // The industrial side cuts one parcel where the cells made two lots.
     assert_eq!(dropped.building_actions.industrial.spawns.len(), 1);
+}
+
+// `ECON-41`: an office proposal claims the pass's unmet staffed need of its business service at
+// its unit price, with no route or account; once the first is reserved, a second finds none.
+#[test]
+fn an_office_proposal_claims_the_unmet_business_service_need() {
+    use super::super::supply::{ProjectReservations, ProjectSupply, SiteSupply};
+    use crate::simulation::economy::definitions::{
+        business_service_town_source, compile_test_catalog,
+    };
+    use crate::simulation::economy::hiring::JobFunding;
+    use crate::simulation::economy::logistics::{
+        RecurringSupply, ShipmentSystem, collect_connected_border_nodes,
+    };
+    use crate::simulation::network::TransitNetwork;
+    let catalog = compile_test_catalog(&business_service_town_source()).unwrap();
+    let tuning = load_runtime_economy_tuning().unwrap();
+    let policy = CityFiscalPolicy::from_runtime_tuning(&tuning);
+    let mut graph = graph_with_connected_border();
+    let mut network = TransitNetwork::new();
+    network.lane_system.rebuild(&mut graph);
+    network.rebuild_cch_and_check(&graph);
+    let (profiles, parcels) = two_parcels(&graph, ZoneType::Commercial);
+    let mut allocator = BuildingAllocator::new();
+    let asset = register_test_asset(&mut allocator, "svc_office_site", ZoneType::Commercial);
+    allocator.rebuild_entrance_cache(&graph, &network.lane_system);
+    let mut funding = JobFunding::default();
+    let mut logistics = ShipmentSystem::new();
+    let mut book = RecurringSupply::default();
+    let mut reservations = ProjectReservations::default();
+    let mut borders = Vec::new();
+    collect_connected_border_nodes(&graph, &mut borders);
+    funding.refresh(
+        &allocator, &[], &mut logistics, &network, &graph, &catalog, &tuning, &policy, &[], 0.0,
+        420,
+    );
+    reservations.reset(&funding, &allocator, &catalog, &tuning, &policy, 420);
+    book.copy_reservations_from(&funding.input_supply, &allocator, &catalog, &graph);
+    logistics.prepare_site_carrier_quotes(&allocator, &network, &graph, &borders);
+    let svc = catalog.resource_runtime_id_for_id("svc").unwrap();
+    let office = catalog.profile_for_id("svc_office").unwrap();
+    // Ten staffed buyers need 60 a day; no office is placed.
+    let mut market = OutputAbsorptionContext::from_resource_amounts(
+        catalog.resource_count(),
+        &[],
+        &[],
+        0,
+        &[(svc, 60.0)],
+    );
+    let mut supply = SiteSupply::new(
+        &mut book,
+        &mut reservations,
+        &allocator,
+        &profiles,
+        Some(&parcels),
+        &network,
+        &graph,
+        &mut logistics,
+        &tuning,
+        &borders,
+        &catalog,
+        420,
+        policy.household_vat_rate,
+    );
+    let parcel = free_land(&parcels, ZoneType::Commercial)[0];
+    let carrier = supply.begin(parcel, &asset);
+    let prices = supply.prices(&catalog, ZoneType::Commercial, 1, &policy, carrier);
+    let quote = supply
+        .customers(office, 1.0, prices, 0.0, market.market())
+        .unwrap();
+    assert_eq!((quote.activity, quote.revenue), (0.5, 2_400.0));
+    supply.reject();
+    market.reserve_candidate(office);
+    assert_eq!(market.unmet_units(svc), 0.0);
+    supply.begin(parcel, &asset);
+    let quote = supply
+        .customers(office, 1.0, prices, 0.0, market.market())
+        .unwrap();
+    assert_eq!(quote.revenue, 0.0);
+}
+
+// `ECON-36`, `ECON-41`: offices are never contest stores. The probe refuses every proof of
+// today and would fund any proof in a contest round, in a book whose class masks are open
+// everywhere: a free lot refused for a household service opens in round 0, the same lot refused
+// for an office is never proven in a round, though its service has unmet demand.
+#[test]
+fn a_lot_refused_for_an_office_is_not_opened_by_a_contest_round() {
+    use super::super::supply::{ContestRound, ProjectCustomers, ProjectSupply, is_contest_store};
+    use crate::simulation::economy::definitions::{
+        RuntimeEconomyCatalog, business_service_town_source, compile_test_catalog,
+    };
+    use crate::simulation::economy::demand::PlanningSlot;
+    use crate::simulation::economy::operation::{InputRequirement, InputSupplyCosts};
+    #[derive(Default)]
+    struct Probe {
+        contest: Option<ContestRound>,
+        proofs: [u32; 2],
+    }
+    impl ProjectSupply for Probe {
+        fn customers(
+            &mut self,
+            profile: &crate::simulation::economy::definitions::EconomyProfileRuntime,
+            _: f32,
+            _: OperationPrices,
+            _: f32,
+            _: super::super::spawn_need::OutputMarket<'_>,
+        ) -> Option<ProjectCustomers> {
+            self.proofs[usize::from(self.contest.is_some())] += 1;
+            Some(self.contest.map_or(ProjectCustomers::default(), |_| ProjectCustomers {
+                activity: 1.0,
+                revenue: 1e6 * f64::from(profile.worker_capacity),
+                export_freight: 0.0,
+            }))
+        }
+        fn contest_passes(&self) -> u8 {
+            3
+        }
+        fn set_contest(&mut self, contest: Option<ContestRound>) {
+            self.contest = contest;
+        }
+        fn contest_open(&mut self, _: LandId, _: &str, _: u8) -> bool {
+            true
+        }
+        fn begin(&mut self, _: LandId, _: &str) -> Option<f32> {
+            Some(4.0)
+        }
+        fn quote(
+            &mut self,
+            input: InputRequirement,
+            catalog: &RuntimeEconomyCatalog,
+            prices: OperationPrices,
+        ) -> InputSupplyCosts {
+            input.imported(catalog, prices)
+        }
+        fn accept(&mut self) {}
+        fn reject(&mut self) {}
+    }
+
+    let shipped = load_runtime_economy_catalog().unwrap();
+    for id in ["grocery_basic", "personal_service_small", "health_essentials_small"] {
+        let store = shipped.profile_for_id(id).unwrap();
+        assert!(is_contest_store(ZoneType::Commercial, store, &shipped), "{id}");
+    }
+    // The office takes the shipped barber's profile id, since an asset has plots only for a
+    // profile the shipped catalog knows.
+    let town = compile_test_catalog(
+        &business_service_town_source()
+            .replace("id = \"personal_service_small\"", "id = \"household_barber\"")
+            .replace("id = \"svc_office\"", "id = \"personal_service_small\""),
+    )
+    .unwrap();
+    let office = town.profile_for_id("personal_service_small").unwrap();
+    assert!(town.business_service(office.outputs[0].resource_runtime_id));
+    assert!(!is_contest_store(ZoneType::Commercial, office, &town));
+
+    let graph = graph_with_connected_border();
+    let (profiles, parcels) = two_parcels(&graph, ZoneType::Commercial);
+    for (catalog, service, opens) in
+        [(&*shipped, "personal_services", true), (&town, "svc", false)]
+    {
+        let mut allocator = BuildingAllocator::new();
+        register_family_asset_with_economy_profile(
+            &mut allocator,
+            "service_site",
+            ZoneType::Commercial,
+            None,
+            1,
+            Some("personal_service_small"),
+        );
+        let resource = catalog.resource_runtime_id_for_id(service).unwrap();
+        let mut snapshot = planning_snapshot(1_000, &[]);
+        snapshot.output_absorption = OutputAbsorptionContext::from_resource_amounts(
+            catalog.resource_count(),
+            &[],
+            &[(resource, 600.0)],
+            1,
+            &[],
+        );
+        snapshot.committed_unmet_commercial_consumer_demand_by_resource = vec![(resource, 600.0)];
+        let mut demand = DemandSystem::new();
+        let mut probe = Probe::default();
+        plan_slot_on(
+            &mut demand,
+            PlanningSlot::Commercial,
+            (&allocator, &graph, (&*profiles, Some(&parcels))),
+            &snapshot,
+            catalog,
+            &mut probe,
+        );
+        assert!(probe.proofs[0] > 0, "{service}: today's proof refused the free lots");
+        assert_eq!(probe.proofs[1] > 0, opens, "{service}: {} contest proofs", probe.proofs[1]);
+        let rounds: Vec<u8> = demand.contest_openings.iter().map(|&(_, round)| round).collect();
+        assert_eq!(!rounds.is_empty(), opens, "{service}: {rounds:?}");
+        assert!(rounds.iter().all(|&round| round == 0));
+        assert_eq!(demand.building_actions.commercial.spawns.len(), rounds.len());
+    }
 }

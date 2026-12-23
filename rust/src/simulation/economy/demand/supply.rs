@@ -4,14 +4,17 @@
 
 use crate::simulation::zoning::ZoningProfileRegistry;
 use super::spawn_need::{
-    OutputAbsorptionContext, candidate_economy_profile, constructing_area_covers_operation,
+    OutputAbsorptionContext, OutputMarket, candidate_economy_profile,
+    constructing_area_covers_operation,
 };
 use crate::simulation::buildings::allocator::{
     Building, BuildingAllocator, BuildingEntrance, FreightEntranceAccess, LandId,
 };
 use crate::simulation::economy::customers::ConsumerMarket;
-use crate::simulation::economy::customers::business::{BusinessMarket, PreparedBusinessSite};
-use crate::simulation::economy::definitions::EconomyProfileRuntime;
+use crate::simulation::economy::customers::business::{
+    BusinessMarket, BusinessSales, PreparedBusinessSite,
+};
+use crate::simulation::economy::definitions::{EconomyProfileRuntime, EconomyProfileRuntimeKind};
 use crate::simulation::economy::definitions::{RuntimeEconomyCatalog, RuntimeEconomyTuning};
 use crate::simulation::economy::fiscal::{CityFiscalPolicy, daily_property_tax};
 use crate::simulation::economy::hiring::JobFunding;
@@ -40,11 +43,39 @@ mod storage;
 use replacements::{OperationSite, ReplacementProof};
 use storage::StorageRequirement;
 
+/// Whether a project of `profile` on `zone` land is a store the contest rounds prove
+/// (`ECON-36`): a commercial store or service store that sells to households. An office
+/// (`ECON-41`) sells a business service, which holds no household budget to contest.
+/// O(outputs).
+pub(super) fn is_contest_store(
+    zone: crate::simulation::zoning::ZoneType,
+    profile: &EconomyProfileRuntime,
+    catalog: &RuntimeEconomyCatalog,
+) -> bool {
+    zone == crate::simulation::zoning::ZoneType::Commercial
+        && matches!(
+            profile.kind,
+            EconomyProfileRuntimeKind::Store | EconomyProfileRuntimeKind::ServiceStore
+        )
+        && !(profile.outputs.iter()).any(|port| catalog.business_service(port.resource_runtime_id))
+}
+
 /// Whether planning treats a building as under construction: it is, or the census did not see
 /// it complete (`!census_complete`, `SIM-02-I`), so a completion after the census's copy keeps
 /// its constructing claims until a census funds its jobs.
 pub(super) fn constructing(building: &Building, census_complete: bool) -> bool {
     building.is_under_construction() || !census_complete
+}
+
+/// A store proof in a contest round (`ECON-36`): the round, and the household and business
+/// units its quote must reach at full crew, below which it is refused without the rest of the
+/// proof (the fill share of the size's volume when its good has stores of several sizes).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ContestRound {
+    /// The census claim round the proof stands in.
+    pub(super) round: u8,
+    /// Units the quote must reach at full crew; any quote of zero units is refused.
+    pub(super) fill_units: f32,
 }
 
 /// One proposed operation stages inputs until every independent admission check passes.
@@ -56,6 +87,7 @@ pub(super) trait ProjectSupply {
         _area: f32,
         _prices: OperationPrices,
         _exports: f32,
+        _market: OutputMarket<'_>,
     ) -> Option<ProjectCustomers> {
         None
     }
@@ -86,18 +118,34 @@ pub(super) trait ProjectSupply {
         f64::from(profile.zoned_startup_budget(catalog, prices.imports))
     }
     /// Records the candidate's own financing proof before dependency/placement commitment.
+    /// `market` is the pass's output market the quote read, for a quote the proof repeats.
     fn fund(
         &mut self,
         _profile: &EconomyProfileRuntime,
         _prices: OperationPrices,
         costs: OperatingCosts,
         capital: f64,
+        _market: OutputMarket<'_>,
     ) -> bool {
         capital >= costs.working_capital
     }
     /// Replayed staffing columns; absent only for isolated numeric fixtures.
     fn reservations(&self) -> Option<&ProjectReservations> {
         None
+    }
+    /// The contest rounds of a store proof (`ECON-36`): the claim pass count of the census
+    /// the customer book holds; none without a customer book.
+    fn contest_passes(&self) -> u8 {
+        0
+    }
+    /// Sets the contest round the following new store proofs stand in (`ECON-36`); `None` is
+    /// today's proof.
+    fn set_contest(&mut self, _contest: Option<ContestRound>) {}
+    /// Whether a store of `asset` on `parcel` would reach, from its door, a household the
+    /// census first claimed the store's good for in a later round than `round` (`ECON-36`),
+    /// by the class masks. O(log components) once the door is kept.
+    fn contest_open(&mut self, _parcel: LandId, _asset: &str, _round: u8) -> bool {
+        false
     }
     /// Rolls back the preceding probe and prepares the proposed asset's actual door.
     fn begin(&mut self, parcel: LandId, asset: &str) -> Option<f32>;
@@ -600,6 +648,8 @@ pub(super) struct SiteSupply<'a> {
     exports: f32,
     replacement_source: Option<usize>,
     crew_cap: u32,
+    // The contest round of the following new store proofs (`ECON-36`).
+    contest: Option<ContestRound>,
 }
 
 impl<'a> SiteSupply<'a> {
@@ -920,6 +970,7 @@ impl<'a> SiteSupply<'a> {
                 area: 1.0,
             },
             crew_cap: u32::MAX,
+            contest: None,
             customer_quote: ProjectCustomers::default(),
             replacement: None,
             allocator,
@@ -1193,7 +1244,7 @@ impl<'a> SiteSupply<'a> {
                             activity: workers as f32 / physical.max(1) as f32,
                             area: scale,
                         });
-                        if !self.fund_operation(profile, prices, costs, f64::INFINITY, true) {
+                        if !self.fund_operation(profile, prices, costs, f64::INFINITY, None) {
                             break;
                         }
                         self.reservations.building_workers[index] = workers;
@@ -1204,7 +1255,7 @@ impl<'a> SiteSupply<'a> {
                 self.reject();
                 continue;
             }
-            let viable =
+            let prove = |this: &mut Self, prices| {
                 if crate::simulation::work_area::profile_kind_uses_explicit_work_area(profile.kind)
                 {
                     constructing_area_covers_operation(
@@ -1213,9 +1264,9 @@ impl<'a> SiteSupply<'a> {
                         catalog,
                         market.market(),
                         prices,
-                        self.tuning.owa_export_price_multiplier,
+                        this.tuning.owa_export_price_multiplier,
                         freight_capital.get(index).copied().unwrap_or(0.0),
-                        self,
+                        this,
                     )
                 } else {
                     super::spawn_need::replacement_market_covers_operation(
@@ -1223,12 +1274,41 @@ impl<'a> SiteSupply<'a> {
                         catalog,
                         market.market(),
                         prices,
-                        self.tuning.owa_export_price_multiplier,
+                        this.tuning.owa_export_price_multiplier,
                         building,
                         freight_capital.get(index).copied().unwrap_or(0.0),
-                        self,
+                        this,
                     )
-                };
+                }
+            };
+            let mut viable = prove(self, prices);
+            // A constructing store refused is proven again in the contest rounds, from round
+            // 0 until one funds it (`ECON-36`); nothing of it is saved.
+            if !viable && is_contest_store(building.zone_type, profile, catalog) {
+                for round in 0..self.contest_passes() {
+                    self.contest = Some(ContestRound {
+                        round,
+                        fill_units: 0.0,
+                    });
+                    let carrier = self.begin_entrance(
+                        self.allocator.entrances.get(index).cloned(),
+                        Some(index),
+                        freight_goods_multiplier(
+                            profile,
+                            building.zone_type,
+                            self.tuning,
+                            self.minute_of_day,
+                        ),
+                    );
+                    let prices =
+                        self.prices(catalog, building.zone_type, building.level, policy, carrier);
+                    viable = prove(self, prices);
+                    if viable {
+                        break;
+                    }
+                }
+                self.contest = None;
+            }
             if viable {
                 self.reservations.building_workers[index] =
                     self.supported_workers(physical_worker_capacity_for_profile(building, profile));
@@ -1257,26 +1337,32 @@ impl<'a> SiteSupply<'a> {
             } else {
                 crate::simulation::zoning::ZoneType::Industrial
             };
-            let mut claimed = self
-                .probe_queued(project, profile, zone, catalog, market, policy, None)
-                .then(|| workforce(project, self.plan.workers));
-            // The planner's rule again: a store short only of workers revalidates with the
-            // crew the calendar can still house (`DEM-02-C`). No queue state is saved for it.
-            if let Some(Err(available)) = claimed
-                && project.commercial
-                && available > 0
-            {
-                claimed = self
-                    .probe_queued(
+            let mut claimed =
+                self.prove_queued(project, profile, zone, catalog, market, policy, &mut workforce);
+            // A queued store refused for customers or income is proven again in the contest
+            // rounds, from round 0 until one funds it or its workers are short (`ECON-36`).
+            // The queue order is the commit order, so it meets the book it was proven on; no
+            // queue state is saved.
+            if claimed.is_none() && is_contest_store(zone, profile, catalog) {
+                for round in 0..self.contest_passes() {
+                    self.contest = Some(ContestRound {
+                        round,
+                        fill_units: 0.0,
+                    });
+                    claimed = self.prove_queued(
                         project,
                         profile,
                         zone,
                         catalog,
                         market,
                         policy,
-                        Some(available),
-                    )
-                    .then(|| workforce(project, self.plan.workers));
+                        &mut workforce,
+                    );
+                    if claimed.is_some() {
+                        break;
+                    }
+                }
+                self.contest = None;
             }
             let crew_cap = self.crew_cap;
             if matches!(claimed, Some(Ok(()))) {
@@ -1302,6 +1388,43 @@ impl<'a> SiteSupply<'a> {
         self.reservations
             .queued_workers
             .sort_unstable_by_key(|&(parcel, _)| parcel);
+    }
+
+    // A queued project's proof: its operation, then its workers by `workforce`; `None` when
+    // the operation is refused. The planner's rule again: a store short only of workers
+    // revalidates with the crew the calendar can still house (`DEM-02-C`). No queue state is
+    // saved for it.
+    #[allow(clippy::too_many_arguments)]
+    fn prove_queued(
+        &mut self,
+        project: &super::queued::QueuedConstruction,
+        profile: &EconomyProfileRuntime,
+        zone: crate::simulation::zoning::ZoneType,
+        catalog: &RuntimeEconomyCatalog,
+        market: &OutputAbsorptionContext,
+        policy: &CityFiscalPolicy,
+        workforce: &mut impl FnMut(&super::queued::QueuedConstruction, u32) -> Result<(), u32>,
+    ) -> Option<Result<(), u32>> {
+        let mut claimed = self
+            .probe_queued(project, profile, zone, catalog, market, policy, None)
+            .then(|| workforce(project, self.plan.workers));
+        if let Some(Err(available)) = claimed
+            && project.commercial
+            && available > 0
+        {
+            claimed = self
+                .probe_queued(
+                    project,
+                    profile,
+                    zone,
+                    catalog,
+                    market,
+                    policy,
+                    Some(available),
+                )
+                .then(|| workforce(project, self.plan.workers));
+        }
+        claimed
     }
 
     // Starts a queued project's probe at its prepared door and checks its operation, with the
@@ -1378,9 +1501,9 @@ impl ProjectSupply for SiteSupply<'_> {
         area: f32,
         prices: OperationPrices,
         exports: f32,
+        market: OutputMarket<'_>,
     ) -> Option<ProjectCustomers> {
         self.reservations.staged_operation = None;
-        use crate::simulation::economy::definitions::EconomyProfileRuntimeKind;
         let exportable = self.carrier.is_some()
             && exports > 0.0
             && matches!(
@@ -1393,24 +1516,81 @@ impl ProjectSupply for SiteSupply<'_> {
         self.exports = if exportable { exports } else { 0.0 };
         let mut quote = ProjectCustomers::default();
         self.reservations.output_prices.clear();
+        // A new store in a contest round (`ECON-36`): the free budget of the round's rings,
+        // then the budget the census first handed out in a later round.
+        let contest = self.contest.filter(|_| {
+            self.replacement.is_none()
+                && matches!(
+                    profile.kind,
+                    EconomyProfileRuntimeKind::Store | EconomyProfileRuntimeKind::ServiceStore
+                )
+        });
+        let mut short = false;
         if let Some(entrance) = &self.entrance {
+            let customers = &mut self.reservations.customers;
+            if contest.is_some() {
+                customers.count_contest_proof();
+            }
             for port in &profile.outputs {
                 let output = profile.net_output_units_per_day(port) * area;
                 if output <= 0.0 {
                     continue;
                 }
-                let household = self.reservations.customers.claim_reachable(
-                    entrance,
-                    port.resource_runtime_id,
-                    f64::from(output),
-                    profile.unit_price_currency * (1.0 + self.vat),
-                    self.allocator,
-                    self.network,
-                    self.graph,
-                );
-                let business = if profile.kind != EconomyProfileRuntimeKind::ServiceStore
-                    && let Some(components) = self.book.freight_components()
-                {
+                let gross_price = profile.unit_price_currency * (1.0 + self.vat);
+                let household = match contest {
+                    None => customers.claim_reachable(
+                        entrance,
+                        port.resource_runtime_id,
+                        f64::from(output),
+                        gross_price,
+                        self.allocator,
+                        self.network,
+                        self.graph,
+                    ),
+                    Some(contest) => {
+                        let rings = crate::simulation::economy::hiring::contest_rings(
+                            usize::from(contest.round),
+                            usize::from(customers.claim_passes()),
+                        );
+                        let free = customers.claim_reachable_in_rings(
+                            entrance,
+                            port.resource_runtime_id,
+                            f64::from(output),
+                            gross_price,
+                            rings,
+                            self.allocator,
+                            self.network,
+                            self.graph,
+                        );
+                        free + customers.claim_contested(
+                            entrance,
+                            port.resource_runtime_id,
+                            f64::from(output) - free,
+                            gross_price,
+                            contest.round,
+                            rings,
+                            self.allocator,
+                            self.network,
+                            self.graph,
+                        )
+                    }
+                };
+                let business = if profile.kind == EconomyProfileRuntimeKind::ServiceStore {
+                    if self.catalog.business_service(port.resource_runtime_id) {
+                        // A business service (`ECON-41`) does not travel: no account, no
+                        // reachability, no freight. The proposal claims the pass's unmet staffed
+                        // need, which acceptance reserves in full.
+                        let units = (f64::from(output) - household)
+                            .max(0.0)
+                            .min(f64::from(market.unmet_units(port.resource_runtime_id)));
+                        BusinessSales {
+                            units,
+                            revenue: units * f64::from(profile.unit_price_currency),
+                        }
+                    } else {
+                        Default::default()
+                    }
+                } else if let Some(components) = self.book.freight_components() {
                     if let Some(owner) = self.replacement {
                         self.reservations.business.claim_reachable_joint(
                             entrance,
@@ -1444,6 +1624,9 @@ impl ProjectSupply for SiteSupply<'_> {
                     Default::default()
                 };
                 let local = household + business.units;
+                if let Some(contest) = contest {
+                    short |= local <= 0.0 || local < f64::from(contest.fill_units * area);
+                }
                 let exported = if exportable {
                     (f64::from(output) - local).max(0.0)
                 } else {
@@ -1469,7 +1652,7 @@ impl ProjectSupply for SiteSupply<'_> {
                     .push((port.resource_runtime_id, revenue / f64::from(output)));
             }
         }
-        if self.replacement.is_none() && !self.reservations.business.can_accept() {
+        if short || (self.replacement.is_none() && !self.reservations.business.can_accept()) {
             quote = ProjectCustomers::default();
         }
         self.customer_quote = quote;
@@ -1511,12 +1694,49 @@ impl ProjectSupply for SiteSupply<'_> {
         prices: OperationPrices,
         costs: OperatingCosts,
         capital: f64,
+        market: OutputMarket<'_>,
     ) -> bool {
-        self.fund_operation(profile, prices, costs, capital, false)
+        self.fund_operation(profile, prices, costs, capital, Some(market))
     }
 
     fn reservations(&self) -> Option<&ProjectReservations> {
         Some(self.reservations)
+    }
+    fn contest_passes(&self) -> u8 {
+        self.reservations.customers.claim_passes()
+    }
+    fn set_contest(&mut self, contest: Option<ContestRound>) {
+        self.contest = contest;
+    }
+    fn contest_open(&mut self, parcel: LandId, asset: &str, round: u8) -> bool {
+        let Some(profile) = candidate_economy_profile(self.allocator, self.catalog, asset) else {
+            return false;
+        };
+        if !matches!(
+            profile.kind,
+            EconomyProfileRuntimeKind::Store | EconomyProfileRuntimeKind::ServiceStore
+        ) {
+            return false;
+        }
+        let Some((entrance, _)) = self.reservations.doors.door(
+            parcel,
+            asset,
+            self.allocator,
+            self.parcels,
+            self.network,
+            self.graph,
+        ) else {
+            return false;
+        };
+        profile.outputs.iter().any(|port| {
+            profile.net_output_units_per_day(port) > 0.0
+                && self.reservations.customers.holds_class_above(
+                    &entrance,
+                    port.resource_runtime_id,
+                    round,
+                    self.graph,
+                )
+        })
     }
     fn begin_replacement(&mut self, owner: usize, parcel: LandId, asset: &str) -> Option<f32> {
         let carrier = self.begin(parcel, asset);

@@ -4,6 +4,7 @@
 
 use super::support::*;
 use super::*;
+use crate::simulation::core::handles::Handle;
 use crate::simulation::economy::agents::{ACTIVITY_HOME, ACTIVITY_SHOPPING};
 
 #[test]
@@ -69,7 +70,7 @@ fn household_replenishment_uses_one_visible_shopper_trip() {
         reserved_total_cost: 0.0,
         shopping_agent: crate::simulation::economy::agents::AgentHandle::NONE,
         shopping_timeout_hours_remaining: 0,
-        replenishment_search_cursor: 0,
+        supply_store: usize::MAX,
         stay_failure_days: 0,
         unhoused_days_elapsed: 0,
         replenishment_offset_hours: 0,
@@ -148,7 +149,7 @@ fn household_replenishment_reservation_uses_live_policy_vat() {
         reserved_total_cost: 0.0,
         shopping_agent: crate::simulation::economy::agents::AgentHandle::NONE,
         shopping_timeout_hours_remaining: 0,
-        replenishment_search_cursor: 0,
+        supply_store: usize::MAX,
         stay_failure_days: 0,
         unhoused_days_elapsed: 0,
         replenishment_offset_hours: 0,
@@ -205,7 +206,7 @@ fn child_at_home_does_not_carry_household_shopping_trip() {
         reserved_total_cost: 0.0,
         shopping_agent: crate::simulation::economy::agents::AgentHandle::NONE,
         shopping_timeout_hours_remaining: 0,
-        replenishment_search_cursor: 0,
+        supply_store: usize::MAX,
         stay_failure_days: 0,
         unhoused_days_elapsed: 0,
         replenishment_offset_hours: 0,
@@ -265,7 +266,7 @@ fn elder_can_carry_household_shopping_trip() {
         reserved_total_cost: 0.0,
         shopping_agent: crate::simulation::economy::agents::AgentHandle::NONE,
         shopping_timeout_hours_remaining: 0,
-        replenishment_search_cursor: 0,
+        supply_store: usize::MAX,
         stay_failure_days: 0,
         unhoused_days_elapsed: 0,
         replenishment_offset_hours: 0,
@@ -311,7 +312,7 @@ fn zero_stock_household_bypasses_replenishment_stagger_when_store_has_supply() {
         reserved_total_cost: 0.0,
         shopping_agent: crate::simulation::economy::agents::AgentHandle::NONE,
         shopping_timeout_hours_remaining: 0,
-        replenishment_search_cursor: 0,
+        supply_store: usize::MAX,
         stay_failure_days: 0,
         unhoused_days_elapsed: 0,
         replenishment_offset_hours: 5,
@@ -357,7 +358,7 @@ fn household_can_restock_from_far_store() {
         reserved_total_cost: 0.0,
         shopping_agent: crate::simulation::economy::agents::AgentHandle::NONE,
         shopping_timeout_hours_remaining: 0,
-        replenishment_search_cursor: 0,
+        supply_store: usize::MAX,
         stay_failure_days: 0,
         unhoused_days_elapsed: 0,
         replenishment_offset_hours: 5,
@@ -375,44 +376,31 @@ fn household_can_restock_from_far_store() {
     assert_eq!(households.households[0].reserved_store_building_id, 1);
 }
 
-#[test]
-fn replenishment_search_cursor_reaches_next_store_window() {
+// A home at x = 0 and 409 stores along the street: 24 within 250 m, the 25th (building 25) alone
+// at 1 km and the rest beyond 2 km. The household's census claimer is `claimer`, which holds
+// `claimer_stock` supplies; every other store holds 50.
+fn claimer_town(
+    claimer: usize,
+    claimer_stock: f32,
+) -> (
+    HouseholdSystem,
+    BuildingAllocator,
+    AgentSystem,
+    RegionGraph,
+    TransitNetwork,
+) {
     let mut households = HouseholdSystem::new();
-    households.households.push(Household {
-        home_building_id: 0,
-        power_arrears: Default::default(),
-        budget: 300.0,
-        stock: 0.0,
-        member_count: 2,
-        child_count: 0,
-        adult_count: 2,
-        employed_adults: 0,
-        gross_daily_wages: 0.0,
-        shopping_has_car: false,
-        elder_count: 0,
-        consumption_rate: 1.0,
-        stock_days: 0.0,
-        replenishment_state: REPLENISHMENT_NEEDS,
-        cooldown_hours: 0,
-        replenishment_failure_count: 1,
-        reserved_store_building_id: usize::MAX,
-        reserved_amount: 0.0,
-        reserved_total_cost: 0.0,
-        shopping_agent: crate::simulation::economy::agents::AgentHandle::NONE,
-        shopping_timeout_hours_remaining: 0,
-        replenishment_search_cursor: 24,
-        stay_failure_days: 0,
-        unhoused_days_elapsed: 0,
-        replenishment_offset_hours: 0,
-        unemployment_days_elapsed: 0,
-    });
+    let mut household = make_household(0, 2, 300.0, 0.0);
+    household.replenishment_state = REPLENISHMENT_NEEDS;
+    household.supply_store = claimer;
+    households.households.push(household);
 
     let (graph, network) = work_graph_to(6_300.0);
     let mut allocator = BuildingAllocator::new();
     let residential_asset =
-        register_test_asset(&mut allocator, "test", "cursor_res", ZoneClass::Residential);
+        register_test_asset(&mut allocator, "test", "claimer_res", ZoneClass::Residential);
     let commercial_asset =
-        register_test_asset(&mut allocator, "test", "cursor_com", ZoneClass::Commercial);
+        register_test_asset(&mut allocator, "test", "claimer_com", ZoneClass::Commercial);
     allocator.buildings.push(make_building(
         0.0,
         ZoneType::Residential,
@@ -427,11 +415,12 @@ fn replenishment_search_cursor_reaches_next_store_window() {
         } else {
             2_000.0 + i as f32 * 10.0
         };
+        let stock = if i + 1 == claimer { claimer_stock } else { 50.0 };
         allocator.buildings.push(make_building(
             x,
             ZoneType::Commercial,
             &commercial_asset,
-            50.0,
+            stock,
         ));
     }
     allocator.rebuild_zone_index();
@@ -443,93 +432,193 @@ fn replenishment_search_cursor_reaches_next_store_window() {
     agents.current_building[shopper] = 0;
     agents.transit[shopper] = TRANSIT_IN_BUILDING;
     agents.activity[shopper] = 0;
-
-    households.run_household_replenishment(&mut agents, &mut allocator, &network, &graph, 0);
-
-    assert_eq!(
-        households.households[0].replenishment_state,
-        REPLENISHMENT_SHOPPING_TO_STORE
-    );
-    assert_eq!(households.households[0].reserved_store_building_id, 25);
+    (households, allocator, agents, graph, network)
 }
 
+// `ECON-22` bar 5: every restock whose census claimer is stocked and reachable buys there, near
+// or far, whatever stores stand nearer.
 #[test]
-fn replenishment_search_cursor_window_wraps_supplier_index() {
-    let mut households = HouseholdSystem::new();
-    households.households.push(Household {
-        home_building_id: 0,
-        power_arrears: Default::default(),
-        budget: 300.0,
-        stock: 0.0,
-        member_count: 2,
-        child_count: 0,
-        adult_count: 2,
-        employed_adults: 0,
-        gross_daily_wages: 0.0,
-        shopping_has_car: false,
-        elder_count: 0,
-        consumption_rate: 1.0,
-        stock_days: 0.0,
-        replenishment_state: REPLENISHMENT_NEEDS,
-        cooldown_hours: 0,
-        replenishment_failure_count: 2,
-        reserved_store_building_id: usize::MAX,
-        reserved_amount: 0.0,
-        reserved_total_cost: 0.0,
-        shopping_agent: crate::simulation::economy::agents::AgentHandle::NONE,
-        shopping_timeout_hours_remaining: 0,
-        replenishment_search_cursor: 390,
-        stay_failure_days: 0,
-        unhoused_days_elapsed: 0,
-        replenishment_offset_hours: 0,
-        unemployment_days_elapsed: 0,
-    });
+fn restock_buys_at_a_stocked_reachable_claimer() {
+    for claimer in [1, 13, 24, 25, 26, 200, 409] {
+        let (mut households, mut allocator, mut agents, graph, network) =
+            claimer_town(claimer, 50.0);
+        households.run_household_replenishment(&mut agents, &mut allocator, &network, &graph, 0);
+        let household = &households.households[0];
+        assert_eq!(
+            household.replenishment_state, REPLENISHMENT_SHOPPING_TO_STORE,
+            "claimer {claimer}"
+        );
+        assert_eq!(
+            household.reserved_store_building_id, claimer,
+            "claimer {claimer}"
+        );
+    }
+}
 
-    let (graph, network) = work_graph_to(4_300.0);
+// A claimer sold out, or none, leaves the search for the quickest store (`ECON-22` part S).
+#[test]
+fn restock_without_a_stocked_claimer_searches_quickest_first() {
+    for claimer in [25, usize::MAX] {
+        let (mut households, mut allocator, mut agents, graph, network) =
+            claimer_town(claimer, 0.0);
+        households.run_household_replenishment(&mut agents, &mut allocator, &network, &graph, 0);
+        let household = &households.households[0];
+        assert_eq!(
+            household.replenishment_state,
+            REPLENISHMENT_SHOPPING_TO_STORE
+        );
+        assert_eq!(household.reserved_store_building_id, 1, "claimer {claimer}");
+    }
+}
+
+// A T of three roads at different speeds: the street along x from -100 m to 4,500 m, 50 m/s
+// west of the junction at x = 1,500 m and 20 m/s east of it, and a 12 m/s branch north from the
+// junction to z = 3,500 m. Homes on every road, stores in several 512 m rings around each,
+// one pair at one spot (a tie) and three sold out. Returns the town and its homes.
+fn quickest_store_town() -> (
+    HouseholdSystem,
+    BuildingAllocator,
+    RegionGraph,
+    TransitNetwork,
+    Vec<usize>,
+) {
+    let mut graph = RegionGraph::new();
+    let west = graph.add_node(Vector3::new(-100.0, 0.0, 0.0), NodeType::Junction);
+    let junction = graph.add_node(Vector3::new(1_500.0, 0.0, 0.0), NodeType::Junction);
+    let east = graph.add_node(Vector3::new(4_500.0, 0.0, 0.0), NodeType::Junction);
+    let north = graph.add_node(Vector3::new(1_500.0, 0.0, 3_500.0), NodeType::Junction);
+    graph.add_edge(make_road_edge(west, junction, -100.0, 1_500.0));
+    let mut edge = make_road_edge(junction, east, 1_500.0, 4_500.0);
+    edge.speed_limit = 20.0;
+    graph.add_edge(edge);
+    let mut edge = make_road_edge(junction, north, 0.0, 3_500.0);
+    edge.speed_limit = 12.0;
+    edge.geometry = vec![Vector3::new(1_500.0, 0.0, 0.0), Vector3::new(1_500.0, 0.0, 3_500.0)];
+    edge.physical_geometry = edge.geometry.clone();
+    graph.add_edge(edge);
+    graph.rebuild_adjacency_list();
+    let mut network = TransitNetwork::new();
+    network.lane_system.rebuild(&mut graph);
+    network.cch_graph = CchGraph::build(&graph);
+
     let mut allocator = BuildingAllocator::new();
-    let residential_asset = register_test_asset(
-        &mut allocator,
-        "test",
-        "cursor_wrap_res",
-        ZoneClass::Residential,
-    );
-    let commercial_asset = register_test_asset(
-        &mut allocator,
-        "test",
-        "cursor_wrap_com",
-        ZoneClass::Commercial,
-    );
-    allocator.buildings.push(make_building(
-        0.0,
-        ZoneType::Residential,
-        &residential_asset,
-        0.0,
-    ));
-    for i in 0..400 {
-        allocator.buildings.push(make_building(
-            20.0 + i as f32 * 10.0,
-            ZoneType::Commercial,
-            &commercial_asset,
-            50.0,
-        ));
+    let residential =
+        register_test_asset(&mut allocator, "test", "quickest_res", ZoneClass::Residential);
+    let commercial =
+        register_test_asset(&mut allocator, "test", "quickest_com", ZoneClass::Commercial);
+    // (edge, position along it, zone, stock)
+    let mut sites = Vec::new();
+    for (edge, x) in [(0, 0.0), (0, 1_400.0), (1, 2_800.0), (1, 4_300.0)] {
+        sites.push((edge, x, ZoneType::Residential, 0.0));
+    }
+    for z in [800.0, 3_200.0] {
+        sites.push((2, z, ZoneType::Residential, 0.0));
+    }
+    for (x, stock) in [(-50.0, 50.0), (300.0, 50.0), (700.0, 0.0), (1_450.0, 50.0)] {
+        sites.push((0, x, ZoneType::Commercial, stock));
+    }
+    for (x, stock) in [
+        (1_600.0, 50.0),
+        (2_100.0, 50.0),
+        (2_100.0, 50.0),
+        (2_600.0, 0.0),
+        (3_100.0, 50.0),
+        (3_600.0, 50.0),
+        (4_100.0, 50.0),
+        (4_400.0, 50.0),
+    ] {
+        sites.push((1, x, ZoneType::Commercial, stock));
+    }
+    for (z, stock) in [
+        (200.0, 50.0),
+        (600.0, 50.0),
+        (1_100.0, 0.0),
+        (1_700.0, 50.0),
+        (2_400.0, 50.0),
+        (3_000.0, 50.0),
+        (3_400.0, 50.0),
+    ] {
+        sites.push((2, z, ZoneType::Commercial, stock));
+    }
+    let mut homes = Vec::new();
+    for (edge, along, zone, stock) in sites {
+        let asset = if zone == ZoneType::Residential { &residential } else { &commercial };
+        let mut building = make_building(along, zone, asset, stock);
+        building.edge_idx = edge;
+        if edge == 2 {
+            building.center_x = 1_500.0;
+            building.center_y = along;
+            building.facing_dir = Vector2::new(1.0, 0.0);
+        }
+        if zone == ZoneType::Residential {
+            homes.push(allocator.buildings.len());
+        }
+        allocator.buildings.push(building);
     }
     allocator.rebuild_zone_index();
     allocator.rebuild_entrance_cache(&graph, &network.lane_system);
+    (HouseholdSystem::new(), allocator, graph, network, homes)
+}
 
-    let mut agents = AgentSystem::new();
-    let shopper = agents.spawn_housed_agent(0, 0.0, 0.0);
-    agents.assign_household_id(shopper, 0);
-    agents.current_building[shopper] = 0;
-    agents.transit[shopper] = TRANSIT_IN_BUILDING;
-    agents.activity[shopper] = 0;
-
-    households.run_household_replenishment(&mut agents, &mut allocator, &network, &graph, 0);
-
-    assert_eq!(
-        households.households[0].replenishment_state,
-        REPLENISHMENT_SHOPPING_TO_STORE
-    );
-    assert_eq!(households.households[0].reserved_store_building_id, 1);
+// `ECON-22` part S step 2, in both modes: the stores the ring scan keeps equal a ranking of every
+// stocked store by the same trip estimate, ties to the lower building index, among those whose
+// round trip is feasible; and the straight-line bound spares estimates.
+#[test]
+fn quickest_store_scan_matches_a_ranking_of_every_stocked_store() {
+    use super::super::destinations::store_sells_supplies;
+    use super::super::replenishment::shopping_route_is_feasible;
+    use crate::simulation::economy::agents::tick::estimate_building_origin_trip_seconds;
+    let (mut households, mut allocator, graph, network, homes) = quickest_store_town();
+    let catalog = load_runtime_economy_catalog().expect("runtime economy catalog");
+    let supplies = household_supply_resource_runtime_id(&catalog);
+    let count = std::sync::atomic::AtomicU32::new(0);
+    let stocked: Vec<usize> = (0..allocator.buildings.len())
+        .filter(|&idx| store_sells_supplies(&catalog, &allocator.buildings[idx], supplies))
+        .collect();
+    assert_eq!(stocked.len(), 16);
+    let (mut estimates, mut far_kept, mut branch_kept) = (0, 0, 0);
+    for &home in &homes {
+        for has_car in [false, true] {
+            let mut ranked: Vec<(u16, usize)> = stocked
+                .iter()
+                .filter_map(|&store| {
+                    let seconds = estimate_building_origin_trip_seconds(
+                        home, store, has_car, &allocator, &network, &graph, &count, None,
+                    )?;
+                    shopping_route_is_feasible(
+                        home, store, has_car, &allocator, &network, &graph, &count,
+                    )
+                    .then_some((seconds, store))
+                })
+                .collect();
+            ranked.sort_unstable();
+            let oracle: Vec<usize> = ranked.iter().take(4).map(|&(_, store)| store).collect();
+            let (kept, used) =
+                households.quickest_stores_for_test(home, has_car, &mut allocator, &network, &graph);
+            assert_eq!(kept, oracle, "home {home} car {has_car}: ranked {ranked:?}");
+            estimates += used;
+            let centre = |idx: usize| {
+                let building = &allocator.buildings[idx];
+                (building.center_x, building.center_y)
+            };
+            let (hx, hy) = centre(home);
+            far_kept += kept
+                .iter()
+                .filter(|&&store| {
+                    let (x, y) = centre(store);
+                    (x - hx).hypot(y - hy) > 1_024.0
+                })
+                .count();
+            branch_kept += kept
+                .iter()
+                .filter(|&&store| allocator.buildings[store].edge_idx == 2)
+                .count();
+        }
+    }
+    // The scene reaches past two rings and onto the branch, and the bound spares estimates.
+    assert!(far_kept > 0 && branch_kept > 0, "far {far_kept} branch {branch_kept}");
+    let all = (homes.len() * 2 * stocked.len()) as u32;
+    assert!(estimates < all, "{estimates} estimates of {all}");
 }
 
 #[test]
@@ -556,7 +645,7 @@ fn unreachable_store_does_not_reserve_household_supplies() {
         reserved_total_cost: 0.0,
         shopping_agent: crate::simulation::economy::agents::AgentHandle::NONE,
         shopping_timeout_hours_remaining: 0,
-        replenishment_search_cursor: 0,
+        supply_store: usize::MAX,
         stay_failure_days: 0,
         unhoused_days_elapsed: 0,
         replenishment_offset_hours: 0,
@@ -631,7 +720,7 @@ fn deserted_store_cannot_sell_household_supplies() {
         reserved_total_cost: 0.0,
         shopping_agent: crate::simulation::economy::agents::AgentHandle::NONE,
         shopping_timeout_hours_remaining: 0,
-        replenishment_search_cursor: 0,
+        supply_store: usize::MAX,
         stay_failure_days: 0,
         unhoused_days_elapsed: 0,
         replenishment_offset_hours: 0,
@@ -690,7 +779,7 @@ fn repeated_replenishment_failures_become_terminal_shortage() {
         reserved_total_cost: 0.0,
         shopping_agent: crate::simulation::economy::agents::AgentHandle::NONE,
         shopping_timeout_hours_remaining: 0,
-        replenishment_search_cursor: 0,
+        supply_store: usize::MAX,
         stay_failure_days: 0,
         unhoused_days_elapsed: 0,
         replenishment_offset_hours: 0,
@@ -732,7 +821,7 @@ fn household_waits_without_reservation_when_no_member_is_home() {
         reserved_total_cost: 0.0,
         shopping_agent: crate::simulation::economy::agents::AgentHandle::NONE,
         shopping_timeout_hours_remaining: 0,
-        replenishment_search_cursor: 0,
+        supply_store: usize::MAX,
         stay_failure_days: 0,
         unhoused_days_elapsed: 0,
         replenishment_offset_hours: 0,
@@ -791,7 +880,7 @@ fn canceled_shopping_to_store_restores_reserved_store_inventory() {
         reserved_total_cost: 10.0,
         shopping_agent: crate::simulation::economy::agents::AgentHandle::NONE,
         shopping_timeout_hours_remaining: 8,
-        replenishment_search_cursor: 0,
+        supply_store: usize::MAX,
         stay_failure_days: 0,
         unhoused_days_elapsed: 0,
         replenishment_offset_hours: 0,
@@ -893,7 +982,7 @@ fn shopping_timeout_restores_pre_pickup_reservation() {
         reserved_total_cost: 10.0,
         shopping_agent: crate::simulation::economy::agents::AgentHandle::NONE,
         shopping_timeout_hours_remaining: 1,
-        replenishment_search_cursor: 0,
+        supply_store: usize::MAX,
         stay_failure_days: 0,
         unhoused_days_elapsed: 0,
         replenishment_offset_hours: 0,
@@ -947,7 +1036,7 @@ fn invalidating_home_restores_pre_pickup_store_reservation() {
         reserved_total_cost: 10.0,
         shopping_agent: crate::simulation::economy::agents::AgentHandle::NONE,
         shopping_timeout_hours_remaining: 8,
-        replenishment_search_cursor: 0,
+        supply_store: usize::MAX,
         stay_failure_days: 0,
         unhoused_days_elapsed: 0,
         replenishment_offset_hours: 0,
@@ -1010,7 +1099,7 @@ fn terminal_replenishment_shortage_retries_on_normal_cadence() {
         reserved_total_cost: 0.0,
         shopping_agent: crate::simulation::economy::agents::AgentHandle::NONE,
         shopping_timeout_hours_remaining: 0,
-        replenishment_search_cursor: 0,
+        supply_store: usize::MAX,
         stay_failure_days: 0,
         unhoused_days_elapsed: 0,
         replenishment_offset_hours: 0,
@@ -1056,7 +1145,7 @@ fn store_losing_household_supply_profile_before_pickup_restores_reservation() {
         reserved_total_cost: 10.0,
         shopping_agent: crate::simulation::economy::agents::AgentHandle::NONE,
         shopping_timeout_hours_remaining: 8,
-        replenishment_search_cursor: 0,
+        supply_store: usize::MAX,
         stay_failure_days: 0,
         unhoused_days_elapsed: 0,
         replenishment_offset_hours: 0,
@@ -1123,7 +1212,7 @@ fn low_stock_household_can_buy_affordable_partial_restock() {
         reserved_total_cost: 0.0,
         shopping_agent: crate::simulation::economy::agents::AgentHandle::NONE,
         shopping_timeout_hours_remaining: 0,
-        replenishment_search_cursor: 0,
+        supply_store: usize::MAX,
         stay_failure_days: 0,
         unhoused_days_elapsed: 0,
         replenishment_offset_hours: 0,
@@ -1589,4 +1678,222 @@ fn a_move_before_the_departure_cancels_the_unstarted_trip_and_refunds_it() {
     assert_eq!(household.budget, budget + reserved);
     assert_eq!(agents.home_building[0], 2);
     assert!(!agents.departure_held(0), "the shopper is free again");
+}
+
+// `ECON-37`: the household waits for its car exactly when the supplies are home sooner by it.
+#[test]
+fn a_household_waits_for_its_car_only_when_the_supplies_are_home_sooner() {
+    use crate::simulation::economy::households::replenishment::{
+        CAR_NO_BAY, CAR_NO_STORE, CAR_WAITS, CAR_WALKS, car_wait_outcome,
+    };
+    // 600 s of waiting and 300 s by car beat 900 s on foot: 1,200 < 1,800 s.
+    assert_eq!(car_wait_outcome(600.0, Some(900.0), || Ok(300.0)), CAR_WAITS);
+    // Equal times walk: the comparison is strict.
+    assert_eq!(car_wait_outcome(600.0, Some(900.0), || Ok(600.0)), CAR_WALKS);
+    // A wait as long as the round trip on foot walks without timing the car.
+    let untimed = || -> Result<f32, usize> { panic!("the car was timed") };
+    assert_eq!(car_wait_outcome(1_800.0, Some(900.0), untimed), CAR_WALKS);
+    // No store on foot is an endless walk: any timed car wins.
+    assert_eq!(car_wait_outcome(30_000.0, Some(f32::INFINITY), || Ok(300.0)), CAR_WAITS);
+    // An untimed walk walks, as today; so does a car with no bay at home or no store.
+    assert_eq!(car_wait_outcome(600.0, None, untimed), CAR_WALKS);
+    assert_eq!(car_wait_outcome(600.0, Some(900.0), || Err(CAR_NO_BAY)), CAR_NO_BAY);
+    assert_eq!(car_wait_outcome(600.0, Some(900.0), || Err(CAR_NO_STORE)), CAR_NO_STORE);
+}
+
+// A household whose shopper (agent 0) is at home while the other member, `driver`, has the car
+// on shift at the store's building `store_x` metres down the road.
+struct CarAwayWorld {
+    households: HouseholdSystem,
+    allocator: BuildingAllocator,
+    agents: AgentSystem,
+    network: TransitNetwork,
+    graph: RegionGraph,
+    parking: crate::simulation::parking::ParkingSystem,
+    car: Handle<crate::simulation::parking::Vehicle>,
+    driver: usize,
+    home_bay: Handle<crate::simulation::parking::Place>,
+    // An hour of the driver's shift, at the household's check offset.
+    hour: u32,
+}
+
+fn car_away_world(store_x: f32) -> CarAwayWorld {
+    use crate::simulation::economy::agents::tick::{ResidentMobility, car_return_minutes};
+    use crate::simulation::parking::{Bay, ParkingSystem, PlaceSource};
+    let mut household = make_household(0, 2, 30.0, 2.0);
+    household.replenishment_state = REPLENISHMENT_NEEDS;
+    let (mut households, mut allocator, mut agents, network, graph) =
+        setup_replenishment_world(household, "car_wait_res", "car_wait_store", 50.0, store_x);
+    let driver = agents.spawn_housed_agent(0, 0.0, 0.0);
+    agents.assign_household_id(driver, 0);
+
+    allocator.building_handles.register_appended(allocator.buildings.len());
+    let mut parking = ParkingSystem::default();
+    for b in 0..2 {
+        let e = &allocator.entrances[b];
+        let pos = e.door_pos + Vector2::new(5.0, 0.0);
+        parking.add_place(
+            PlaceSource::Building { building: allocator.building_handles.handle(b).to_bits(), anchor: 0 },
+            Bay {
+                identity: [0, b as u64],
+                position: [pos.x, 0.0, pos.y],
+                path: [[e.curb_pos.x, e.curb_pos.y], [pos.x, e.curb_pos.y], [pos.x, pos.y + 3.0], [pos.x, pos.y]],
+                heading: 0.0,
+                width: 2.5,
+                length: 5.0,
+            },
+        );
+    }
+    parking.rebuild_candidates(&[0, 1], &allocator, &network, &graph, None);
+    let (home, store) = (
+        allocator.building_handles.handle(0).to_bits(),
+        allocator.building_handles.handle(1).to_bits(),
+    );
+    let car = parking.assign_household(0, crate::simulation::zoning::profiles::ZoneDensity::Low, [0.0, 0.0]);
+    parking.park_new_car(car, home);
+    parking.seed_fixture_car(car, home);
+    let home_bay = parking.vehicle_place(car).unwrap();
+    for member in [0, driver] {
+        agents.parking_trip[member].vehicle = car;
+    }
+    // The driver took the car to work at the store's building and is on shift there.
+    let handle = agents.agent_handle(driver);
+    let work_bay = parking.first_free_candidate(store).unwrap().place;
+    assert!(parking.reserve_trip(car, handle, work_bay));
+    parking.set_moving(car, true);
+    parking.release(car);
+    assert!(parking.occupy(car, work_bay));
+    parking.set_moving(car, false);
+    agents.current_building[driver] = 1;
+    agents.activity[driver] = crate::simulation::economy::agents::ACTIVITY_WORK;
+    agents.work_building[driver] = 1;
+    agents.schedule_seed[driver] = 7;
+    agents.cached_commute_minutes[driver] = 20;
+    agents.cached_schedule_work_building[driver] = 1;
+    agents.cached_work_profile_index[driver] = 0;
+    assert!(ResidentMobility::for_agent(&parking, &agents, 0).car_away());
+
+    let tuning = load_runtime_economy_tuning().unwrap();
+    let catalog = load_runtime_economy_catalog().unwrap();
+    let hour = (0..24u32)
+        .find(|h| {
+            let minute = (h * 60) as u16;
+            car_return_minutes(&agents, &parking, car, &allocator, &tuning.operational_clock, &catalog, minute)
+                .is_ok_and(|wait| wait > 60)
+        })
+        .expect("an hour of the shift");
+    households.households[0].replenishment_offset_hours = hour as u16;
+    CarAwayWorld { households, allocator, agents, network, graph, parking, car, driver, home_bay, hour }
+}
+
+impl CarAwayWorld {
+    fn restock(&mut self, hour: u32) {
+        self.households.run_household_replenishment_with_parking(
+            &mut self.agents, &mut self.allocator, &self.network, &self.graph, hour, Some(&self.parking),
+        );
+    }
+
+    // The unsaved counters of one car-away dispatch that ended in `outcome`.
+    fn one_dispatch(outcome: usize) -> [u64; crate::simulation::economy::households::replenishment::CAR_WAIT_COUNTS] {
+        let mut counts = [0; crate::simulation::economy::households::replenishment::CAR_WAIT_COUNTS];
+        counts[0] = 1;
+        counts[outcome] = 1;
+        counts
+    }
+}
+
+// `ECON-37`: `wait`, `drive` and `walk` are one unit, the clock seconds `TimeSystem` advances by.
+#[test]
+fn the_wait_the_drive_and_the_walk_are_all_clock_seconds() {
+    use crate::simulation::core::time::{MINUTES_PER_DAY, TimeSystem};
+    use crate::config::AGENT_WALK_SPEED_MS;
+    use crate::simulation::economy::agents::tick::{ResidentMobility, car_return_minutes};
+    use crate::simulation::economy::households::replenishment::car_away_wait_seconds;
+    const STORE_X: f32 = 2_500.0;
+    let world = car_away_world(STORE_X);
+    let (agents, parking, allocator) = (&world.agents, &world.parking, &world.allocator);
+    let mut clock = load_runtime_economy_tuning().unwrap().operational_clock.clone();
+    let catalog = load_runtime_economy_catalog().unwrap();
+    let minute = (world.hour * 60) as u16;
+    let shopper = ResidentMobility::for_agent(parking, agents, 0);
+    let pathfinds = std::sync::atomic::AtomicU32::new(0);
+    let seconds = |mobility: &ResidentMobility<'_>| {
+        f32::from(
+            mobility
+                .seconds(0, 1, allocator, &world.network, &world.graph, &pathfinds)
+                .expect("a trip to the store"),
+        )
+    };
+
+    // The trips: 2.5 km at walking speed, and far quicker by the car assumed at home.
+    let walk = seconds(&shopper);
+    let line = STORE_X / AGENT_WALK_SPEED_MS;
+    assert!(walk >= line * 0.95 && walk <= line * 1.1, "walk {walk} s, line {line} s");
+    let drive = seconds(&ResidentMobility::assumed_at_home(parking, agents, 0, 0, allocator).unwrap());
+    assert!(drive > STORE_X / 40.0 && drive < walk / 2.0, "drive {drive} s, walk {walk} s");
+
+    // The wait: a clock run on by that many seconds stands at the driver's return, whatever the
+    // length of the day; the trips do not depend on it.
+    let due = car_return_minutes(agents, parking, world.car, allocator, &clock, &catalog, minute).unwrap();
+    for seconds_per_day in [clock.seconds_per_day, 2_880.0, 86_400.0] {
+        clock.seconds_per_day = seconds_per_day;
+        let wait = car_away_wait_seconds(
+            Some(shopper), agents, allocator, &clock, &catalog, minute, &mut Default::default(),
+        )
+        .expect("a return estimate");
+        let mut time = TimeSystem::new();
+        time.seconds_per_day = seconds_per_day;
+        time.speed_multiplier = 1.0;
+        time.minute_of_day = minute;
+        time.time_elapsed = 0.0;
+        // Half a minute more, so rounding cannot leave the clock short of the minute.
+        time.process_delta(f64::from(wait) + 0.5 * time.seconds_per_minute());
+        assert_eq!(u32::from(time.minute_of_day), (u32::from(minute) + due) % u32::from(MINUTES_PER_DAY));
+    }
+}
+
+// `ECON-37` at the dispatch: the store is 2.5 km away. The household waits, reserving nothing
+// and counting no failure; once the car is back the ordinary dispatch sends the shopper, who
+// may now take the car.
+#[test]
+fn a_household_waits_for_its_car_at_the_dispatch_and_shops_once_it_is_back() {
+    use crate::simulation::economy::agents::tick::ResidentMobility;
+    use crate::simulation::economy::households::replenishment::CAR_WAITS;
+    let mut world = car_away_world(2_500.0);
+    let budget = world.households.households[0].budget;
+    world.restock(world.hour);
+    let h = &world.households.households[0];
+    assert_eq!(h.replenishment_state, REPLENISHMENT_WAITING_FOR_SHOPPER);
+    assert_eq!((h.budget, h.replenishment_failure_count, h.cooldown_hours), (budget, 0, 0));
+    assert_eq!(h.reserved_store_building_id, usize::MAX);
+    let counts = CarAwayWorld::one_dispatch(CAR_WAITS);
+    assert_eq!(world.households.car_wait_work, counts);
+
+    // The car is back home: the next hour's dispatch is the ordinary one, by car.
+    let (car, home_bay, driver) = (world.car, world.home_bay, world.agents.agent_handle(world.driver));
+    let parking = &mut world.parking;
+    assert!(parking.reserve_trip(car, driver, home_bay));
+    parking.set_moving(car, true);
+    parking.release(car);
+    assert!(parking.occupy(car, home_bay));
+    parking.set_moving(car, false);
+    parking.finish_outing(car, driver);
+    assert!(ResidentMobility::for_agent(&world.parking, &world.agents, 0).eligible);
+    world.restock(world.hour + 1);
+    let h = &world.households.households[0];
+    assert_eq!(h.replenishment_state, REPLENISHMENT_SHOPPING_TO_STORE);
+    assert_eq!(h.reserved_store_building_id, 1);
+    assert_eq!(world.households.car_wait_work, counts, "no car-away dispatch");
+}
+
+// `ECON-37` at the dispatch: a store 100 m away is not worth the wait, so the shopper walks now.
+#[test]
+fn a_household_with_its_car_out_walks_to_a_near_store_at_once() {
+    use crate::simulation::economy::households::replenishment::CAR_WALKS;
+    let mut world = car_away_world(100.0);
+    world.restock(world.hour);
+    let h = &world.households.households[0];
+    assert_eq!(h.replenishment_state, REPLENISHMENT_SHOPPING_TO_STORE);
+    assert_eq!(h.reserved_store_building_id, 1);
+    assert_eq!(world.households.car_wait_work, CarAwayWorld::one_dispatch(CAR_WALKS));
 }

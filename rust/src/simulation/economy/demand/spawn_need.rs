@@ -145,7 +145,7 @@ pub(super) struct OutputMarket<'a> {
 }
 
 impl OutputMarket<'_> {
-    fn unmet_units(&self, resource: ResourceRuntimeId) -> f32 {
+    pub(super) fn unmet_units(&self, resource: ResourceRuntimeId) -> f32 {
         let released = self.replaced.map_or(0.0, |(profile, scale)| {
             profile
                 .output_port(resource)
@@ -361,7 +361,7 @@ impl OutputAbsorptionContext {
             .unwrap_or(0.0)
     }
 
-    fn consumer_demand(&self, resource_runtime_id: ResourceRuntimeId) -> f32 {
+    pub(super) fn consumer_demand(&self, resource_runtime_id: ResourceRuntimeId) -> f32 {
         self.demand_units_by_resource
             .get(resource_runtime_id as usize)
             .copied()
@@ -433,6 +433,24 @@ impl StoreSizes {
                 .iter()
                 .filter(|size| size.resource == this.resource && size.units > this.units)
                 .count() as u32
+        })
+    }
+
+    /// The units a contest proof's quote of a `profile` store must reach at full crew
+    /// (`ECON-32`, `ECON-36`): [`STORE_FILL_SHARE`] of its daily volume when its good has
+    /// stores of several sizes, else 0 (any quote above zero). O(sizes).
+    pub(super) fn contest_fill_units(&self, profile: u16) -> f32 {
+        self.size(profile).map_or(0.0, |this| {
+            let sizes = self
+                .sizes
+                .iter()
+                .filter(|size| size.resource == this.resource)
+                .count();
+            if sizes > 1 {
+                STORE_FILL_SHARE * this.units
+            } else {
+                0.0
+            }
         })
     }
 
@@ -666,7 +684,7 @@ pub(super) fn replacement_market_covers_operation(
             ) / f64::from(output)
         },
     );
-    supply.fund(profile, prices, costs, capital)
+    supply.fund(profile, prices, costs, capital, market)
 }
 
 /// Evaluates one candidate against source-specific finite quotes without committing its claims.
@@ -681,7 +699,7 @@ pub(super) fn project_covers_operation(
 ) -> bool {
     let capital = supply.startup_capital(profile, catalog, prices);
     project_operation_costs(profile, catalog, market, prices, exports, 0, supply)
-        .is_some_and(|costs| supply.fund(profile, prices, costs, capital))
+        .is_some_and(|costs| supply.fund(profile, prices, costs, capital, market))
 }
 
 // A planned operation's crew at `activity`, as its census will fund it: a sales store's
@@ -718,7 +736,7 @@ fn project_operation_costs(
     } else {
         1.0
     };
-    if let Some(customers) = supply.customers(profile, share, prices, exports) {
+    if let Some(customers) = supply.customers(profile, share, prices, exports, market) {
         let activity = customers.activity * share;
         let workers = project_crew(profile, activity);
         let workers = workers.max(minimum_workers).min(crew_cap);
@@ -929,7 +947,8 @@ pub(super) fn constructing_area_covers_operation(
         });
         return false;
     }
-    let costs = if let Some(customers) = supply.customers(profile, area, prices, exports) {
+    let costs = if let Some(customers) = supply.customers(profile, area, prices, exports, market)
+    {
         let workers = (workers as f32 * customers.activity).ceil() as u32;
         let plan = OperationPlan {
             workers,
@@ -996,7 +1015,7 @@ pub(super) fn constructing_area_covers_operation(
             ) / f64::from(units)
         },
     );
-    supply.fund(profile, prices, costs, capital)
+    supply.fund(profile, prices, costs, capital, market)
 }
 
 fn industrial_operation_for_plan(

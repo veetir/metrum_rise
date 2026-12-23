@@ -25,7 +25,7 @@ mod starter_ledger;
 
 /// Closed-chain jobs per 1,000 residents for the shipped profiles. Update it deliberately when
 /// a tuning change moves the figure; `ECON-14` is expected to.
-const CLOSED_CHAIN_JOBS_PER_1000_RESIDENTS: f64 = 144.50;
+const CLOSED_CHAIN_JOBS_PER_1000_RESIDENTS: f64 = 144.65;
 
 /// Privately run profiles whose payroll must be covered by sales.
 fn is_business(kind: EconomyProfileRuntimeKind) -> bool {
@@ -206,6 +206,8 @@ fn loss_making_profiles(
         .collect()
 }
 
+const MAX_CHAIN_DEPTH: usize = 64;
+
 /// Jobs needed to supply `units_per_day` of `resource` through local producers, upstream
 /// included. Area-staffed producers use their reference-scale density (20 ha grain farms).
 /// Farm subdivision matters: this excludes both the small-field floor and large-field ceiling,
@@ -216,9 +218,15 @@ fn jobs_to_supply(
     units_per_day: f64,
     depth: usize,
 ) -> f64 {
+    // A chain may loop back through upkeep (steel mill -> machinery -> steel); each lap shrinks
+    // the demand geometrically, so the sum stops once a lap is below a millionth of a kg. A
+    // loop that does not shrink runs into the depth cap instead.
+    if units_per_day < 1e-9 {
+        return 0.0;
+    }
     assert!(
-        depth <= catalog.all_profiles().len(),
-        "supply chain for '{}' is cyclic",
+        depth <= MAX_CHAIN_DEPTH,
+        "supply chain for '{}' does not converge",
         resource_name(catalog, resource)
     );
     let Some(producer) = local_producer(catalog, resource) else {
@@ -310,4 +318,21 @@ fn closed_chain_jobs_per_thousand_residents_matches_recorded_baseline() {
         "closed chain gives {jobs:.2} jobs per 1,000 residents; recorded baseline is \
          {CLOSED_CHAIN_JOBS_PER_1000_RESIDENTS}"
     );
+}
+
+/// Tax and power the paper balance leaves out, per plant and day (design table of `ECON-35`).
+const PLANT_OVERHEAD_CURRENCY_PER_DAY: f64 = 100.0;
+
+#[test]
+fn electronics_plant_is_solvent_at_top_wage_on_imported_inputs() {
+    let catalog = load_runtime_economy_catalog().unwrap();
+    let tuning = load_runtime_economy_tuning().unwrap();
+    let plant = catalog.profile_for_id("electronics_plant_basic").unwrap();
+    let balance = DailyBalance::at_full_staffing(plant, &catalog, &tuning, 1.0);
+    let margin = balance.profit() - PLANT_OVERHEAD_CURRENCY_PER_DAY;
+    println!(
+        "electronics_plant_basic: revenue {:.1} - wages {:.1} - inputs {:.1} - overhead {:.1} = {margin:.1}/day",
+        balance.revenue, balance.wages, balance.input_cost, PLANT_OVERHEAD_CURRENCY_PER_DAY
+    );
+    assert!(margin >= 250.0, "paper margin {margin:.1}/day is below 250");
 }

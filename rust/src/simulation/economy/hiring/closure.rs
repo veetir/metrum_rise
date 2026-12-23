@@ -941,16 +941,28 @@ impl JobFunding {
                             .iter()
                             .position(|output| output.resource_runtime_id == resource)
                             .unwrap();
-                        let household = (quotas[port].max(0.0) as f32).min(full);
-                        let sales = self.business.sales(
-                            index,
-                            resource,
-                            f64::from((full - household).max(0.0)),
-                        );
+                        let household = household_units(quotas[port], full);
+                        let offered = f64::from((full - household).max(0.0));
+                        // A business service has no routed account (`ECON-41`): an office sells
+                        // its capacity share of the staffed need.
+                        let (units, revenue) = if profile.kind
+                            == EconomyProfileRuntimeKind::ServiceStore
+                            && catalog.business_service(resource)
+                        {
+                            let capacity = f64::from(
+                                profile.net_output_units_per_day(&profile.outputs[port]) * area,
+                            );
+                            let units = offered
+                                .min(capacity * aggregate_business_share(&self.market, resource));
+                            (units, units * f64::from(profile.unit_price_currency))
+                        } else {
+                            let sales = self.business.sales(index, resource, offered);
+                            (sales.units, sales.revenue)
+                        };
                         (
-                            household + sales.units as f32,
+                            household + units as f32,
                             f64::from(household) * f64::from(profile.unit_price_currency)
-                                + sales.revenue,
+                                + revenue,
                         )
                     };
                     let mut old_revenue = 0.0_f64;
@@ -968,7 +980,7 @@ impl JobFunding {
                         revenue +=
                             goods + f64::from(units - local) * f64::from(export_price(resource));
                         let (quota, full_goods) = actual_local(resource, full);
-                        let share = if full > 0.0 { quota / full } else { 0.0 };
+                        let share = output_share(quota, full);
                         demand_activity = demand_activity.max(share);
                         if profile.input_port(resource).is_none() {
                             let old_price = f64::from(profile.unit_price_currency)

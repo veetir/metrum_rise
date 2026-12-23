@@ -11,6 +11,7 @@ use super::fiscal::{CityFiscalPolicy, daily_property_tax};
 use super::households::{
     Household, local_utility_service_costs, operation_crew, output_area_scale_for_building,
     physical_worker_capacity_for_profile, service_funded_worker_capacity,
+    service_need_units_per_day,
 };
 use super::logistics::{
     RecurringSupply, ShipmentSystem, building_outputs_can_export_to_owa, freight_goods_multiplier,
@@ -25,6 +26,8 @@ use crate::simulation::network::{TransitNetwork, graph::RegionGraph};
 
 const MARKET_CHUNK: usize = 256;
 
+mod claim_rounds;
+pub(crate) use claim_rounds::contest_rings;
 mod closure;
 mod household_claims;
 mod import_memo;
@@ -123,6 +126,8 @@ pub(crate) struct JobFunding {
     customer_units: Vec<f64>,
     // Exact quote/outcome prefixes, retained only across matching budget/access/request inputs.
     household_quotes: household_claims::HouseholdQuotes,
+    // Each store's stage between the household-claim passes (`ECON-22`).
+    claim_rounds: claim_rounds::ClaimRounds,
     // Staffed output already promised to households, excluded from business input offers.
     household_production: Vec<f64>,
     // Stable counting-sort scratch: authored supplier phases, then live building index.
@@ -262,6 +267,18 @@ impl JobFunding {
     #[cfg(test)]
     pub(crate) fn market_rows_for_test(&self) -> usize {
         self.market_rows
+    }
+
+    /// The census's market row of `resource`: `[full output capacity, staffed need]` a day.
+    #[cfg(test)]
+    pub(crate) fn market_for_test(&self, resource: u16) -> [f64; 2] {
+        self.market[resource as usize]
+    }
+
+    /// The activity ceiling the latest census's joint proof left building `index`.
+    #[cfg(test)]
+    pub(crate) fn closure_activity_for_test(&self, index: usize) -> f32 {
+        self.closure_activity[index]
     }
 
     /// Checks exact production totals and original buyer membership after funding closure.
@@ -482,7 +499,8 @@ fn input_demand_scale(
     super::households::funded_input_demand_scale(building, profile, activity)
 }
 
-fn live(building: &Building) -> bool {
+/// Whether `building` takes part in the economy: not broken, not deserted, built and on a road.
+pub(crate) fn live(building: &Building) -> bool {
     !building.broken
         && !building.economy_broken
         && !building.is_deserted
@@ -1020,30 +1038,32 @@ fn reserve_service_inputs(
 
 // Keep the full reachable net-output reservation through staffing searches. A rejected
 // operation releases every family claim; a cheaper local-input retry can reuse accepted quotas.
+// Each port claims `asked` units from the households in chunk rings `rings` (`ECON-22`).
 #[allow(clippy::too_many_arguments)]
 fn reserve_consumer_outputs(
     customers: &mut super::customers::ConsumerMarket,
     units: &mut [f64],
+    asked: &[f64],
+    rings: (u32, Option<u32>),
     index: usize,
-    building: &Building,
     profile: &EconomyProfileRuntime,
     fiscal: &CityFiscalPolicy,
     allocator: &BuildingAllocator,
     network: &TransitNetwork,
     graph: &RegionGraph,
 ) {
-    let area = output_area_scale_for_building(building, profile);
-    for (quota, output) in units.iter_mut().zip(&profile.outputs) {
+    for ((quota, output), &asked) in units.iter_mut().zip(&profile.outputs).zip(asked) {
         if !customers.consumes(output.resource_runtime_id) {
             *quota = -1.0;
             continue;
         }
         *quota = allocator.entrances.get(index).map_or(0.0, |entrance| {
-            customers.claim_reachable(
+            customers.claim_reachable_in_rings(
                 entrance,
                 output.resource_runtime_id,
-                f64::from(profile.net_output_units_per_day(output) * area),
+                asked,
                 profile.unit_price_currency * (1.0 + fiscal.household_vat_rate),
+                rings,
                 allocator,
                 network,
                 graph,
@@ -1469,6 +1489,26 @@ fn funded_private_operation(
     retained
 }
 
+// The share of a business service's office capacity its staffed buyers need (`ECON-41`), the
+// same for every office: `market[r]` is `[full output capacity, staffed need]` a day. O(1).
+fn aggregate_business_share(market: &[[f64; 2]], resource: u16) -> f64 {
+    match market.get(resource as usize) {
+        Some(&[capacity, need]) if capacity > 0.0 => (need / capacity).min(1.0),
+        _ => 0.0,
+    }
+}
+
+// Units a day of `full` the households' quota takes, and the share of `full` an amount is. The
+// funding of an output no business buys and the joint proof (`closure.rs`) both use this `f32`
+// arithmetic, so an unchanged quota never reads as a lost customer. O(1).
+fn household_units(quota: f64, full: f32) -> f32 {
+    (quota.max(0.0) as f32).min(full)
+}
+
+fn output_share(units: f32, full: f32) -> f32 {
+    if full > 0.0 { units / full } else { 0.0 }
+}
+
 // Household quotas and raw staffed business needs share an output. The business amount is
 // only an upper bound here: joint financing and reachability must prove it before publication.
 fn provisional_local_share(
@@ -1486,13 +1526,20 @@ fn provisional_local_share(
     else {
         return 0.0;
     };
-    let capacity = f64::from(profile.net_output_units_per_day(output) * area);
+    let full = profile.net_output_units_per_day(output) * area;
+    let capacity = f64::from(full);
     if capacity <= 0.0 {
         return 0.0;
     }
     let household = household.map_or(0.0, |units| units[port].max(0.0));
+    if market
+        .get(resource as usize)
+        .is_none_or(|total| total[1] <= 0.0)
+    {
+        return output_share(household_units(household, full), full);
+    }
     let business = if profile.kind == EconomyProfileRuntimeKind::ServiceStore {
-        0.0
+        capacity * aggregate_business_share(market, resource)
     } else {
         market.get(resource as usize).map_or(0.0, |total| total[1])
     };
