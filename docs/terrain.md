@@ -173,11 +173,14 @@ The three left are the first frames after the test moves the camera across the m
 
 ## Contact shadow (RENDER-95)
 
-Tried and taken out on 2026-12-22 for its cost. The engine's SSAO (radius 3 m, intensity 4.5) seated
-houses and hedges on the ground, but took 1.8 ms of a 30.5-30.9 ms frame on an M2 Pro, fullscreen at
-half render scale, and put pans over 33.3 ms. Its lowest quality saved only 0.14 ms of that.
-The terrain, grass and site ground hand their ambient floor to the engine as `IRRADIANCE` since
-then, where they used to emit it: the same picture, and an occlusion pass can reach it.
+Where things meet, a wall on its yard or a rock on the forest floor, the engine's SSAO darkens the
+ambient and `SSAO_LIGHT_AFFECT` of the direct light (`SSAO_*` in `scene_lighting.gd`, 2026-12-22).
+The terrain, grass and site ground used to emit their ambient floor, which SSAO cannot reach. They
+now hand the same amount to the engine as `IRRADIANCE`: stills with SSAO off match the emitted
+floor. Intensity was chosen from paired stills of a street, a forest floor and a lake: 1.6 was
+invisible, 3 faint, 6 drew a halo round pale walls. The water's mirror keeps SSAO off. It costs
+about 1.8 ms of a 30.5-30.9 ms frame on an M2 Pro, fullscreen at half render scale; its lowest
+quality saved only 0.14 ms of that.
 
 ## Shadow fill — RENDER-86
 
