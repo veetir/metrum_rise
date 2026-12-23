@@ -274,7 +274,7 @@ vec4 grass_growth(vec2 xz, vec2 uv, vec2 span, vec3 sun, out float shade) {
 	// A broken trail and bare spots a few metres across, soft-edged and patchy.
 	float track = 1.0 - smoothstep(0.004, 0.052, abs(drift + 0.09 * (tuft - 0.5) - 0.51));
 	float trail = track * smoothstep(0.34, 0.75, bank) * (0.32 + 0.68 * tuft);
-	float bare = smoothstep(0.65, 0.81, drift * 0.50 + (1.0 - bank) * 0.34 + tuft * 0.16);
+	float bare = smoothstep(0.62, 0.78, drift * 0.50 + (1.0 - bank) * 0.34 + tuft * 0.16);
 	float wear = max(trail, bare) * state.y * (1.0 - to_kept) - to_kept;
 	fullness = mix(fullness, 0.60 + 0.12 * (tuft - 0.5), state.z);
 	return vec4(cut, clamp(fullness, 0.0, 1.0), wear);
@@ -284,8 +284,8 @@ float color_luminance(vec3 color) {
 	return dot(color, vec3(0.299, 0.587, 0.114));
 }
 
-const vec3 POOR_LAWN_COLOR = vec3(0.196, 0.238, 0.110);
-const vec3 KEPT_LAWN_COLOR = vec3(0.112, 0.188, 0.072);
+const vec3 POOR_LAWN_COLOR = vec3(0.212, 0.250, 0.122);
+const vec3 KEPT_LAWN_COLOR = vec3(0.115, 0.198, 0.071);
 const vec3 WORN_SOIL_COLOR = vec3(0.262, 0.232, 0.172);
 
 // The ground's and the blades' colour in each state, so the end of the blades leaves no ring.
@@ -298,12 +298,12 @@ vec3 cared_turf(vec3 color, vec4 growth, float shade, float distance_m) {
 	wild *= mix(vec3(1.0), vec3(1.11, 1.03, 0.90), 0.7 * smoothstep(0.48, 0.92, tussock));
 	if (state.x >= 1.0) return wild;
 	// A lawn hides the land's broad colour patches: the better kept, the more even.
-	vec3 poor = mix(color, POOR_LAWN_COLOR, 0.78) * mix(1.06, 0.95, tussock);
+	vec3 poor = mix(color, POOR_LAWN_COLOR, 0.84) * mix(1.06, 0.95, tussock);
 	// Moss and thin yellowing turf in the hollows, clover and plantain where it is full.
 	poor *= mix(vec3(1.05, 1.02, 0.84), vec3(1.0), smoothstep(0.16, 0.46, tussock));
-	poor *= mix(vec3(1.0), vec3(0.76, 0.90, 0.74), smoothstep(0.55, 0.90, tussock));
+	poor *= mix(vec3(1.0), vec3(0.68, 0.86, 0.64), smoothstep(0.55, 0.90, tussock));
 	// Even, never flat: the turf's own light and dark stays, with a little of the land's colour.
-	vec3 kept = mix(color, KEPT_LAWN_COLOR * clamp(color_luminance(color) / 0.21, 0.72, 1.30), 0.80);
+	vec3 kept = mix(color, KEPT_LAWN_COLOR * clamp(color_luminance(color) / 0.205, 0.80, 1.22), 0.81);
 	vec3 lawn = mix(wild, mix(poor, kept, max(state.z, -growth.a)), smoothstep(0.30, 0.60, growth.r));
 	// Worn turf is thinner and drier, with soil between, never a flat brown fill.
 	lawn = mix(lawn, mix(lawn * vec3(1.08, 1.03, 0.92), WORN_SOIL_COLOR, 0.36), max(growth.a, 0.0));
@@ -466,8 +466,10 @@ float mown_pattern(vec2 xz, float care, float fullness, float lod) {
 		return 1.0;
 	}
 	vec2 rows = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8)) * xz;
-	float tips = textureLod(terrain_grass_height, rows * vec2(0.12, 0.065), lod).r;
-	float nap = clamp((tips - GRASS_HEIGHT_MEAN) * 1.6, -0.15, 0.17);
+	// The tile keeps the photo's leaves to a few centimetres and a little soft: at 20 cm they
+	// showed as squiggles underfoot.
+	float tips = textureLod(terrain_grass_height, rows * vec2(0.46, 0.31), lod + 2.2).r;
+	float nap = clamp((tips - GRASS_HEIGHT_MEAN) * 1.5, -0.15, 0.17);
 	float kept = grass_states(care).z;
 	float lane = 0.0;
 	// A hint of lanes, wavering and uneven, gone by 170 m (`lod` counts doublings of distance).

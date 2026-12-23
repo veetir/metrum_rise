@@ -249,7 +249,7 @@ void vertex() {
 			growth = grass_growth(xz, land_uv, land_cover_world_bounds.zw, weather_sun.xyz, tall_shade);
 			care = growth.r;
 			state = grass_states(care);
-			maintained_height = mix(growth.g * 2.55, mix(0.12, 0.06, state.z), smoothstep(0.32, 0.62, care));
+			maintained_height = mix(growth.g * 2.55, mix(0.10, 0.06, state.z), smoothstep(0.32, 0.62, care));
 		}
 		// Keep the crushed shoulder clear only where there is exposed rock.
 		if (land.a > 0.16) {
@@ -308,7 +308,7 @@ void vertex() {
 		meadow *= 1.0 - mown;
 		forest_cover *= 1.0 - mown;
 		root_share *= mix(1.0, 0.43 + 0.57 * growth.b, meadow);
-		root_share = mix(root_share, mix(0.66, 1.0, state.z), mown) * (1.0 - max(growth.a, 0.0) * 0.67);
+		root_share = mix(root_share, mix(0.76, 1.0, state.z), mown) * (1.0 - max(growth.a, 0.0) * 0.67);
 		if (land.a < 0.10) floor_ground *= 1.0 - max(mown, margin);
 		keep = cell_random(cell, 347u + part_salt) >= floor_ground && natural > 0.99
 			// Dry where the water as drawn does not reach: the bilinear depth is above zero over
@@ -347,7 +347,7 @@ void vertex() {
 			float cut = maintained_height * (1.0 - 0.38 * max(growth.a, 0.0))
 				* (1.0 + (stem + growth.b - 1.0) * (1.0 - smoothstep(0.62, 0.95, care)));
 			// A poor lawn's weeds stand up out of the cut.
-			cut += state.y * smoothstep(0.64, 0.88, growth.b) * mix(0.07, 0.26, stem);
+			cut += state.y * smoothstep(0.48, 0.80, growth.b) * mix(0.05, 0.22, stem);
 			cut *= smoothstep(0.0, 0.85, density);
 			height = mix(height, cut, smoothstep(0.0, 0.60, care));
 		}
