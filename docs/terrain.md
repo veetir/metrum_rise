@@ -25509,7 +25509,9 @@ Current deterministic rules:
   opposite the sun, turning locked to the stars. The orbit's 5 degree tilt and every perturbation
   are left out. Moonlight scales with the lit fraction squared (a quarter moon gives a quarter of a
   full one's light, really nearer a tenth) and needs the moon above the horizon, so moonless hours
-  are lit by the ambient floor alone. The sky shader shades the disk from the true sun direction
+  are lit by the ambient floor alone. The moon casts shadows only from `MOON_SHADOW_MIN_ENERGY` up,
+  and without the sun's wide penumbra: at midsummer midnight they took 10 ms of a frame at a road
+  cut in Kuopio, and turning them off changed 0.13 % of its pixels by more than 8 of 255. The sky shader shades the disk from the true sun direction
   with a soft terminator and a faint earthshine, and keeps a pale disk in a daylit sky.
   `day_cycle_test` sweeps a month for a lit moon below the horizon or by day, the eastward drift
   and the four quarters

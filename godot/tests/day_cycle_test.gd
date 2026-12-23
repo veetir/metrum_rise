@@ -27,6 +27,9 @@ func _initialize() -> void:
 	_test_night_is_dark_but_readable()
 	_test_moon_keeps_a_month()
 	_test_sky_turns_with_the_sun()
+	# A light has no global transform before the tree runs.
+	await process_frame
+	_test_moon_shadow()
 	quit(1 if _failures > 0 else 0)
 
 func _test_direction_conversion() -> void:
@@ -299,6 +302,25 @@ func _test_sky_turns_with_the_sun() -> void:
 		_expect(sun.is_equal_approx(sun_fixed), "the sun must hold still among the stars at step %d, got %s" % [step, sun])
 		_expect(m.z.is_equal_approx(pole), "the celestial pole must stand due north at the latitude, step %d" % step)
 		_expect(is_equal_approx(m.determinant(), 1.0), "the celestial basis must be a rotation, step %d" % step)
+
+# A faint moon casts no shadow, a bright one a plain shadow, and the sun its soft one again.
+func _test_moon_shadow() -> void:
+	var lighting: Node = load("res://scripts/core/scene_lighting.gd").new()
+	var light := DirectionalLight3D.new()
+	root.add_child(light)
+	lighting._sun = light
+	lighting._apply_shadow_quality(light)
+	var soft := light.light_angular_distance
+	var sample := DayCycleConfig.create_sample()
+	for step: Array in [[true, 0.027, false, 0.0], [true, 0.2, true, 0.0], [false, 1.0, true, soft]]:
+		sample.is_moonlit = step[0]
+		sample.key_energy = step[1]
+		lighting._apply_key_light(sample)
+		_expect(light.shadow_enabled == step[2] and is_equal_approx(light.light_angular_distance, step[3]),
+			"key light at energy %.3f has the wrong shadow" % step[1])
+	lighting.free()
+	light.free()
+
 
 func _digest(sample: DayCycleConfig.Sample) -> String:
 	return "%.6f|%.6f|%s|%s|%.6f|%s|%s|%s|%.6f|%s|%s|%.6f|%.6f" % [

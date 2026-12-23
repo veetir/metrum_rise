@@ -80,6 +80,11 @@ const SHADOW_NORMAL_BIAS := 1.25
 # it, and with the low soft-shadow filter a trunk's shadow broke into dots and stopped short of
 # its root. One, with the high filter in project.godot, keeps it whole from the root.
 const SHADOW_BLUR := 1.0
+# Moonlight fainter than this casts no shadow, and brighter moonlight casts one without the
+# variable penumbra. In a road cut under the midsummer night's moon (energy 0.027 of a full 0.26)
+# the shadows cost 10.3 ms of a 34.6 ms frame and dropping them moved 0.13 % of the pixels by more
+# than 8/255; the low moon shades nearly every pixel, so the penumbra filter alone was 6.7 ms.
+const MOON_SHADOW_MIN_ENERGY := 0.05
 const GROUND_SHADOW_AMBIENT := 0.50
 const GROUND_SHADOW_SUN_STRENGTH := 0.50
 const GROUND_SHADOW_MIN_VISIBILITY := 0.02
@@ -125,6 +130,9 @@ var _distance_fade_terrain: Node
 var _distance_fade_begin_m := -1.0
 var _distance_fade_end_m := -1.0
 var _sun: DirectionalLight3D
+# The penumbra the shadow quality gives the sun, and whether the moon's plain one replaced it.
+var _sun_penumbra_deg := SUN_ANGULAR_DISTANCE_DEG
+var _moon_penumbra := false
 var _sky_material: Material
 var _cloud_effect: WeatherCloudEffect
 var _mist_effect: WeatherMistEffect
@@ -394,6 +402,10 @@ func _apply_key_light(sample: DayCycleConfig.Sample) -> void:
 	_sun.light_color = sample.key_color
 	_sun.light_energy = sample.key_energy
 	_sun.light_indirect_energy = sample.key_indirect_energy
+	_sun.shadow_enabled = not sample.is_moonlit or sample.key_energy >= MOON_SHADOW_MIN_ENERGY
+	if sample.is_moonlit != _moon_penumbra:
+		_moon_penumbra = sample.is_moonlit
+		_sun.light_angular_distance = 0.0 if _moon_penumbra else _sun_penumbra_deg
 	# looking_at needs an up vector that is not parallel to the target. The authored latitude
 	# keeps the key light well away from the zenith, but the guard costs nothing and stops a
 	# retuned latitude from producing a broken basis instead of a warning.
@@ -758,6 +770,8 @@ func apply_graphics_settings() -> void:
 
 func _apply_shadow_quality(sun: DirectionalLight3D) -> void:
 	apply_shadow_quality(sun, GameSettings.get_shadow_quality())
+	_sun_penumbra_deg = sun.light_angular_distance
+	_moon_penumbra = false
 
 ## Sets the sun's shadows as the graphics setting `quality` (`GameSettings.SHADOW_QUALITY_*`)
 ## draws them. The benchmarks' shadow variants (`shadow_variants.gd`) start from it.
