@@ -150,6 +150,9 @@ static func save_fullscreen_enabled(enabled: bool) -> Error:
 ## The screen the game opens on; the main one when the saved one is not connected.
 static func get_screen() -> int:
 	var primary := DisplayServer.get_primary_screen()
+	# The HDR trial needs the screen that has it, scene_lighting.gd.
+	if OS.get_environment("METRUM_HDR") == "1":
+		return primary
 	var screen := int(_graphics_value(KEY_SCREEN, primary))
 	return screen if screen >= 0 and screen < DisplayServer.get_screen_count() else primary
 
