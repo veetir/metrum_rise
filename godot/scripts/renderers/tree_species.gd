@@ -66,8 +66,9 @@ const TREE_NEAR_DETAIL_M := 45.0
 const TREE_DETAIL_FADE_M := 10.0
 # Distance a canopy tree casts from its branched level out to; past it, from its impostor. See
 # vegetation_wind.gdshaderinc for why, and vegetation.gd for the patches that submit to the shadow
-# pass. Shadow cost grows with the area of this disc.
-const TREE_SHADOW_HANDOVER_M := 60.0
+# pass. Shadow cost grows with the area of this disc: 30 m instead of 60 m saves 0.7-1.7 ms of a
+# frame on Kuopio's roads, for slightly more solid tree shadows between the two.
+const TREE_SHADOW_HANDOVER_M := 30.0
 # Distance within which an impostor's shadow blends the three baked views around the light; see
 # vegetation_impostor_shadow.gdshader.
 const TREE_SHADOW_BLEND_M := 150.0

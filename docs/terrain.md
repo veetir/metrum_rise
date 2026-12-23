@@ -1766,7 +1766,7 @@ the nearest view casts alone, with one fetch and its own tighter crop. In the `o
 from 9 px to under 2 px, and its area no longer drops by 40 % at a view change.
 
 Blending cannot move a shadow onto its root, so a canopy tree within `TREE_SHADOW_HANDOVER_M`
-(`60 m`) of the camera casts from its own branched level instead. One detail level casts whole,
+(`30 m`, `60 m` before 2026-12-23) of the camera casts from its own branched level instead. One detail level casts whole,
 the one the colour pass keeps more of, and the wood and card shaders measure their sway from the
 main camera in the shadow pass too, so the shadow sways with its tree. The impostor caster skips
 those trees by the same distance. `vegetation.gd` submits a patch's branched instances to the
@@ -25881,7 +25881,7 @@ GPU p50 saved against `full` on the still, ms (same-binary spread), and the shad
   lies beyond 200 m (`far200+no_buildings` `-0.81` against `far200` `-0.46`), `0.50` beyond 100 m.
   The parked cars carry 1,604 of the 2,627 shadow draws but `0.27 ms`, `0.13` of it beyond 200 m.
   Trees, rocks and plants: nothing on the 30k and 100k cities (the fixtures have almost no trees)
-  and at most `0.06 ms` in Kuopio, whose trees already cast from impostors past `60 m`
+  and at most `0.06 ms` in Kuopio, whose trees then cast from impostors past `60 m`
   (`TREE_SHADOW_HANDOVER_M`), the cheaper-mesh caster this item asked about; the buildings' tier
   choice is the same in the shadow pass as on screen, and the 30k fixture's large buildings are
   single-tier placeholders, so no cheaper building caster was measured.
