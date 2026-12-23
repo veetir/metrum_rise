@@ -301,8 +301,10 @@ fn a_scripted_sequence_draws_one_version_and_its_command_digest_is_pinned() {
 // broadleaf buckets from 12 to 15, so every later mesh registers 9 places later (with 12 the
 // sequence gives `0x685ec4f7c95c6f3b`), and the rowans (`VEG-60`) to 18, 9 more (it was
 // `0x67291f5bdbff8dc7`). The one hedge (`VEG-50`) has three models and one distant run instead of
-// nine and three, so the meshes after them register earlier (it was `0x15b78fbbb0da4f9c`).
-const GOLDEN_DIGEST: u64 = 0xb038_3757_405d_e99b;
+// nine and three, so the meshes after them register earlier (it was `0x15b78fbbb0da4f9c`). The
+// canopy height table follows the rebuilt tree models, which moves the soft height cap (with the
+// old table the sequence gives `0xb0383757405de99b`).
+const GOLDEN_DIGEST: u64 = 0xadb5_8c1b_ac7c_aa81;
 
 #[test]
 fn installs_take_class_then_distance_then_key_order_within_the_budget() {

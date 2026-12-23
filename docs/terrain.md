@@ -1458,6 +1458,25 @@ the test now clears the deck (`weather_clouds.z = 0`) as it fixes the rest of it
 two levels compare under a real cloud shadow (the weather system's shape map, not the unset
 default) is not measured; the handover poses at `175 m` held `0.93-0.99` under the default deck.
 
+### Forest storeys
+
+A surveyed forest (land cover from a map, stand height factor 0.75 or more) grows in storeys
+instead of one row of mature trees (2026-12-23). Mires, clearcuts, parks, painted plants and
+worlds without surveyed land cover are unchanged.
+
+| Storey | Where it comes from | Height (m) |
+| --- | --- | ---: |
+| Upper | canopy stems, placement scale × `UPPER_STOREY_SCALE` 0.88 | 10–25 |
+| Lower | `LOWER_STOREY_SHARE` 15 % of the canopy stems, the smallest model of the kind or rowan | 4–11 |
+| Undergrowth | in groves, up to `UNDERGROWTH_SHARE` 16 % of the understory slots left by the retired ground forms | 2.2–6.5 |
+| Saplings and junipers | the wild bushes, most of them low, higher in groves | 0.5–2.6 |
+
+The heights are before the renderer's jitter. Only the undergrowth adds trees. It keeps a tree's
+clearance from roads, buildings and yards. The upper storey follows field data: 474 plots at
+Varkaus, 70 km south of Kuopio, have a mean height of 17.0 m (standard deviation 5.1 m) with 1505
+stems a hectare ([Silva Fennica 42(4), 237](https://silvafennica.fi/pdf/237)). The game draws
+about 64 canopy stems a hectare, so a stand stays far more open than a real one.
+
 ### Canopy height calibration
 
 The Finnish mature-tree reference bands for this calibration are 15–25 m for birch and
@@ -1473,18 +1492,21 @@ height `h`, knee `k` and span `s = maximum − k`, the new height is `h` through
 knee and `k + s × (h − k) / (s + h − k)` above it. The slope is one at the join and
 positive thereafter. Both width axes receive the height's reduction ratio.
 
+The model heights are those of the 2026-12-23 pack; `CANOPY_MODEL_HEIGHTS_M` must follow every
+rebuild of a tree model.
+
 | Tree kind | Knee (m) | Maximum (m) | Previous draw envelope (m) | Calibrated draw envelope (m) |
 | --- | ---: | ---: | ---: | ---: |
-| Birch | 24 | 28 | 11.38–40.07 | 11.38–27.20 |
-| Aspen | 24 | 28 | 12.30–39.34 | 12.30–27.17 |
+| Birch | 24 | 28 | 11.28–39.00 | 11.28–27.16 |
+| Aspen | 24 | 28 | 11.29–37.28 | 11.29–27.07 |
 | Grey alder (2026-12-22) | 16 | 20 | 5.93–23.05 | 5.93–18.55 |
 | Rowan (2026-12-23) | 12 | 15 | 4.32–17.77 | 4.32–13.97 |
-| Scots pine | 28 | 32 | 5.90–38.61 | 5.90–30.90 |
-| Norway spruce | 28 | 35 | 10.46–41.85 | 10.46–32.65 |
+| Scots pine | 28 | 32 | 5.87–35.59 | 5.87–30.62 |
+| Norway spruce | 28 | 35 | 7.75–35.32 | 7.75–31.58 |
 
 These envelopes combine the full-level model-height extrema with the generator scale
 range 0.75–1.35 and the renderer height-jitter range 0.82–1.24, before lean and wind.
-The 5.90 m pine floor comes from the young model. The mature pine floor is 13.13 m.
+The 5.87 m pine floor comes from the young model. The mature pine floor is 12.23 m.
 All lower bounds retain their original scales.
 
 The full, reduced and blended meshes, impostors, their bounds, and the shadow and

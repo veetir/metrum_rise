@@ -325,7 +325,7 @@ func _run() -> void:
 		await create_timer(0.01).timeout
 	_expect_height_label(tool, "Pine 16 m", 2)
 	var mature_mesh := tool._point_ghost.multimesh.mesh
-	_expect(mature_mesh.get_aabb().size.y > 22.0 and mature_mesh != young_mesh,
+	_expect(mature_mesh.get_aabb().size.y > 19.0 and mature_mesh != young_mesh,
 		"the 16 m step must swap the ghost to the mature pine")
 	tool._unhandled_input(down)
 	for _i in range(100):
