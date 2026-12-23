@@ -1591,9 +1591,6 @@ shows who it is and where they are going, from the moment the car is near them.
 - **Names.** The simulation has none; each person keeps one by their render ID. The destination is
   its asset's name without size, side and number, "Home", or "A friend's home".
 
-- **The passenger's face** (`passenger_face.gd`) shows at the bottom left during a ride, in the
-  walker's own hair and clothes. It looks round, winces at a knock, gets angrier with every knock and
-  every second off the road, and calms slowly on it. It changes nothing about the pay.
 - **One at a time.** Those who wave are at least 80 m apart, and the others stop waving once someone
   gets in.
 - **Outside the simulation.** The passenger is a real walker, left out of the snapshot

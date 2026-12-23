@@ -683,7 +683,6 @@ func advance(delta: float, pedal: float, turn: float, handbrake := false) -> voi
 	_sway_hedge(delta)
 	_drift.advance(delta, slip_angle(), speed)
 	_taxi.top_speed_mps = _top_speed
-	_taxi.off_road = GROUND_SPEED_MPS.has(_ground_kind) and absf(speed) > 1.0
 	_taxi.advance(delta, car_position, speed)
 	_sounds.follow(delta, self, _gears, _obstacles, _is_truck())
 	_gauge.show_state(roundi(absf(speed) * 3.6), _gears.gear, _gears.rpm)
@@ -786,7 +785,6 @@ func _move(step: Vector2) -> bool:
 		_sounds.hit(into)
 		_sounds.scrape(absf(speed) - into)
 		_shake(into)
-		_taxi.knocked(into)
 		# It scrapes along the wall and turns with it.
 		travel = wrapf(travel - turned, -PI, PI)
 		heading = lerp_angle(heading, travel if speed >= 0.0 else heading, 0.5)
@@ -842,7 +840,6 @@ func _collide(delta: float) -> bool:
 		if into >= 0.0:
 			continue
 		struck = true
-		_taxi.knocked(-into)
 		if contact.shape.is_hedge:
 			_sounds.hedge_hit(-into)
 			_shake(-into * 0.5)

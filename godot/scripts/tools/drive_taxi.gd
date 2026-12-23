@@ -10,7 +10,6 @@ extends Node3D
 
 const TaxiMark := preload("res://scripts/shaders/taxi_mark.gdshader")
 const TaxiHud := preload("res://scripts/ui/taxi_hud.gd")
-const PassengerFace := preload("res://scripts/ui/passenger_face.gd")
 const JobPhone := preload("res://scripts/ui/job_phone.gd")
 const GameSettings := preload("res://scripts/core/game_settings.gd")
 const UIStyle := preload("res://scripts/ui/ui_style.gd")
@@ -85,7 +84,6 @@ class Person:
 	var name := ""
 	var place := ""
 	var likes_drifts := false
-	var is_woman := false
 	# From the kerb at their destination to its door, and how far along it they are.
 	var way := PackedVector3Array()
 	var on_way := 0
@@ -144,9 +142,6 @@ var _near := 0
 var _path_mesh: MeshInstance3D
 var _goal_ring: MeshInstance3D
 var _hud: TaxiHud
-var _face: PassengerFace
-## Whether the car drives beside the road.
-var off_road := false
 
 
 func _ready() -> void:
@@ -167,8 +162,6 @@ func begin(hud: CanvasLayer) -> void:
 		_hud = TaxiHud.new()
 		hud.add_child(_hud)
 		_hud.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		_face = PassengerFace.new()
-		hud.add_child(_face)
 		_phone = JobPhone.new()
 		_phone.is_on = GameSettings.get_value("drive", "jobs", true)
 		hud.add_child(_phone)
@@ -248,7 +241,6 @@ func _stop_work() -> void:
 	_clear_path()
 	if _hud != null:
 		_hud.show_ride("", "")
-		_face.leave()
 	state = State.OFF
 
 
@@ -377,7 +369,6 @@ func _make_person(fare: Dictionary, row: PackedFloat32Array, at: Vector3) -> Per
 	var chance := absi(hash(person.id))
 	person.name = name_of(person.id, fare["type"])
 	person.likes_drifts = (chance / 100) % DRIFT_FANS == 0
-	person.is_woman = int(fare["type"]) >= 2
 	person.place = place_name(fare["place"], fare["home"])
 	person.way = fare["way"]
 	person.stop = fare["stop"]
@@ -638,18 +629,12 @@ func _set_off(who: String, place: String, goal: Vector3) -> void:
 	_drift_tip = 0
 	_way_m = _car.distance_to(_goal) * 1.3
 	_clear_path()
-	if rider != null:
-		_face.board(rider.look, rider.is_woman)
 	state = State.RIDING
 
 
 # Moves along the way; its end, or the door until there is one.
 func _ride(delta: float) -> Vector3:
 	_ride_s += delta
-	if rider != null:
-		_face.drive_on(off_road)
-		# The phone comes up in the same corner.
-		_face.visible = not _phone.is_open
 	var left := _follow(delta)
 	_hud.show_ride(_who, _place, left, _pay_now(), _times(), _hold())
 	return _path[-1] if _path.size() > 1 else _goal
@@ -698,12 +683,6 @@ func _hold() -> float:
 
 func _pay_now() -> int:
 	return _fare * _times() + _drift_tip
-
-
-## The car ran into something at `mps`.
-func knocked(mps: float) -> void:
-	if _face != null:
-		_face.knock(mps)
 
 
 ## A drift of `points` was driven: a passenger who likes that tips for it. Nobody pays less for one.
@@ -766,7 +745,6 @@ func _finish() -> void:
 	_job = {}
 	_clear_path()
 	_hud.show_ride("", "")
-	_face.leave()
 	_look_wait = 2.0
 	_peek_due = true
 	_offers_s = INF
