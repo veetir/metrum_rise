@@ -2320,7 +2320,7 @@ fn surveyed_forest_grows_a_lower_storey_and_undergrowth() {
     paint(&mut core, LandCover::Surveyed);
     let canopy = trees(&core, VegetationLayer::Canopy);
     let low = canopy.iter().filter(|&&h| h < 11.0).count() as f32 / canopy.len() as f32;
-    assert!((0.12..0.35).contains(&low), "share of the canopy under 11 m: {low}");
+    assert!((0.2..0.45).contains(&low), "share of the canopy under 11 m: {low}");
     let undergrowth = trees(&core, VegetationLayer::Understory);
     assert!(undergrowth.iter().all(|h| (2.1..6.6).contains(h)));
     let share = undergrowth.len() as f32 / canopy.len() as f32;

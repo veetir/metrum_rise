@@ -62,7 +62,6 @@ const BRUSH_OPTIONS := [
 	{"label": "Juniper", "preset": 16, "group": "shrubs", "ground": true},
 	{"label": "Peony", "preset": 20, "group": "flowers", "ground": true},
 	{"label": "Lupine", "preset": 21, "group": "flowers", "ground": true},
-	{"label": "Phlox", "preset": 22, "group": "flowers", "ground": true},
 	{"label": "Hydrangea", "preset": 23, "group": "flowers", "ground": true},
 	{"label": "Rhododendron", "preset": 24, "group": "flowers", "ground": true},
 	{"label": "Summer flowers", "preset": 25, "group": "flowers", "ground": true},

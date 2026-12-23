@@ -1474,7 +1474,7 @@ no self-intersection. They do not cut the yard hedge.
 When a zoned building is placed, each area is filled on a jittered grid in the lot's frame: trees
 (the brush's scattered broadleaf-led mix) about one per 50 m², shrubs (the six yard shrubs) about one
 per 14 m², mixed as a few trees among fewer shrubs and a few drifts of flowers, and flowers as a
-bed: a perennial (peony, lupine, phlox or summer bedding) about every 1.6 m² in drifts of one kind
+bed: a perennial (peony, lupine or summer bedding) about every 1.6 m² in drifts of one kind
 two to three metres across, with a hydrangea or rhododendron about every 35 m². Each plant keeps
 its own room (`1.5 m` for a tree, `0.7 m` for a shrub, `0.35 m` for a perennial) to what the area
 planted before it, so a perennial never grows inside a shrub. The grid is salted by the building's parcel

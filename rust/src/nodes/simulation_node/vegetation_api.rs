@@ -1588,13 +1588,13 @@ const STOREY_MIN_HEIGHT: f32 = 0.75;
 // deviation 5.1 m; Silva Fennica 42(4), article 237).
 const UPPER_STOREY_SCALE: f32 = 0.88;
 // Share of the canopy stems that stand under the others, and their heights in metres.
-const LOWER_STOREY_SHARE: f32 = 0.15;
+const LOWER_STOREY_SHARE: f32 = 0.25;
 const LOWER_STOREY_M: (f32, f32) = (4.0, 11.0);
 // Share of the lower storey's broadleaves that are rowan.
 const LOWER_STOREY_ROWAN: f32 = 0.4;
 // Share of the retired ground forms' understory slots that grow an undergrowth tree in the middle
 // of a grove, and the trees' heights in metres. They stand on the understory grid, so they add stems.
-const UNDERGROWTH_SHARE: f32 = 0.16;
+const UNDERGROWTH_SHARE: f32 = 0.08;
 const UNDERGROWTH_M: (f32, f32) = (2.2, 6.5);
 
 // A surveyed stand's stem: one of the upper storey, or a young or suppressed tree under it, drawn

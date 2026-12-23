@@ -1467,8 +1467,8 @@ worlds without surveyed land cover are unchanged.
 | Storey | Where it comes from | Height (m) |
 | --- | --- | ---: |
 | Upper | canopy stems, placement scale × `UPPER_STOREY_SCALE` 0.88 | 10–25 |
-| Lower | `LOWER_STOREY_SHARE` 15 % of the canopy stems, the smallest model of the kind or rowan | 4–11 |
-| Undergrowth | in groves, up to `UNDERGROWTH_SHARE` 16 % of the understory slots left by the retired ground forms | 2.2–6.5 |
+| Lower | `LOWER_STOREY_SHARE` 25 % of the canopy stems, the smallest model of the kind or rowan | 4–11 |
+| Undergrowth | in groves, up to `UNDERGROWTH_SHARE` 8 % of the understory slots left by the retired ground forms | 2.2–6.5 |
 | Saplings and junipers | the wild bushes, most of them low, higher in groves | 0.5–2.6 |
 
 The heights are before the renderer's jitter. Only the undergrowth adds trees. It keeps a tree's

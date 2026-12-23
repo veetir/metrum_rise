@@ -31,12 +31,12 @@ struct Pass {
 }
 
 // The brush's scattered broadleaf-led trees, its six yard shrubs, its two flowering shrubs
-// (hydrangea and rhododendron) and its four perennial flowers (peony, lupine, phlox and a
-// clump of summer bedding plants).
+// (hydrangea and rhododendron) and its three perennial flowers (peony, lupine and a clump
+// of summer bedding plants).
 const TREE_PRESETS: &[i64] = &[9];
 const SHRUB_PRESETS: &[i64] = &[11, 12, 13, 14, 15, 16];
 const FLOWERING_SHRUB_PRESETS: &[i64] = &[23, 24];
-const PERENNIAL_PRESETS: &[i64] = &[20, 21, 22, 25];
+const PERENNIAL_PRESETS: &[i64] = &[20, 21, 25];
 
 const TREE_RADIUS_M: f32 = 1.5;
 const SHRUB_RADIUS_M: f32 = 0.7;
@@ -625,7 +625,7 @@ mod tests {
         }
         assert_eq!(
             (hedges.len(), plants.len(), fingerprint),
-            (81, 904, 10_473_364_028_923_576_678)
+            (81, 904, 800_833_905_571_419_450)
         );
     }
 }
