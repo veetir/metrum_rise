@@ -50,19 +50,25 @@ const TRUCK_ACCELERATION := 2.4
 const CAR_BRAKING := 15.0
 const TRUCK_BRAKING := 8.0
 # The sideways acceleration a bend can take with grip, and while sliding.
-const CAR_GRIP := 19.0
-const TRUCK_GRIP := 7.0
+const CAR_GRIP := 36.0
+const TRUCK_GRIP := 9.0
 const CAR_SLIDE_GRIP := 14.0
 const TRUCK_SLIDE_GRIP := 6.0
 const ROLLING_DRAG := 1.5
 # The tightest bend, at low speed.
 const CAR_TURN_RADIUS := 4.5
 const TRUCK_TURN_RADIUS := 9.0
+# The fastest turn with grip, rad/s, and how much tighter it gets off the accelerator.
+const MAX_TURN_RATE := 1.9
+const LIFT_BITE := 1.25
+# What a full-lock bend costs, 1/s.
+const BEND_DRAG := 0.12
 const MAX_STEER := 0.6
 const STEER_RATE := 7.0
-# How fast the car takes up a new rate of turn, and its travel the heading, 1/s.
-const YAW_RESPONSE := 11.0
-const GRIP_RATE := 16.0
+# How fast the car takes up a new rate of turn, and its travel the heading, 1/s. The travel lags,
+# so the nose points into the bend first.
+const YAW_RESPONSE := 14.0
+const GRIP_RATE := 8.0
 # Drifting: the slip at full stick, with and without the handbrake, the slip kept with the stick
 # let go, and how fast the slip follows the stick, 1/s.
 const DRIFT_SLIP := 0.72
@@ -82,6 +88,8 @@ const SCRAPE_TURN_RATE := 5.0
 # What a knocked-over sign costs.
 const SIGN_SPEED_LOSS := 0.06
 const DYNAMICS_STEP := 1.0 / 120.0
+# The farthest the car moves between two looks at what it hits.
+const MOVE_M := 0.6
 # The slip from which a sliding tyre marks the road, and a mark's width.
 const MARK_SLIP := 0.12
 const MARK_WIDTH_M := 0.22
@@ -98,7 +106,7 @@ const STEP_UP_M := 1.0
 const DEEP_WATER_M := 0.5
 # How fast the body settles on the ground under its wheels, and the camera behind the car, 1/s.
 const SETTLE_RATE := 14.0
-const CAMERA_TURN_RATE := 6.0
+const CAMERA_TURN_RATE := 4.5
 const CAMERA_HEIGHT_RATE := 6.0
 
 # The camera aims at this share of the vehicle's height, from this many lengths behind.
@@ -528,9 +536,14 @@ func advance(delta: float, pedal: float, turn: float, handbrake := false) -> voi
 	_roll = wrapf(_roll + (0.0 if handbrake else speed * delta / _wheel_radius), 0.0, TAU)
 	# The body leans out of the bend.
 	var pull := 0.0 if delta <= 0.0 else angle_difference(from, travel) / delta * speed
-	_sway = lerpf(_sway, clampf(pull / _grip, -1.0, 1.0) * 0.035, 1.0 - exp(-8.0 * delta))
-	_move(moved * cos(_pitch))
-	_collide(delta)
+	_sway = lerpf(_sway, clampf(pull / _grip, -1.0, 1.0) * 0.06, 1.0 - exp(-8.0 * delta))
+	# In short moves, so a fast car does not pass through a wall between two frames.
+	moved *= cos(_pitch)
+	var moves := maxi(ceili(moved.length() / MOVE_M), 1)
+	for i in moves:
+		_move(moved / moves)
+		if _collide(delta / moves):
+			break
 	_settle(delta, Vector2(-sin(heading), -cos(heading)))
 	_draw_car()
 	_mark_road()
@@ -553,7 +566,7 @@ func _advance_turn(delta: float, pedal: float, turn: float) -> void:
 		_drifting = false
 	slide = move_toward(slide, 1.0 if _drifting else 0.0, (SLIDE_RATE if _drifting else BITE_RATE) * delta)
 	# With grip: the bend the stick asks for, as tight as the tyres hold at this speed.
-	var grip_yaw := turn * signf(speed) * minf(pace / _turn_radius, _grip / maxf(pace, 0.1))
+	var grip_yaw := turn * signf(speed) * minf(minf(pace / _turn_radius, MAX_TURN_RATE), _grip * (1.0 if pedal > 0.0 else LIFT_BITE) / maxf(pace, 0.1))
 	var grip_travel := GRIP_RATE * slip
 	# Sliding: the stick sets the slip, and the travel bends towards where the nose points.
 	var wanted := turn * (HANDBRAKE_SLIP if _handbrake else DRIFT_SLIP) + signf(slip) * DRIFT_HOLD * minf(absf(slip) / 0.1, 1.0)
@@ -583,7 +596,8 @@ func _advance_speed(delta: float, pedal: float) -> void:
 		speed = move_toward(speed, 0.0, (ROLLING_DRAG + absf(speed) * 0.03) * delta)
 	if _handbrake:
 		speed = move_toward(speed, 0.0, HANDBRAKE_BRAKING * delta)
-	# Tyres dragged sideways cost speed.
+	# Hard bends and tyres dragged sideways cost speed.
+	speed -= speed * BEND_DRAG * minf(absf(yaw_rate) / MAX_TURN_RATE, 1.0) * delta
 	speed -= speed * DRIFT_DRAG * absf(sin(slip_angle())) * delta
 
 
@@ -619,8 +633,10 @@ func _move(step: Vector2) -> void:
 
 
 # Pushes the car out of what it hits: a circle at its nose, middle and tail. The speed into the
-# wall bounces back a little, the rest scrapes along it and turns the car with it.
-func _collide(delta: float) -> void:
+# wall bounces back a little, the rest scrapes along it and turns the car with it. True when
+# something solid changed the way it moves.
+func _collide(delta: float) -> bool:
+	var struck := false
 	var velocity := Vector2(-sin(travel), -cos(travel)) * speed
 	_obstacles.follow(Vector2(car_position.x, car_position.z), velocity)
 	var ahead := Vector2(-sin(heading), -cos(heading))
@@ -643,6 +659,7 @@ func _collide(delta: float) -> void:
 		var into := velocity.dot(normal)
 		if into >= 0.0:
 			continue
+		struck = true
 		velocity -= normal * into * (1.0 + BOUNCE)
 		velocity *= exp(-SCRAPE_DRAG * delta)
 		speed = velocity.length()
@@ -656,6 +673,7 @@ func _collide(delta: float) -> void:
 			# Thrown back: the car rolls backwards.
 			speed = -minf(speed, REVERSE_SPEED_MPS)
 			travel = atan2(velocity.x, velocity.y)
+	return struck
 
 
 # Sets the car's height, pitch and lean from the ground under its wheels.

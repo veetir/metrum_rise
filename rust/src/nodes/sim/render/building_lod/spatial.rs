@@ -663,6 +663,32 @@ impl SpatialBatches {
     }
 }
 
+impl SpatialBatches {
+    /// The building parts of 512 m chunk `chunk` where they finally stand, no rise applied, 14
+    /// floats each: the row-major 3×4 pose, the catalogue id and the building's support height.
+    /// Drive mode's collisions read it (`docs/vehicles.md`). O(the chunk's parts).
+    pub(crate) fn part_rows(&self, allocator: &BuildingAllocator, chunk: (i32, i32)) -> Vec<f32> {
+        let mut rows = Vec::new();
+        for &id in allocator.building_chunks.get(&chunk).into_iter().flatten() {
+            let building = &allocator.buildings[id];
+            let Some(entry) = allocator.registry.get(&building.asset_id) else {
+                continue;
+            };
+            for part in self.assets.get(&building.asset_id).cloned().into_iter().flatten() {
+                rows.extend(super::pack_transform(building_part_pose(
+                    Vector2::new(building.center_x, building.center_y),
+                    building.support_height_m,
+                    building.facing_dir,
+                    Some(entry),
+                    &entry.manifest.mesh_parts[self.catalog[part].index],
+                )));
+                rows.extend([part as f32, building.support_height_m]);
+            }
+        }
+        rows
+    }
+}
+
 /// Resolve one part's authored schemes into absolute texture paths. Catalog-time only:
 /// scheme lookup happens once per registry revision, never per frame or per instance.
 fn scheme_bindings(

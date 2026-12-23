@@ -418,6 +418,16 @@ impl SimulationNode {
         }
         out
     }
+
+    /// The building parts of 512 m chunk `chunk`, drawn or not, 14 floats each: a row-major 3×4
+    /// pose, the `get_building_lod_catalog` id and the building's support height. For drive
+    /// mode's collisions, once per chunk and drive. `O(the chunk's parts)`.
+    #[func]
+    pub fn get_building_part_rows(&self, chunk: Vector2i) -> PackedFloat32Array {
+        let core = self.lock_core();
+        let rows = self.building_lods.part_rows(&core.allocator, (chunk.x, chunk.y));
+        PackedFloat32Array::from(rows)
+    }
 }
 
 /// The building batches' backend and slots.

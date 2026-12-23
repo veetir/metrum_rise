@@ -1524,7 +1524,9 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
 
 - **Presentation only.** The car is not an agent. The simulation, the save and the traffic do not
   know about it, and it and other cars drive through each other.
-- **Collisions** (`godot/scripts/tools/drive_obstacles.gd`). Buildings, trees, large rocks, hedges,
+- **Collisions** (`godot/scripts/tools/drive_obstacles.gd`). A building is solid where its mesh
+  has a wall 0.6 m above its ground (`get_building_part_rows` places the parts), so parking bays,
+  paved yards and the ground under a canopy are open. Buildings, trees, large rocks, hedges,
   fences, yard props and lamp posts stop the car or scrape along it. Road signs and marker posts
   fall over and stand again when their road chunk is next built. Bushes are driven through. Deep
   water and the map's edge stop the car.

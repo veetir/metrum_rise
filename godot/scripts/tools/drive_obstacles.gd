@@ -5,7 +5,7 @@
 ## Outlines seen from above, read once per CELL_M square as the car comes near and kept for the
 ## drive. One square is read a frame; a test costs the shapes in the squares under the car.
 ##
-## Rust methods called: pick_building_at(), get_building_info_at(), get_decorative_tree_patch(),
+## Rust methods called: get_building_part_rows(), get_decorative_tree_patch(),
 ## get_vegetation_hedge_runs(), get_lot_fences(), get_lot_fence_catalogue()
 extends RefCounted
 
@@ -16,8 +16,15 @@ const RoadSigns := preload("res://scripts/renderers/road_signs.gd")
 const CELL_M := 32.0
 # The chunks of get_lot_fences().
 const FENCE_CHUNK_M := 512.0
-# Buildings are found by asking at points this far apart.
-const BUILDING_STEP_M := 4.0
+# The chunks of get_building_part_rows(), which holds a building where its middle is, and how far
+# from there a part can reach.
+const BUILDING_CHUNK_M := 512.0
+const PART_REACH_M := 120.0
+# The height above a building's ground at which its walls are read.
+const BUMPER_M := 0.6
+# Walls are kept in squares this size; no vehicle is wider than twice the reach.
+const WALL_CELL_M := 4.0
+const WALL_REACH_M := 1.6
 const TRUNK_RADIUS_M := 0.22
 const ROCK_RADIUS_M := 0.5
 const LAMP_RADIUS_M := 0.12
@@ -39,7 +46,24 @@ class Shape:
 	var sign_at: Array = []
 
 
+## A building part waiting for the car to come near.
+class Part:
+	var mesh: ArrayMesh
+	var pose := Transform3D.IDENTITY
+	var base_y := 0.0
+	var placed := false
+
+
 var simulation_node: Node
+var _buildings: Node
+# The building parts over each square, and the chunks they were read from.
+var _parts: Dictionary[Vector2i, Array] = {}
+var _part_chunks: Dictionary[Vector2i, bool] = {}
+# Walls by WALL_CELL_M square: pairs of points, their y the building's ground.
+var _walls: Dictionary[Vector2i, PackedVector3Array] = {}
+# Each mesh's outline at a height, kept between drives.
+var _outlines: Dictionary[Array, PackedVector3Array] = {}
+var _wall_shape := Shape.new()
 var _signs: Node
 var _lamps: Node
 var _cells: Dictionary[Vector2i, Array] = {}
@@ -55,6 +79,10 @@ func begin(simulation: Node, tree: SceneTree, at: Vector2) -> void:
 	simulation_node = simulation
 	_signs = tree.root.find_child("RoadSigns", true, false)
 	_lamps = tree.root.find_child("StreetLights", true, false)
+	_buildings = tree.root.find_child("Buildings", true, false) if simulation.has_method("get_building_part_rows") else null
+	_parts.clear()
+	_part_chunks.clear()
+	_walls.clear()
 	_cells.clear()
 	_fences.clear()
 	_fence_rows.clear()
@@ -78,6 +106,19 @@ func follow(at: Vector2, velocity: Vector2) -> void:
 
 ## The first shape a circle at `at` (height `y`) overlaps: `{shape, normal, depth}`, or empty.
 func hit(at: Vector2, radius: float, y: float) -> Dictionary:
+	var walls: PackedVector3Array = _walls.get(Vector2i((at / WALL_CELL_M).floor()), PackedVector3Array())
+	var beside := Vector2.ZERO
+	var least := radius
+	for i in range(0, walls.size(), 2):
+		var a := walls[i]
+		var b := walls[i + 1]
+		var on_wall := Geometry2D.get_closest_point_to_segment(at, Vector2(a.x, a.z), Vector2(b.x, b.z))
+		var far := at.distance_to(on_wall)
+		if far < least and far > 0.001 and absf(a.y - y) < LEVEL_M:
+			least = far
+			beside = on_wall
+	if least < radius:
+		return {"shape": _wall_shape, "normal": (at - beside) / least, "depth": radius - least}
 	for shape: Shape in _cells.get(_key(at), []):
 		var room := shape.reach + radius
 		if absf(shape.base_y - y) > LEVEL_M or at.distance_squared_to(shape.centre) > room * room:
@@ -125,7 +166,7 @@ func _read(key: Vector2i) -> void:
 	_cells[key] = []
 	for shape: Shape in _fences.get(key, []):
 		_cells[key].append(shape)
-	if simulation_node.has_method("pick_building_at"):
+	if _buildings != null:
 		_read_buildings(key, origin)
 	if simulation_node.has_method("get_decorative_tree_patch"):
 		_read_plants(key, origin)
@@ -146,23 +187,99 @@ func _add(shape: Shape, home: Vector2i) -> void:
 					_cells[key].append(shape)
 
 
+# The building parts of a 512 m chunk, once: each waits in the squares it covers.
+func _find_parts(chunk: Vector2i) -> void:
+	if _buildings == null or _part_chunks.has(chunk):
+		return
+	_part_chunks[chunk] = true
+	var rows: PackedFloat32Array = simulation_node.get_building_part_rows(chunk)
+	for i in range(0, rows.size() - 13, 14):
+		var mesh := _part_mesh(int(rows[i + 12]))
+		if mesh == null:
+			continue
+		var part := Part.new()
+		part.mesh = mesh
+		part.pose = Transform3D(
+			Basis(Vector3(rows[i], rows[i + 4], rows[i + 8]), Vector3(rows[i + 1], rows[i + 5], rows[i + 9]),
+				Vector3(rows[i + 2], rows[i + 6], rows[i + 10])),
+			Vector3(rows[i + 3], rows[i + 7], rows[i + 11]))
+		part.base_y = rows[i + 13]
+		var box := part.pose * mesh.get_aabb()
+		var from := _key(Vector2(box.position.x, box.position.z))
+		var to := _key(Vector2(box.end.x, box.end.z))
+		for x in range(from.x, to.x + 1):
+			for z in range(from.y, to.y + 1):
+				_parts.get_or_add(Vector2i(x, z), []).append(part)
+
+
+# The second tier has the walls of the first in fewer triangles.
+func _part_mesh(id: int) -> ArrayMesh:
+	var tiers: Array = _buildings.lod_renderer.meshes[id]
+	return tiers[1] if tiers.size() > 1 and tiers[1] != null else tiers[0]
+
+
 func _read_buildings(key: Vector2i, origin: Vector2) -> void:
-	var seen := {}
-	var steps := int(CELL_M / BUILDING_STEP_M)
-	for i in steps * steps:
-		var at := origin + (Vector2(i % steps, i / steps) + Vector2(0.5, 0.5)) * BUILDING_STEP_M
-		var lot: Variant = simulation_node.pick_building_at(at.x, at.y)
-		if lot == null or seen.has(lot):
+	for corner: Vector2 in [Vector2(-1.0, -1.0), Vector2(1.0, -1.0), Vector2(-1.0, 1.0), Vector2(1.0, 1.0)]:
+		_find_parts(Vector2i(((origin + Vector2.ONE * CELL_M * 0.5 + corner * PART_REACH_M) / BUILDING_CHUNK_M).floor()))
+	for part: Part in _parts.get(key, []):
+		if part.placed:
 			continue
-		seen[lot] = true
-		var outline: PackedVector3Array = simulation_node.get_building_info_at(lot.x, lot.y).get("footprint", PackedVector3Array())
-		if outline.size() < 3:
+		part.placed = true
+		var lines := _outline(part.mesh, (part.base_y + BUMPER_M - part.pose.origin.y) / part.pose.basis.y.y)
+		for i in range(0, lines.size(), 2):
+			_add_wall(part.pose * lines[i], part.pose * lines[i + 1], part.base_y)
+
+
+# Where the mesh's triangles cross `height`: the walls at the car's bumper as pairs of points. So a
+# canopy, a paved yard or a low step is open, and a post is as thick as it is.
+func _outline(mesh: ArrayMesh, height: float) -> PackedVector3Array:
+	var cache := [mesh, snappedf(height, 0.01)]
+	if _outlines.has(cache):
+		return _outlines[cache]
+	var lines := PackedVector3Array()
+	for surface in mesh.get_surface_count():
+		if mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
 			continue
-		var points := PackedVector2Array()
-		for corner in outline:
-			points.append(Vector2(corner.x, corner.z))
-		# This square only: every square the building covers finds it itself.
-		_cells[key].append(_polygon(points, outline[0].y))
+		var arrays := mesh.surface_get_arrays(surface)
+		var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var indices := PackedInt32Array()
+		if arrays[Mesh.ARRAY_INDEX] is PackedInt32Array:
+			indices = arrays[Mesh.ARRAY_INDEX]
+		else:
+			indices = PackedInt32Array(range(points.size()))
+		for i in range(0, indices.size() - 2, 3):
+			var a := points[indices[i]]
+			var b := points[indices[i + 1]]
+			var c := points[indices[i + 2]]
+			var up_a := a.y > height
+			var up_b := b.y > height
+			var up_c := c.y > height
+			if up_a == up_b and up_b == up_c:
+				continue
+			if up_a != up_b:
+				lines.append(a.lerp(b, (height - a.y) / (b.y - a.y)))
+			if up_b != up_c:
+				lines.append(b.lerp(c, (height - b.y) / (c.y - b.y)))
+			if up_c != up_a:
+				lines.append(c.lerp(a, (height - c.y) / (a.y - c.y)))
+	_outlines[cache] = lines
+	return lines
+
+
+# A stretch of wall, in every WALL_CELL_M square a car touching it can have a circle's middle in.
+func _add_wall(from: Vector3, to: Vector3, base_y: float) -> void:
+	var a := Vector2(from.x, from.z)
+	var b := Vector2(to.x, to.z)
+	var low := Vector2i(((a.min(b) - Vector2.ONE * WALL_REACH_M) / WALL_CELL_M).floor())
+	var high := Vector2i(((a.max(b) + Vector2.ONE * WALL_REACH_M) / WALL_CELL_M).floor())
+	for x in range(low.x, high.x + 1):
+		for z in range(low.y, high.y + 1):
+			var middle := (Vector2(x, z) + Vector2(0.5, 0.5)) * WALL_CELL_M
+			if middle.distance_to(Geometry2D.get_closest_point_to_segment(middle, a, b)) < WALL_REACH_M + WALL_CELL_M * 0.71:
+				var walls: PackedVector3Array = _walls.get(Vector2i(x, z), PackedVector3Array())
+				walls.append(Vector3(a.x, base_y, a.y))
+				walls.append(Vector3(b.x, base_y, b.y))
+				_walls[Vector2i(x, z)] = walls
 
 
 func _read_plants(key: Vector2i, origin: Vector2) -> void:

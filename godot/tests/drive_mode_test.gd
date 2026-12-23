@@ -20,6 +20,14 @@ class Ground extends Node:
 	func get_camera_water_surface_at(at: Vector2) -> float: return water.call(at)
 	func get_terrain_world_size() -> Vector2: return Vector2(4000.0, 4000.0)
 	func get_vehicle_catalogue() -> Dictionary: return {"revision": 1, "looks": []}
+	# One building part, 40 m ahead of the start and turned a quarter.
+	var part := PackedFloat32Array()
+	func get_building_part_rows(chunk: Vector2i) -> PackedFloat32Array:
+		return part if chunk == Vector2i(0, -1) else PackedFloat32Array()
+
+
+class Buildings extends Node:
+	var lod_renderer := {"meshes": []}
 
 
 class Manager extends Node:
@@ -100,7 +108,7 @@ func _run() -> void:
 	mode.set_process(false)
 	_drive(mode, 2.5, 1.0)
 	_drive(mode, 1.0, 1.0, 1.0)
-	expect(absf(mode.slip_angle()) < 0.12, "grip holds (%.2f)" % mode.slip_angle())
+	expect(absf(mode.slip_angle()) < 0.25 and mode.slide == 0.0, "grip holds (%.2f)" % mode.slip_angle())
 	expect(mode._marks.multimesh.visible_instance_count == 0, "grip leaves no marks")
 	for i in 30:
 		mode.advance(STEP, 1.0, 1.0, true)
@@ -122,6 +130,46 @@ func _run() -> void:
 			mode.advance(step, 1.0, 1.0, true)
 		turned.append(mode.heading)
 	expect(absf(angle_difference(turned[0], turned[1])) < 0.1, "the frame rate does not change it %s" % [turned])
+
+	# Full lock turns the car a quarter in a second and a half at town speeds and still bites on a
+	# highway, nose first.
+	for town: Array in [[14.0, 1.1], [28.0, 1.6], [42.0, 2.4]]:
+		mode.start(Vector3.ZERO, 0.0)
+		mode.set_process(false)
+		mode.speed = town[0]
+		var taken := 0.0
+		while absf(mode.travel) < PI / 2.0 and taken < 5.0:
+			mode.advance(STEP, 1.0, 1.0)
+			taken += STEP
+		print("turn: 90 degrees from %d km/h in %.2f s, slip %.0f, %d km/h after" % [town[0] * 3.6, taken, rad_to_deg(mode.slip_angle()), mode.speed * 3.6])
+		expect(taken < town[1], "a quick quarter turn from %d m/s (%.2f s)" % [town[0], taken])
+
+	# A building stops the car where its walls stand; its paved yard and its canopy do not.
+	var hall := Buildings.new()
+	hall.name = "Buildings"
+	root.add_child(hall)
+	var shape := SurfaceTool.new()
+	for box: Array in [[Vector3(6.0, 4.0, 10.0), Vector3(0.0, 2.0, 0.0)], [Vector3(30.0, 0.2, 30.0), Vector3(0.0, 0.1, 0.0)], [Vector3(12.0, 0.3, 28.0), Vector3(0.0, 3.5, 0.0)]]:
+		var piece := BoxMesh.new()
+		piece.size = box[0]
+		shape.append_from(piece, 0, Transform3D(Basis.IDENTITY, box[1]))
+	hall.lod_renderer.meshes = [[shape.commit()]]
+	var pose := Transform3D(Basis(Vector3.UP, PI / 2.0), Vector3(0.0, 0.0, -40.0))
+	for row in 3:
+		for column in 3:
+			ground.part.append(pose.basis[column][row])
+		ground.part.append(pose.origin[row])
+	ground.part.append_array([0.0, 0.0])
+	for start_speed: float in [0.0, 49.0]:
+		mode.start(Vector3.ZERO, 0.0)
+		mode.set_process(false)
+		mode.speed = start_speed
+		var deepest := 0.0
+		for i in 300:
+			mode.advance(1.0 / 20.0, 1.0, 0.0)
+			deepest = minf(deepest, mode.car_position.z)
+		expect(deepest < -33.5 and deepest > -35.5, "the wall stops the car, not the yard (%.1f)" % deepest)
+	ground.part.clear()
 
 	# A wall across the way stops the car, one along the way is scraped, a sign falls.
 	var obstacles: DriveMode.DriveObstacles = mode._obstacles
