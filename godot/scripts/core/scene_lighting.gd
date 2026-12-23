@@ -853,7 +853,16 @@ static func apply_shadow_quality(sun: DirectionalLight3D, quality: int) -> void:
 	sun.set("directional_shadow_blend_splits", splits == 4)
 	RenderingServer.directional_soft_shadow_filter_set_quality(
 		RenderingServer.SHADOW_QUALITY_HARD if low
-		else ProjectSettings.get_setting("rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality"))
+		else soft_shadow_filter_quality(GameSettings.draws_motion_vectors((Engine.get_main_loop() as SceneTree).root)))
+
+## The filter behind soft sun shadows. Godot turns the filter's sample pattern every frame, so a
+## temporal upscaler averages the medium filter's samples into the shadow the project's filter
+## draws, for half the cost. Without one a thin trunk's shadow breaks into dots at medium. The low
+## filter is no option even then: its few blocker samples miss the trunk, whose shadow fades away.
+static func soft_shadow_filter_quality(temporal: bool) -> RenderingServer.ShadowQuality:
+	if temporal:
+		return RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM
+	return ProjectSettings.get_setting("rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality")
 
 func _print_debug_if_requested(scene_root: Node) -> void:
 	if not is_lighting_debug_enabled():

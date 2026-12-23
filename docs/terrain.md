@@ -1795,6 +1795,14 @@ positions from 06:30 to 17:30, the trunk's shadow runs whole from its root to it
 Quality `3` costs half as much but still breaks the trunk shadow midway. The low shadow setting
 keeps its hard filter and is unaffected.
 
+Those pictures were taken at native resolution. The filter turns its samples every frame, so under a
+temporal upscaler (`Render scale` below Native) the frames average out and quality `3` draws the
+trunk's shadow whole, a trace lighter than `4`; `SceneLighting.soft_shadow_filter_quality` picks it
+there. At 50% on the M2 Pro in the Kuopio save, driving view, it saves `0.9` to `1.1 ms` of a
+`27 ms` frame at 14:00 and `1.6` to `2.8 ms` of `29` to `30 ms` at 20:30, when low sun makes the
+penumbra search wide. Quality `2` saves more, but its shadow of a pine trunk nearly disappears even
+with the upscaler.
+
 Cost, as the p50 frame time of the matched idle benchmark: 120 frames at 1600x900, 13:00, clear
 weather, on the M2 Pro, against the branch head in a separate worktree, with runs alternated:
 
