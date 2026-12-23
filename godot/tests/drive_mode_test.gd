@@ -1,0 +1,176 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+## Drive mode's motion on a made-up ground (docs/vehicles.md "Drive mode"): the pedals, the
+## steering's direction, a deck overhead that must not lift the car, a drop, deep water, and a
+## gamepad's buttons and stick.
+extends SceneTree
+
+const DriveMode := preload("res://scripts/tools/drive_mode.gd")
+const STEP := 1.0 / 60.0
+
+var failures := 0
+
+
+class Ground extends Node:
+	var top := func(_at: Vector2) -> float: return 0.0
+	var below := 0.0
+	var water := func(_at: Vector2) -> float: return NAN
+	func get_world_surface_height(at: Vector2) -> float: return top.call(at)
+	func hover_world_surface(from: Vector3, _ray: Vector3) -> Variant: return Vector3(from.x, below, from.z)
+	func get_camera_water_surface_at(at: Vector2) -> float: return water.call(at)
+	func get_terrain_world_size() -> Vector2: return Vector2(4000.0, 4000.0)
+	func get_vehicle_catalogue() -> Dictionary: return {"revision": 1, "looks": []}
+
+
+class Manager extends Node:
+	const WORLD_CAMERA_MAX_DISTANCE_M := 40000.0
+	var building_inspector: Node
+	var agent_inspector: Node
+	var undo_notice: Node
+	func _cancel_active_tool() -> void: pass
+	func _configure_world_camera_policy() -> void: pass
+	func is_world_ready() -> bool: return true
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func expect(value: bool, message: String) -> void:
+	if not value:
+		failures += 1
+		push_error(message)
+
+
+func _drive(mode: Node3D, seconds: float, pedal: float, turn := 0.0) -> void:
+	for i in int(seconds / STEP):
+		mode.advance(STEP, pedal, turn)
+
+
+func _press(mode: Node3D, button: JoyButton) -> void:
+	var event := InputEventJoypadButton.new()
+	event.button_index = button
+	event.pressed = true
+	mode._driving_input(event)
+
+
+# Holds or releases a button in the engine's own input state.
+func _hold(button: JoyButton, down: bool) -> void:
+	var event := InputEventJoypadButton.new()
+	event.button_index = button
+	event.pressed = down
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+
+func _run() -> void:
+	var ground := Ground.new()
+	var manager := Manager.new()
+	var camera := CameraNode.new()
+	var mode := DriveMode.new()
+	mode.simulation_node = ground
+	mode.input_manager = manager
+	for node in [ground, manager, camera]:
+		root.add_child(node)
+	camera.current = true
+	manager.add_child(mode)
+	await process_frame
+
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	expect(mode.is_driving(), "start drives")
+	_drive(mode, 4.0, 1.0)
+	expect(mode.speed > 10.0 and mode.car_position.z < -20.0, "accelerating drives along -Z")
+	expect(absf(mode.car_position.x) < 0.01, "a straight wheel drives straight")
+	var fast: float = mode.speed
+	_drive(mode, 1.0, -1.0)
+	expect(mode.speed < fast - 5.0 and mode.speed >= 0.0, "the brake slows")
+	_drive(mode, 4.0, -1.0)
+	expect(mode.speed < -1.0, "the brake reverses from a stop")
+
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	_drive(mode, 3.0, 1.0, 1.0)
+	expect(mode.heading > 0.1 and mode.car_position.x < -1.0, "full left turns left")
+
+	# A deck 5 m up across the road from z -20 to -30: the car stays on the road under it.
+	ground.top = func(at: Vector2) -> float: return 5.0 if at.y < -20.0 and at.y > -30.0 else 0.0
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	var highest := 0.0
+	for i in 360:
+		mode.advance(STEP, 1.0, 0.0)
+		highest = maxf(highest, mode.car_position.y)
+	expect(mode.car_position.z < -30.0 and highest < 0.2, "a deck overhead lifts nothing (%.2f)" % highest)
+
+	# A kerb is climbed, and a 3 m drop is a fall that ends on the ground below.
+	ground.top = func(at: Vector2) -> float: return 0.12 if at.y > -30.0 and at.y < -15.0 else (0.0 if at.y > -15.0 else -3.0)
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	_drive(mode, 6.0, 1.0)
+	expect(absf(mode.car_position.y + 3.0) < 0.05, "the car lands below a drop (%.2f)" % mode.car_position.y)
+
+	ground.top = func(at: Vector2) -> float: return 0.0 if at.y > -20.0 else -4.0
+	ground.water = func(at: Vector2) -> float: return NAN if at.y > -20.0 else 0.5
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	_drive(mode, 5.0, 1.0)
+	expect(mode.car_position.z > -20.5, "deep water stops the car")
+
+	_hold(JOY_BUTTON_A, true)
+	var stick := InputEventJoypadMotion.new()
+	stick.axis = JOY_AXIS_LEFT_X
+	stick.axis_value = -1.0
+	Input.parse_input_event(stick)
+	Input.flush_buffered_events()
+	expect(mode._pedal([0]) == 1.0, "the bottom button accelerates")
+	expect(mode._turn([0]) > 0.9, "the stick left steers left")
+	_hold(JOY_BUTTON_X, true)
+	expect(mode._pedal([0]) == -1.0, "the left button brakes")
+	_hold(JOY_BUTTON_X, false)
+	_hold(JOY_BUTTON_A, false)
+
+	# A car placed on the map's very edge can drive in, not out.
+	ground.top = func(_at: Vector2) -> float: return 0.0
+	ground.water = func(_at: Vector2) -> float: return NAN
+	mode.start(Vector3(0.0, 0.0, 1999.0), 0.0)
+	mode.set_process(false)
+	_drive(mode, 3.0, 1.0)
+	expect(mode.car_position.z < 1990.0, "a car on the edge drives in")
+	mode.start(Vector3(0.0, 0.0, 1999.0), PI)
+	mode.set_process(false)
+	_drive(mode, 3.0, 1.0)
+	expect(mode.car_position.z < 1999.5, "the edge stops the way out")
+
+	# The menu on the top button: down moves to the next car, left and right through its paints,
+	# and the press that closes it does not accelerate.
+	var paints := PackedColorArray([Color.RED, Color.BLUE, Color.WHITE])
+	var tiers := PackedStringArray(["res://none/a.glb"])
+	var looks := [
+		{"id": "vehicle.civil.one", "model": 0, "paint": true, "palette": paints, "tiers": tiers, "albedo": "one_albedo_plain.png"},
+		{"id": "vehicle.utility.two", "model": 1, "paint": false, "palette": paints, "tiers": tiers, "albedo": "two_albedo_haulier.png"},
+	]
+	mode._menu.chosen.disconnect(mode._show_car)
+	mode._menu.fill(looks, 0, 0)
+	_press(mode, JOY_BUTTON_Y)
+	expect(mode._menu.visible, "the top button opens the menu")
+	_press(mode, JOY_BUTTON_DPAD_LEFT)
+	expect(mode._menu.paint == 2, "left steps the paint round")
+	_press(mode, JOY_BUTTON_DPAD_DOWN)
+	expect(mode._menu.look == 1 and mode._menu.paint == 0, "down picks the next car")
+	_press(mode, JOY_BUTTON_DPAD_RIGHT)
+	expect(mode._menu.paint == 0, "a livery has no paints")
+	_hold(JOY_BUTTON_A, true)
+	_press(mode, JOY_BUTTON_A)
+	expect(not mode._menu.visible and mode._pedal([0]) == 0.0, "closing does not accelerate")
+	_hold(JOY_BUTTON_A, false)
+	mode._pedal([0])
+	_hold(JOY_BUTTON_A, true)
+	expect(mode._pedal([0]) == 1.0, "the next press does")
+	_press(mode, JOY_BUTTON_LEFT_SHOULDER)
+	expect(mode._indicators == DriveMode.INDICATOR_LEFT, "the left shoulder indicates left")
+
+	mode.stop()
+	expect(not mode.is_driving() and not mode._car.visible, "stop puts the car away")
+	print("drive_mode_test: %s" % ("OK" if failures == 0 else "%d failures" % failures))
+	quit(1 if failures else 0)

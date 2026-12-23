@@ -61,6 +61,8 @@ var paint_tool: Node3D
 var parcel_outlines: Node3D
 ## The line shown when an undo or a redo is refused (round X1).
 var undo_notice: CanvasLayer
+## Drive mode: a car the player drives from behind (docs/vehicles.md "Drive mode").
+var drive_mode: Node3D
 
 enum Tool { NONE, ROAD, WALKWAY, ZONING, SERVICES, INDUSTRY, AGENT, SCULPT, SELECT, BULLDOZE, VEGETATION, FIELD_EDIT, ROUNDABOUT, ZEBRA, BIOME }
 var current_tool: Tool = Tool.NONE:
@@ -181,6 +183,11 @@ func _ready():
 		undo_notice.name = "UndoNotice"
 		undo_notice.simulation_node = simulation_node
 		add_child(undo_notice)
+		drive_mode = preload("res://scripts/tools/drive_mode.gd").new()
+		drive_mode.name = "DriveMode"
+		drive_mode.simulation_node = simulation_node
+		drive_mode.input_manager = self
+		add_child(drive_mode)
 
 	if has_node("../BuildingInspector"):
 		building_inspector = get_node("../BuildingInspector")
@@ -238,6 +245,8 @@ func _process(_delta):
 	if not _world_ready:
 		_cancel_camera_motion()
 		_await_world_ready()
+		return
+	if drive_mode != null and drive_mode.is_driving():
 		return
 	if not _camera_window_focused or _ui_captures_keyboard_input():
 		_cancel_camera_motion()
@@ -754,6 +763,8 @@ func _default_save_name() -> String:
 func _refresh_after_world_load(preload_terrain := false):
 	_load_started_us = Time.get_ticks_usec()
 	_load_fraction = 0.0
+	if drive_mode != null:
+		drive_mode.stop()
 	if road_tool and road_tool.is_drawing():
 		road_tool.cancel_road()
 	_cancel_active_tool()
@@ -1040,3 +1051,8 @@ func menu_set_overlay_mode(mode: int) -> void:
 
 func menu_toggle_zoning_overlay() -> void:
 	_toggle_zoning_overlay()
+
+func menu_drive() -> void:
+	if _world_ready and drive_mode != null:
+		_cancel_active_tool()
+		drive_mode.begin()

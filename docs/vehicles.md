@@ -1516,6 +1516,42 @@ reason) and twice the install time. 128 m cells are built. Installing one chunk 
 - `parking_test.gd`: each tier's batches sum to the look's cars, and the tier materials' bands
   tile every distance.
 
+## Drive mode
+
+Tools > Drive lets the player drive one vehicle through the city in third person
+(`godot/scripts/tools/drive_mode.gd`). A click on a road places the car in the lane on that side;
+Esc or the gamepad's Start puts it away and gives the camera and the interface back.
+
+- **Presentation only.** The car is not an agent. The simulation, the save and the traffic do not
+  know about it: other cars drive through it, and buildings, trees and lamp posts do not stop it.
+  Deep water and the map's edge do.
+- **Drawing.** The car is one instance of the catalogue's nearest tier with the body shader's own
+  per-car data, so its wheels steer and roll and its lamps, brake lights and indicators work as
+  they do on traffic.
+- **Motion.** A two-axle model without physics. The four wheels rest on
+  `get_world_surface_height`; where that is a deck overhead or the ground above a tunnel, the car
+  asks for the surface under its own height instead, so it stays on the road it is on.
+- **Handling** follows the vehicle's length. Up to 6 m it is a car, 180 km/h at most; a longer
+  one is a truck, 90 km/h at most, slower to gain speed, brake and turn.
+- **Car menu** (`godot/scripts/ui/car_menu.gd`). One row per look in the vehicle catalogue, so a
+  vehicle added by a pack appears by itself, and the paints of a look that takes paint. The choice
+  applies at once to the car on the road.
+
+| Action | Gamepad | Keyboard and mouse |
+| --- | --- | --- |
+| Accelerate | bottom button, right trigger | W, up |
+| Brake, then reverse | left button, left trigger | S, down |
+| Steer | left stick | A and D, left and right |
+| Car menu | top button | C |
+| Look round | right stick | middle-button drag |
+| Look back | press the right stick | none |
+| Indicators | shoulder buttons | Q and E |
+| Camera distance | pad up and down | wheel |
+| Leave | Start | Esc |
+
+In the menu, up and down choose the vehicle and left and right its paint. The game reads a gamepad
+nowhere else. `godot/tests/drive_mode_test.gd` covers the motion, the menu and the gamepad.
+
 ## Planned: beams, later lamps and glass (`RENDER-67`)
 
 **Planned, after `RENDER-66`.** The lamp regions are in the models from the pilot on.
