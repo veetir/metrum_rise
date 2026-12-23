@@ -100,6 +100,9 @@ uniform float canopy_far_end_m = 1.0e9;
 // Crown area seen from the side over crown area seen from above.
 uniform float canopy_far_side_ratio = 1.0;
 uniform vec3 canopy_far_albedo = vec3(0.12, 0.13, 0.05);
+// Screen area of a far crown over its published cover: the drawn trees grow with distance
+// (CROWN_GROWTH in tree_species.gd), so a stand hides more ground than its cover says.
+uniform float canopy_far_crown_area = 1.0;
 // Relative crown-to-crown albedo spread of the stand-in; see CANOPY_FAR_SPECKLE in
 // tree_species.gd. Zero draws one flat albedo.
 uniform float canopy_far_speckle = 0.0;
@@ -1225,7 +1228,7 @@ void fragment() {
 				vec3 to_camera = CAMERA_POSITION_WORLD - var_world_pos;
 				float cot_elevation = length(to_camera.xz) / max(to_camera.y, 0.001);
 				float gap = pow(1.0 - min(land_cover, 0.999),
-					1.0 + canopy_far_side_ratio * cot_elevation);
+					canopy_far_crown_area * (1.0 + canopy_far_side_ratio * cot_elevation));
 				crowns_seen = (1.0 - gap) * far_ramp;
 				// Crown-to-crown light and hue. A drawn crown stands upright, so every pixel of a far
 				// stand shows about one crown and the grain keeps one strength at any distance. The

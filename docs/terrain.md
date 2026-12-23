@@ -2537,6 +2537,23 @@ At the shipped range from the same poses the error on the tiles past it falls fr
 `1.6%` and from `2.3%` to `1.9%`; those poses hold only `9-13` such tiles. GPU p50 at those two
 far poses on the GTX 1060, same session: `6.14` to `6.16 ms` and `7.53` to `7.52-7.57 ms`.
 
+**Refitted for the grown crowns (2026-12-23, `RENDER-100`).** The user's report: zoomed out, Kuopio's
+forest was a flat, saturated olive beside its trees. Two causes. The drawn far crowns have grown by
+`CROWN_GROWTH` (1.6), and the stand-in still took the published cover, so it hid too little of the
+floor; the sight-line exponent is now multiplied by the crowns' area (`canopy_far_crown_area`, 2.56).
+And the albedo had about a third of the blue: against trees drawn to 16 km it is now
+`(0.110, 0.156, 0.098)`, before `(0.075, 0.117, 0.034)`. Mean forest colour in levels of 255, stand-in
+less trees, from 7 km straight down (9 km at 46 degrees is within a level of the same):
+
+| | before | after |
+|---|---|---|
+| 7:47 | -3.1 / -3.5 / -5.3 | -0.7 / +0.3 / +0.6 |
+| midday | -4.5 / -4.8 / -7.2 | -1.8 / -0.4 / +0.2 |
+| overcast | +1.1 / -0.2 / -2.1 | +2.6 / +2.2 / +2.4 |
+
+Before and after use separate captures of the trees. Overcast is slightly worse in red and green: the
+drawn crowns answer the sun more than the ground's diffuse does, so one albedo cannot meet both.
+
 ### Each impostor is lit by its own yaw (2026-09-25)
 
 In play a birch changed its lighting as it handed over, from a crown lit on one side to one lit

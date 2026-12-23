@@ -47,15 +47,14 @@ const CROWN_GROWTH_SPAN_M := 1000.0
 # Past the trees the terrain shader stands in for them by mixing toward one crown albedo by the
 # share of each sight line a random stand of the published crown coverage would stop; see
 # terrain.gdshader. The ratio is a crown's side area over its top area, which is near one for
-# these crowns. The albedo is fitted to the Kuopio forests drawn as trees to 12 km, seen 6-8 km
-# away from straight down, 46 degrees and 20 degrees, at 10:00 and 15:00, against the stand-in with
-# this albedo and with a black one, which splits the coverage from the crown brightness. Per
-# channel the drawn crowns come to about half the earlier fit (0.162, 0.222, 0.063), which was
-# taken from one shallow view where the stand-in is a thin fogged band and so drew far forest
-# about 10 levels of 255 brighter than its trees from above. At this albedo forest blocks match
-# the trees within 6 levels both in the benchmark world's forest and at the "More" density.
+# these crowns. The drawn crowns have grown by CROWN_GROWTH there, so the stand-in's crowns take
+# its square as their area. The albedo is fitted to the Kuopio forests drawn as trees to 16 km, seen
+# from 7 km straight down and 9 km at 46 degrees, at 7:47, at midday and overcast, against the
+# stand-in with a black albedo, which splits the coverage from the crown brightness. One albedo
+# cannot meet every weather: it is weighted to the sun, and overcast forest is 2-3 levels of 255 light.
 const CANOPY_FAR_SIDE_RATIO := 1.0
-const CANOPY_FAR_ALBEDO := Vector3(0.075, 0.117, 0.034)
+const CANOPY_FAR_CROWN_AREA := CROWN_GROWTH * CROWN_GROWTH
+const CANOPY_FAR_ALBEDO := Vector3(0.110, 0.156, 0.098)
 # Relative albedo spread between neighbouring far crowns. Drawn trees differ crown to crown
 # where one albedo draws a flat patch.
 const CANOPY_FAR_SPECKLE := 0.8
@@ -927,6 +926,7 @@ static func apply_far_canopy(material: ShaderMaterial) -> void:
 	material.set_shader_parameter("canopy_far_begin_m", TREE_FAR_M - TREE_FAR_FADE_M)
 	material.set_shader_parameter("canopy_far_end_m", TREE_FAR_M)
 	material.set_shader_parameter("canopy_far_side_ratio", CANOPY_FAR_SIDE_RATIO)
+	material.set_shader_parameter("canopy_far_crown_area", CANOPY_FAR_CROWN_AREA)
 	material.set_shader_parameter("canopy_far_albedo", CANOPY_FAR_ALBEDO)
 	material.set_shader_parameter("canopy_far_speckle", CANOPY_FAR_SPECKLE)
 
