@@ -51,8 +51,9 @@ const OLD_APPLE_PRESET: i64 = 27;
 // the merge with the biome map (`VEG-03`: what grows follows the biome, a scattered bush is its
 // position's own; hedge models from variant 26; it was `0x0eece4e301a8d329`), and by the one hedge
 // (`VEG-50`: a module names one of three models and says which of its ends are free; it was
-// `0x231c4bc71f4423b3`).
-const TOWN_WITHOUT_GARDENS: u64 = 0xf957_1fc9_52f9_99fa;
+// `0x231c4bc71f4423b3`), and by the canopy height table that follows the rebuilt tree models (it
+// was `0xf9571fc952f999fa`).
+const TOWN_WITHOUT_GARDENS: u64 = 0xd263_13b3_6a92_2bad;
 
 // The game's catalogue for the garden members as `vegetation.gd` packs it: a unit box per canopy
 // variant and no impostor layer (the forest's own lanes are the product goldens' business), then

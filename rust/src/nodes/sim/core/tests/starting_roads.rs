@@ -76,7 +76,7 @@ fn a_new_game_on_the_lakeside_world_starts_with_a_connected_main_road() {
 
     // The game's own save keeps it as any road and its format is unchanged by worlds.
     let path = std::env::temp_dir().join(format!("starting_roads_{}.sqlite", std::process::id()));
-    core.save_game_internal(path.to_str().unwrap(), None)
+    core.save_game_settled(path.to_str().unwrap(), None)
         .expect("game saves");
     let mut loaded = test_core();
     loaded
