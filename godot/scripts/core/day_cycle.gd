@@ -74,11 +74,20 @@ static var _shadow_fill := -1.0
 # to the end stop; anything between blends linearly, so the curve is continuous everywhere.
 const STOP_ELEVATION_DEG := [-16.0, -8.0, -4.0, -1.2, 0.0, 2.5, 6.0, 14.0, 26.0, 42.0]
 
-# Sky display grade, in linear light before AgX.
+# Sky display grade, in linear light before the tone curve.
 const EXPOSURE := 18.0
 const SATURATION := 1.25
 const WARMTH := 0.055
 static var air := SkyAtmosphere.new()
+
+# What the ACES curve of default_environment.tres needs by day and by night, as (tone exposure, sky
+# gain, ambient gain); the hours between blend over TONE_BLEND_DEG of sun elevation. ACES is
+# brighter and steeper than the AgX curve the palette was tuned on. By day the ambient gain lifts
+# the shade that ACES alone leaves as dark as it was, and the sky gain keeps the blue below the
+# curve's shoulder. By night the three hold the street at the brightness AgX gave it.
+static var tone_day := Vector3(1.15, 0.75, 1.6)
+static var tone_night := Vector3(0.92, 0.95, 1.55)
+const TONE_BLEND_DEG := Vector2(-2.0, 8.0)
 
 # How far the ground albedo is pulled toward its own luminance. Night is desaturated, not just
 # dark: the ambient tint is a multiplier, so on its own it leaves a vivid green ground reading
@@ -154,6 +163,7 @@ class Sample:
 	## Multiplier for shaders that bake their own ambient floor rather than reading the
 	## environment. White at noon, dim blue at midnight.
 	var ambient_light_scale := Color.WHITE
+	var tonemap_exposure := 1.0
 	## The ambient floor for growing ground, meadow grass and forest floor: it follows the
 	## environment ambient the plants and trees take, and equals ambient_light_scale at the
 	## reference noon balance (RENDER-88).
@@ -301,6 +311,9 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0,
 	# Keep contrast through the long shoulder between gold and midday.
 	var shoulder := smoothstep(13.0, 20.0, elevation) * (1.0 - smoothstep(20.0, 32.0, elevation))
 	exposure *= 1.0 - 0.26 * shoulder
+	var tone := tone_night.lerp(tone_day, smoothstep(TONE_BLEND_DEG.x, TONE_BLEND_DEG.y, elevation))
+	out.tonemap_exposure = tone.x
+	exposure *= tone.y
 	# Ease off the AgX blue compensation at grazing angles. The solar
 	# meridian stays warm without tinting the opposite sky orange.
 	var golden := smoothstep(0.0, 9.0, elevation) * (1.0 - smoothstep(12.0, 26.0, elevation))
@@ -388,6 +401,8 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0,
 	var floor_gain := (1.0 + SHADOW_FILL_AMBIENT * fill) * (
 		(1.0 + SHADOW_FILL_GROUND * shadow_fill()) / (1.0 + SHADOW_FILL_AMBIENT * shadow_fill())
 	)
+	out.ambient_energy *= tone.z
+	out.ambient_light_scale *= tone.z
 	out.floor_ambient_light = out.ambient_light_scale * floor_gain
 	out.floor_ambient_light.a = 1.0
 	if sun_energy > 0.0:

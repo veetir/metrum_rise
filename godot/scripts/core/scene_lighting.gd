@@ -422,6 +422,7 @@ func _apply_environment_palette(sample: DayCycleConfig.Sample) -> void:
 	_distance_fade_environment.background_color = sample.sky_horizon
 	_distance_fade_environment.ambient_light_color = sample.ambient_color
 	_distance_fade_environment.ambient_light_energy = sample.ambient_energy
+	_distance_fade_environment.tonemap_exposure = sample.tonemap_exposure
 	# Aerial perspective and the far cull curtain share one ramp, so the haze colour is also
 	# what the horizon dissolves into. Tracking the sky keeps distance reading as distance at
 	# every hour instead of leaving a daytime blue curtain standing at midnight.

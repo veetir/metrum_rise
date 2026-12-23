@@ -146,7 +146,9 @@ func _test_curve_is_continuous(aerosol: float) -> void:
 			["sky_horizon", previous.sky_horizon, current.sky_horizon],
 			["fog", previous.fog_color, current.fog_color],
 			["ambient", previous.ambient_color, current.ambient_color],
-			["ambient_scale", previous.ambient_light_scale, current.ambient_light_scale],
+			# Without the tone curve's gain, which makes the whole scale larger, not steeper.
+			["ambient_scale", previous.ambient_light_scale / DayCycleConfig.tone_day.z,
+				current.ambient_light_scale / DayCycleConfig.tone_day.z],
 		]:
 			var before: Color = pair[1]
 			var after: Color = pair[2]
@@ -237,7 +239,8 @@ func _test_night_is_dark_but_readable() -> void:
 		"the blue hour horizon must turn cool, got %s" % blue_hour.sky_horizon
 	)
 	_expect(
-		blue_hour.sky_horizon.get_luminance() < sunset.sky_horizon.get_luminance(),
+		blue_hour.sky_horizon.srgb_to_linear().get_luminance() * blue_hour.tonemap_exposure
+			< sunset.sky_horizon.srgb_to_linear().get_luminance() * sunset.tonemap_exposure,
 		"the blue hour must be darker than the sunset that precedes it"
 	)
 

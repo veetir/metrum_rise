@@ -4797,7 +4797,7 @@ assets. No new instance floats, material groups, saved instance fields or per-fr
 work are added. Extra shader work is O(1) per vertex; the varying changes from scalar to
 RGB radiance. This still controls whole buildings, not individual rooms.
 
-The shared environment uses **AgX tonemapping** to roll off bright highlights, plus
+The shared environment uses **ACES tonemapping** with its white at 4 (AgX before 2026-12-23), plus
 normalized glow at **0.15 intensity**, **1.5 HDR threshold**, and zero all-surface bloom.
 Only sufficiently bright surfaces bloom. SSIL remains responsible for illumination of
 surrounding geometry, with the visibility limitations in `RENDER-10`. These environment

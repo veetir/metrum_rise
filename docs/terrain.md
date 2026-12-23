@@ -26190,7 +26190,7 @@ The sun takes ground transmission. Ambient comes from cosine-weighted upper hemi
 radiance, with the ground floor scaled to the plant ambient. Mean horizon radiance colours
 the existing distance fade. Water's scene mirror copies the environment ambient and its
 transparent background leaves the sky reflection to the shared sky. The artist controls in
-`day_cycle.gd` act before AgX. A civil twilight fill preserves readability below sunset.
+`day_cycle.gd` act before the tone curve. A civil twilight fill preserves readability below sunset.
 Cloud shape, weather scheduling, morning mist and rain retain their existing owners.
 The moon disk follows its phase throughout twilight. Lunar key light fades in between
 −4° and −7° solar elevation. During brighter twilight the diffuse sky dominates and
