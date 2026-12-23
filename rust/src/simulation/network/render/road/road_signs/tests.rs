@@ -11,7 +11,9 @@ use crate::simulation::network::types::{NodeType, TransitFlags};
 use crate::simulation::terrain::render_frame_centre;
 use std::collections::BTreeSet;
 
-fn fixture(
+pub(super) type Fixture = (RegionGraph, LaneSystem, RoadbedSystem, TerrainSystem);
+
+pub(super) fn fixture(
     points: &[Vector3],
     links: &[(usize, usize, u8, u8)],
 ) -> (RegionGraph, LaneSystem, RoadbedSystem, TerrainSystem) {
@@ -63,7 +65,7 @@ fn fixture(
     (graph, lanes, surface, terrain)
 }
 
-fn junction() -> (RegionGraph, LaneSystem, RoadbedSystem, TerrainSystem) {
+pub(super) fn junction() -> (RegionGraph, LaneSystem, RoadbedSystem, TerrainSystem) {
     junction_with_lanes(1, 1)
 }
 
@@ -94,7 +96,7 @@ fn verge(f: &(RegionGraph, LaneSystem, RoadbedSystem, TerrainSystem)) -> VergeGr
     VergeGround::new(&f.3, &f.2)
 }
 
-fn generate(
+pub(super) fn generate(
     f: &(RegionGraph, LaneSystem, RoadbedSystem, TerrainSystem),
 ) -> super::super::NetworkMeshData {
     RoadRenderer.generate_mesh_data_with_surface(&f.0, &f.3, &f.2)
@@ -412,7 +414,7 @@ fn repeated_output_is_byte_identical_and_chunk_replacements_match_full_mesh() {
     assert_chunk_output(&mut f);
 }
 
-fn assert_chunk_output(f: &mut (RegionGraph, LaneSystem, RoadbedSystem, TerrainSystem)) {
+pub(super) fn assert_chunk_output(f: &mut (RegionGraph, LaneSystem, RoadbedSystem, TerrainSystem)) {
     let first = generate(f);
     assert_eq!(bytes(&first.road_signs), bytes(&generate(f).road_signs));
     let chunks: BTreeSet<_> = (-3..=3)

@@ -20273,7 +20273,8 @@ slot when the renderer leaves the tree.
   without sidewalks was dark near the camera while the far lamp map (plan positions only) still
   lit it.
 - Kinds: 8 m galvanised steel (residential), wooden pole with an older sodium-coloured luminaire
-  (residential edges whose cosmetic age is above 0.65), 10 m main-road pole (more than two lanes),
+  (residential edges whose cosmetic age is above 0.65; its arm leaves the pole's top in a tight
+  bend and runs nearly straight to the head, as on Finnish roads), 10 m main-road pole (more than two lanes),
   post-top path light (footpaths). Spacing belongs to the family: 30 m residential (minimum 12 m),
   36 m main (14 m), 20 m path (8 m). A twin-arm median pole exists for divided roads. Spacings and
   offsets are look-dev defaults, not a lighting calculation.
@@ -20487,6 +20488,32 @@ per chunk rebuild, ordered by a total pose key, so the same network gives identi
 42.7–43.5 µs a rebuild with the warning and spacing passes, flat from 1 to 1024 occupied chunks;
 it ran beside other build jobs on the M2 Pro, so treat it as a scaling check, not an exact cost.
 In game (`traffic-signs.sqlite`) the warning signs face the traffic they warn, on its right.
+
+### Marker posts (`ROAD-148`)
+
+Country roads have white marker posts (reunapaalut). They have no settings and are not saved: like
+the signs they are derived from the network at every chunk rebuild
+(`road_signs/marker_posts.rs`, kind `MarkerPost`) and are drawn by the signs' renderer.
+
+- **Which roads.** Ground roads for cars with no sidewalk on either side and a limit of at least
+  80 km/h, on streets of 100 m or more. The Finnish guideline (Väylävirasto 27/2023,
+  *Reunapaalujen käyttö ja laatuvaatimukset*) posts roads of 100 km/h and up, and the busier or
+  chosen ones of 80 km/h; the game has no traffic count at placement, so every such road gets them.
+  Bridges, tunnels, walkways and roundabouts have none. The guideline is about unlit roads, but lit
+  80 km/h roads with posts exist, so street lights do not rule them out.
+- **Rhythm.** Pairs every 50 m along the whole street, and every 25 m where the radius is under
+  300 m, both from the guideline. Stations are counted along the signs' canonical street chain, so
+  splitting an edge or rebuilding one chunk moves nothing. The guideline's 25 m on crests under
+  3000 m is not done.
+- **Where.** The axis stands 0.25 m beyond the shoulder, on the drawn ground. None within 12 m of a
+  junction's mouth, 6 m of a road's end, 8 m of a zebra, 2 m of a street light or a sign, or on
+  another road's or walkway's surface; there the post is left out, not moved, and its twin across
+  the road stays. Buildings' driveways are not read by road chunks, so a post can stand in one.
+- **Model.** Built in `road_signs.gd`: 1.05 m high and 12 cm wide, a black band slanting down
+  towards the road, one tall reflector for traffic that has the post on its right and two round
+  ones for traffic that has it on its left. 54 triangles, one draw per chunk with posts, no shadow.
+  A chunk's batch ends 600 m from the camera, where a post is under a pixel wide. The reflectors
+  are plain paint and do not light up at night.
 
 ## Forbidden Regressions
 
