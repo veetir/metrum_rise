@@ -4,9 +4,9 @@ Write the hand-authored lake world `godot/bootstrap/worlds/<name>.sqlite`.
 
 An invented landscape, no surveyed data: a lake with a sandy beach beside the town site, a river in
 from the north and out to the south-east, low forested moraine hills in the north, a granite knoll
-in the east, and one main road in from the west. The shapes below are the map's source; edit them
-and run the script again. World X is east, Z is south, metres from the centre. The output is
-deterministic: the same numpy and scipy give the same bytes.
+in the east, and one main road in from the west. The tables of named places below are the map's
+source: change one entry and run the script again. World X is east, Z is south, metres from the
+centre. The output is deterministic: the same numpy and scipy give the same bytes.
 
 The file is a `WorldDefinition` of format 8 (`rust/src/simulation/world_definition.rs`), which is
 the first with `world_starting_roads`. Needs numpy and scipy. `--preview FILE.npz` also writes the
@@ -34,50 +34,138 @@ N = int(SIDE / CELL) + 1
 AXIS = np.linspace(-SIDE / 2, SIDE / 2, N)
 X, Z = np.meshgrid(AXIS, AXIS)
 
-# Class ids, `rust/src/simulation/biome.rs`. A beach counts only as brush-painted.
+# Class ids and flags, `rust/src/simulation/biome.rs`. A painted sample keeps its class in the
+# game's own shore band; a beach counts only as painted.
 MESIC, HERB, ROCKY, OPEN_MIRE, MEADOW, WATER = 0, 1, 3, 6, 8, 11
-BEACH = 14 | 0x40
+PAINTED, ROCK_ADD = 0x40, 0x10
+BEACH = 14 | PAINTED
 
 LAKE_LEVEL = 80.0
 POND_LEVEL = 85.0
+
+# ---- The map's places. Each table is one kind of shape; every entry names its place. ----
+# A line is a list of (x, z); `r` is the half-width around it. A single point is a disc.
+
 TOWN = (-70.0, 60.0)
 
-# Centre lines as (x, z, width).
+# 1. Arrival: the two-lane main road from just inside the west edge to the town site. It bends
+# with the ground, through forest first and then along the foot of the birch hill's field.
+ROAD = [(-1023, 338), (-900, 322), (-770, 268), (-640, 232), (-500, 190), (-370, 128),
+        (-230, 88), (-70, 60)]
+
+# Water: river centre lines as (x, z, width), and the lake's shore clockwise from the river mouth.
 RIVER_IN = [
-    (-150, -1090, 26), (-205, -930, 24), (-150, -780, 26), (-200, -640, 30), (-130, -500, 24),
-    (-20, -400, 20), (45, -290, 17), (70, -190, 22), (165, -90, 26), (205, 20, 28), (290, 110, 40),
+    (-150, -1090, 26), (-205, -930, 24), (-150, -780, 26), (-205, -640, 30), (-130, -500, 25),
+    (-20, -400, 21), (45, -290, 17), (70, -190, 22), (165, -90, 26), (205, 20, 28), (290, 110, 40),
     (340, 190, 60),
 ]
 RIVER_OUT = [
     (690, 430, 60), (770, 480, 34), (835, 580, 26), (900, 640, 24), (950, 740, 26), (1090, 800, 30),
 ]
-# The lake's shore, clockwise from the river mouth: points and bays, with the beach a shallow
-# crescent on the west side.
 LAKE = [
     (300, 125), (362, 158), (405, 128), (452, 112), (498, 58), (566, 38), (628, 72), (634, 128),
     (604, 168), (612, 214), (668, 236), (742, 228), (806, 270), (822, 336), (784, 392), (716, 424),
     (676, 470), (690, 540), (664, 612), (596, 640), (530, 628), (478, 588), (462, 536), (418, 498),
-    (392, 512), (396, 566), (374, 634), (322, 690), (248, 712), (196, 676), (178, 612), (192, 552),
-    (178, 506), (136, 458), (98, 400), (80, 330), (92, 258), (136, 204), (188, 186), (240, 150),
+    (392, 512), (396, 566), (374, 634), (322, 690), (248, 712), (196, 676), (182, 612), (206, 556),
+    (212, 506), (174, 462), (118, 416), (84, 340), (92, 268), (136, 222), (196, 206), (240, 158),
 ]
-BEACH_CENTRE = (96.0, 330.0)
-BEACH_RADIUS = 165.0
-ISLAND = (500.0, 330.0, 44.0, 27.0)
+ISLAND = (500.0, 330.0, 46.0, 27.0)
 POND = (560.0, -640.0, 62.0, 38.0)
 
-# (x, z, length, width, bearing from north, height above the ground).
-HILLS_NORTH = [
-    (-740, -760, 560, 300, 155, 15), (-430, -560, 420, 230, 150, 11), (130, -760, 520, 270, 158, 14),
-    (420, -420, 400, 220, 150, 10), (850, -760, 480, 280, 155, 15),
-]
-KNOLLS = [(800, -130, 430, 300, 160, 25), (905, 130, 230, 170, 150, 11)]
-BIRCH_HILLS = [(-600, 600, 420, 230, 152, 9), (-250, 840, 330, 180, 150, 7)]
-# Openings in the forest: (x, z, radius).
-CLEARINGS = [(265, -560, 105), (-560, -330, 120), (-30, -600, 75), (130, 850, 95), (560, 850, 80),
-             (610, -60, 85)]
+# 3. The beach: a shallow crescent between the two forested points.
+BEACH_CENTRE = (92.0, 332.0)
+BEACH_RADIUS = 165.0
+# 4. Exposed points whose steeper bank lets the game show its shore rock: (x, z, r).
+ROCKY_POINTS = [(400, 500, 60), (606, 190, 48), (690, 480, 40), (212, 512, 36), (372, 150, 40)]
 
-# The main road's drawn points; it starts just inside the west edge.
-ROAD = [(-1023, 250), (-820, 262), (-600, 215), (-390, 130), (-220, 78), (-70, 60)]
+# Ground: (place, x, z, length, width, bearing from north, height).
+HILLS = [
+    ("north-west hill", -740, -740, 560, 320, 155, 19),
+    ("hill over the town", -400, -590, 430, 260, 150, 17),
+    ("north hill", 150, -800, 520, 300, 158, 21),
+    ("north-east hill", 440, -400, 400, 230, 150, 11),
+    ("far north-east hill", 860, -760, 480, 300, 155, 19),
+    ("birch hill", -640, 560, 420, 250, 152, 11),
+    ("south hill", -250, 860, 340, 200, 150, 9),
+    ("south-east hill", 480, 860, 420, 220, 150, 9),
+    ("town rise", -120, 20, 620, 480, 100, 3.2),
+    ("bridge west bank", 2, -300, 90, 64, 160, 1.8),
+    ("bridge east bank", 92, -278, 90, 64, 160, 2.2),
+]
+# 7. The granite knoll, with its lookout top, and a lower shoulder by the lake.
+KNOLLS = [("lookout", 800, -130, 420, 300, 160, 29), ("shoulder", 905, 130, 230, 170, 150, 11)]
+LOOKOUT = [("lookout top", [(818, -146), (778, -112)], 27),
+           ("open rock face towards the lake", [(778, -112), (738, -62)], 15)]
+# 8. The ground rises this much over the last stretch to the map's edge, away from road and rivers.
+EDGE_RISE, EDGE_WIDTH = 5.0, 170.0
+
+# Forest, spruce-led: (place, line, r).
+WOODS = [
+    ("north forest", [(-1150, -760), (-600, -780), (0, -800), (600, -760), (1150, -700)], 320),
+    ("north-west slope", [(-1100, -480), (-760, -470)], 170),
+    ("hill over the town", [(-460, -560), (-330, -470)], 130),
+    ("east forest", [(860, -600), (850, -150), (900, 250), (930, 600), (760, 900)], 240),
+    ("north-east slope", [(520, -520), (560, -330)], 110),
+    ("wood by the river mouth", [(300, 0), (420, 40), (560, -30)], 72),
+    ("south forest", [(-1100, 990), (-500, 960), (100, 940), (600, 900), (1150, 960)], 165),
+    ("south shore", [(250, 800), (420, 740), (590, 740), (740, 640)], 85),
+    ("lake peninsula", [(430, 690), (408, 540)], 60),
+    ("beach south point", [(60, 545), (130, 520), (190, 510)], 40),
+    ("south-west shore", [(140, 640), (190, 740)], 46),
+    ("beach north point", [(186, 176), (226, 176)], 26),
+    ("arrival forest", [(-1080, 330), (-900, 322), (-800, 290)], 150),
+    ("west edge, north", [(-1060, -330), (-1050, -40)], 90),
+    ("west edge, south", [(-1060, 520), (-1040, 860)], 100),
+    ("wood in the north field", [(-560, -120), (-470, -80)], 34),
+    ("wood in the west field", [(-520, 20), (-440, 40)], 24),
+    ("wood in the south field", [(-250, 430), (-120, 470), (-60, 540)], 48),
+]
+# Birch, aspen and grey alder.
+LEAFY = [
+    ("birch hill", [(-690, 640), (-590, 470)], 100),
+    ("birch hill's foot by the road", [(-640, 340), (-560, 330)], 34),
+    ("south field", [(-300, 830), (-210, 740)], 62),
+    ("town grove, north-west", [(-225, -66), (-186, -94)], 24),
+    ("town grove, north", [(24, -88), (52, -66)], 21),
+    ("town grove by the road", [(-176, 136), (-160, 130)], 15),
+    ("town grove, east slope", [(64, 62), (74, 78)], 14),
+    ("town grove, south slope", [(-104, 236), (-78, 250)], 18),
+    ("copse between the fields", [(-345, -176), (-280, -204)], 24),
+    ("copse by the west field", [(-706, 44), (-664, 6)], 22),
+    ("copse by the road", [(-424, 206), (-404, 212)], 15),
+    ("copse on the east bank", [(196, -214), (238, -182)], 24),
+    ("behind the beach, north", [(74, 206), (48, 236)], 15),
+    ("behind the beach, middle", [(22, 322), (20, 350)], 12),
+    ("behind the beach, south", [(38, 412), (62, 452)], 17),
+]
+# 5. Alder and willow along the river, in runs; the gaps are the bridge and the open bend.
+RIVER_TREES = [
+    ("upper river, west", [(-232, -900), (-172, -790), (-232, -650), (-158, -486)], 15),
+    ("upper river, east", [(-172, -900), (-122, -790), (-172, -640), (-150, -590)], 15),
+    ("above the bridge, west", [(-52, -396), (-22, -352)], 11),
+    ("above the bridge, east", [(14, -396), (38, -352)], 10),
+    ("below the bridge, east", [(94, -206), (140, -138), (196, -96), (232, 10)], 13),
+    ("below the bridge, west", [(44, -200), (62, -160)], 9),
+    ("river mouth, west", [(176, 40), (214, 98), (252, 134)], 12),
+]
+# Open ground cut out of the forest: clearings, and the links between them.
+OPEN = [
+    ("north clearing", [(265, -560)], 100),
+    ("river clearing", [(-30, -600)], 80),
+    ("link between the clearings", [(-30, -590), (110, -545), (265, -555)], 34),
+    ("link to the east field", [(265, -540), (300, -420), (290, -300)], 46),
+    ("path to the pond", [(320, -590), (440, -620), (520, -650)], 17),
+    ("west glen", [(-600, -420), (-640, -300)], 78),
+    ("south clearing", [(130, 860)], 92),
+    ("south clearing's link", [(130, 830), (40, 720), (-20, 650)], 42),
+    ("south-east clearing", [(570, 855)], 74),
+    ("knoll meadow", [(612, -70)], 70),
+    ("open river bend", [(-100, -455), (-50, -430)], 48),
+    ("view down the road to the lake", [(-640, 262), (-400, 230), (-100, 250), (80, 330)], 72),
+    ("town site", [(-190, 40), (20, 40)], 130),
+    ("bridge approaches", [(-40, -300), (130, -280)], 34),
+]
+ROAD_STRIP = 13.0
 
 
 def smooth(a, b, v):
@@ -147,12 +235,23 @@ def hill(cx, cz, length, width, bearing, height=1.0):
 
 
 def hills(shapes):
-    return sum(hill(*shape) for shape in shapes)
+    return sum(hill(*shape[1:]) for shape in shapes)
 
 
 def cover(shapes):
     """The strongest of the hills at each sample, 1 at a top."""
-    return np.max([hill(*shape[:5]) for shape in shapes], axis=0)
+    return np.max([hill(*shape[1:6]) for shape in shapes], axis=0)
+
+
+def reach(places, wander):
+    """How far inside the nearest of the places each sample lies, in metres; negative outside.
+    Edges follow `wander`, a small place's less, so a grove stays where the table puts it."""
+    best = np.full(X.shape, -1e9)
+    for _, line, r in places:
+        points = np.array(line, float) if len(line) == 1 else spline(line, step=4.0)
+        d, _ = nearest(points)
+        best = np.maximum(best, r - d + min(1, r / 90) * wander)
+    return best
 
 
 def build():
@@ -168,54 +267,53 @@ def build():
 
     # Dry land, before its banks: rising softly from the water, then the hills.
     dw = np.maximum(shore, 0)
-    land = LAKE_LEVEL + 1.7 + 5.5 * (1 - np.exp(-dw / 260))
-    land += 1.0 * noise(5, 300) * smooth(30, 160, dw) + .16 * noise(6, 80) * smooth(15, 70, dw)
-    north, knoll, birch = cover(HILLS_NORTH), cover(KNOLLS), cover(BIRCH_HILLS)
-    land += hills(HILLS_NORTH) + hills(KNOLLS) + hills(BIRCH_HILLS)
-    land += (.55 * noise(7, 90)) * smooth(.3, .7, north)
-    land += (1.5 * noise(8, 60) + .4 * noise(9, 28)) * smooth(.35, .75, knoll)
+    road_d, _ = nearest(spline(ROAD))
     town_d = np.hypot((X - TOWN[0]) / 1.15, Z - TOWN[1])
-    terrace = smooth(330, 190, town_d)
-    land = land * (1 - terrace) + (LAKE_LEVEL + 1.9 + .010 * dw) * terrace
+    calm = smooth(330, 180, town_d)
+    land = LAKE_LEVEL + 1.7 + 5.5 * (1 - np.exp(-dw / 260))
+    land += (1 - calm) * (1.0 * noise(5, 300) * smooth(30, 160, dw) + .16 * noise(6, 80) * smooth(15, 70, dw))
+    knoll = cover(KNOLLS)
+    land += hills(HILLS) + hills(KNOLLS)
+    land += .55 * noise(7, 90) * smooth(.3, .7, cover(HILLS[:5]))
+    land += (1.5 * noise(8, 60) + .4 * noise(9, 28)) * smooth(.35, .75, knoll)
+    edge = SIDE / 2 - np.maximum(np.abs(X), np.abs(Z))
+    land += EDGE_RISE * smooth(EDGE_WIDTH, 0, edge) * smooth(30, 150, road_d) * smooth(30, 150, dw)
     hollow = smooth(190, 60, pond)
     land = land * (1 - hollow) + (POND_LEVEL + 1.3 + .02 * np.maximum(pond, 0)) * hollow
     land = np.maximum(land, LAKE_LEVEL + 1.5)
 
     # Banks meet the water at its level, so the shore follows the outline and not the grid.
-    h = LAKE_LEVEL + soft_min((.13 - .09 * beach) * dw, land - LAKE_LEVEL, 1.2)
-    h = np.where(pond > 0, np.minimum(h, POND_LEVEL + soft_min(.10 * np.maximum(pond, 0), land - POND_LEVEL + 9 * smooth(60, 200, pond), 1.0)), h)
+    point = np.max([smooth(r, .4 * r, np.hypot(X - x, Z - z)) for x, z, r in ROCKY_POINTS], axis=0)
+    point = np.maximum(point, smooth(8, -4, island))
+    h = LAKE_LEVEL + soft_min((.13 - .09 * beach + .17 * point) * dw, land - LAKE_LEVEL + 1.2 * point, 1.2)
+    pond_bank = POND_LEVEL + soft_min(.10 * np.maximum(pond, 0), land - POND_LEVEL + 9 * smooth(60, 200, pond), 1.0)
+    h = np.where(pond > 0, np.minimum(h, pond_bank), h)
     deep = 5.0
-    bed = LAKE_LEVEL - deep * (1 - np.exp(np.minimum(shore, 0) * (.17 - .135 * beach) / deep))
+    bed = LAKE_LEVEL - deep * (1 - np.exp(np.minimum(shore, 0) * (.17 - .135 * beach + .12 * point) / deep))
     h = np.where(shore <= 0, bed, h)
     h = np.where(pond <= 0, POND_LEVEL - 2.5 * (1 - np.exp(pond * .14 / 2.5)), h).astype(np.float32)
 
-    # Ground cover. Forest where the woods field is positive; its edge wanders at three scales.
-    wander = 75 * noise(10, 330) + 34 * noise(11, 130) + 11 * noise(12, 48)
-    woods = -330 - .10 * X - Z                                      # the north
-    woods = np.maximum(woods, X - 560 + .25 * np.abs(Z - 100))      # the east
-    woods = np.maximum(woods, .8 * (Z - 700 + .15 * X))             # the south
-    woods = np.maximum(woods, 190 * (birch - .3))
-    woods = np.maximum(woods, 95 * (noise(13, 210) - 1.05) * smooth(260, 420, town_d) - 20)  # copses
-    woods = woods + wander
-    for x, z, r in CLEARINGS:
-        gap = np.hypot(X - x, Z - z) - r + 20 * noise(14, 110) + 8 * noise(15, 45)
-        woods = np.minimum(woods, gap)
-    woods = np.minimum(woods, town_d - 250 + 24 * noise(16, 90))
-    # The road's own strip stays open.
-    road_d, _ = nearest(spline(ROAD))
-    woods = np.minimum(woods, road_d - 26 + 9 * noise(17, 60))
+    # Ground cover: the places' edges wander at three scales, the small groves' hardly at all.
+    fine = 9 * noise(12, 46)
+    wander = 30 * noise(10, 260) + 18 * noise(11, 120) + fine
+    woods = reach(WOODS, wander)
+    leafy = reach(LEAFY, wander)
+    opened = np.maximum(reach(OPEN, .6 * wander), ROAD_STRIP + 5 * noise(17, 60) - road_d)
+    woods = np.minimum(woods, -opened)
+    leafy = np.minimum(leafy, road_d - ROAD_STRIP)
+    alders = np.minimum(reach(RIVER_TREES, 3 * fine), shore - 3)
 
     biome = np.full(X.shape, MEADOW, np.uint8)
     forest = woods > 0
     biome[forest] = MESIC
-    # Birch and alder: the southern hills, stretches of the forest edge, and the lake's shore.
-    leafy = (birch > .22) | ((woods < 42) & (noise(18, 170) > .25)) | ((shore < 45) & (noise(19, 150) > -.35))
-    biome[forest & leafy] = HERB
-    # Bank trees outside the forest, in runs, away from the beach and the town's shore.
-    banks = (shore > 5) & (shore < 24 + 8 * noise(20, 60)) & (noise(21, 140) > .35) & (beach < .02)
-    biome[banks & (town_d > 215)] = HERB
-    biome[(knoll + .11 * noise(22, 65) > .55)] = ROCKY
-    biome[(island < 0) & (shore > 0)] = MESIC
+    # Birch and alder also in stretches of the forest edge and along the lake's shore.
+    broad = ((woods < 38) & (noise(18, 170) > .3)) | ((shore < 45) & (noise(19, 150) > -.35))
+    biome[forest & broad] = HERB
+    biome[(leafy > 0) | (alders > 0)] = HERB
+    biome[knoll + .11 * noise(22, 65) > .52] = ROCKY
+    biome[reach(LOOKOUT, 26 * noise(25, 44)) > 0] = MEADOW | ROCK_ADD
+    biome[(island < 0) & (shore > 0)] = ROCKY | PAINTED
+    biome[(point > .45) & (shore > 0) & (shore < 26) & forest] = ROCKY | PAINTED
     mire = (pond < 34 + 13 * noise(23, 70)) & (pond > 0)
     biome[mire] = OPEN_MIRE
     sand = (shore > 0) & (shore < 25 + 4 * noise(24, 70)) & (beach > .35)
@@ -251,7 +349,7 @@ def report(world):
     profile = ndimage.map_coordinates(h, at, order=1)
     run = np.hypot(*np.diff(road, axis=0).T)
     town = (np.hypot(X - TOWN[0], Z - TOWN[1]) < 200) & dry
-    forest = np.isin(world["biome"], [MESIC, HERB, ROCKY])
+    forest = np.isin(world["biome"] & 0x0f, [MESIC, HERB, ROCKY])
     return {
         "under_3_pct": round(float((slope[dry] < 3).mean() * 100)),
         "under_8_pct": round(float((slope[dry] < 8).mean() * 100)),

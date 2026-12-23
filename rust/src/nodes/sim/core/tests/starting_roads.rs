@@ -47,7 +47,10 @@ fn a_new_game_on_the_lakeside_world_starts_with_a_connected_main_road() {
     let borders = border_nodes(&core);
     assert_eq!(borders.len(), 1, "one way in");
     let border = core.region_graph.node(borders[0]).pos;
-    assert!(border.x < -1024.0, "the west road leaves the map: {border:?}");
+    assert!(
+        border.x < -1024.0,
+        "the west road leaves the map: {border:?}"
+    );
     // The border and the town end are in one connected road.
     let mut reached = HashSet::from([borders[0]]);
     let mut open = vec![borders[0]];
@@ -65,7 +68,10 @@ fn a_new_game_on_the_lakeside_world_starts_with_a_connected_main_road() {
         let at = core.region_graph.node(node).pos;
         (at.x + 70.0).abs() < 1.0 && (at.z - 60.0).abs() < 1.0
     }));
-    assert_eq!(core.treasury.balance, balance, "the road is part of the map");
+    assert_eq!(
+        core.treasury.balance, balance,
+        "the road is part of the map"
+    );
     assert!(core.undo_stack.is_empty());
 
     // The game's own save keeps it as any road and its format is unchanged by worlds.
