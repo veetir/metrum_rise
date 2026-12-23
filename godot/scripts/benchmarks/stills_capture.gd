@@ -286,6 +286,12 @@ func _load(save: String, is_world: bool, shot_visual: Dictionary, vegetation: Di
 	_camera.far = float(_job.get("far", 3000.0))
 	_camera.fov = float(_job.get("fov", 60.0))
 	_camera.current = true
+	# The players' temporal upscaling, to check detail near a pixel's size.
+	var render_scale := float(_job.get("render_scale", 1.0))
+	if render_scale < 1.0:
+		root.scaling_3d_mode = load("res://scripts/core/game_settings.gd").temporal_upscaler()
+		root.scaling_3d_scale = render_scale
+		root.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 	for child in _scene.get_children():
 		if child is CanvasLayer:
 			child.visible = false
@@ -402,7 +408,7 @@ func _view_edits(view: Dictionary) -> void:
 		var deadline := Time.get_ticks_msec() + 30000
 		while _sim.get_network_render_generation() == generation and Time.get_ticks_msec() < deadline:
 			await process_frame
-		print("STILLS road %s to %s: %s" % [road["from"], road["to"],
+		print("STILLS road %s to %s: %s" % [road.get("from", road.get("points", [null])[0]), road.get("to", road.get("points", [null])[-1]),
 			"published" if _sim.get_network_render_generation() != generation else "not published"])
 	if view.has("remove"):
 		var remove: Dictionary = view["remove"]
@@ -529,10 +535,16 @@ func _zoom(folder: String, steps: int, cursor: Array) -> void:
 
 func _road(road: Dictionary) -> void:
 	var points := PackedVector3Array()
-	for at: Array in [road["from"], road["to"]]:
+	for at: Array in road.get("points", [road.get("from"), road.get("to")]):
 		var xz := Vector2(at[0], at[1])
 		points.append(Vector3(xz.x, float(_sim.get_world_surface_height(xz)), xz.y))
 	var lanes := 0 if road.get("walkway", false) else 1
+	# `rural`: 80 km/h without sidewalks, street lights or zoning; the tool's attributes stay set after it.
+	if road.get("rural", false):
+		var refusal := str(_sim.set_road_tool_attributes(80, 0, false, false))
+		if not refusal.is_empty():
+			push_error("Rural road refused: %s" % refusal)
+			_failed = true
 	_sim.add_road(points, lanes, lanes)
 
 func _sequence(folder: String, edit: Dictionary) -> void:
