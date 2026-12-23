@@ -3,13 +3,13 @@ render_mode cull_back, depth_draw_opaque;
 
 // Carriageway asphalt (`ROAD-56`). Road stretches carry road-space UVs and a packed road
 // description in COLOR (road_space_color in rust/src/simulation/network/render/road/mod.rs);
-// junction asphalt carries world UVs and a zero COLOR.
+// junction asphalt carries world UVs and the condition alone (no lanes).
 
 #include "res://scripts/shaders/ground_paving.gdshaderinc"
 #include "res://scripts/shaders/weather_clouds.gdshaderinc"
 #include "res://scripts/shaders/road_surface_finnish.gdshaderinc"
 
-uniform sampler2D detail_texture : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D grain_texture : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float wetness : hint_range(0.0, 1.0) = 0.0;
 uniform float lane_width_m = 3.5;
 // PARKING_LANE_WIDTH_M in rust/src/simulation/network/graph/cross_section.rs (`PARK-05`).
@@ -20,19 +20,22 @@ varying vec3 world_pos;
 varying float cloud_sun;
 // CUSTOM0 is zero on ordinary asphalt; crossings carry metres across/along, age+1, kerb distance.
 varying vec4 crossing;
+// The stones' colour in this district, -1 warm to 1 cool.
+varying float stone_hue;
 
 void vertex() {
 	crossing = CUSTOM0;
 	world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	stone_hue = 2.0 * fr_noise2(world_pos.xz / 700.0) - 1.0;
 }
 
 #include "res://scripts/shaders/street_lamp_light.gdshaderinc"
 
 void fragment() {
 	cloud_sun = weather_cloud_sun(world_pos);
-	// 8-bit channels arrive as exact integers; alpha >= 128 is road space. Red: forward lanes
+	// 8-bit channels arrive as exact integers; alpha is 128 + 127 x the condition. Red: forward lanes
 	// (bits 0-2), parking lanes on the left (bit 3) and right (bit 4) kerb, left-hand traffic
-	// (bit 5). Green: backward lanes (bits 0-2), the median's width in half metres (bits 3-7).
+	// (bit 5), a shoulder without a kerb on the left (bit 6) and right (bit 7). Green: backward lanes (bits 0-2), the median's width in half metres (bits 3-7).
 	vec4 road = COLOR * 255.0;
 	float red = round(road.r);
 	float green = round(road.g);
@@ -51,20 +54,25 @@ void fragment() {
 	float left_lanes = mod(floor(red / 32.0), 2.0) > 0.5 ? fwd : bkw;
 	float lane_l = UV.y + half_width - park_left * PARKING_LANE_WIDTH_M;
 	lane_l -= step(left_lanes * lane_width_m, lane_l) * median_m;
-	float age = road.a >= 127.5 ? (road.a - 128.0) / 127.0 : 0.5;
+	float condition = clamp((road.a - 128.0) / 127.0, 0.0, 1.0);
 	vec2 road_m = lane_space ? UV : world_pos.xz;
-	// Studded tyres rut multi-lane and fast roads; a two-lane street at 50 km/h wears evenly.
-	float traffic = max(clamp((lanes - 2.0) * 0.5, 0.0, 1.0), smoothstep(55.0, 85.0, round(road.b)));
+	float bare_left = mod(floor(red / 64.0), 2.0);
+	float bare_right = floor(red / 128.0);
+	float bare = UV.y < 0.0 ? bare_left : bare_right;
+	// Studded tyres wear tracks into multi-lane and fast roads; a small street wears evenly.
+	float speed = round(road.b);
+	float traffic = max(clamp((lanes - 2.0) * 0.5, 0.0, 1.0), smoothstep(40.0, 80.0, speed));
+	// Streets have pipes under them; a fast road or one without a single kerb has none.
+	float town = (1.0 - smoothstep(50.0, 60.0, speed)) * (1.0 - bare_left * bare_right);
 
 	vec3 albedo;
 	float roughness;
 	float height_m;
 	vec2 micro_slope;
 	float water;
-	fr_surface_painted(detail_texture, world_pos.xz, road_m, lane_space, half_width,
-		lane_space ? lane_l : road_m.y + half_width, lane_width_m,
-		traffic, age, wetness, false, 0.0, length(fwidth(road_m)), crossing,
-		albedo, roughness, height_m, micro_slope, water);
+	fr_asphalt(grain_texture, world_pos.xz, road_m, lane_space, half_width,
+		lane_space ? lane_l : 0.0, lanes, lane_width_m, traffic, town, bare, condition,
+		stone_hue, wetness, fwidth(road_m), crossing, albedo, roughness, height_m, micro_slope, water);
 	vec3 relief = fr_relief_normal(road_m, height_m, micro_slope, water);
 
 	// Tangent frame along road_m from screen derivatives, so relief follows the road's direction.

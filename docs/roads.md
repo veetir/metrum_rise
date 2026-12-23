@@ -2309,7 +2309,7 @@ These defaults apply unless the user overrides them:
 | D3 | Preview modes | One mode, road and terrain together. The `ROAD-29` "Road only" mode is removed in `ROAD-68-E`. |
 | D4 | Width change on a straight side | A linear taper along both approaches, implemented pre-D ([open question 9](#road-68-open-questions)); `ROAD-68-C` built a radial step at the node. |
 | D5 | Footpath meeting a road junction | It joins the sidewalk ring at sidewalk height, with its end pinned there by the profile solve. Its ribbon ends at the sidewalk outer edge on shared vertices. Built pre-D (2026-10-24, [footpath junctions](#footpath-junctions-and-the-bend-crossing-fallback-pre-d)): the ribbon stands at `P + raised` from the outer boundary to a mouth 1 m beyond its farther edge point, so there is no ramp or step at the sidewalk; the mouth of an arm the footpath meets lies at least 1 m beyond it (its zebra stays at the corner, D8). |
-| D6 | Roads without sidewalks | Keep the current raised 0.75 m shoulder. |
+| D6 | Roads without sidewalks | Keep the current raised 0.75 m shoulder in the roadbed. It is drawn as gravel sloping down to the asphalt (`ROAD-56`, `shoulder.rs`). |
 | D7 | Routing at commit | Confirmed by the user, 2026-10-23. Rebuild the CCH on an immutable graph snapshot as a scheduled job and adopt it at a fixed tick offset. Route queries issued meanwhile wait for adoption. If the job is late, the simulation blocks at the adoption tick, so results do not depend on machine speed. Revisit if the query backlog at adoption is too large at 100k buildings. |
 | D8 | Crosswalks | Right outside the curve (user-confirmed 2026-10-24). On crossable arms the mouth moves 3 m beyond the corner tangent station, and the 3 m zebra fills that straight approach: its inner edge is where the curb stops curving. The crossing is square to the road at the strip's middle, its kerb points at the two carriageway edges; sidewalk lanes end on that line, as `ROAD-64` requires. A footpath beside a crossable arm moves only its mouth; the zebra stays right outside the curve, and the node piece covers the run between them (user, 2026-10-24, [open question 17](#road-68-open-questions)). Which arms cross (user-confirmed 2026-10-24, "keep the old behaviour"): every arm of a junction of three or more; exactly one arm of every degree-two node, bend or pass-through, as the legacy `ROAD-64` rule did; none at a road end, whose sidewalk wraps the cap. Only car roads with sidewalks cross, and node overrides adjust the rule. A pass-through node has no node piece, so its crossing is span-owned: it lies on the arm's span from the node out to 3 m, where the span keeps a section row on the crossing line; that row's carriageway-edge vertices are the kerb points. No other zebra sits on a span. |
 | D9 | Preview ghost style (`ROAD-73`, todo) | A product decision for the road preview only (the user, 2026-10-29): where terrain or buildings hide the preview, it draws a translucent blue pass with a rim glow, optionally blurred; drawing it through terrain only via the stencil is a design choice left to `ROAD-73`. It is not rule 5's render masking: the committed road and the terrain stay unmasked, and the probes check the raw state. |
@@ -19977,24 +19977,29 @@ this material change; unchanged release extension SHA-256:
 
 ## Finnish road surface and markings (`ROAD-56`)
 
-The carriageway draws as worn Finnish stone-mastic asphalt instead of one tiling texture
-(`godot/assets/materials/road_asphalt.gdshader`, functions in
-`godot/scripts/shaders/road_surface_finnish.gdshaderinc`): speckled granite aggregate in binder
-that fades from near black (linear albedo 0.07) to light grey (0.17) with age, coarse ravelled
-grain and blotches at about 2 and 6 m, sealed lengthwise and transverse cracks, long trench
-patches (bands across the road or one lane, strips along it) each with its own age, small cut
-and hand patches, manhole covers, drain grates in the gutters, grime along the kerb, and a
-crumbling edge where no kerb hides it (past the whole carriageway: parking lanes and a median
-count, `PARK-05`). Studded-tyre ruts and polished wheel paths appear only on
-busy roads: their strength is 0 on a 1 + 1 road at 50 km/h, rising with lanes beyond two and
-speed beyond 55 km/h. Stripes along every lane of a residential street looked wrong against the
+The carriageway draws as Finnish asphalt whose look follows one value per road stretch, its
+condition (`godot/assets/materials/road_asphalt.gdshader`, `fr_asphalt` in
+`godot/scripts/shaders/road_surface_finnish.gdshaderinc`). The stone is packed, 4-16 mm, in a
+neutral to slightly cool grey that fades from near black (linear albedo 0.062, condition 1) to
+light grey (0.19, condition 0), with a faint tone field on a turned 23 m tile. Damage follows the
+condition, never chance; chance only places it. In order as a road ages: the joint between paving
+passes opens in lengths beside the lane line, service trenches fill with newer asphalt (streets
+only), frost cracks cross the road, hand patches appear. Cracks and seals are drawn by the area
+they cover, so they fade with distance instead of staying a pixel wide. Streets up to 50 km/h
+have manhole covers, drain grates and pale grit along the kerb; a side without a kerb has a
+crumbling edge a few centimetres wide (past the whole carriageway: parking lanes and a median
+count, `PARK-05`). Two broad lighter wheel tracks per lane run the full length of a road, with a
+darker strip between them: faint on a 1 + 1 street at 50 km/h, plain from about 70 km/h or four
+lanes. The stones turn slightly warm or cool over about 700 m, neutral on average. Strong stripes along every lane of a residential street looked wrong against the
 Kuopio reference photographs. The material's `light()` adds a GGX sun specular to the paving
 diffuse, so the asphalt has a sheen toward a low sun; it had none before. Kerbstones draw as light
 granite (linear albedo about 0.4, speckled from the same aggregate texture) instead of a dark
 asphalt texture. A kerb face parallel to the sun still reads darker than the kerb top: it gets
 only sky light, and the engine has no bounce light from the sunlit road. A one-bounce term
 (ground albedo 0.22, view factor (1 - n.up) / 2) added only about a tenth of the sun and was
-dropped; most of the old near-black band was the dark asphalt texture. The functions and the 512 px aggregate
+dropped; most of the old near-black band was the dark asphalt texture. The asphalt texture
+(`assets/textures/road/finnish/asphalt_grain.png`, 1024 px: R stone tone, GB slopes, A tone field)
+is procedural, from `tools/asphalt_grain.py`. The other functions and the 512 px kerb and path
 texture (`assets/textures/road/finnish/aggregate_packed.png`: R aggregate, GB slopes, A relief;
 procedural, no photographs; original, CC BY 4.0) came from Codex look-dev against Wikimedia Commons photographs of
 Finnish roads, which stay outside the repository.
@@ -20003,13 +20008,23 @@ Road stretches carry road space; junctions do not:
 
 - Span asphalt quads get UV = (metres along the edge, signed metres from its centreline), exact at
   each region corner because span regions are built from sections (`road_space_corners`), and an
-  8-bit COLOR = (forward lanes, backward lanes, speed limit in km/h, 128 + 127 × age).
-- Age is a cosmetic hash of the edge's endpoints, so a road keeps its wear across saves and
-  edge-id compaction. Nothing in the simulation reads it.
-- Junction asphalt keeps world UVs and a zero COLOR, so the shader drops ruts, edges and lengthwise
+  8-bit COLOR = (forward lanes, backward lanes, speed limit in km/h, 128 + 127 × condition).
+  Each edge's metres start at its own offset, so two roads never show the same damage.
+- Condition (0 worn out, 1 newly surfaced) comes from one function, `road_condition` in
+  `network/render/road/mod.rs`: today a smooth cosmetic field over about 1.5 km at the edge's
+  midpoint, so neighbouring roads are alike. Half of all roads lie in 0.34-0.56; about 4% are above
+  0.8 and 5% below 0.15. It is not saved and nothing in the simulation reads
+  it. Another source replaces that function's body; the shader stays. The value sits in vertex
+  colours, so changing it re-emits the road's edge and node chunks.
+- Two stretches of different condition meet at a straight edge at the junction mouth, like a
+  paving joint. The junction takes its best-kept arm's value.
+- Junction asphalt keeps world UVs and zero lanes in COLOR, so the shader drops ruts, edges and lengthwise
   cracks there. The aggregate is sampled in world XZ everywhere, so stretches meet junctions
   without a seam.
-- Cost: two texture reads and a few hundred ALU per asphalt fragment, no loops; the Rust side adds
+- Single stones fade into the road's own grey, colour and slope alike, as a pixel's finer side grows
+  from 0.6 to 2.4 cm (`fr_asphalt`). `asphalt_grain.png` must be imported with mipmaps: without them the
+  grain keeps its full contrast at every distance and the road speckles.
+- Cost: two texture reads and 13 hashes per asphalt fragment (61 hashes before this design), no loops; the Rust side adds
   O(1) work per emitted vertex; the crossing attribute and partition costs are described below.
 
 Lane lines follow Traficom's dimensioning table (Liite 14, 2023, K0) and the 2020 Road Traffic
@@ -20118,7 +20133,7 @@ affine paint frame on its vertices, uncut since `ROAD-68-D` part 5 (open questio
 (zero off a crossing), and the distance from the kerb. The surface keeps its position, normal and UVs, so the paint shares the asphalt's
 aggregate, relief, shadows, sun sheen, cloud shading and night lamps.
 
-`fr_surface_painted` in `road_surface_finnish.gdshaderinc` paints off-white over the same two
+`fr_asphalt` in `road_surface_finnish.gdshaderinc` paints off-white over the same two
 aggregate samples: studded-tyre wear in two bands per lane thins the paint in streaks along the
 traffic down to the stones (worn bars fade, they are not cut away), bar corners are rounded by
 about 4 cm with a centimetre of soft overspray, older paint fades towards the asphalt, about a
@@ -20149,7 +20164,22 @@ practice (the residential streets in the Kuopio references have no centre line),
 table. Road types carry their speed (`ROAD-101`), so a 1 + 1 type at 40 km/h or less counts as
 residential. Lane-line quads stay continuous geometry; `road_marking.gdshader` cuts the dashes
 from UV.x (metres) and the pattern in UV.y (2 solid, 3 short, 4 long). Paint opacity rose from
-0.35 to 0.8. Edge lines (K6), warning lines (K4), wetness from weather, gravel roads and footpath surface variants are not wired yet.
+0.35 to 0.8. A solid edge line (K6) runs on each side that has a shoulder instead of a sidewalk,
+0.25 m in from the asphalt's edge and as wide as the road's other lines, over the same stations as
+they do: it stops at junction mouths, span-owned crossings and give-way rows. Roads outside towns
+all have edge lines, and beside a kerb in a town they may be left out (Liikennevirasto, Ohjeita
+25/2015, "Tiemerkintöjen suunnittelu", p. 24); an unmarked street and a side with a parking lane have
+none.
+
+The shoulder is drawn as crushed stone sloping from the asphalt's edge up to the ground, 0.12 m over
+0.75 m (`standard_surface/shoulder.rs`). Only the drawn mesh differs from the roadbed, whose raised
+band, outer chains, terrain cut and height queries stay (D6): the band's vertices on the asphalt are
+drawn at the asphalt's height and the kerb face below them drops out. The share a vertex goes down
+follows the band's width there, 0 at a 0.15 m kerb and 1 at a shoulder, so a span and its node agree
+bitwise and a shoulder rises into a kerb. A bridge, a tunnel and a roundabout keep stone on the
+slope. An object placed on the shoulder by a height query stands up to 0.12 m above it.
+
+Warning lines (K4), wetness from weather, gravel roads and footpath surface variants are not wired yet.
 
 A paved walkway (surface kind 0) draws with the roadside sidewalk's paving
 (`godot/assets/materials/road_path.gdshader`): it is a sidewalk away from a road, so the two

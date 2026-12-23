@@ -755,29 +755,31 @@ impl NetworkMeshData {
 
 // Per-vertex road description for the asphalt shader (road_asphalt.gdshader), in 8-bit
 // channels. Red: forward lanes (bits 0-2), parking lanes on the left (bit 3) and right (bit 4)
-// kerb (`PARK-05`), left-hand traffic (bit 5). Green: backward lanes (bits 0-2) and the median's
+// kerb (`PARK-05`), left-hand traffic (bit 5), a shoulder instead of a sidewalk on the left (bit 6)
+// and right (bit 7). Green: backward lanes (bits 0-2) and the median's
 // width in half metres (bits 3-7), so the shader knows the carriageway is wider than its lanes.
-// Blue: the speed limit in km/h. Alpha: a cosmetic age in its upper half. Junction asphalt keeps
-// a zero alpha: it has no road space.
+// Blue: the speed limit in km/h. Alpha: the stretch's `road_condition` in its upper half.
 pub(super) fn road_space_color(edge: &crate::simulation::network::graph::Edge) -> Color {
     let channel = |value: f32| value.round().clamp(0.0, 255.0) / 255.0;
     let red = edge.fwd_lanes.min(7)
         | (u8::from(edge.parking.left) << 3)
         | (u8::from(edge.parking.right) << 4)
-        | (u8::from(crate::config::DRIVE_ON_LEFT) << 5);
+        | (u8::from(crate::config::DRIVE_ON_LEFT) << 5)
+        | (u8::from(!edge.sidewalk_sides().left()) << 6)
+        | (u8::from(!edge.sidewalk_sides().right()) << 7);
     let median_halves = (edge.median_half_width() * 4.0).round().min(31.0) as u8;
     let green = edge.bkw_lanes.min(7) | (median_halves << 3);
     Color::from_rgba(
         channel(f32::from(red)),
         channel(f32::from(green)),
         channel(edge.speed_limit * 3.6),
-        channel(128.0 + 127.0 * cosmetic_road_age(edge)),
+        channel(128.0 + 127.0 * road_condition(edge)),
     )
 }
 
 // Per-vertex footpath description for road_path.gdshader: half-width in decimetres, a full green
 // channel marking the vertex as footpath (roadside sidewalks keep `sidewalk_color`'s zero), the
-// surface kind (0 asphalt), and the cosmetic age as in `road_space_color`.
+// surface kind (0 asphalt), and the wear, `road_condition` turned round.
 pub(super) fn footpath_color(edge: Option<&crate::simulation::network::graph::Edge>) -> Color {
     let channel = |value: f32| value.round().clamp(0.0, 255.0) / 255.0;
     Color::from_rgba(
@@ -786,26 +788,62 @@ pub(super) fn footpath_color(edge: Option<&crate::simulation::network::graph::Ed
         1.0,
         0.0,
         edge.map_or(128.0 / 255.0, |edge| {
-            channel(128.0 + 127.0 * cosmetic_road_age(edge))
+            channel(128.0 + 127.0 * (1.0 - road_condition(edge)))
         }),
     )
 }
 
-// Junction asphalt: zero alpha, so the asphalt shader draws it without road space.
-pub(super) fn road_color() -> Color {
-    Color::from_rgba(0.0, 0.0, 0.0, 0.0)
+// Junction asphalt: no lanes, so the asphalt shader draws it without road space, in the condition
+// of the best kept road that meets there, whose paving runs through; a worse side road ends at a
+// paving joint. `O(degree)`.
+pub(super) fn road_color(
+    graph: &crate::simulation::network::graph::RegionGraph,
+    node: u32,
+) -> Color {
+    let condition = graph
+        .node_adjacency(node)
+        .iter()
+        .filter_map(|&edge| graph.get_edge(edge))
+        .filter(|edge| !edge.deleted && edge.fwd_lanes + edge.bkw_lanes > 0)
+        .map(road_condition)
+        .fold(0.0, f32::max);
+    Color::from_rgba(0.0, 0.0, 0.0, (128.0 + 127.0 * condition).round() / 255.0)
 }
 
 pub(super) fn curb_color() -> Color {
     Color::from_rgba(0.56, 0.55, 0.53, 1.0)
 }
 
+// The kerb layer's gravel: alpha 0 tells the shader that the UVs are a shoulder's
+// (`ShoulderSlope::gravel_uv`).
+pub(super) fn shoulder_color() -> Color {
+    Color::from_rgba(0.56, 0.55, 0.53, 0.0)
+}
+
 pub(super) fn sidewalk_color() -> Color {
     Color::from_rgba(0.0, 0.0, 0.0, 1.0)
 }
 
-// A stable 0..1 look age from where the edge lies, so a road keeps its wear across saves, splits
-// of other roads and edge-id compaction. Cosmetic only: nothing in the simulation reads it.
+// The state of a stretch's surface and paint, 0 worn out to 1 newly surfaced: the only source of
+// it, so another rule can replace this body without touching the shaders. Cosmetic today: a field
+// that drifts over kilometres, as districts are paved in one contract, so neighbouring stretches
+// match. Half of the network lies within 0.34..0.56, middle-aged grey asphalt; one stretch in thirty
+// is nearly new and one in twenty worn out. Nothing in the simulation reads it.
+fn road_condition(edge: &crate::simulation::network::graph::Edge) -> f32 {
+    use crate::simulation::vegetation::value_noise;
+    let (Some(first), Some(last)) = (edge.geometry.first(), edge.geometry.last()) else {
+        return 0.45;
+    };
+    let (x, z) = ((first.x + last.x) * 0.5, (first.z + last.z) * 0.5);
+    let n = 0.7 * value_noise(x / 1500.0, z / 1500.0, 0x5ead_0001)
+        + 0.3 * value_noise(x / 600.0, z / 600.0, 0x5ead_0002);
+    let d = 2.0 * n - 1.0;
+    (0.45 + 0.45 * d + 0.5 * d * d * d).clamp(0.0, 1.0)
+}
+
+// A stable 0..1 random number from where the edge lies, so a road keeps its look across saves,
+// splits of other roads and edge-id compaction. It places damage and picks lamp posts; how worn a road is
+// comes from `road_condition`. Cosmetic only: nothing in the simulation reads it.
 fn cosmetic_road_age(edge: &crate::simulation::network::graph::Edge) -> f32 {
     let (Some(first), Some(last)) = (edge.geometry.first(), edge.geometry.last()) else {
         return 0.5;
@@ -837,7 +875,7 @@ pub(super) fn marking_dash_color() -> Color {
 #[cfg(test)]
 mod tests {
     use super::{marking_dash_color, road_space_color};
-    use crate::simulation::network::graph::{Edge, RoadMedian, RoadParking};
+    use crate::simulation::network::graph::{Edge, RoadMedian, RoadParking, SidewalkSides};
     use godot::prelude::Color;
 
     #[test]
@@ -849,7 +887,7 @@ mod tests {
     // forward lanes, green the backward), against what it writes now, vertex by vertex. A road
     // with no median and no parking stays bit for bit; a divided road moves green alone, on every
     // carriageway vertex of its spans, by the median's width in half metres, and nothing else in
-    // the colour moves. Junction asphalt (zero alpha) is untouched.
+    // the colour moves. Junction asphalt (no lanes) is left out.
     #[test]
     fn the_repack_moves_only_a_divided_roads_green_channel() {
         use crate::simulation::network::render::road::RoadRenderer;
@@ -862,7 +900,7 @@ mod tests {
                 channel(f32::from(edge.fwd_lanes)),
                 channel(f32::from(edge.bkw_lanes)),
                 channel(edge.speed_limit * 3.6),
-                channel(128.0 + 127.0 * super::cosmetic_road_age(edge)),
+                channel(128.0 + 127.0 * super::road_condition(edge)),
             )
         };
         let bits = |color: Color| [color.r, color.g, color.b, color.a].map(f32::to_bits);
@@ -878,7 +916,7 @@ mod tests {
             let old: Vec<_> = (0..2).map(|e| before(graph.edge(e))).collect();
             let (mut spans, mut moved) = (0, 0);
             for color in vertices(graph) {
-                if color.a == 0.0 {
+                if color.r == 0.0 && color.g == 0.0 {
                     continue;
                 }
                 spans += 1;
@@ -919,7 +957,13 @@ mod tests {
             ..Default::default()
         };
         let plain = road_space_color(&edge);
-        assert_eq!((byte(plain.r), byte(plain.g)), (2, 1));
+        // Without sidewalks both sides are gravel shoulders.
+        assert_eq!((byte(plain.r), byte(plain.g)), (2 | 64 | 128, 1));
+        edge.set_sidewalks(SidewalkSides::from_bits(1).unwrap());
+        let left = byte(road_space_color(&edge).r);
+        edge.set_sidewalks(SidewalkSides::from_bits(3).unwrap());
+        let both = byte(road_space_color(&edge).r);
+        assert_eq!((left, both), (2 | 128, 2));
         edge.parking = RoadParking {
             left: false,
             right: true,
