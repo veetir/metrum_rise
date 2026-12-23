@@ -149,6 +149,20 @@ const CAMERA_CLEARANCE_M := 0.7
 const NEAR_M := 3.5
 const FAR_M := 40.0
 
+# The driven car's tail lights are real lights, unlike the traffic's glow drawn over the road
+# (vehicle_headlight_beam.gdshader), whose light starts at a hard line under the lamps. Energy with
+# the lamps on and the gain on the brakes; the lamps take TAIL_RISE_S to follow the pedal.
+const TAIL_COLOR := Color(1.0, 0.07, 0.03)
+const TAIL_ENERGY := 0.45
+const TAIL_BRAKE_GAIN := 2.6
+const TAIL_RISE_S := 0.08
+const TAIL_RANGE_M := 11.0
+const TAIL_DECAY := 1.4
+const TAIL_ANGLE_DEG := 88.0
+const TAIL_ANGLE_ATTENUATION := 0.4
+const TAIL_DIP_DEG := 8.0
+const TAIL_HALO_SCALE := 4.0
+
 # INSTANCE_CUSTOM.z (vehicle_body.gdshader).
 const LIGHTS_ON := 1
 const BRAKE := 2
@@ -173,6 +187,10 @@ var car_position := Vector3.ZERO
 var _resources := VehicleResources.new()
 var _car: MultiMeshInstance3D
 var _light: SpotLight3D
+# The left and right tail lights, and the halo round their lenses.
+var _tails: Array[SpotLight3D] = []
+var _glow: ShaderMaterial
+var _tail_level := 1.0
 # Length, width and height, and the axles' distances ahead of and behind the car's origin.
 var _size := Vector3(4.5, 1.8, 1.45)
 var _front_axle := 1.3
@@ -941,6 +959,14 @@ func _draw_car() -> void:
 		VehicleHeadlights.LAMPS_ON_ELEVATION_DEG.y, SceneLighting.current_sun_elevation_deg)
 	_light.visible = night > 0.0
 	_light.light_energy = VehicleHeadlights.CONE_ENERGY * night
+	var level := move_toward(_tail_level, TAIL_BRAKE_GAIN if _braking else 1.0,
+		(TAIL_BRAKE_GAIN - 1.0) * get_process_delta_time() / TAIL_RISE_S)
+	for tail in _tails:
+		tail.visible = night > 0.0
+		tail.light_energy = TAIL_ENERGY * level * night
+	if level != _tail_level and _glow != null:
+		_glow.set_shader_parameter("tail_gain", level)
+	_tail_level = level
 
 
 func _follow(delta: float) -> void:
@@ -993,6 +1019,19 @@ func _build() -> void:
 		_light.spot_angle = VehicleHeadlights.CONE_ANGLE_DEG
 		_light.spot_angle_attenuation = VehicleHeadlights.CONE_ANGLE_ATTENUATION
 		_car.add_child(_light)
+		for i in 2:
+			var tail := SpotLight3D.new()
+			tail.shadow_enabled = false
+			tail.light_volumetric_fog_energy = 0.0
+			tail.light_color = TAIL_COLOR
+			tail.light_specular = 0.4
+			tail.spot_range = TAIL_RANGE_M
+			tail.spot_attenuation = TAIL_DECAY
+			tail.spot_angle = TAIL_ANGLE_DEG
+			tail.spot_angle_attenuation = TAIL_ANGLE_ATTENUATION
+			tail.rotation = Vector3(-deg_to_rad(TAIL_DIP_DEG), PI, 0.0)
+			_car.add_child(tail)
+			_tails.append(tail)
 		_build_hud()
 	# The packs can change between drives.
 	_resources.refresh(simulation_node)
@@ -1022,9 +1061,24 @@ func _show_car(look: int, paint: int) -> void:
 	if mesh.has_meta(VehicleLamps.HEAD_LAMP_META):
 		var lamp: Vector3 = mesh.get_meta(VehicleLamps.HEAD_LAMP_META)
 		_light.position = Vector3(0.0, lamp.y, lamp.z - 0.15)
+		_fit_tail_lights(mesh)
 	if look < _resources.looks.size():
 		_measure(_resources.looks[look])
 	_distance = clampf(_size.x * CAMERA_LENGTHS, NEAR_M, FAR_M)
+
+
+# Puts the tail lights behind `mesh`'s lenses, widens the halo and turns off the traffic's drawn
+# glow. The mesh and its materials belong to this car's own VehicleResources, not the traffic's.
+func _fit_tail_lights(mesh: Mesh) -> void:
+	var lamp: Vector3 = mesh.get_meta(VehicleLamps.TAIL_LAMP_META)
+	for i in _tails.size():
+		_tails[i].position = Vector3(lamp.x * (2.0 * i - 1.0), lamp.y, lamp.z + 0.12)
+	var body: int = mesh.get_meta(VehicleLamps.BODY_SURFACES_META)
+	_glow = mesh.surface_get_material(body)
+	_glow.set_shader_parameter("halo_scale", TAIL_HALO_SCALE)
+	_glow.set_shader_parameter("tail_gain", _tail_level)
+	# Past its fade distance the box collapses in its vertex shader and draws nothing.
+	(mesh.surface_get_material(body + 1) as ShaderMaterial).set_shader_parameter("fade_m", Vector2(-2.0, -1.0))
 
 
 # The vehicle's size, axles, track and wheel radius (a wheel stands on the ground), and how it

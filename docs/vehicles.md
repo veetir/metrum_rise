@@ -1535,6 +1535,9 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
 - **Drawing.** The car is one instance of the catalogue's nearest tier with the body shader's own
   per-car data, so its wheels steer and roll and its lamps, brake lights and indicators work as
   they do on traffic.
+- **Rear lights.** The driven car's are two real spot lights without shadows and a wider, softer glow
+  round each lens, brighter under braking. Traffic keeps the red drawn on the road, which costs no
+  light but ends at a visible edge from close behind; the driven car's own material turns it off.
 - **Motion.** A two-axle model without physics. The four wheels rest on
   `get_world_surface_height`; where that is a deck overhead or the ground above a tunnel, the car
   takes the road or open ground under its own height instead (`get_surface_below`), so it stays
