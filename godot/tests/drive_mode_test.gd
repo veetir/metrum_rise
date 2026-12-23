@@ -90,8 +90,64 @@ func _run() -> void:
 
 	mode.start(Vector3.ZERO, 0.0)
 	mode.set_process(false)
-	_drive(mode, 3.0, 1.0, 1.0)
-	expect(mode.heading > 0.1 and mode.car_position.x < -1.0, "full left turns left")
+	_drive(mode, 1.0, 1.0)
+	_drive(mode, 0.7, 1.0, 1.0)
+	expect(mode.heading > 0.1 and mode.car_position.x < -0.5, "full left turns left")
+
+	# With grip the car goes where it points; the handbrake in a bend makes it slide and mark the
+	# road, the accelerator holds the drift, and letting go of everything ends it.
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	_drive(mode, 2.5, 1.0)
+	_drive(mode, 1.0, 1.0, 1.0)
+	expect(absf(mode.slip_angle()) < 0.12, "grip holds (%.2f)" % mode.slip_angle())
+	expect(mode._marks.multimesh.visible_instance_count == 0, "grip leaves no marks")
+	for i in 30:
+		mode.advance(STEP, 1.0, 1.0, true)
+	expect(mode.slip_angle() > 0.4, "the handbrake slides the car (%.2f)" % mode.slip_angle())
+	_drive(mode, 3.0, 1.0, 0.8)
+	expect(mode.slip_angle() > 0.4 and mode.speed > 10.0, "the accelerator holds the drift (%.2f, %.1f m/s)" % [mode.slip_angle(), mode.speed])
+	expect(mode._marks.multimesh.visible_instance_count > 100, "a drift marks the road")
+	_drive(mode, 1.5, 1.0, -0.6)
+	expect(mode.slip_angle() < -0.2, "the stick swings the drift over")
+	_drive(mode, 1.5, 0.0)
+	expect(absf(mode.slip_angle()) < 0.05 and mode.slide == 0.0, "the tyres bite again")
+	var turned: Array[float] = []
+	for step: float in [1.0 / 30.0, 1.0 / 120.0]:
+		mode.start(Vector3.ZERO, 0.0)
+		mode.set_process(false)
+		for i in roundi(2.0 / step):
+			mode.advance(step, 1.0, 0.0)
+		for i in roundi(0.8 / step):
+			mode.advance(step, 1.0, 1.0, true)
+		turned.append(mode.heading)
+	expect(absf(angle_difference(turned[0], turned[1])) < 0.1, "the frame rate does not change it %s" % [turned])
+
+	# A wall across the way stops the car, one along the way is scraped, a sign falls.
+	var obstacles: DriveMode.DriveObstacles = mode._obstacles
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	obstacles._add(obstacles._box(Vector2(0.0, -30.0), Vector2(8.0, 0.0), Vector2(0.0, 0.5), 0.0), obstacles._key(Vector2(0.0, -30.0)))
+	var nearest := 0.0
+	for i in 300:
+		mode.advance(STEP, 1.0, 0.0)
+		nearest = minf(nearest, mode.car_position.z)
+	expect(nearest > -28.0 and nearest < -25.0, "a wall stops the car (%.1f)" % nearest)
+	mode.start(Vector3.ZERO, 0.15)
+	mode.set_process(false)
+	obstacles._add(obstacles._box(Vector2(-4.0, -40.0), Vector2(0.0, 40.0), Vector2(0.5, 0.0), 0.0), obstacles._key(Vector2.ZERO))
+	for z in range(-3, 1):
+		obstacles._cells.get_or_add(Vector2i(-1, z), []).append(obstacles._cells[Vector2i.ZERO + Vector2i(0, -1)][0])
+	_drive(mode, 3.0, 1.0)
+	expect(mode.car_position.x > -3.2 and mode.speed > 10.0 and absf(mode.heading) < 0.1,
+		"a wall alongside is scraped (%.1f, %.1f m/s)" % [mode.car_position.x, mode.speed])
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	var post := obstacles._circle(Vector2(0.0, -20.0), 0.1, 0.0)
+	post.sign_at = [Vector2i.ZERO, 0, 0]
+	obstacles._add(post, obstacles._key(post.centre))
+	_drive(mode, 4.0, 1.0)
+	expect(mode.car_position.z < -40.0, "a sign does not stop the car")
 
 	# A deck 5 m up across the road from z -20 to -30: the car stays on the road under it.
 	ground.top = func(at: Vector2) -> float: return 5.0 if at.y < -20.0 and at.y > -30.0 else 0.0
@@ -128,6 +184,9 @@ func _run() -> void:
 	_hold(JOY_BUTTON_X, true)
 	expect(mode._pedal([0]) == -1.0, "the left button brakes")
 	_hold(JOY_BUTTON_X, false)
+	_hold(JOY_BUTTON_RIGHT_SHOULDER, true)
+	expect(mode._handbrake_held([0]), "the right shoulder is the handbrake")
+	_hold(JOY_BUTTON_RIGHT_SHOULDER, false)
 	_hold(JOY_BUTTON_A, false)
 
 	# A car placed on the map's very edge can drive in, not out.
@@ -167,8 +226,8 @@ func _run() -> void:
 	mode._pedal([0])
 	_hold(JOY_BUTTON_A, true)
 	expect(mode._pedal([0]) == 1.0, "the next press does")
-	_press(mode, JOY_BUTTON_LEFT_SHOULDER)
-	expect(mode._indicators == DriveMode.INDICATOR_LEFT, "the left shoulder indicates left")
+	_press(mode, JOY_BUTTON_DPAD_LEFT)
+	expect(mode._indicators == DriveMode.INDICATOR_LEFT, "left on the pad indicates left")
 
 	mode.stop()
 	expect(not mode.is_driving() and not mode._car.visible, "stop puts the car away")

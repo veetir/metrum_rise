@@ -46,6 +46,8 @@ static var _meshes: Array = []
 static var _material: ShaderMaterial
 static var _glow_mesh: QuadMesh
 
+## Each chunk's origin and lights as Rust gave them, for the driven car (`drive_obstacles.gd`).
+var poses: Dictionary = {}
 var _book := StreetLightBook.new()
 var _kinds_set := false
 # The book draws the batches once it has this node's world (`_attach_draw`).
@@ -240,6 +242,7 @@ func begin_chunk(key: Vector2i, origin: Vector3, lights: PackedFloat32Array) -> 
 	var viewport := get_viewport() if is_inside_tree() else null
 	if viewport != null:
 		_book.set_fresh_buffers(GameSettings.draws_motion_vectors(viewport))
+	poses[key] = [origin, lights]
 	_book.begin_chunk(key, origin, lights)
 
 ## Makes chunk `key`'s next batches until `budget_us` has passed (one batch at least); true
@@ -252,9 +255,11 @@ func is_building(key: Vector2i) -> bool:
 	return _book.is_building(key)
 
 func remove_chunk(key: Vector2i) -> void:
+	poses.erase(key)
 	_book.remove_chunk(key)
 
 func clear() -> void:
+	poses.clear()
 	_book.clear()
 
 ## Whether the lamps cast the sun's shadow (a shadow benchmark's class toggle,

@@ -2,17 +2,21 @@
 
 ## Drive mode (docs/vehicles.md "Drive mode"): Tools > Drive, a click on a road puts a car there,
 ## and the player drives it from behind until Esc. A view only: the car is not in the simulation,
-## so traffic does not see it, nothing stops it but deep water and the world's edge, and no save
-## holds it.
+## so traffic does not see it and it drives through traffic, and no save holds it. Deep water, the
+## world's edge and what `drive_obstacles.gd` reads stop it.
 ##
 ## Gamepad: the bottom button or right trigger accelerates, the left button or left trigger brakes
-## and then reverses, the left stick steers, the right stick looks round, a press on it looks back,
-## the shoulders are the indicators, up and down on the pad set the camera's distance, the top
-## button opens the car menu, Start leaves. In the menu the pad or left stick moves and the bottom,
-## right or top button closes it.
-## Keyboard and mouse: W/S/A/D or the arrows, C the car menu, Q/E the indicators, the wheel the
-## distance, a middle-button drag looks round, Esc leaves. Space, comma and period keep the
-## simulation's speed controls.
+## and then reverses, the left stick steers, the right shoulder is the handbrake, the right stick
+## looks round, a press on it looks back, left and right on the pad are the indicators, up and down
+## the camera's distance, the top button opens the car menu, Start leaves. In the menu the pad or
+## left stick moves and the bottom, right or top button closes it.
+## Keyboard and mouse: W/S/A/D or the arrows, Space the handbrake, C the car menu, Q/E the
+## indicators, the wheel the distance, a middle-button drag looks round, Esc leaves. Comma and
+## period keep the simulation's speed controls.
+##
+## Handling is an arcade model, not tyre physics. The car has a heading and a direction of travel;
+## the angle between them is the slip. With grip the travel snaps to the heading. The handbrake in
+## a bend breaks the grip, and then the stick sets the slip itself while the accelerator holds it.
 ##
 ## The camera stays the game's CameraNode, so the terrain, road and vegetation streaming follow the
 ## drive; its own ground clearance is off meanwhile, because it would snap to every kerb.
@@ -28,6 +32,8 @@ const VehicleLamps := preload("res://scripts/renderers/vehicle_lamps.gd")
 const SceneLighting := preload("res://scripts/core/scene_lighting.gd")
 const UIStyle := preload("res://scripts/ui/ui_style.gd")
 const CarMenu := preload("res://scripts/ui/car_menu.gd")
+const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
+const TyreMarks := preload("res://scripts/tools/tyre_marks.gd")
 
 enum State { OFF, PLACING, DRIVING }
 
@@ -39,20 +45,50 @@ const CAR_LENGTH_M := 6.0
 const CAR_TOP_SPEED_MPS := 50.0
 const TRUCK_TOP_SPEED_MPS := 25.0
 const REVERSE_SPEED_MPS := 9.0
-const CAR_ACCELERATION := 4.5
-const TRUCK_ACCELERATION := 1.8
-const CAR_BRAKING := 9.0
-const TRUCK_BRAKING := 6.0
-const CAR_GRIP := 7.5
-const TRUCK_GRIP := 4.0
-const ROLLING_DRAG := 0.9
-# Steering: the wheels' largest angle (the grip limits it at speed) and how fast they turn.
+const CAR_ACCELERATION := 8.5
+const TRUCK_ACCELERATION := 2.4
+const CAR_BRAKING := 15.0
+const TRUCK_BRAKING := 8.0
+# The sideways acceleration a bend can take with grip, and while sliding.
+const CAR_GRIP := 19.0
+const TRUCK_GRIP := 7.0
+const CAR_SLIDE_GRIP := 14.0
+const TRUCK_SLIDE_GRIP := 6.0
+const ROLLING_DRAG := 1.5
+# The tightest bend, at low speed.
+const CAR_TURN_RADIUS := 4.5
+const TRUCK_TURN_RADIUS := 9.0
 const MAX_STEER := 0.6
-const STEER_RATE := 1.8
+const STEER_RATE := 7.0
+# How fast the car takes up a new rate of turn, and its travel the heading, 1/s.
+const YAW_RESPONSE := 11.0
+const GRIP_RATE := 16.0
+# Drifting: the slip at full stick, with and without the handbrake, the slip kept with the stick
+# let go, and how fast the slip follows the stick, 1/s.
+const DRIFT_SLIP := 0.72
+const HANDBRAKE_SLIP := 0.95
+const DRIFT_HOLD := 0.14
+const DRIFT_RATE := 3.2
+const DRIFT_MIN_SPEED := 6.0
+# How fast the tyres let go and bite again, 1/s.
+const SLIDE_RATE := 9.0
+const BITE_RATE := 2.8
+const HANDBRAKE_BRAKING := 6.0
+const DRIFT_DRAG := 0.2
+# A crash: the share of the speed into a wall that comes back, and the scrape along it, 1/s.
+const BOUNCE := 0.25
+const SCRAPE_DRAG := 0.8
+const SCRAPE_TURN_RATE := 5.0
+# What a knocked-over sign costs.
+const SIGN_SPEED_LOSS := 0.06
+const DYNAMICS_STEP := 1.0 / 120.0
+# The slip from which a sliding tyre marks the road, and a mark's width.
+const MARK_SLIP := 0.12
+const MARK_WIDTH_M := 0.22
 const STICK_DEADZONE := 0.15
 # A common USB pad (2563:0575, "PS3/PC Gamepad") that the engine doesn't know on macOS. It is read
 # directly only with SDL_JOYSTICK_MFI=0; Apple's controller layer hides its identity.
-const PS3_PC_PAD := "030033dd632500007505000000020000,PS3/PC Gamepad,a:b2,b:b1,x:b3,y:b0," \
+const PS3_PC_PAD := "030033dd632500007505000000020000,PS3/PC Gamepad,a:b1,b:b2,x:b0,y:b3," \
 		+ "leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,back:b8,start:b9," \
 		+ "leftstick:b10,rightstick:b11,guide:b12,dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8," \
 		+ "leftx:a0,lefty:a1,rightx:a2,righty:a3,platform:Mac OS X,"
@@ -62,7 +98,7 @@ const STEP_UP_M := 1.0
 const DEEP_WATER_M := 0.5
 # How fast the body settles on the ground under its wheels, and the camera behind the car, 1/s.
 const SETTLE_RATE := 14.0
-const CAMERA_TURN_RATE := 3.5
+const CAMERA_TURN_RATE := 6.0
 const CAMERA_HEIGHT_RATE := 6.0
 
 # The camera aims at this share of the vehicle's height, from this many lengths behind.
@@ -87,6 +123,10 @@ var state := State.OFF
 var speed := 0.0
 var heading := 0.0
 var steer := 0.0
+# Where the car moves, how fast it turns (rad/s) and how far its tyres have let go (0 to 1).
+var travel := 0.0
+var yaw_rate := 0.0
+var slide := 0.0
 var car_position := Vector3.ZERO
 
 var _resources := VehicleResources.new()
@@ -101,6 +141,8 @@ var _top_speed := CAR_TOP_SPEED_MPS
 var _acceleration := CAR_ACCELERATION
 var _brake_rate := CAR_BRAKING
 var _grip := CAR_GRIP
+var _slide_grip := CAR_SLIDE_GRIP
+var _turn_radius := CAR_TURN_RADIUS
 var _track := 1.5
 var _wheel_radius := 0.31
 var _look := 0
@@ -117,6 +159,11 @@ var _pitch := 0.0
 var _lean := 0.0
 var _fall := 0.0
 var _braking := false
+var _drifting := false
+var _handbrake := false
+var _sway := 0.0
+var _marks: TyreMarks
+var _obstacles := DriveObstacles.new()
 var _look_yaw := 0.0
 var _look_pitch := 0.0
 var _camera_yaw := 0.0
@@ -197,7 +244,7 @@ func _placing_input(event: InputEvent) -> void:
 func _driving_input(event: InputEvent) -> void:
 	if event is InputEventKey and not event.pressed:
 		return
-	if event is InputEventKey and (event.meta_pressed or event.keycode in [KEY_SPACE, KEY_COMMA, KEY_PERIOD]):
+	if event is InputEventKey and (event.meta_pressed or event.keycode in [KEY_COMMA, KEY_PERIOD]):
 		return
 	if _menu.visible and _menu_input(event):
 		get_viewport().set_input_as_handled()
@@ -216,8 +263,8 @@ func _driving_input(event: InputEvent) -> void:
 			match event.button_index:
 				JOY_BUTTON_Y: _menu.visible = true
 				JOY_BUTTON_START: stop()
-				JOY_BUTTON_LEFT_SHOULDER: _indicate(INDICATOR_LEFT)
-				JOY_BUTTON_RIGHT_SHOULDER: _indicate(INDICATOR_RIGHT)
+				JOY_BUTTON_DPAD_LEFT: _indicate(INDICATOR_LEFT)
+				JOY_BUTTON_DPAD_RIGHT: _indicate(INDICATOR_RIGHT)
 				JOY_BUTTON_DPAD_UP: _zoom(2.0)
 				JOY_BUTTON_DPAD_DOWN: _zoom(-2.0)
 	elif event is InputEventMouseButton:
@@ -350,6 +397,12 @@ func start(at: Vector3, yaw: float) -> void:
 	speed = 0.0
 	steer = 0.0
 	heading = yaw
+	travel = yaw
+	yaw_rate = 0.0
+	slide = 0.0
+	_drifting = false
+	_sway = 0.0
+	_marks.lift()
 	_fall = 0.0
 	_look_yaw = 0.0
 	_look_pitch = 0.0
@@ -361,6 +414,7 @@ func start(at: Vector3, yaw: float) -> void:
 	_lean = 0.0
 	car_position = at
 	car_position.y = _ground(Vector2(at.x, at.z), at.y + 0.5)
+	_obstacles.begin(simulation_node, get_tree(), Vector2(at.x, at.z))
 	_camera_yaw = yaw
 	_camera_y = car_position.y
 	state = State.DRIVING
@@ -384,14 +438,16 @@ func _process(delta: float) -> void:
 		return
 	var pedal := 0.0
 	var turn := 0.0
+	var handbrake := false
 	if get_window().has_focus():
 		var pads := Input.get_connected_joypads()
 		# The menu takes the pedals and the stick; the car rolls on meanwhile.
 		if not _menu.visible:
 			pedal = _pedal(pads)
 			turn = _turn(pads)
+			handbrake = _handbrake_held(pads)
 		_look_with_stick(pads, delta)
-	advance(minf(delta, 0.1), pedal, turn)
+	advance(minf(delta, 0.1), pedal, turn, handbrake)
 
 
 # The right stick turns the view round the car and lets it swing back when released.
@@ -434,6 +490,11 @@ func _pedal(pads: Array[int]) -> float:
 	return -brake if brake > 0.0 else gas
 
 
+func _handbrake_held(pads: Array[int]) -> bool:
+	return Input.is_physical_key_pressed(KEY_SPACE) \
+		or pads.any(func(pad: int) -> bool: return Input.is_joy_button_pressed(pad, JOY_BUTTON_RIGHT_SHOULDER))
+
+
 # 1 is full left.
 func _turn(pads: Array[int]) -> float:
 	var turn := 0.0
@@ -442,33 +503,72 @@ func _turn(pads: Array[int]) -> float:
 	if Input.is_physical_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
 		turn -= 1.0
 	for pad in pads:
-		# Squared: fine near the middle, full lock at the end.
+		# Finer near the middle, full lock at the end.
 		var x := _past_deadzone(Input.get_joy_axis(pad, JOY_AXIS_LEFT_X))
-		turn -= x * absf(x)
+		turn -= signf(x) * pow(absf(x), 1.5)
 	return clampf(turn, -1.0, 1.0)
 
 
 ## One step of the drive: `pedal` 1 accelerates and -1 brakes, `turn` 1 is full left. O(1): five
 ## ground heights for the car, one for the camera.
-func advance(delta: float, pedal: float, turn: float) -> void:
-	_advance_speed(delta, pedal)
-	# The angle the grip allows at this speed, so full stick never spins the car.
-	var limit := minf(MAX_STEER, atan(_grip * _wheel_base / maxf(speed * speed, 0.01)))
-	steer = move_toward(steer, turn * limit, STEER_RATE * delta)
-	steer = clampf(steer, -limit, limit)
-	heading = wrapf(heading + speed * tan(steer) / _wheel_base * delta, -PI, PI)
-	_roll = wrapf(_roll + speed * delta / _wheel_radius, 0.0, TAU)
-	var ahead := Vector2(-sin(heading), -cos(heading))
-	_move(ahead * speed * cos(_pitch) * delta)
-	_settle(delta, ahead)
+func advance(delta: float, pedal: float, turn: float, handbrake := false) -> void:
+	_handbrake = handbrake
+	var from := travel
+	# In small steps, so the car handles the same at any frame rate.
+	var steps := maxi(ceili(delta / DYNAMICS_STEP), 1)
+	var moved := Vector2.ZERO
+	for i in steps:
+		_advance_speed(delta / steps, pedal)
+		_advance_turn(delta / steps, pedal, turn)
+		moved += Vector2(-sin(travel), -cos(travel)) * speed * delta / steps
+	# The front wheels follow the stick, and in a drift the way the car really goes.
+	var slip := slip_angle()
+	var wheels := lerpf(turn * MAX_STEER * clampf(1.6 - absf(speed) / 30.0, 0.3, 1.0), turn * 0.2 - slip, slide)
+	steer = move_toward(steer, clampf(wheels, -MAX_STEER, MAX_STEER), STEER_RATE * delta)
+	_roll = wrapf(_roll + (0.0 if handbrake else speed * delta / _wheel_radius), 0.0, TAU)
+	# The body leans out of the bend.
+	var pull := 0.0 if delta <= 0.0 else angle_difference(from, travel) / delta * speed
+	_sway = lerpf(_sway, clampf(pull / _grip, -1.0, 1.0) * 0.035, 1.0 - exp(-8.0 * delta))
+	_move(moved * cos(_pitch))
+	_collide(delta)
+	_settle(delta, Vector2(-sin(heading), -cos(heading)))
 	_draw_car()
+	_mark_road()
 	_follow(delta)
 	_speed_label.text = "%d km/h" % roundi(absf(speed) * 3.6)
 
 
+## The angle from where the car moves to where it points; positive with the nose to the left.
+func slip_angle() -> float:
+	return angle_difference(travel, heading)
+
+
+func _advance_turn(delta: float, pedal: float, turn: float) -> void:
+	var slip := slip_angle()
+	var pace := absf(speed)
+	if _handbrake and speed > DRIFT_MIN_SPEED and absf(turn) > 0.2:
+		_drifting = true
+	elif speed < DRIFT_MIN_SPEED * 0.7 or (not _handbrake
+			and (pedal <= 0.0 or (absf(slip) < 0.1 and absf(turn) < 0.3))):
+		_drifting = false
+	slide = move_toward(slide, 1.0 if _drifting else 0.0, (SLIDE_RATE if _drifting else BITE_RATE) * delta)
+	# With grip: the bend the stick asks for, as tight as the tyres hold at this speed.
+	var grip_yaw := turn * signf(speed) * minf(pace / _turn_radius, _grip / maxf(pace, 0.1))
+	var grip_travel := GRIP_RATE * slip
+	# Sliding: the stick sets the slip, and the travel bends towards where the nose points.
+	var wanted := turn * (HANDBRAKE_SLIP if _handbrake else DRIFT_SLIP) + signf(slip) * DRIFT_HOLD * minf(absf(slip) / 0.1, 1.0)
+	var slide_travel := _slide_grip * clampf(slip / 0.6, -1.0, 1.0) / maxf(pace, DRIFT_MIN_SPEED)
+	var slide_yaw := slide_travel + DRIFT_RATE * (wanted - slip)
+	yaw_rate = lerpf(yaw_rate, lerpf(grip_yaw, slide_yaw, slide), 1.0 - exp(-YAW_RESPONSE * delta))
+	heading = wrapf(heading + yaw_rate * delta, -PI, PI)
+	# Squared, so the tyres bite gently out of a drift.
+	var hold := (1.0 - slide) * (1.0 - slide)
+	travel = wrapf(travel + lerpf(slide_travel, grip_travel, hold) * delta, -PI, PI)
+
+
 func _advance_speed(delta: float, pedal: float) -> void:
 	_braking = pedal < 0.0 and speed > 0.1
-	if pedal > 0.0:
+	if pedal > 0.0 and not (_handbrake and not _drifting):
 		if speed < 0.0:
 			_braking = true
 			speed = minf(speed + _brake_rate * delta, 0.0)
@@ -480,7 +580,25 @@ func _advance_speed(delta: float, pedal: float) -> void:
 		else:
 			speed = maxf(speed - _acceleration * 0.6 * delta, -REVERSE_SPEED_MPS)
 	else:
-		speed = move_toward(speed, 0.0, (ROLLING_DRAG + absf(speed) * 0.02) * delta)
+		speed = move_toward(speed, 0.0, (ROLLING_DRAG + absf(speed) * 0.03) * delta)
+	if _handbrake:
+		speed = move_toward(speed, 0.0, HANDBRAKE_BRAKING * delta)
+	# Tyres dragged sideways cost speed.
+	speed -= speed * DRIFT_DRAG * absf(sin(slip_angle())) * delta
+
+
+# The rear tyres mark the ground while they slide sideways or the handbrake locks them.
+func _mark_road() -> void:
+	var strength := 0.0
+	if _fall <= 0.0 and absf(speed) > 2.0:
+		strength = smoothstep(MARK_SLIP, 0.45, absf(slip_angle())) * slide
+		if _handbrake:
+			strength = maxf(strength, 0.6)
+	for wheel in 2:
+		var at := _car.global_transform * Vector3((wheel - 0.5) * _track, 0.0, _rear_axle)
+		if strength > 0.0:
+			at.y = _ground(Vector2(at.x, at.z), car_position.y)
+		_marks.lay(wheel, at, MARK_WIDTH_M, strength * 0.8)
 
 
 # Moves the car over the ground; deep water and the world's edge stop it.
@@ -498,6 +616,46 @@ func _move(step: Vector2) -> void:
 		return
 	car_position.x = next.x
 	car_position.z = next.y
+
+
+# Pushes the car out of what it hits: a circle at its nose, middle and tail. The speed into the
+# wall bounces back a little, the rest scrapes along it and turns the car with it.
+func _collide(delta: float) -> void:
+	var velocity := Vector2(-sin(travel), -cos(travel)) * speed
+	_obstacles.follow(Vector2(car_position.x, car_position.z), velocity)
+	var ahead := Vector2(-sin(heading), -cos(heading))
+	var radius := _size.y * 0.5
+	var reach := maxf(_size.x * 0.5 - radius, 0.0)
+	var circles := maxi(ceili(reach / radius), 1)
+	for i in range(-circles, circles + 1):
+		var at := Vector2(car_position.x, car_position.z) + ahead * reach * i / circles
+		var contact := _obstacles.hit(at, radius, car_position.y)
+		if contact.is_empty():
+			continue
+		if not contact.shape.sign_at.is_empty():
+			_obstacles.knock_over(contact.shape, velocity if absf(speed) > 0.5 else -contact.normal)
+			speed *= 1.0 - SIGN_SPEED_LOSS
+			velocity *= 1.0 - SIGN_SPEED_LOSS
+			continue
+		var normal: Vector2 = contact.normal
+		car_position.x += normal.x * contact.depth
+		car_position.z += normal.y * contact.depth
+		var into := velocity.dot(normal)
+		if into >= 0.0:
+			continue
+		velocity -= normal * into * (1.0 + BOUNCE)
+		velocity *= exp(-SCRAPE_DRAG * delta)
+		speed = velocity.length()
+		if speed < 0.1:
+			speed = 0.0
+			travel = heading
+		elif velocity.dot(ahead) >= 0.0:
+			travel = atan2(-velocity.x, -velocity.y)
+			heading = lerp_angle(heading, travel, 1.0 - exp(-SCRAPE_TURN_RATE * delta))
+		else:
+			# Thrown back: the car rolls backwards.
+			speed = -minf(speed, REVERSE_SPEED_MPS)
+			travel = atan2(velocity.x, velocity.y)
 
 
 # Sets the car's height, pitch and lean from the ground under its wheels.
@@ -537,7 +695,7 @@ func _ground(at: Vector2, from_y: float) -> float:
 
 
 func _draw_car() -> void:
-	var frame := Basis(Vector3.UP, heading) * Basis(Vector3.RIGHT, _pitch) * Basis(Vector3.BACK, -_lean)
+	var frame := Basis(Vector3.UP, heading) * Basis(Vector3.RIGHT, _pitch) * Basis(Vector3.BACK, -_lean - _sway)
 	_car.global_transform = Transform3D(frame, car_position)
 	var lamps := LIGHTS_ON | _indicators
 	if _braking:
@@ -556,7 +714,8 @@ func _follow(delta: float) -> void:
 	if camera == null:
 		return
 	var turn := 1.0 if delta <= 0.0 else 1.0 - exp(-CAMERA_TURN_RATE * delta)
-	_camera_yaw = lerp_angle(_camera_yaw, heading, turn)
+	# In a drift it looks where the car goes, so the car is seen from its side.
+	_camera_yaw = lerp_angle(_camera_yaw, travel + slip_angle() * 0.3, turn)
 	var rise := 1.0 if delta <= 0.0 else 1.0 - exp(-CAMERA_HEIGHT_RATE * delta)
 	_camera_y = lerpf(_camera_y + speed * sin(_pitch) * delta, car_position.y, rise)
 	var yaw := _camera_yaw + _look_yaw + (PI if _look_back else 0.0)
@@ -581,6 +740,8 @@ func _build() -> void:
 		_car = MultiMeshInstance3D.new()
 		_car.name = "DrivenCar"
 		add_child(_car)
+		_marks = TyreMarks.new()
+		add_child(_marks)
 		_light = SpotLight3D.new()
 		_light.shadow_enabled = false
 		_light.light_volumetric_fog_energy = 0.0
@@ -634,6 +795,8 @@ func _measure(entry: Dictionary) -> void:
 	_acceleration = TRUCK_ACCELERATION if truck else CAR_ACCELERATION
 	_brake_rate = TRUCK_BRAKING if truck else CAR_BRAKING
 	_grip = TRUCK_GRIP if truck else CAR_GRIP
+	_slide_grip = TRUCK_SLIDE_GRIP if truck else CAR_SLIDE_GRIP
+	_turn_radius = TRUCK_TURN_RADIUS if truck else CAR_TURN_RADIUS
 	var wheels: PackedVector4Array = entry["wheels"]
 	if wheels.size() < 4:
 		return

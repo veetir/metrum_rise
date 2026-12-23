@@ -51,11 +51,14 @@ const SIGN_ROUGHNESS := 0.46
 # look-dev assumptions (dimensions_verified=false); runtime import was not tested upstream.
 static var _meshes: Array[ArrayMesh] = []
 var _chunks: Dictionary = {}
+## Each chunk's origin and signs as Rust gave them, for the driven car (`drive_obstacles.gd`).
+var poses: Dictionary = {}
 
 func set_chunk(key: Vector2i, origin: Vector3, signs: PackedFloat32Array) -> void:
 	remove_chunk(key)
 	if signs.size() < 5:
 		return
+	poses[key] = [origin, signs]
 	_ensure_meshes()
 	var buckets: Array = []
 	buckets.resize(MODELS.size())
@@ -94,7 +97,23 @@ func set_chunk(key: Vector2i, origin: Vector3, signs: PackedFloat32Array) -> voi
 	add_child(root)
 	_chunks[key] = root
 
+## Lays the `nth` sign of `kind` in chunk `key` on the ground, away from `push`. It stands again
+## when its chunk is next built.
+func knock_over(key: Vector2i, kind: int, nth: int, push: Vector2) -> void:
+	var root: Node3D = _chunks.get(key)
+	var instance := root.get_node_or_null(MODELS[kind]) as MultiMeshInstance3D if root != null else null
+	if instance == null or nth >= instance.multimesh.instance_count or push.is_zero_approx():
+		return
+	var standing := instance.multimesh.get_instance_transform(nth)
+	var axis := Vector3(push.y, 0.0, -push.x).normalized()
+	var fall := func(angle: float) -> void:
+		instance.multimesh.set_instance_transform(nth, Transform3D(Basis(axis, angle) * standing.basis, standing.origin))
+	var tween := instance.create_tween()
+	tween.tween_method(fall, 0.0, deg_to_rad(86.0), 0.35).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_QUAD)
+
+
 func remove_chunk(key: Vector2i) -> void:
+	poses.erase(key)
 	if not _chunks.has(key):
 		return
 	var root: Node3D = _chunks[key]

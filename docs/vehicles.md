@@ -1523,16 +1523,23 @@ Tools > Drive lets the player drive one vehicle through the city in third person
 Esc or the gamepad's Start puts it away and gives the camera and the interface back.
 
 - **Presentation only.** The car is not an agent. The simulation, the save and the traffic do not
-  know about it: other cars drive through it, and buildings, trees and lamp posts do not stop it.
-  Deep water and the map's edge do.
+  know about it, and it and other cars drive through each other.
+- **Collisions** (`godot/scripts/tools/drive_obstacles.gd`). Buildings, trees, large rocks, hedges,
+  fences, yard props and lamp posts stop the car or scrape along it. Road signs and marker posts
+  fall over and stand again when their road chunk is next built. Bushes are driven through. Deep
+  water and the map's edge stop the car.
 - **Drawing.** The car is one instance of the catalogue's nearest tier with the body shader's own
   per-car data, so its wheels steer and roll and its lamps, brake lights and indicators work as
   they do on traffic.
 - **Motion.** A two-axle model without physics. The four wheels rest on
   `get_world_surface_height`; where that is a deck overhead or the ground above a tunnel, the car
   asks for the surface under its own height instead, so it stays on the road it is on.
-- **Handling** follows the vehicle's length. Up to 6 m it is a car, 180 km/h at most; a longer
-  one is a truck, 90 km/h at most, slower to gain speed, brake and turn.
+- **Handling** is an arcade model that follows the vehicle's length. Up to 6 m it is a car,
+  180 km/h at most; a longer one is a truck, 90 km/h at most, slower to gain speed, brake and turn.
+- **Drifting.** The handbrake in a bend breaks the grip. The stick then sets how far the car slides
+  sideways, the accelerator holds the slide, and letting go of it ends the drift.
+- **Tyre marks** (`godot/scripts/tools/tyre_marks.gd`). Sliding and locked rear tyres mark the
+  ground. A mark stays for a minute and fades in half a minute; the newest 4096 pieces are kept.
 - **Car menu** (`godot/scripts/ui/car_menu.gd`). One row per look in the vehicle catalogue, so a
   vehicle added by a pack appears by itself, and the paints of a look that takes paint. The choice
   applies at once to the car on the road.
@@ -1542,10 +1549,11 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
 | Accelerate | bottom button, right trigger | W, up |
 | Brake, then reverse | left button, left trigger | S, down |
 | Steer | left stick | A and D, left and right |
+| Handbrake | right shoulder button | Space |
 | Car menu | top button | C |
 | Look round | right stick | middle-button drag |
 | Look back | press the right stick | none |
-| Indicators | shoulder buttons | Q and E |
+| Indicators | pad left and right | Q and E |
 | Camera distance | pad up and down | wheel |
 | Leave | Start | Esc |
 
