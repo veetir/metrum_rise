@@ -945,6 +945,17 @@ impl SimulationNode {
             .map_or(0.0, |surface| surface.surface_height_at(pos))
     }
 
+    /// The surface a car at `from_y` stands on at a position: the visible one, or the road or
+    /// open ground below where that is higher (a deck above, a tunnel's hill). NaN inside a hill
+    /// with no road. Read from the published surface (`CODE-26`), never the core lock.
+    #[func]
+    pub fn get_surface_below(&self, pos: Vector2, from_y: f32) -> f32 {
+        self.frame_queries()
+            .surface
+            .and_then(|surface| surface.surface_below(pos, from_y))
+            .unwrap_or(f32::NAN)
+    }
+
     /// Raycasts against the terrain heightmap: the hit, or `null` for none.
     ///
     /// Per-frame callers use it without `wait`: it never stalls the Godot main thread while the

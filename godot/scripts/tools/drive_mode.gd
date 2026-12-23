@@ -636,8 +636,7 @@ func advance(delta: float, pedal: float, turn: float, handbrake := false) -> voi
 	moved *= cos(_pitch)
 	var moves := maxi(ceili(moved.length() / MOVE_M), 1)
 	for i in moves:
-		_move(moved / moves)
-		if _collide(delta / moves):
+		if _move(moved / moves) or _collide(delta / moves):
 			break
 	_settle(delta, Vector2(-sin(heading), -cos(heading)))
 	_swing_body(delta, 0.0 if delta <= 0.0 else (speed - speed_before) / delta, sideways)
@@ -723,7 +722,21 @@ func _mark_road() -> void:
 
 
 # Moves the car over the ground; deep water and the world's edge stop it.
-func _move(step: Vector2) -> void:
+# True when rock turned the car: the rest of this frame's way is no longer its own.
+func _move(step: Vector2) -> bool:
+	var clear := _along_rock(step)
+	var scraped := clear != step
+	if scraped:
+		var turned := step.angle_to(clear)
+		var into := absf(speed) * absf(sin(turned)) if clear != Vector2.ZERO else absf(speed)
+		_sounds.hit(into)
+		_sounds.scrape(absf(speed) - into)
+		_shake(into)
+		# It scrapes along the wall and turns with it.
+		travel = wrapf(travel - turned, -PI, PI)
+		heading = lerp_angle(heading, travel if speed >= 0.0 else heading, 0.5)
+		speed *= maxf(cos(turned), 0.0) if clear != Vector2.ZERO else 0.0
+		step = clear
 	var next := Vector2(car_position.x, car_position.z) + step
 	var half: Vector2 = simulation_node.get_terrain_world_size() * 0.5 - Vector2(5.0, 5.0)
 	var water: float = simulation_node.get_camera_water_surface_at(next)
@@ -734,9 +747,10 @@ func _move(step: Vector2) -> void:
 		or (absf(next.y) > half.y and next.y * step.y > 0.0)
 	if wet or out:
 		speed = 0.0
-		return
+		return false
 	car_position.x = next.x
 	car_position.z = next.y
+	return scraped
 
 
 # Pushes the car out of what it hits: a circle at its nose, middle and tail. The speed into the
@@ -883,11 +897,31 @@ func _swing_body(delta: float, ahead: float, sideways: float) -> void:
 # The surface the car can stand on at `at`: the top one, or, where that is over the car (a deck
 # above, a tunnel's hill), the first one below its roof. Its own height when none answers.
 func _ground(at: Vector2, from_y: float) -> float:
-	var top: float = simulation_node.get_world_surface_height(at)
-	if top <= from_y + STEP_UP_M:
-		return top
-	var hit = simulation_node.hover_world_surface(Vector3(at.x, from_y + STEP_UP_M, at.y), Vector3.DOWN)
-	return hit.y if hit is Vector3 else from_y
+	var y: float = simulation_node.get_surface_below(at, from_y + STEP_UP_M)
+	return y if is_finite(y) else from_y
+
+
+# The way nearest to `step` that keeps the car out of a road's walls and the rock
+# around a tunnel; zero where there is none. A car already in the rock moves freely.
+func _along_rock(step: Vector2) -> Vector2:
+	var at := Vector2(car_position.x, car_position.z)
+	if step.is_zero_approx() or _in_rock(at):
+		return step
+	for turned in [0.0, 0.1, -0.1, 0.3, -0.3, 0.6, -0.6, 1.0, -1.0, 1.4, -1.4]:
+		var way: Vector2 = step.rotated(turned)
+		if not _in_rock(at + way):
+			return way
+	return Vector2.ZERO
+
+
+func _in_rock(at: Vector2) -> bool:
+	# All round, whichever way it points: a turn along the wall must not put it in the rock.
+	var reach := _track * 0.5 + 0.2
+	for k in 8:
+		var point := at + Vector2.from_angle(k * TAU / 8.0) * reach
+		if is_nan(simulation_node.get_surface_below(point, car_position.y + STEP_UP_M)):
+			return true
+	return false
 
 
 func _draw_car() -> void:

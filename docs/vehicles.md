@@ -1537,7 +1537,8 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
   they do on traffic.
 - **Motion.** A two-axle model without physics. The four wheels rest on
   `get_world_surface_height`; where that is a deck overhead or the ground above a tunnel, the car
-  asks for the surface under its own height instead, so it stays on the road it is on.
+  takes the road or open ground under its own height instead (`get_surface_below`), so it stays
+  on the road it is on. A tunnel's rock has neither: the car scrapes along it and turns with it.
 - **Handling** is an arcade model that follows the vehicle's length. Up to 6 m it is a car,
   180 km/h at most; a longer one is a truck, 90 km/h at most, slower to gain speed, brake and turn.
 - **Weight.** The turn follows the stick through a damped swing, so the tail comes round a moment

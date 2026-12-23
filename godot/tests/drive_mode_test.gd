@@ -16,7 +16,11 @@ class Ground extends Node:
 	var below := 0.0
 	var water := func(_at: Vector2) -> float: return NAN
 	func get_world_surface_height(at: Vector2) -> float: return top.call(at)
-	func hover_world_surface(from: Vector3, _ray: Vector3) -> Variant: return Vector3(from.x, below, from.z)
+	# Rock on both sides of a tunnel this wide along z; none while infinite.
+	var bore := INF
+	func get_surface_below(at: Vector2, from_y: float) -> float:
+		if get_world_surface_height(at) <= from_y: return get_world_surface_height(at)
+		return below if absf(at.x) < bore * 0.5 else NAN
 	func get_camera_water_surface_at(at: Vector2) -> float: return water.call(at)
 	func get_terrain_world_size() -> Vector2: return Vector2(4000.0, 4000.0)
 	func get_vehicle_catalogue() -> Dictionary: return {"revision": 1, "looks": []}
@@ -64,6 +68,28 @@ func expect(value: bool, message: String) -> void:
 func _drive(mode: Node3D, seconds: float, pedal: float, turn := 0.0) -> void:
 	for i in int(seconds / STEP):
 		mode.advance(STEP, pedal, turn)
+
+
+# A tunnel's rock: the car steered into it stays inside, on the road, and still gets along.
+func _test_tunnel(mode: Node3D, ground: Ground) -> void:
+	var was := [ground.top, ground.below, mode.car_position]
+	ground.top = func(_at: Vector2) -> float: return 30.0
+	ground.below = 0.0
+	ground.bore = 9.0
+	mode.car_position = Vector3(0.0, 0.0, 0.0)
+	mode.heading = 0.3
+	mode.travel = 0.3
+	mode.speed = 20.0
+	for i in 120:
+		mode.advance(STEP, 1.0, 0.0)
+	expect(absf(mode.car_position.x) < 4.5, "The car stays inside the tunnel, at %s" % mode.car_position)
+	expect(absf(mode.car_position.y) < 0.2, "The car stays on the tunnel's road, at %s" % mode.car_position)
+	expect(mode.car_position.z < -20.0, "The car gets along the tunnel's wall, at %s" % mode.car_position)
+	ground.bore = INF
+	ground.top = was[0]
+	ground.below = was[1]
+	mode.car_position = was[2]
+	mode.speed = 0.0
 
 
 func _press(mode: Node3D, button: JoyButton) -> void:
@@ -350,6 +376,7 @@ func _run() -> void:
 	_press(mode, JOY_BUTTON_DPAD_LEFT)
 	expect(mode._indicators == DriveMode.INDICATOR_LEFT, "left on the pad indicates left")
 
+	_test_tunnel(mode, ground)
 	mode.stop()
 	expect(not mode.is_driving() and not mode._car.visible, "stop puts the car away")
 	print("drive_mode_test: %s" % ("OK" if failures == 0 else "%d failures" % failures))
