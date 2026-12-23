@@ -2616,6 +2616,22 @@ At midday open water is 3 to 6 levels of 255 lighter than the patches' water. Wa
 drawn from there. The backdrop's data is 5.3 MB on Kuopio (was 1.8 MB) and 38 MB on a 60 km map (was
 12.7 MB), held twice as before; the tables under "The backdrop" are the 64 m lattice's.
 
+### The far map's coarser step (2026-12-23, `RENDER-105`)
+
+The 32 m lattice made the views above 6 km dearer than the 64 m one had: at 12 km its triangles are
+about 3 pixels wide. The cell mesh now carries a second index list over every other vertex as a mesh
+LOD, which the engine changes to by size on screen, between 6 and 7 km up on a 3456 pixel wide screen;
+the skirts cover the step between neighbours. No new vertices or textures.
+
+| Camera distance, 07:47 | 32 m | with the coarser step |
+|---|---|---|
+| 7 km | 24.2 ms | 19.1 ms |
+| 9 km | 26.0 ms | 19.5 ms |
+| 12 km | 26.9 ms | 18.4 ms |
+| 20 km | 20.4 ms | 15.5 ms |
+
+The picture differs by 0.5 of 255 on average at 7 km, 0.35 at 12 km: a few small shore details.
+
 ### The lake mirror stops with height (2026-12-23, `RENDER-102`)
 
 At 2.5 km over Kuopio a frame took 41.5 ms, the slowest of the whole zoom range: the lake's mirror

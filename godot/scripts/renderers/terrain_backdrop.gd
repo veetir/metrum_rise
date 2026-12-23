@@ -14,6 +14,10 @@ const WaterRenderer := preload("res://scripts/renderers/water.gd")
 
 ## The blocks' materials, row-major as the backdrop's blocks.
 var materials: Array[ShaderMaterial] = []
+# The error in metres of the cell drawn at every second lattice point. The engine changes to it
+# where that is small on screen, between 6 and 7 km up at 3456 pixels across, where a triangle
+# of the full lattice is only a few pixels wide and costs more than it shows (`RENDER-105`).
+const COARSE_ERROR_M := 2.9
 var _mesh: ArrayMesh
 var _lattice := 0
 var _floor_rects: Array[Rect2] = []
@@ -103,10 +107,7 @@ static func _cell_mesh(n: int) -> ArrayMesh:
 	for z in n + 1:
 		for x in n + 1:
 			vertices.append(Vector3(x, 0, z))
-	for z in n:
-		for x in n:
-			var a := z * (n + 1) + x
-			indices.append_array([a, a + 1, a + n + 1, a + 1, a + n + 2, a + n + 1])
+	_append_lattice(indices, n, 1)
 	# The border's vertices in order around the cell, each with a skirt vertex below it.
 	var ring: Array[Vector2i] = []
 	for x in n:
@@ -120,11 +121,14 @@ static func _cell_mesh(n: int) -> ArrayMesh:
 	var skirt := vertices.size()
 	for at in ring:
 		vertices.append(Vector3(at.x, -1, at.y))
-	for i in ring.size():
-		var j := (i + 1) % ring.size()
-		var top_i := ring[i].y * (n + 1) + ring[i].x
-		var top_j := ring[j].y * (n + 1) + ring[j].x
-		indices.append_array([top_i, top_j, skirt + i, top_j, skirt + j, skirt + i])
+	_append_skirt(indices, ring, n, skirt, 1)
+	# The same vertices, every second one: neighbours at different steps meet behind their skirts.
+	var lods := {}
+	if n % 2 == 0:
+		var coarse := PackedInt32Array()
+		_append_lattice(coarse, n, 2)
+		_append_skirt(coarse, ring, n, skirt, 2)
+		lods[COARSE_ERROR_M] = coarse
 	normals.resize(vertices.size())
 	normals.fill(Vector3.UP)
 	var arrays := []
@@ -133,5 +137,22 @@ static func _cell_mesh(n: int) -> ArrayMesh:
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_INDEX] = indices
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], lods)
 	return mesh
+
+# Two triangles for every `step` x `step` square of the lattice.
+static func _append_lattice(indices: PackedInt32Array, n: int, step: int) -> void:
+	for z in range(0, n, step):
+		for x in range(0, n, step):
+			var a := z * (n + 1) + x
+			var below := a + step * (n + 1)
+			indices.append_array([a, a + step, below, a + step, below + step, below])
+
+# The skirt below every `step`-th border vertex.
+static func _append_skirt(indices: PackedInt32Array, ring: Array[Vector2i], n: int, skirt: int,
+		step: int) -> void:
+	for i in range(0, ring.size(), step):
+		var j := (i + step) % ring.size()
+		var top_i := ring[i].y * (n + 1) + ring[i].x
+		var top_j := ring[j].y * (n + 1) + ring[j].x
+		indices.append_array([top_i, top_j, skirt + i, top_j, skirt + j, skirt + i])
