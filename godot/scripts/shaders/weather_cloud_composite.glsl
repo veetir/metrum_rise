@@ -14,7 +14,9 @@ layout(set = 0, binding = 2) uniform sampler2D cloud_texture;
 
 layout(push_constant, std430) uniform Params {
 	vec2 size;
-	vec2 padding;
+	// On an HDR screen, the brightness a cloud levels off at; 0 on others.
+	float ceiling;
+	float padding;
 } params;
 
 void main() {
@@ -27,6 +29,13 @@ void main() {
 		return;
 	}
 	vec4 cloud = textureLod(cloud_texture, (vec2(pixel) + 0.5) / params.size, 0.0);
+	// A sunlit cloud is many times white, and only the curve of a plain screen hides that. An HDR one
+	// shows it all: the march's jitter flickers and every cloud is one flat glare.
+	float alpha = 1.0 - cloud.a;
+	if (params.ceiling > 0.0 && alpha > 0.0) {
+		float bright = dot(cloud.rgb, vec3(0.2126, 0.7152, 0.0722)) / alpha;
+		cloud.rgb *= pow(1.0 + pow(bright / params.ceiling, 1.5), -1.0 / 1.5);
+	}
 	vec4 color = imageLoad(color_image, pixel);
 	color.rgb = color.rgb * cloud.a + cloud.rgb;
 	imageStore(color_image, pixel, color);

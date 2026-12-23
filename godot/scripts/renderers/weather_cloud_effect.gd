@@ -58,6 +58,8 @@ var soft_texture := Texture2DRD.new()
 ## z metres per texel (0 skips the bake), w the separation of the reference receiver below the
 ## shadow-casting height. Written by [SceneLighting].
 var shadow_window := Vector4.ZERO
+## The brightness clouds level off at on an HDR screen; 0 on others.
+var ceiling := 0.0
 ## The baked transmission, read by every receiver the frame after it is made.
 var shadow_texture := Texture2DRD.new()
 
@@ -296,7 +298,7 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 	_dispatch_march(list, _panorama_uniforms[write], Vector2i(PANORAMA_TEXELS, PANORAMA_TEXELS) / 2)
 	_rd.compute_list_add_barrier(list)
 	_rd.compute_list_bind_compute_pipeline(list, _composite_pipeline)
-	_pack_vec4(_composite_push, 0, size.x, size.y, 0.0, 0.0)
+	_pack_vec4(_composite_push, 0, size.x, size.y, ceiling, 0.0)
 	for view in buffers.get_view_count():
 		var color_rd := buffers.get_color_layer(view)
 		var depth_rd := buffers.get_depth_layer(view)

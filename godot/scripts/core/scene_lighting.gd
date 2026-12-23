@@ -29,6 +29,9 @@ const HDR_SOURCES := 5.0
 # ACES pales the noon sky to a light blue at white; AgX would draw all of it at three times white. The
 # light and the colour the drawn sky keeps by day, over HDR_EXPOSURE_DEG; reflections keep theirs.
 const HDR_DAY_SKY := Vector2(0.65, 0.35)
+# The scene brightness the clouds level off at, a little above white on the screen
+# (weather_cloud_composite.glsl).
+const HDR_CLOUDS := 0.95
 const DayCycleConfig := preload("res://scripts/core/day_cycle.gd")
 const GameSettings := preload("res://scripts/core/game_settings.gd")
 const SKY_CLOUD_SHADER := preload("res://scripts/shaders/sky_cloud_cover.gdshader")
@@ -441,6 +444,7 @@ func _apply_hdr(peak: float) -> void:
 	_distance_fade_environment.tonemap_mode = (
 		Environment.TONE_MAPPER_AGX if _hdr else Environment.TONE_MAPPER_ACES)
 	_distance_fade_environment.tonemap_agx_contrast = HDR_CONTRAST
+	_cloud_effect.ceiling = HDR_CLOUDS if _hdr else 0.0
 	_apply_environment_palette(current_sample())
 
 func _apply_environment_palette(sample: DayCycleConfig.Sample) -> void:
