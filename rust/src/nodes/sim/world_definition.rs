@@ -1020,10 +1020,9 @@ mod tests {
         }
     }
 
-    // `ROAD-114`: a fill edit replaces the water whole and restarts its render generation, so
-    // two edits in a row leave equal generations; the road tool's view keys its water copy as
-    // the published surface does and sees the second edit's water. (A terrain edit updates the
-    // water in place and advances the generation instead, `TERRAIN-38`.)
+    // `ROAD-114`: a fill edit replaces the water whole, under a newer render generation than the
+    // water it replaces (`WaterSystem::succeed`); the road tool's view keys its water copy as the
+    // published surface does and sees the second edit's water.
     #[test]
     fn the_road_tool_view_follows_two_water_edits_in_a_row() {
         let mut core = test_core_with_small_world();
@@ -1065,10 +1064,9 @@ mod tests {
             .expect("second water edit");
         let second_depths = core.watermap.clone_baseline_depth_dense();
         assert_ne!(second_depths, first_depths, "the edits fill differently");
-        assert_eq!(
-            core.watermap.render_generation(),
-            first_generation,
-            "the render generation alone cannot tell the edits apart"
+        assert!(
+            core.watermap.render_generation() > first_generation,
+            "a replacement succeeds the water before it"
         );
         let publication = core.publish_road_tool_view().expect("current roadbed");
         assert_eq!(
