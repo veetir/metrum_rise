@@ -210,16 +210,17 @@ static func _cone() -> ArrayMesh:
 ## seen from above.
 static func _scraps() -> ArrayMesh:
 	var surface := _surface()
+	var random := RandomNumberGenerator.new()
+	random.seed = 58
 	var tones := [Color(0.30, 0.225, 0.14), Color(0.17, 0.105, 0.06), Color(0.23, 0.18, 0.13)]
 	for i in 18:
-		var salt := i * 13
-		var angle := TreeSpecies._noise(salt, 1) * TAU
-		var from_centre := 0.22 * sqrt(TreeSpecies._noise(salt, 2))
+		var angle := random.randf() * TAU
+		var from_centre := 0.22 * sqrt(random.randf())
 		var middle := Vector3(cos(angle) * from_centre * 1.5, 0.006, sin(angle) * from_centre)
 		# They lie roughly along the drift, as water leaves them.
-		var lie := (TreeSpecies._noise(salt, 3) - 0.5) * 1.9
+		var lie := (random.randf() - 0.5) * 1.9
 		var leaf := i % 6 == 5
-		var half := Vector3(cos(lie), 0.0, sin(lie)) * (0.018 if leaf else lerpf(0.025, 0.075, TreeSpecies._noise(salt, 4)))
+		var half := Vector3(cos(lie), 0.0, sin(lie)) * (0.018 if leaf else lerpf(0.025, 0.075, random.randf()))
 		var across := Vector3(-sin(lie), 0.0, cos(lie)) * (0.013 if leaf else 0.0032)
 		var lift := Vector3.UP * (0.012 if leaf else 0.004)
 		var color: Color = tones[i % 3]
