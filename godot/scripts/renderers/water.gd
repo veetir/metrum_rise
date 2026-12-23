@@ -113,6 +113,8 @@ var patches: Dictionary = {}
 var _mesh_bytes: int = 0
 var _extras_sent := Vector2i(-1, -1)
 var resident_patch_lookup: Dictionary = {}
+# Patches whose own draw the stream node holds (stream_hold_draw).
+var _held_draws := {}
 var patch_payload_requested: Dictionary = {}
 # The prewarm's requests among them (the budget's fill, `TERRAIN-41`): a settled view does not
 # wait for them, as terrain.gd's. A key the core wants drawn leaves it.
@@ -459,6 +461,7 @@ func _create_patch(key: Vector2i, initial_lod_step: int, allow_async: bool = tru
 
 	var patch_node: MeshInstance3D = patch_resources["node"] as MeshInstance3D
 	patch_node.name = "WaterPatch_%d_%d" % [key.x, key.y]
+	patch_node.layers = 0 if _held_draws.has(key) else WaterReflection.WATER_LAYER
 	# Same bounds as the terrain patch under it: a margin on every axis drew patches far
 	# behind the camera.
 	patch_node.extra_cull_margin = 0.0
@@ -744,6 +747,16 @@ func stream_activate(key: Vector2i, step: int) -> Vector2i:
 	_refresh_terrain_patch_binding(key)
 	return Vector2i(0, _water_state(patch))
 
+## Holds `key`'s own draw while its ground's backdrop cell draws flat water (`RENDER-101`), or lets
+## it go. The node's visibility stays the streaming core's. O(1).
+func stream_hold_draw(key: Vector2i, held: bool) -> void:
+	if held:
+		_held_draws[key] = true
+	else:
+		_held_draws.erase(key)
+	if patches.has(key):
+		(patches[key]["node"] as MeshInstance3D).layers = 0 if held else WaterReflection.WATER_LAYER
+
 ## Hides resident `key`, whose terrain patch left.
 func stream_deactivate(key: Vector2i) -> void:
 	if not resident_patch_lookup.has(key):
@@ -856,6 +869,7 @@ func _clear_patches() -> void:
 	mesh_pending_kept.clear()
 	mesh_kept_apply_queue.clear()
 	resident_patch_lookup.clear()
+	_held_draws.clear()
 	patches_cleared.emit()
 	patch_payload_requested.clear()
 	_prewarm_requests.clear()
@@ -902,6 +916,7 @@ func _release_water_patch_resources(patch: Dictionary) -> void:
 	patch_node.mesh = _empty_water_mesh_resource()
 	patch_node.position = Vector3.ZERO
 	patch_node.name = "WaterPatchPool"
+	patch_node.layers = WaterReflection.WATER_LAYER
 	if material != null:
 		material.shader = WATER_SHADER
 		patch_node.material_override = material

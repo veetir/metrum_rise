@@ -2559,9 +2559,9 @@ drawn crowns answer the sun more than the ground's diffuse does, so one albedo c
 
 Zoomed out, Kuopio took 38 ms a frame at the player's settings. The GPU was the limit, not the
 render thread (1-4 ms), and half the resolution saved 1.4 ms: the cost was the map's 1,296 patch
-draws (25 ms) and their water (6 ms). Above a camera height of 10,500 m every resident patch is
-now held as one whose water waits is (`TERRAIN-58`), its backdrop cell draws, and the water layer is
-hidden; below 9,500 m the patches return. It is one height for the whole map, so no ring of coarser
+draws (25 ms) and their water (6 ms). Above a camera height of 4,000 m (first 10,500 m) every resident patch is
+now held as one whose water waits is (`TERRAIN-58`) and its backdrop cell draws; below 3,600 m the
+patches return. It is one height for the whole map, so no ring of coarser
 ground shows in a view. A block that cannot draw its cells, or a stream without a graded book,
 refuses it. Far holds are not counted in `held_count`, which means patches waiting for water.
 
@@ -2572,7 +2572,34 @@ refuses it. Far holds are not counted in `held_count`, which means patches waiti
 | 45 km | 37.9 ms | 12.7 ms |
 | 45 km, sunset | 44.2 ms | 14.1 ms |
 
-The land looks the same. At 12 km the lakes lose their fine ripple and are slightly darker.
+
+The cells hold only the base ground, so roads and lots were gone from a built town on the far map.
+A patch with graded cells (roads, lots, sites) now stays drawn as itself, with its own water; the
+stream node reads those from the graded book each frame while the view is far (`O(patches)`), so
+building there counts at once. The water layer is no longer hidden as a whole: each held patch's
+water is held with its ground (`stream_hold_draw`). A town therefore costs its own patches' draws.
+
+### The far map from 4 km (2026-12-23, `RENDER-103`)
+
+Between 4 and 10 km the patches still took 27 to 34 ms. Three changes let the cells stand in there:
+
+- the height lattice is 32 m, not 64 m, so shores keep their shape (memory below). Land cover stays
+  at 32 m: at 16 m the thin gaps in a forest became bright squiggles the patches do not show;
+- the cells' flat water takes the water's own gusts (`water_ruffle`, now in
+  `water_waves.gdshaderinc`), the sky light ruffled water scatters, the clouds it reflects and the
+  dusk sky, each by the water's own formula. Before, far lakes were dark and smooth;
+- the switch is at 4,000 m up and 3,600 m down.
+
+| Camera distance, 07:47 | patches | cells |
+|---|---|---|
+| 4 km | 33.3 ms | 20.4 ms |
+| 7 km | 31.9 ms | 23.9 ms |
+| 7 km, midday | 32.9 ms | 24.3 ms |
+| 7 km, sunset | 35.6 ms | 25.8 ms |
+
+At midday open water is 3 to 6 levels of 255 lighter than the patches' water. Water plants are not
+drawn from there. The backdrop's data is 5.3 MB on Kuopio (was 1.8 MB) and 38 MB on a 60 km map (was
+12.7 MB), held twice as before; the tables under "The backdrop" are the 64 m lattice's.
 
 ### The lake mirror stops with height (2026-12-23, `RENDER-102`)
 

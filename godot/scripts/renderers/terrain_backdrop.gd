@@ -60,6 +60,7 @@ func setup(stream: Node, scenario: RID, world_size: Vector2, cols: int, rows: in
 			)
 			material.set_shader_parameter("terrain_debug_lod_step", float(step_cells))
 			material.set_shader_parameter("backdrop_water_color", WaterRenderer.DEEP_WATER_COLOR)
+			material.set_shader_parameter("backdrop_sky_reflection", WaterRenderer.SKY_REFLECTION_COLOR)
 			material.set_shader_parameter("backdrop_water_fresnel",
 				Vector2(WaterRenderer.WATER_FRESNEL_POWER, WaterRenderer.WATER_FRESNEL_STRENGTH))
 			var block := Rect2(origin, Vector2.ONE * block_m).intersection(Rect2(-world_size * 0.5, world_size))

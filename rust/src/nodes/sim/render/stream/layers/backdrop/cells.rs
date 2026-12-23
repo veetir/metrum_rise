@@ -67,6 +67,9 @@ const WATER_MESH: u8 = 16;
 const HELD: u8 = 32;
 // It is held because its water does not draw (not because the view is far, `RENDER-101`).
 const WAITS: u8 = 64;
+// Something is built on it (roads, lots): the cells hold no graded ground, so the far map leaves it
+// drawn as a patch (`RENDER-101`).
+const BUILT: u8 = 128;
 
 // Whether a patch's water draws, by its state bits: dry, or shown holding a mesh.
 fn water_draws(state: u8) -> bool {
@@ -193,6 +196,20 @@ impl Cells {
         far
     }
 
+    /// Sets which patches something is built on: `built`, and no other. `O(patches)`.
+    pub(crate) fn set_built(&mut self, built: &[PatchKey]) {
+        let mut now = vec![false; self.states.len()];
+        for index in built.iter().filter_map(|&key| self.index(key)) {
+            now[index] = true;
+        }
+        for (index, now) in now.into_iter().enumerate() {
+            if now != (self.states[index] & BUILT != 0) {
+                self.put(index, BUILT, now);
+                self.update(index);
+            }
+        }
+    }
+
     /// Whether patches can be held (`TERRAIN-58`): a water layer follows the terrain and a graded
     /// book holds the patch's own draw. Off, no patch is held (a held one is let go). `O(patches)`
     /// on a change, which comes with a world or a renderer.
@@ -308,7 +325,7 @@ impl Cells {
         let (block, local) = self.place(index);
         let can_hold = self.holds_on && state & RESIDENT != 0 && self.ready[block];
         let waits = can_hold && !water_draws;
-        let hold = waits || (can_hold && self.far);
+        let hold = waits || (can_hold && self.far && state & BUILT == 0);
         if waits != (state & WAITS != 0) {
             self.put(index, WAITS, waits);
             if waits {

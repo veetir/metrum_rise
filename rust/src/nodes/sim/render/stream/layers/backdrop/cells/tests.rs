@@ -400,6 +400,14 @@ fn the_ground_waits_for_its_water_and_exactly_one_of_patch_and_cell_draws() {
     }).collect();
     assert_eq!(news, resident);
     assert_exactly_one(&recorder, &BTreeSet::new(), "far");
+    // A patch built on draws itself on the far map.
+    layer.set_built(&[wet]);
+    layer.flush(&mut recorder, HEIGHTS);
+    assert_eq!(layer.take_hold_news().collect::<Vec<_>>(), [(wet, false)]);
+    assert_exactly_one(&recorder, &BTreeSet::from([wet]), "far, one built");
+    layer.set_built(&[]);
+    layer.flush(&mut recorder, HEIGHTS);
+    assert_eq!(layer.take_hold_news().collect::<Vec<_>>(), [(wet, true)]);
     assert!(!layer.set_far(false));
     layer.flush(&mut recorder, HEIGHTS);
     for (key, held) in layer.take_hold_news() {
@@ -547,10 +555,10 @@ fn an_edit_under_drawn_cells_reaches_them_through_the_bound_textures() {
     let before = [Channel::Height, Channel::Water].map(|channel| bound(&recorder, &layer, channel));
     let bytes = |recorder: &Recorder, texture| recorder.textures_2d[&texture].2.clone();
     let old = before.map(|texture| bytes(&recorder, texture));
-    // Block 4 is the second row's second block: lattice points from (128, 128).
+    // Block 4 is the second row's second block: lattice points from (256, 256).
     let changed = product.apply_samples(&[
-        Sample { lattice: [140, 140], values: [31.0, 31.0] },
-        Sample { lattice: [150, 141], values: [12.0, 19.5] },
+        Sample { lattice: [268, 268], values: [31.0, 31.0] },
+        Sample { lattice: [278, 269], values: [12.0, 19.5] },
     ]);
     assert_eq!(changed, 2);
     let mut budget = FrameBudget::new(f64::INFINITY);

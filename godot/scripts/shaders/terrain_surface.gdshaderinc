@@ -199,6 +199,17 @@ varying float var_cloud_sun;
 #define GRASS_BAKED_WORLD_NOISE
 #include "res://scripts/shaders/ground_grass.gdshaderinc"
 #include "res://scripts/shaders/weather_clouds.gdshaderinc"
+#ifdef TERRAIN_BACKDROP
+#include "res://scripts/shaders/weather_cloud_soft.gdshaderinc"
+#include "res://scripts/shaders/sky_atmosphere.gdshaderinc"
+global uniform vec4 scene_sky_color : source_color;
+global uniform sampler2D scene_sky_view : filter_linear, repeat_disable;
+global uniform vec4 scene_sky_state;
+global uniform vec4 scene_sky_gain;
+global uniform vec3 scene_sky_twilight;
+// water.gd's SKY_REFLECTION_COLOR, as the water's materials take it.
+uniform vec4 backdrop_sky_reflection : source_color = vec4(0.38, 0.56, 0.72, 1.0);
+#endif
 #include "res://scripts/shaders/weather_wind.gdshaderinc"
 #include "res://scripts/shaders/water_waves.gdshaderinc"
 #include "res://scripts/shaders/grass_wind.gdshaderinc"
@@ -620,7 +631,7 @@ void vertex() {
 	// on the skirt; INSTANCE_CUSTOM holds the patch's column and row in its block and its size in
 	// metres; the instance transform moves it to the patch's corner. The block's textures are bound
 	// as heightmap (ground, R32F), watermap (water surface, R32F) and land_cover_texture, one texel a
-	// lattice point shared with the neighbour block; terrain_cell_m is the lattice spacing (64 m) and
+	// lattice point shared with the neighbour block; terrain_cell_m is the lattice spacing (32 m) and
 	// patch_world_size_m the patch's full size. Heights are fetched exactly: the lattice samples a
 	// detail step 8 patch draws at the same vertices.
 	float lattice_m = max(terrain_cell_m, 0.001);
@@ -1395,26 +1406,46 @@ void fragment() {
 			// colour darkened by its Schlick Fresnel against the level surface; the engine's
 			// sky ambient and sky reflection (IRRADIANCE and RADIANCE with alpha 0: the engine's
 			// own, as the water leaves them) at water's reflectance (0.25 in Godot's encoding); the
-			// roughness of its unresolved ripples at the sea state. Left out: its screen and planar
-			// reflections, the reflected moving clouds, the sun glitter and the waves' shading
-			// (`TERRAIN-41` D3); the bed through its last 2 % of opacity is the ground's albedo.
+			// roughness of its unresolved ripples at the sea state and gusts; the sky a ruffled patch
+			// scatters; the moving clouds and dusk sky it reflects (`RENDER-103`, seen from far above, where the
+			// whole map is cells). Left out: its screen and planar reflections, the sun glitter and
+			// the waves' shading (`TERRAIN-41` D3); the bed through its last 2 % of opacity is the ground's albedo.
 			float backdrop_level = var_backdrop_level / max(var_backdrop_wet, 1e-6);
 			if (var_backdrop_wet > 0.0 && backdrop_level > h) {
 				vec3 up_view = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
-				// The waves of open water in the mean gust, all finer than a far pixel.
-				float sigma = water_wave_sigma() * WATER_MEAN_RUFFLE;
+				// The waves of open water, all finer than a far pixel.
+				float sigma = water_wave_sigma()
+					* water_ruffle(var_world_pos.xz, weather_gust(var_world_pos.xz));
 				float fresnel = water_rough_fresnel(dot(up_view, normalize(-VERTEX)),
 					backdrop_water_fresnel.x, sigma);
 				NORMAL = up_view;
 				float fresnel_mix = clamp(fresnel * backdrop_water_fresnel.y, 0.0, 1.0);
 				// The bed shows through the water's last share of opacity: deep water's absorption
 				// saturates, so its opacity is water.gdshader's ceiling (WATER_MAX_ALPHA).
-				ALBEDO = mix(color, backdrop_water_color.rgb * (1.0 - fresnel_mix), BACKDROP_WATER_MAX_ALPHA);
-				EMISSION = vec3(0.0);
+				vec3 lake = mix(backdrop_water_color.rgb * (1.0 - fresnel_mix),
+					mix(backdrop_sky_reflection.rgb, scene_sky_color.rgb, 0.65),
+					clamp(sigma * WATER_RUFFLE_SCATTER, 0.0, 0.12) * (1.0 - fresnel_mix));
+				ALBEDO = mix(color, lake, BACKDROP_WATER_MAX_ALPHA);
+				vec3 reflected_world = normalize(
+					(INV_VIEW_MATRIX * vec4(reflect(normalize(VERTEX), up_view), 0.0)).xyz);
+				reflected_world.y = max(abs(reflected_world.y), 0.004);
+				vec4 reflected_cloud = weather_cloud_reflected_spread(normalize(reflected_world),
+					REFLECTION_SPREAD * sigma)
+					* mix(1.0, WATER_ROUGH_CLOUD, smoothstep(0.01, 0.08, sigma));
+				EMISSION = reflected_cloud.rgb * fresnel_mix;
+				// The clear sky the engine's dimmed radiance map lacks at dusk (water.gdshader).
+				if (scene_sky_state.w > 0.0) {
+					float engine = scene_sky_gain.w
+						* (0.02 + 0.98 * pow(1.0 - clamp(dot(up_view, normalize(-VERTEX)), 0.02, 1.0), 5.0));
+					EMISSION += sky_atmosphere(scene_sky_view, normalize(reflected_world), weather_sun.xyz,
+						scene_sky_state.x, scene_sky_gain.xyz, scene_sky_state.y, scene_sky_state.z,
+						scene_sky_twilight) * scene_sky_state.w * max(fresnel_mix - engine, 0.0)
+						* (1.0 - reflected_cloud.a);
+				}
 				IRRADIANCE = vec4(0.0);
 				RADIANCE = vec4(0.0);
 				ROUGHNESS = water_wave_roughness(sigma);
-				SPECULAR = 0.25;
+				SPECULAR = 0.25 * (1.0 - reflected_cloud.a);
 				backdrop_water = 1.0;
 			}
 #endif

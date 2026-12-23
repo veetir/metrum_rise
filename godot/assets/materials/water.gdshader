@@ -211,20 +211,6 @@ float water_exposure(vec2 world_xz) {
 		(world_xz - water_exposure_bounds.xy) / water_exposure_bounds.zw).r;
 }
 
-// The gusts on the water, a gain on the wave slopes: near 0.2 in a calm lane and up to 1.3 where a
-// gust ruffles it. `gust` is the weather_gust() field that bends the trees; two finer layers fray
-// its patches into cat's paws. Each drifts a whole number of lattice periods per wrap of the air.
-float water_ruffle(vec2 world_xz, float gust) {
-	float paws = weather_gust_layer((world_xz - 0.5 * weather_wind.zw) / 64.0 + vec2(31.0, 87.0));
-	float fine = weather_gust_layer((world_xz - 0.5 * weather_wind.zw) / 32.0 + vec2(153.0, 12.0));
-	float field = 0.45 * gust + 0.35 * paws + 0.20 * fine;
-	// A light air leaves most of the lake smooth; a fresh breeze leaves only lanes.
-	float calm = mix(0.36, 0.18, smoothstep(0.3, 1.6, weather_wind.y));
-	float ruffle = mix(0.2, 1.3, smoothstep(calm, calm + 0.46, field));
-	float storminess = weather_storminess();
-	return mix(ruffle, max(ruffle, 0.7) * weather_gust_factor(gust) / 1.1, storminess * 0.7);
-}
-
 // Slope of the water at a point (dh/dx, dh/dz) for a slope deviation `sigma`; `unresolved` returns
 // the variance of the waves too fine for the pixel, `total` that of all of them.
 vec2 water_wave_slope(vec2 world_xz, float footprint_m, float sigma, float long_waves,
@@ -724,14 +710,6 @@ const float WATER_LAP_MAX_M = 0.10;
 const float WATER_BEND_SHARE = 0.6;
 // Slope deviation of a pond in the lee of its trees, of the open lake's.
 const float WATER_SHELTERED_SHARE = 0.3;
-// Angular spread of a reflection per unit of slope deviation. A mirror turning by an angle turns
-// its ray by twice that; the shore and sky keep more of their shape, as calm water does.
-const float REFLECTION_SPREAD = 1.3;
-// Share of its brightness a cloud keeps in rough water, which mixes it with the sky between the
-// clouds: that comes from the engine's dimmed radiance map, and full clouds turned the lake grey.
-const float WATER_ROUGH_CLOUD = 0.5;
-// Share of the sky a unit of slope deviation scatters from water seen from above.
-const float WATER_RUFFLE_SCATTER = 0.25;
 // Share of the sky a raindrop's ring glints with, per unit of its slope.
 const float WATER_RING_LIGHT = 0.4;
 // How much darker a wave's face turned to the eye reflects, and its back lighter, per unit of
