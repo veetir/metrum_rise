@@ -26,7 +26,13 @@ class Ground extends Node:
 	func get_vehicle_catalogue() -> Dictionary: return {"revision": 1, "looks": []}
 	func get_hovered_edge(_x: float, _z: float) -> int: return 0
 	func pick_building_at(_x: float, _z: float) -> Variant: return null
-	func get_decorative_tree_patch(_origin: Vector2, _size: float, _far: bool) -> PackedFloat32Array: return PackedFloat32Array()
+	# Trees 25 m to the car's right, when there is a forest.
+	var forest := false
+	func get_decorative_tree_patch(origin: Vector2, _size: float, _far: bool) -> PackedFloat32Array:
+		var trees := PackedFloat32Array()
+		for i in 6 if forest else 0:
+			trees.append_array([origin.x + 25.0, 0.0, origin.y + 5.0 * i, 0.0, 1.0, 0.0])
+		return trees
 	# The hedge rows, in the bridge's six floats.
 	var hedges := PackedFloat32Array()
 	func get_vegetation_hedge_runs(origin: Vector2, size: float) -> PackedFloat32Array:
@@ -39,6 +45,26 @@ class Ground extends Node:
 	var part := PackedFloat32Array()
 	func get_building_part_rows(chunk: Vector2i) -> PackedFloat32Array:
 		return part if chunk == Vector2i(0, -1) else PackedFloat32Array()
+
+
+	# What the car rolls on, and the other cars' rows, by bucket.
+	var kind := "road"
+	func get_drive_ground(_at: Vector3) -> String: return kind
+	func nearest_agent_rows(buffers: Dictionary, _eye: Vector3, _radius: float, _most: int) -> PackedFloat32Array:
+		var rows := PackedFloat32Array()
+		for key: int in buffers:
+			rows.append_array(buffers[key])
+			rows.append(key)
+		return rows
+
+
+class Traffic extends Node:
+	var car_buffers := {}
+	var _vehicles := {"looks": [{"size": Vector3(4.5, 1.8, 1.45)}]}
+
+
+class Parked extends Node:
+	var parked_rows := {}
 
 
 class Buildings extends Node:
@@ -90,6 +116,64 @@ func _test_tunnel(mode: Node3D, ground: Ground) -> void:
 	ground.below = was[1]
 	mode.car_position = was[2]
 	mode.speed = 0.0
+
+
+# A car across the road at `z`.
+func _car_row(z: float) -> PackedFloat32Array:
+	return PackedFloat32Array([0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, z, 0, 0, 0, 0])
+
+
+# Soft ground slows the car, forest more than meadow; the road gives the speed back.
+func _test_ground(mode: Node3D, ground: Ground) -> void:
+	var held := {}
+	ground.forest = true
+	for kind: String in ["road", "lawn", "meadow", "mesic_forest"]:
+		ground.kind = kind
+		mode.start(Vector3.ZERO, 0.0)
+		mode.set_process(false)
+		mode.speed = 30.0
+		_drive(mode, 5.0, 1.0)
+		held[kind] = mode.speed
+	ground.forest = false
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	_drive(mode, 5.0, 1.0)
+	expect(absf(mode.speed - held["meadow"]) < 1.0, "forest soil without trees is a meadow, %s" % mode.speed)
+	expect(held["road"] > held["lawn"] + 5.0 and held["lawn"] > held["meadow"] + 5.0
+		and held["meadow"] > held["mesic_forest"] + 5.0 and held["mesic_forest"] > 4.0,
+		"each softer ground is slower: %s" % held)
+	ground.kind = "road"
+	_drive(mode, 3.0, 1.0)
+	expect(mode.speed > 20.0, "the road gives the speed back, %s" % mode.speed)
+
+
+# Other cars are solid, parked or driving; one that drives into a waiting car passes.
+func _test_cars(mode: Node3D) -> void:
+	var traffic := Traffic.new()
+	traffic.name = "Agents"
+	var parked := Parked.new()
+	parked.name = "ParkedCars"
+	for node in [traffic, parked]:
+		root.add_child(node)
+	parked.parked_rows = {Vector2i(0, -1): {0: _car_row(-20.0)}}
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	_drive(mode, 4.0, 1.0)
+	expect(mode.car_position.z > -19.0, "a parked car stops the car, at %s" % mode.car_position)
+	parked.parked_rows = {}
+	traffic.car_buffers = {0: _car_row(-20.0)}
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	_drive(mode, 4.0, 1.0)
+	expect(mode.car_position.z > -19.0, "a standing car stops the car, at %s" % mode.car_position)
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	for i in 180:
+		traffic.car_buffers = {0: _car_row(-15.0 + i / 6.0)}
+		mode.advance(STEP, 0.0, 0.0)
+	expect(mode.car_position.length() < 0.1, "traffic does not shove a waiting car, at %s" % mode.car_position)
+	for node in [traffic, parked]:
+		node.free()
 
 
 func _press(mode: Node3D, button: JoyButton) -> void:
@@ -377,6 +461,8 @@ func _run() -> void:
 	expect(mode._indicators == DriveMode.INDICATOR_LEFT, "left on the pad indicates left")
 
 	_test_tunnel(mode, ground)
+	_test_ground(mode, ground)
+	_test_cars(mode)
 	expect(not DriveMode.SceneLighting.window_spill, "driving draws no window spill")
 	mode.stop()
 	expect(not mode.is_driving() and not mode._car.visible, "stop puts the car away")

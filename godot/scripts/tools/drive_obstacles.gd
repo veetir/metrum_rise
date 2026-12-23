@@ -1,16 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 ## What stops the driven car (docs/vehicles.md "Drive mode"): buildings, trees, rocks, hedges,
-## fences, yard props and lamp posts are solid; road signs and marker posts are knocked over.
+## fences, yard props, lamp posts and other cars are solid; road signs and marker posts are knocked over.
 ## Outlines seen from above, read once per CELL_M square as the car comes near and kept for the
 ## drive. One square is read a frame; a test costs the shapes in the squares under the car.
 ##
 ## Rust methods called: get_building_part_rows(), get_decorative_tree_patch(),
-## get_vegetation_hedge_runs(), get_lot_fences(), get_lot_fence_catalogue()
+## get_vegetation_hedge_runs(), get_lot_fences(), get_lot_fence_catalogue(), nearest_agent_rows()
 extends RefCounted
 
 const TreeSpecies := preload("res://scripts/renderers/tree_species.gd")
 const Vegetation := preload("res://scripts/renderers/vegetation.gd")
+const VehicleResources := preload("res://scripts/renderers/vehicle_resources.gd")
 const RoadSigns := preload("res://scripts/renderers/road_signs.gd")
 
 const CELL_M := 32.0
@@ -40,6 +41,14 @@ const YARD_PROP_CODE := 16
 const LEVEL_M := 3.0
 # Trees in the nine squares round the car that make it a forest.
 const FOREST_TREES := 150.0
+# With fewer in a square of its own, forest soil is open grass.
+const STAND_TREES := 4
+# Other cars are read this far round the car, and one moves less than this in a frame.
+const CARS_M := 22.0
+const CARS_AT_MOST := 16
+const CAR_STEP_M := 3.0
+# The chunks of parked_cars.gd.
+const PARKED_CHUNK_M := 512.0
 
 
 ## An outline from above: a polygon, or a circle round `centre` when `points` is empty.
@@ -53,6 +62,10 @@ class Shape:
 	var is_hedge := false
 	# A yard's metal fence: post, bay or gate.
 	var is_fence := false
+	# Another car, how it moves, and the look that tells it from the next.
+	var is_car := false
+	var velocity := Vector2.ZERO
+	var kind := -1
 
 
 ## A building part waiting for the car to come near.
@@ -81,6 +94,11 @@ var _homes: Dictionary[Vector2, bool] = {}
 # The squares whose building walls are read.
 var _walled: Dictionary[Vector2i, bool] = {}
 var _signs: Node
+# The renderers that hold the driving and the parked cars, and the big stones of the forest floor.
+var _traffic: Node
+var _parked: Node
+var _floor: Node
+var _cars: Array[Shape] = []
 var _lamps: Node
 var _cells: Dictionary[Vector2i, Array] = {}
 # Fence shapes waiting for a square not read yet, and the fence rows of chunks not read yet.
@@ -95,6 +113,10 @@ func begin(simulation: Node, tree: SceneTree, at: Vector2) -> void:
 	simulation_node = simulation
 	_signs = tree.root.find_child("RoadSigns", true, false)
 	_lamps = tree.root.find_child("StreetLights", true, false)
+	_traffic = tree.root.find_child("Agents", true, false)
+	_parked = tree.root.find_child("ParkedCars", true, false)
+	_floor = tree.root.find_child("UnderstoryFloor", true, false)
+	_cars.clear()
 	_buildings = tree.root.find_child("Buildings", true, false) if simulation.has_method("get_building_part_rows") else null
 	_parts.clear()
 	_part_chunks.clear()
@@ -150,32 +172,90 @@ func hit(at: Vector2, radius: float, y: float) -> Dictionary:
 	if least < radius:
 		return {"shape": _wall_shape, "normal": (at - beside) / least, "depth": radius - least}
 	for shape: Shape in _cells.get(_key(at), []):
-		var room := shape.reach + radius
-		if absf(shape.base_y - y) > LEVEL_M or at.distance_squared_to(shape.centre) > room * room:
-			continue
-		if shape.points.is_empty():
-			var away := at - shape.centre
-			var distance := away.length()
-			return {"shape": shape, "depth": room - distance,
-				"normal": away / distance if distance > 0.001 else Vector2.RIGHT}
-		var nearest := Vector2.ZERO
-		var best := INF
-		for i in shape.points.size():
-			var on := Geometry2D.get_closest_point_to_segment(
-				at, shape.points[i], shape.points[(i + 1) % shape.points.size()])
-			var d := at.distance_squared_to(on)
-			if d < best:
-				best = d
-				nearest = on
-		best = sqrt(best)
-		var inside := Geometry2D.is_point_in_polygon(at, shape.points)
-		if not inside and best >= radius:
-			continue
-		var out := (nearest - at if inside else at - nearest)
-		if out.length() < 0.001:
-			out = at - shape.centre
-		return {"shape": shape, "normal": out.normalized(), "depth": radius + best if inside else radius - best}
+		var contact := _touch(shape, at, radius, y)
+		if not contact.is_empty():
+			return contact
+	if is_instance_valid(_floor):
+		for stone: Vector4 in _floor.solid_stones_at(at):
+			var contact := _touch(_circle(Vector2(stone.x, stone.z), stone.w, stone.y), at, radius, y)
+			if not contact.is_empty():
+				return contact
+	for car in _cars:
+		var contact := _touch(car, at, radius, y)
+		if not contact.is_empty():
+			return contact
 	return {}
+
+
+func _touch(shape: Shape, at: Vector2, radius: float, y: float) -> Dictionary:
+	var room := shape.reach + radius
+	if absf(shape.base_y - y) > LEVEL_M or at.distance_squared_to(shape.centre) > room * room:
+		return {}
+	if shape.points.is_empty():
+		var away := at - shape.centre
+		var distance := away.length()
+		return {"shape": shape, "depth": room - distance,
+			"normal": away / distance if distance > 0.001 else Vector2.RIGHT}
+	var nearest := Vector2.ZERO
+	var best := INF
+	for i in shape.points.size():
+		var on := Geometry2D.get_closest_point_to_segment(
+			at, shape.points[i], shape.points[(i + 1) % shape.points.size()])
+		var d := at.distance_squared_to(on)
+		if d < best:
+			best = d
+			nearest = on
+	best = sqrt(best)
+	var inside := Geometry2D.is_point_in_polygon(at, shape.points)
+	if not inside and best >= radius:
+		return {}
+	var out := (nearest - at if inside else at - nearest)
+	if out.length() < 0.001:
+		out = at - shape.centre
+	return {"shape": shape, "normal": out.normalized(), "depth": radius + best if inside else radius - best}
+
+
+## Reads the cars near `at` as they are drawn, driving and parked, once a frame.
+func see_cars(at: Vector3, delta: float) -> void:
+	var before := _cars
+	_cars = []
+	if not simulation_node.has_method("nearest_agent_rows"):
+		return
+	if is_instance_valid(_traffic):
+		_add_cars(simulation_node.nearest_agent_rows(_traffic.car_buffers, at, CARS_M, CARS_AT_MOST))
+		for car in _cars:
+			# The same car a frame ago is the nearest one of its look.
+			var nearest := CAR_STEP_M
+			for old in before:
+				var step := old.centre.distance_to(car.centre)
+				if old.kind == car.kind and step < nearest:
+					nearest = step
+					car.velocity = (car.centre - old.centre) / delta if delta > 0.0 else old.velocity
+	if is_instance_valid(_parked):
+		var from := Vector2i(((Vector2(at.x, at.z) - Vector2.ONE * CARS_M) / PARKED_CHUNK_M).floor())
+		var to := Vector2i(((Vector2(at.x, at.z) + Vector2.ONE * CARS_M) / PARKED_CHUNK_M).floor())
+		for x in range(from.x, to.x + 1):
+			for z in range(from.y, to.y + 1):
+				var rows: Dictionary = _parked.parked_rows.get(Vector2i(x, z), {})
+				if not rows.is_empty():
+					_add_cars(simulation_node.nearest_agent_rows(rows, at, CARS_M, CARS_AT_MOST), true)
+
+
+# Cars from rows of a 3 x 4 transform, four custom floats and the bucket: a driving car's is its look
+# times the tiers and its tier, a parked one's its look.
+func _add_cars(rows: PackedFloat32Array, parked := false) -> void:
+	var looks: Array = _traffic._vehicles.looks if is_instance_valid(_traffic) else []
+	for i in range(0, rows.size() - 16, 17):
+		var look := int(rows[i + 16]) / (1 if parked else VehicleResources.TIERS)
+		if look >= looks.size():
+			continue
+		var size: Vector3 = looks[look]["size"]
+		var car := _box(Vector2(rows[i + 3], rows[i + 11]),
+			Vector2(rows[i + 2], rows[i + 10]).normalized() * size.x * 0.5,
+			Vector2(rows[i], rows[i + 8]).normalized() * size.y * 0.5, rows[i + 7])
+		car.is_car = true
+		car.kind = -1 if parked else look
+		_cars.append(car)
 
 
 ## How far the nearest building wall is from `at` along `way`, to about WALL_CELL_M; `reach` when
@@ -201,6 +281,11 @@ func trees_near(at: Vector2) -> float:
 		for z in range(-1, 2):
 			count += _trees.get(_key(at) + Vector2i(x, z), 0)
 	return minf(count / FOREST_TREES, 1.0)
+
+
+## Whether trees stand on the ground round `at`.
+func in_stand(at: Vector2) -> bool:
+	return _trees.get(_key(at), 0) >= STAND_TREES
 
 
 ## Knocks sign `shape` over, away from `push`.
@@ -353,7 +438,8 @@ func _add_wall(from: Vector3, to: Vector3, base_y: float, home: bool) -> void:
 
 
 func _read_plants(key: Vector2i, origin: Vector2) -> void:
-	var plants: PackedFloat32Array = simulation_node.get_decorative_tree_patch(origin, CELL_M, false)
+	# With the undergrowth, which holds the rocks.
+	var plants: PackedFloat32Array = simulation_node.get_decorative_tree_patch(origin, CELL_M, true)
 	for i in range(0, plants.size() - 5, 6):
 		var species := int(plants[i + 5]) & ((1 << Vegetation.SPECIES_BITS) - 1)
 		if species == TreeSpecies.BUSH:

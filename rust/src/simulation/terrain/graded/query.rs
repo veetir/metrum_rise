@@ -531,6 +531,16 @@ impl GradedSurface<'_> {
         answer
     }
 
+    /// Whether an authored paving lies at the point, on a building's pad too, which
+    /// [`Self::mask_near`] answers before its paving. From the last [`Self::gather_near`].
+    pub(crate) fn paved_near(&self, x: f64, z: f64, scratch: &mut QueryScratch) -> bool {
+        let point = [x, z, x, z];
+        if !scratch.rect.is_some_and(|rect| holds(rect, point)) {
+            self.prepare(point, scratch);
+        }
+        scratch.sites.material_at(x, z).is_some()
+    }
+
     fn mask_near_unchecked(&self, x: f64, z: f64, scratch: &mut QueryScratch) -> GroundClass {
         let point = [x, z, x, z];
         if !scratch.rect.is_some_and(|rect| holds(rect, point)) {

@@ -956,6 +956,25 @@ impl SimulationNode {
             .unwrap_or(f32::NAN)
     }
 
+    /// What the driven car at `at` rolls on: `road` (paving too), `verge` (a road's graded side),
+    /// `yard` (its unpaved part), or the open ground's biome name. Read from the published surface
+    /// (`CODE-26`), never the core lock; `road` before the first publication.
+    #[func]
+    pub fn get_drive_ground(&self, at: Vector3) -> GString {
+        use crate::simulation::terrain::graded::GroundClass;
+        let pos = Vector2::new(at.x, at.z);
+        let class = self
+            .frame_queries()
+            .surface
+            .map_or(GroundClass::Road, |surface| surface.ground_class_at(pos, at.y));
+        GString::from(match class {
+            GroundClass::Road | GroundClass::Paved(_) => "road",
+            GroundClass::Pad => "yard",
+            GroundClass::Graded => "verge",
+            GroundClass::Natural => self.biome_map().biome_at(at.x, at.z).primary.name(),
+        })
+    }
+
     /// Raycasts against the terrain heightmap: the hit, or `null` for none.
     ///
     /// Per-frame callers use it without `wait`: it never stalls the Godot main thread while the

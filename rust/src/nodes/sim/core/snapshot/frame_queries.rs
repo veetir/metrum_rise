@@ -34,7 +34,7 @@ use crate::nodes::sim::render::building_sites::SiteRows;
 use crate::simulation::economy::demand::{GrowthDisplay, GrowthDisplayKey};
 use crate::simulation::network::roadbed::RoadbedSystem;
 use crate::simulation::terrain::TerrainSystem;
-use crate::simulation::terrain::graded::{GradedSurface, QueryScratch};
+use crate::simulation::terrain::graded::{GradedSurface, GroundClass, QueryScratch};
 use crate::simulation::vegetation::edits::pack_patch_key;
 use crate::simulation::water::WaterSystem;
 
@@ -97,6 +97,30 @@ impl SurfaceView {
             (Some(road), Some(ground)) => Some(road.max(ground)),
             (road, ground) => road.or(ground),
         }
+    }
+
+    /// The kind of ground a wheel at `pos`, height `y`, stands on; a road's deck over the ground
+    /// or its tunnel under it is road, and so is a yard's paving. One surface gather and at most
+    /// one road ray.
+    pub(crate) fn ground_class_at(&self, pos: Vector2, y: f32) -> GroundClass {
+        let (x, z) = (f64::from(pos.x), f64::from(pos.y));
+        let (class, ground) = self.with_graded_surface(|surface, scratch| {
+            surface.gather_near(x, z, 0.01, scratch);
+            let class = match surface.mask_near(x, z, scratch) {
+                GroundClass::Pad if surface.paved_near(x, z, scratch) => GroundClass::Road,
+                class => class,
+            };
+            (class, surface.ground_height_near(x, z, scratch) as f32)
+        });
+        if (ground - y).abs() > 1.0 {
+            let origin = Vector3::new(pos.x, y + 1.0, pos.y);
+            if let Some(road) = self.roadbed.raycast(origin, Vector3::DOWN)
+                && (road.y - y).abs() < 1.0
+            {
+                return GroundClass::Road;
+            }
+        }
+        class
     }
 
     /// The drawn water level under a camera with its 5 cm lift, NaN on dry land, as

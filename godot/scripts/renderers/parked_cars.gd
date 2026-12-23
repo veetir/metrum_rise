@@ -29,6 +29,8 @@ var _resources := VehicleResources.new()
 # Look → its tier meshes (kept, so their RIDs stay valid).
 var _meshes := {}
 var _versions := {}
+## Each drawn chunk's cars by look, 16 floats a car: what the driven car can hit.
+var parked_rows := {}
 var _epoch := -1
 var _full := true
 var _fresh := false
@@ -79,6 +81,7 @@ func follow_vehicle_catalogue(wanted: int) -> void:
 		_stream.clear_parked_meshes()
 	_meshes.clear()
 	_versions.clear()
+	parked_rows.clear()
 	_full = true
 	_follow_fences()
 
@@ -118,6 +121,7 @@ func apply_publication(payload: Dictionary) -> void:
 		# Clears the paint and the edges too: they are asked for whole again.
 		_stream.clear_parked_chunks()
 		_versions.clear()
+		parked_rows.clear()
 		_epoch = epoch
 		_paint_epoch = -1
 		_edge_epoch = -1
@@ -143,6 +147,7 @@ func apply_publication(payload: Dictionary) -> void:
 				_register_look(look)
 		if _stream.set_parked_chunk(key, buckets):
 			_versions[key] = version
+			parked_rows[key] = buckets
 		else:
 			complete = false
 	if complete:

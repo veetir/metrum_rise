@@ -1523,7 +1523,8 @@ Tools > Drive lets the player drive one vehicle through the city in third person
 Esc or the gamepad's Start puts it away and gives the camera and the interface back.
 
 - **Presentation only.** The car is not an agent. The simulation, the save and the traffic do not
-  know about it, and it and other cars drive through each other.
+  know about it. Traffic does not see it either: a car that comes up to it from behind while it
+  waits drives through it instead of stopping.
 - **Collisions** (`godot/scripts/tools/drive_obstacles.gd`). A building is solid where its mesh
   has a wall 0.6 m above its ground (`get_building_part_rows` places the parts), so parking bays,
   paved yards and the ground under a canopy are open. Buildings, trees, large rocks, hedges,
@@ -1531,7 +1532,14 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
   fall over and stand again when their road chunk is next built. A hedge
   takes the speed softly and its leaves shake round the knock (`hedge_knock` in `hedge.gdshader`).
   Bushes are driven through. Deep
-  water and the map's edge stop the car.
+  water and the map's edge stop the car. The forest floor's loose stones are solid from 0.4 m up
+  (`solid_stones_at`).
+- **Other cars** are solid where they are drawn, driving and parked, read once a frame from the
+  renderers' own rows. A knock counts the speed between the two; the other car keeps its lane.
+- **Ground.** Off the road the car keeps less speed (`get_drive_ground`, `GROUND_SPEED_MPS`): about
+  95 km/h on a lawn, a yard's grass or a verge, 60 in a meadow, 50 on a beach, 25 to 30 among a forest's trees and 20 in a
+  mire;
+  a truck 0.7 of that. Roads and paving slow nothing.
 - **Drawing.** The car is one instance of the catalogue's nearest tier with the body shader's own
   per-car data, so its wheels steer and roll and its lamps, brake lights and indicators work as
   they do on traffic.

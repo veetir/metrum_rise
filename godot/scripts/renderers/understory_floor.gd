@@ -143,6 +143,12 @@ const SET_NAMES := ["mesic", "dry_heath", "rocky", "spruce_mire", "pine_mire", "
 # A whole number of the 12 m tiles. Small, so the full models' share of a chunk that straddles
 # the small switch stays small.
 const CHUNK_M := 24.0
+# Stones a car cannot drive over (solid_stones_at): from this height, a little inside their outline,
+# looked up by squares this size for a car this far to each side.
+const SOLID_HEIGHT_M := 0.4
+const SOLID_SHARE := 0.85
+const SOLID_CELL_M := 4.0
+const SOLID_REACH_M := 1.6
 const GROUND_STEP_M := 1.0
 # Switch distances from full to reduced models, scaled by size as plant LOD is (a fern switches
 # near, a boulder far): the hand-high cover at SMALL_SWITCH_M, rocks and logs at LARGE_SWITCH_M.
@@ -292,6 +298,8 @@ class Chunk:
 	var previous_water := false
 	var key: Vector2i
 	var level := -1
+	## The loose stones too big to drive over, by SOLID_CELL_M square (solid_stones_at).
+	var solid := {}
 	var individuals := false
 	var node: Node3D
 	## Grass exclusion per metre. Zero means missing, 1..254 soil, 255 slab.
@@ -1439,6 +1447,8 @@ static func _tile_index(set_name: String, count: int, h: int, tile_centre: Vecto
 # Stands the loose stones on their slab, or on the ground where there is none, and packs their
 # groups, which hold nothing else. O(stones).
 func _settle_stones(build: Dictionary) -> void:
+	var solid := {}
+	build["solid"] = solid
 	for stone: Array in build["stones"]:
 		var index: int = stone[1]
 		var keys: Array = stone[2]
@@ -1461,10 +1471,38 @@ func _settle_stones(build: Dictionary) -> void:
 			y = maxf(y, top - bounds.end.y * size * 0.32)
 		elif _lies_flat[index] == 1:
 			basis = _ground_tilt(build, xz) * basis
+		_add_solid(solid, index, size, xz, y)
 		_place(build, stone[0], index, keys, Transform3D(basis, Vector3(xz.x, y, xz.y)), on_slab)
 	for group: String in build["transforms"]:
 		if not build["packed"].has(group):
 			_pack_group(build, group)
+
+# Keeps stone `index` in every square a car's side can touch it from, when it stands high enough.
+func _add_solid(solid: Dictionary, index: int, size: float, xz: Vector2, y: float) -> void:
+	var box: AABB = _bounds[_models[index]]
+	if box.end.y * size < SOLID_HEIGHT_M:
+		return
+	var radius := (box.size.x + box.size.z) * 0.25 * size * SOLID_SHARE
+	var reach := Vector2.ONE * (radius + SOLID_REACH_M)
+	var low := Vector2i(((xz - reach) / SOLID_CELL_M).floor())
+	var high := Vector2i(((xz + reach) / SOLID_CELL_M).floor())
+	for cx in range(low.x, high.x + 1):
+		for cz in range(low.y, high.y + 1):
+			(solid.get_or_add(Vector2i(cx, cz), []) as Array).append(Vector4(xz.x, y, xz.y, radius))
+
+## The loose stones a car's circle with its middle at `at` can touch: x, y, z and radius each.
+## O(1) lookups; a stone near a chunk's edge is held by its own chunk.
+func solid_stones_at(at: Vector2) -> Array:
+	var square := Vector2i((at / SOLID_CELL_M).floor())
+	var found := []
+	var from := Vector2i(((at - Vector2.ONE * SOLID_CELL_M) / CHUNK_M).floor())
+	var to := Vector2i(((at + Vector2.ONE * SOLID_CELL_M) / CHUNK_M).floor())
+	for x in range(from.x, to.x + 1):
+		for z in range(from.y, to.y + 1):
+			var chunk: Chunk = _chunks.get(Vector2i(x, z))
+			if chunk != null and chunk.solid.has(square):
+				found.append_array(chunk.solid[square])
+	return found
 
 # Adds one plant of model `index` at `at` to each of its level `keys` in tile `cell`'s groups.
 func _place(build: Dictionary, cell: Vector2i, index: int, keys: Array, at: Transform3D, full_only := false) -> void:
@@ -1697,6 +1735,7 @@ func _finish(build: Dictionary) -> void:
 	chunk.cover = Image.create_from_data(side, side, false, Image.FORMAT_R8, build["mask"])
 	chunk.ground_revision = build["ground_revision"]
 	chunk.wet = build["wet"]
+	chunk.solid = build["solid"]
 	chunk.biome_generation = build["biome_generation"]
 	chunk.soil_generation = _sim.get_biome_generation(build.origin, CHUNK_M)
 	node.visible = _near_shown

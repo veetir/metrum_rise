@@ -60,6 +60,17 @@ const TRUCK_GRIP := 9.0
 const CAR_SLIDE_GRIP := 14.0
 const TRUCK_SLIDE_GRIP := 6.0
 const ROLLING_DRAG := 1.1
+# The speed a car keeps on soft ground, m/s (get_drive_ground); what is not here is as good as road.
+const GROUND_SPEED_MPS: Dictionary[String, float] = {
+	"verge": 27.0, "kept_lawn": 27.0, "lawn": 25.0, "yard": 25.0, "meadow": 16.0, "beach": 14.0, "clearcut": 9.0,
+	"mesic_forest": 8.0, "herb_rich_forest": 7.0, "dry_heath_forest": 9.0, "rocky_forest": 8.0,
+	"esker": 9.0, "lakeshore": 8.0, "spruce_mire": 5.5, "pine_mire": 5.5, "open_mire": 5.5, "water": 5.5}
+const TRUCK_ON_SOFT := 0.7
+# How fast the wheels sink in or come free, and how hard soft ground brakes a faster car.
+const GROUND_RATE := 5.0
+const GROUND_DRAG := 0.8
+# A car deeper than this in another was not driven into it: it came through a waiting one.
+const CAR_DEEPEST_M := 0.9
 # The tightest bend, at low speed.
 const CAR_TURN_RADIUS := 4.5
 const TRUCK_TURN_RADIUS := 9.0
@@ -232,6 +243,9 @@ var _body_speed := Vector3.ZERO
 var _ground_before := Vector3.ZERO
 var _marks: TyreMarks
 var _obstacles := DriveObstacles.new()
+# What the car rolls on, and the speed it allows.
+var _ground_kind := "road"
+var _ground_speed := INF
 var _look_yaw := 0.0
 var _look_pitch := 0.0
 var _camera_yaw := 0.0
@@ -527,6 +541,7 @@ func start(at: Vector3, yaw: float) -> void:
 	_taxi.obstacles = _obstacles
 	_taxi.begin(_hud)
 	_fall = 0.0
+	_ground_speed = _top_speed
 	_look_yaw = 0.0
 	_look_pitch = 0.0
 	_look_back = false
@@ -639,6 +654,8 @@ func advance(delta: float, pedal: float, turn: float, handbrake := false) -> voi
 	_handbrake = handbrake
 	var from := travel
 	var speed_before := speed
+	_feel_ground(delta)
+	_obstacles.see_cars(car_position, delta)
 	# In small steps, so the car handles the same at any frame rate.
 	var steps := maxi(ceili(delta / DYNAMICS_STEP), 1)
 	var moved := Vector2.ZERO
@@ -701,6 +718,20 @@ func _advance_turn(delta: float, pedal: float, turn: float) -> void:
 	travel = wrapf(travel + lerpf(slide_travel, grip_travel, hold) * delta, -PI, PI)
 
 
+# Soft ground lowers the speed the car can hold; in the air it does nothing.
+func _feel_ground(delta: float) -> void:
+	if _fall > 0.0 or not simulation_node.has_method("get_drive_ground"):
+		return
+	_ground_kind = simulation_node.get_drive_ground(car_position)
+	# The soil is named for the forest it would carry, in the open too.
+	if _ground_kind.ends_with("_forest") and not _obstacles.in_stand(Vector2(car_position.x, car_position.z)):
+		_ground_kind = "meadow"
+	var held := _top_speed
+	if GROUND_SPEED_MPS.has(_ground_kind):
+		held = minf(held, GROUND_SPEED_MPS[_ground_kind] * (TRUCK_ON_SOFT if _is_truck() else 1.0))
+	_ground_speed = lerpf(minf(_ground_speed, _top_speed), held, 1.0 - exp(-GROUND_RATE * delta))
+
+
 func _advance_speed(delta: float, pedal: float) -> void:
 	_braking = pedal < 0.0 and speed > 0.1
 	var pull := _gears.advance(delta, speed, pedal, slide, _handbrake)
@@ -709,7 +740,7 @@ func _advance_speed(delta: float, pedal: float) -> void:
 			_braking = true
 			speed = minf(speed + _brake_rate * delta, 0.0)
 		else:
-			speed += _acceleration * pull * maxf(1.0 - pow(speed / _top_speed, 1.5), -0.3) * delta
+			speed += _acceleration * pull * maxf(1.0 - pow(speed / minf(_top_speed, _ground_speed), 1.5), -0.3) * delta
 	elif pedal < 0.0:
 		if speed > 0.0:
 			speed = maxf(speed + pedal * _brake_rate * delta, 0.0)
@@ -719,6 +750,7 @@ func _advance_speed(delta: float, pedal: float) -> void:
 		speed = move_toward(speed, 0.0, (ROLLING_DRAG + absf(speed) * 0.03) * delta)
 	if _handbrake:
 		speed = move_toward(speed, 0.0, HANDBRAKE_BRAKING * delta)
+	speed -= signf(speed) * maxf(absf(speed) - _ground_speed, 0.0) * GROUND_DRAG * delta
 	# Hard bends and tyres dragged sideways cost speed.
 	speed -= speed * BEND_DRAG * minf(absf(yaw_rate) / MAX_TURN_RATE, 1.0) * delta
 	speed -= speed * DRIFT_DRAG * absf(sin(slip_angle())) * delta
@@ -798,9 +830,13 @@ func _collide(delta: float) -> bool:
 			velocity *= 1.0 - SIGN_SPEED_LOSS
 			continue
 		var normal: Vector2 = contact.normal
+		# Traffic drives by its own rules: it does not shove a car that waits in its way.
+		if contact.shape.is_car and (contact.depth > CAR_DEEPEST_M
+				or (contact.shape.velocity.length() > 0.5 and velocity.dot(normal) > -0.3)):
+			continue
 		car_position.x += normal.x * contact.depth
 		car_position.z += normal.y * contact.depth
-		var into := velocity.dot(normal)
+		var into: float = (velocity - contact.shape.velocity).dot(normal)
 		if into >= 0.0:
 			continue
 		struck = true
