@@ -1834,6 +1834,19 @@ bush variants 15 to 20 and brush presets 20 to 25, after the hedges so no stored
 hedge is therefore the range 12 to 14 (`is_hedge` in `brush.rs`, `TreeSpecies.is_hedge`),
 not every variant from 12. They are `Landscape` plants in every other respect.
 
+**Planted drifts.** A flower drawn as its one authored model read as a dark object on the turf:
+separate plants on an even spacing, no leaf mass between them, and lit by the engine's ambient
+while the grass takes the terrain's. `FlowerDrift` (`flower_drift.gd`) therefore deals the
+authored cards of the lupine, phlox, peony and bedding plants out over a drift of two to seven
+smaller plants inside about half a metre, with 3D grass blades between them, so one click grows a clump
+and neighbouring placements close into a bed. `flower_drift.gdshader` lights them, the two
+flowering shrubs and the six yard shrubs with the ground's ambient, as the hedge is; a world-space
+noise thins the drift's outer plants, blooms before leaves; the blades end with the meadow's own by
+`60 m`; and from `45 m` a drift changes to about a third of its cards, larger, whose colour leans to the sward with
+distance. Both levels are in one mesh (`CUSTOM0`), since the stream has no detail distance for
+these variants. Placement, spacing, saves and the yard areas' plan are unchanged. A drift may
+overhang its placement's clearance circle by a few decimetres.
+
 A hedge is part of a yard, so it stays drawn as long as the trees are, to `canopy_far_m()`
 (`4500 m`), instead of ending with the bushes (`VEG-14`). Bushes are only built for patches in
 the trees' near band, about `200 m` plus half a patch diagonal, so every hedge vanished there,

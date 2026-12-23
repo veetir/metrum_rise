@@ -486,6 +486,7 @@ func _check_meshes(meshes: Array) -> void:
 	var shared: Material = meshes[Species.ROCK][0][0].surface_get_material(0)
 	var wind_shader: Shader = preload("res://scripts/shaders/vegetation_wind.gdshader")
 	var cards_shader: Shader = preload("res://scripts/shaders/vegetation_wind_cards.gdshader")
+	var planted_shader: Shader = preload("res://scripts/shaders/flower_drift.gdshader")
 	# One cloud-lit stone material for every rock: the tile, its normal map and the vertex colour.
 	assert(shared is ShaderMaterial)
 	var rock_code: String = shared.shader.code
@@ -545,7 +546,7 @@ func _check_meshes(meshes: Array) -> void:
 					assert(surfaces == 1 or surfaces == 2)
 					for surface in range(surfaces):
 						var material: ShaderMaterial = mesh.surface_get_material(surface)
-						assert(material.shader in [wind_shader, cards_shader])
+						assert(material.shader in [wind_shader, cards_shader, planted_shader])
 						# Ground plants bend from their own base: anchored at zero and never
 						# past the cap a bush is allowed, on every surface.
 						_check_sway_range(mesh, surface, 0.8)

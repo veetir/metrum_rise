@@ -8,6 +8,7 @@ extends RefCounted
 # global class cache, which a freshly cloned checkout has not built yet.
 const SceneLightingConfig := preload("res://scripts/core/scene_lighting.gd")
 const WindowMaterials := preload("res://scripts/renderers/window_materials.gd")
+const FlowerDrift := preload("res://scripts/renderers/flower_drift.gd")
 const VegetationPack := preload("res://scripts/renderers/vegetation_pack.gd")
 
 # Species ordinals must match vegetation_api.rs.
@@ -355,7 +356,45 @@ static func is_hedge(species: int, variant: int) -> bool:
 static func _landscape_plant(variant: int) -> ArrayMesh:
 	if is_hedge(BUSH, variant):
 		return _authored_mesh(LANDSCAPE_MODEL_DIR, "landscape.json", "hedge_mid_0", HEDGE_SWAY_PER_M)
-	return _authored_mesh(LANDSCAPE_MODEL_DIR, "landscape.json", landscape_model(variant), SHRUB_SWAY_PER_M)
+	return _planted_mesh(LANDSCAPE_FORMS[variant - LANDSCAPE_FIRST_VARIANT],
+		variant >= HEDGE_FIRST_VARIANT + HEDGE_MODELS)
+
+## One planted flower or shrub: the pack's model as FlowerDrift deals its cards out, and a
+## shrub's own wood. Startup only, O(vertices).
+static func _planted_mesh(form: String, blooming: bool) -> ArrayMesh:
+	if not VegetationPack.available():
+		return _no_pack_mesh()
+	var key := form + "_planted"
+	if _form_meshes.has(key):
+		return _form_meshes[key]
+	var info: Dictionary = _form_info(LANDSCAPE_MODEL_DIR, "landscape.json")[form]
+	var authored := _authored_mesh(LANDSCAPE_MODEL_DIR, "landscape.json", form + "_0", SHRUB_SWAY_PER_M)
+	var source := VegetationPack.mesh(LANDSCAPE_MODEL_DIR + form + "_0.glb")
+	var mesh := ArrayMesh.new()
+	for surface in range(source.get_surface_count()):
+		if source.surface_get_material(surface).resource_name.ends_with("_foliage"):
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,
+				FlowerDrift.surface(form, source.surface_get_arrays(surface), info.leaf_mean, blooming), [], {},
+				Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+			mesh.surface_set_material(mesh.get_surface_count() - 1, _planted_material(form, info,
+				source.get_aabb().end.y))
+		elif not FlowerDrift.DRIFTS.has(form):
+			mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, authored.surface_get_arrays(surface))
+			mesh.surface_set_material(mesh.get_surface_count() - 1, authored.surface_get_material(surface))
+	_form_meshes[key] = mesh
+	return mesh
+
+static func _planted_material(form: String, info: Dictionary, height_m: float) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = preload("res://scripts/shaders/flower_drift.gdshader")
+	material.set_shader_parameter("leaves", VegetationPack.texture(LANDSCAPE_MODEL_DIR + form + "_foliage.dds"))
+	material.set_shader_parameter("leaf_mean", Vector3(info.leaf_mean[0], info.leaf_mean[1], info.leaf_mean[2]))
+	material.set_shader_parameter("height_m", height_m)
+	# A flower's leaves are modelled darker than the turf they stand in; a shrub's are not.
+	material.set_shader_parameter("leaf_gain", 1.7 if FlowerDrift.DRIFTS.has(form) else 1.0)
+	material.set_shader_parameter("thinning", 0.5 if FlowerDrift.DRIFTS.has(form) else 0.0)
+	_apply_hedge_light(material)
+	return material
 
 ## Authored model of one yard plant variant, as "<form>_<model>".
 static func landscape_model(variant: int) -> String:
