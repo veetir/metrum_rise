@@ -232,8 +232,8 @@ pub struct ExportParams {
     /// Optional field area mode. Version one supports `"player_polygon"`.
     #[serde(default)]
     pub field_area_mode: Option<String>,
-    /// Hedge a spawned building lines its yard with: `"low"`, `"medium"` or `"tall"`. Absent or
-    /// `"none"` exports no yard hedge.
+    /// Hedge a spawned building lines its yard with: `"clipped"`, or an old size name (`"low"`,
+    /// `"medium"`, `"tall"`) for the same hedge. Absent or `"none"` exports no yard hedge.
     #[serde(default)]
     pub yard_hedge: Option<String>,
     /// Lot edges the yard hedge lines (`"front"`, `"back"`, `"left"`, `"right"`); all four when
@@ -1761,7 +1761,7 @@ mod tests {
             .yard_hedge
             .clone()
             .unwrap();
-        assert_eq!(yard.hedge, YardHedgeKind::Medium);
+        assert_eq!(yard.hedge, YardHedgeKind::Clipped);
         // Written in manifest order, whatever order the editor listed them in.
         assert_eq!(yard.edges, vec![LotEdge::Front, LotEdge::Left]);
         // "none" exports no hedge at all.

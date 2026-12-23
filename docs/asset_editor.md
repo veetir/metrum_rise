@@ -1391,13 +1391,13 @@ A building asset may line its yard with a clipped hedge (`VEG-15`):
 
 ```toml
 [building.yard_hedge]
-hedge = "medium"                          # low | medium | tall
+hedge = "clipped"                         # the old low | medium | tall mean the same
 edges = ["front", "back", "left", "right"] # optional; all four when omitted
 ```
 
 Left and right are as seen from the street. The editor offers it for zoned assets under
 Site → Footprint & frontage (`Yard hedge`, `Hedge edges`) and previews the planned rows on the lot
-as hedge-coloured boxes at 70% opacity, so the site labels near the lot edge draw over them while
+as hedge-coloured bodies at 70% opacity, so the site labels near the lot edge draw over them while
 the opaque house still hides the labels behind it (`UI-07`). Rust plans them (`plan_yard_hedge` in `assets/asset/yard_hedge.rs`) from
 lot geometry alone, so the preview and a spawned building lay the same rows:
 
@@ -1419,7 +1419,7 @@ lot geometry alone, so the preview and a spawned building lay the same rows:
 - Planning samples each row every `0.25 m`: O(row length / 0.25 x surface vertices), on document
   changes only.
 
-The viewport's **Preview** button (`TOOLS-14`) replaces those boxes with the game's opaque hedge
+The viewport's **Preview** button (`TOOLS-14`) replaces those with the game's opaque hedge
 modules and vegetation materials. Rows still come from `plan_yard_hedge`; the shared `plan_row`
 then joins their corners and places their modules. The view represents an isolated flat lot, so
 neighboring buildings, roads, water and terrain slopes are not part of this authoring preview.

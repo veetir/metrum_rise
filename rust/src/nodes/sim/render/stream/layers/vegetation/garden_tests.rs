@@ -19,9 +19,8 @@ const RULES: VegetationRules = VegetationRules {
     detail_fade_m: 10.0,
     shadow_handover_m: 60.0,
     landscape_first_variant: 6,
-    hedge_first_variant: 12,
 };
-const RULE_LANES: [f64; 5] = [45.0, 10.0, 60.0, 6.0, 12.0];
+const RULE_LANES: [f64; 4] = [45.0, 10.0, 60.0, 6.0];
 const GARDEN_FIRST: u8 = 18;
 // Detail distances and range ends of the three garden variants.
 const REACH_M: [f64; 3] = [10.0, 30.0, 50.0];
@@ -92,6 +91,7 @@ fn garden_product_in(catalogue: &ProductCatalogue, near_band: bool) -> Vegetatio
         cover: None,
         runs: &[],
         origin: [0.0, 0.0],
+        span: f32::INFINITY,
         near_band,
         caster: true,
         settings: SETTINGS,
@@ -347,7 +347,29 @@ fn a_scattered_variant_takes_its_levels_only_when_it_has_distances() {
         assert_eq!((rules.reach(BUSH, 3), rules.reach(BUSH, 6), rules.reach(ROCK, 4)), (None, None, None));
     }
     let plants = Aabb::new([100.0, 0.0, 0.0], [20.0, 1.0, 20.0]);
-    for (x, detail) in [(60.0, DETAIL_FULL), (40.0, DETAIL_BLEND), (-50.0, DETAIL_REDUCED)] {
-        assert_eq!(garden_detail(144.0, 48.0, plants, Some([x, 0.0, 10.0])), detail);
+    // The hedge's own pair reaches its models alone.
+    let mut rules = GardenRules::default();
+    rules.hedge_m = (108.0, 35.0);
+    assert_eq!(
+        (rules.reach(BUSH, 12), rules.reach(BUSH, 14)),
+        (Some((108.0, 35.0)), Some((108.0, 35.0)))
+    );
+    assert_eq!(
+        (
+            rules.reach(BUSH, 11),
+            rules.reach(BUSH, 15),
+            rules.reach(BUSH, 4)
+        ),
+        (None, None, None)
+    );
+    for (x, detail) in [
+        (60.0, DETAIL_FULL),
+        (40.0, DETAIL_BLEND),
+        (-50.0, DETAIL_REDUCED),
+    ] {
+        assert_eq!(
+            garden_detail(144.0, 48.0, plants, Some([x, 0.0, 10.0])),
+            detail
+        );
     }
 }

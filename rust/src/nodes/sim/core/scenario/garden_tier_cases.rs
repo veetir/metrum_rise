@@ -14,7 +14,7 @@ use super::generated_plot_cases::in_pool;
 use super::yard_prop_cases::{houses, town};
 use super::*;
 use crate::nodes::sim::render::vegetation_product::{
-    HEDGE_MODEL_FIRST_VARIANT, LOD_GARDEN_FAR, ProductCatalogue, ProductSettings, VARIANT_COUNTS,
+    GARDEN_END_VARIANT, LOD_GARDEN_FAR, ProductCatalogue, ProductSettings, VARIANT_COUNTS,
     VegetationProduct,
 };
 use crate::nodes::simulation_node::vegetation_api::jobs::{PatchRequest, prepare_patch};
@@ -49,8 +49,10 @@ const OLD_APPLE_PRESET: i64 = 27;
 // P76 (`PARCEL-76`: four factories' yards whose lines the land crosses deeper than their strip pave
 // the land beyond those lines that the half-plane cut left bare; it was `0xa3ced15c24fca0ac`), and by
 // the merge with the biome map (`VEG-03`: what grows follows the biome, a scattered bush is its
-// position's own; hedge models from variant 26; it was `0x0eece4e301a8d329`).
-const TOWN_WITHOUT_GARDENS: u64 = 0x231c_4bc7_1f44_23b3;
+// position's own; hedge models from variant 26; it was `0x0eece4e301a8d329`), and by the one hedge
+// (`VEG-50`: a module names one of three models and says which of its ends are free; it was
+// `0x231c4bc71f4423b3`).
+const TOWN_WITHOUT_GARDENS: u64 = 0xf957_1fc9_52f9_99fa;
 
 // The game's catalogue for the garden members as `vegetation.gd` packs it: a unit box per canopy
 // variant and no impostor layer (the forest's own lanes are the product goldens' business), then
@@ -237,7 +239,7 @@ fn gardens(products: &Products) -> Vec<Vec<String>> {
                             .split("variant: ")
                             .nth(1)
                             .and_then(|v| v.split(',').next()?.parse::<u8>().ok())
-                            .is_some_and(|v| (21..HEDGE_MODEL_FIRST_VARIANT as u8).contains(&v))
+                            .is_some_and(|v| (21..GARDEN_END_VARIANT as u8).contains(&v))
                 })
                 .map(|line| without_places(line))
                 .collect()

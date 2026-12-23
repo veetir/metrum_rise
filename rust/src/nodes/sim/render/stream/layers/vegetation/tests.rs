@@ -20,7 +20,6 @@ const RULES: VegetationRules = VegetationRules {
     detail_fade_m: 10.0,
     shadow_handover_m: 60.0,
     landscape_first_variant: 6,
-    hedge_first_variant: 12,
 };
 
 const SETTINGS: ProductSettings = ProductSettings {
@@ -76,6 +75,7 @@ fn product(count: usize, seed: usize, near_band: bool, caster: bool) -> Vegetati
         cover: None,
         runs: &[],
         origin: [0.0, 0.0],
+        span: f32::INFINITY,
         near_band,
         caster,
         settings: SETTINGS,
@@ -300,8 +300,9 @@ fn a_scripted_sequence_draws_one_version_and_its_command_digest_is_pinned() {
 // cover lane, which re-pinned it (it was `0x1df905e86afc3f3d`). The grey alders (`VEG-59`) took the
 // broadleaf buckets from 12 to 15, so every later mesh registers 9 places later (with 12 the
 // sequence gives `0x685ec4f7c95c6f3b`), and the rowans (`VEG-60`) to 18, 9 more (it was
-// `0x67291f5bdbff8dc7`).
-const GOLDEN_DIGEST: u64 = 0x15b7_8fbb_b0da_4f9c;
+// `0x67291f5bdbff8dc7`). The one hedge (`VEG-50`) has three models and one distant run instead of
+// nine and three, so the meshes after them register earlier (it was `0x15b78fbbb0da4f9c`).
+const GOLDEN_DIGEST: u64 = 0xb038_3757_405d_e99b;
 
 #[test]
 fn installs_take_class_then_distance_then_key_order_within_the_budget() {

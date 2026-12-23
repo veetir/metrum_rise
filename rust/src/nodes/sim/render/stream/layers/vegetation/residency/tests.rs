@@ -36,7 +36,6 @@ const RULES: VegetationRules = VegetationRules {
     detail_fade_m: 10.0,
     shadow_handover_m: 60.0,
     landscape_first_variant: 6,
-    hedge_first_variant: 12,
 };
 
 fn settings() -> ResidencySettings {
@@ -78,6 +77,7 @@ fn product(order: &PatchOrder) -> VegetationProduct {
         cover: None,
         runs: &[],
         origin: order.origin,
+        span: f32::INFINITY,
         near_band: order.bands.near_band,
         caster: order.bands.caster,
         settings: settings().product,
