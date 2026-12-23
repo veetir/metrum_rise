@@ -31,8 +31,8 @@ const vec2 BEACH_DENT_FADE_PIXEL_M = vec2(0.030, 0.100);
 const float BEACH_DENT_MEAN = 0.96;
 
 // x: the water's depth over the ground, negative on dry ground, as terrain_bed_depth has it.
-// y: how surely the water's level is known, 1 beside wet samples and fading to 0 over the last
-// dry cell, so a band above the waterline ends in no lattice edge.
+// y: how surely the water's level is known, 1 beside wet samples and fading to 0 two cells
+// from the last, so a band above the waterline ends in no lattice edge.
 vec2 beach_waterline(vec2 water_uv, float ground_y) {
 	vec2 size = max(watermap_texture_size, vec2(1.0));
 	vec2 at = water_uv * size - 0.5;
@@ -44,21 +44,24 @@ vec2 beach_waterline(vec2 water_uv, float ground_y) {
 	float level = 0.0;
 	float wet = 0.0;
 	float near = 0.0;
-	for (int corner = 0; corner < 4; corner++) {
-		ivec2 step_to = ivec2(corner % 2, corner / 2);
+	// The 4 x 4 samples about the point, each weighed by a round bump two cells wide: the sum over
+	// the wet ones falls off along the shore's own line, not the lattice's.
+	for (int tap = 0; tap < 16; tap++) {
+		ivec2 step_to = ivec2(tap % 4, tap / 4) - ivec2(1);
 		ivec2 texel = clamp(first + step_to, ivec2(0), water_last);
 		float depth = texelFetch(watermap, texel, 0).r;
 		if (depth > 0.001) {
 			level += texelFetch(heightmap, clamp(texel + to_height, ivec2(0), height_last), 0).r + depth;
 			wet += 1.0;
-			vec2 share = mix(1.0 - f, f, vec2(step_to));
-			near += share.x * share.y;
+			vec2 away = vec2(step_to) - f;
+			float bump = max(1.0 - 0.25 * dot(away, away), 0.0);
+			near += bump * bump;
 		}
 	}
 	if (wet <= 0.0) {
 		return vec2(-1000.0, 0.0);
 	}
-	return vec2(min(level / wet - ground_y, textureLod(watermap, water_uv, 0.0).r), near);
+	return vec2(min(level / wet - ground_y, textureLod(watermap, water_uv, 0.0).r), min(near * 0.25, 1.0));
 }
 
 // Value noise with its slope: xy the derivative over p, z the value less a half.
@@ -121,7 +124,7 @@ BeachSand beach_sand(vec2 xz, vec2 line, float pixel_m) {
 
 	// The bands' edges wander as the last waves left them.
 	float above = -line.x + 0.30 * (mid - 0.5) + 0.10 * (fine - 0.5);
-	float known = smoothstep(0.0, 0.18, line.y);
+	float known = smoothstep(0.0, 0.40, line.y + 0.16 * (mid - 0.5));
 	float damp = known * (1.0 - smoothstep(0.30, 0.90, above));
 	float soaked = known * (1.0 - smoothstep(0.08, 0.38, above));
 	// Two faint broken lines where higher water stood.
