@@ -2,18 +2,23 @@
 
 //! Sample-centred floor weights shared by terrain, grass and the plant placement grids.
 
+use crate::simulation::biome::beach::BeachField;
 use crate::simulation::biome::{Biome, BiomeMap};
 use godot::prelude::*;
 use rayon::prelude::*;
 
 // Forest-to-open follows the native lattice. Smooth only the dry fraction within
 // forest, so a heath beside a lawn cannot leak mesic plants into the lawn.
-fn texel(map: &BiomeMap, x: f32, z: f32) -> [u8; 4] {
+fn texel(map: &BiomeMap, beach: Option<&BeachField>, x: f32, z: f32) -> [u8; 4] {
     use Biome::*;
     let id = map.class_at(x, z);
     match id {
+        // The water off a beach has sand for its shore, not the lakeshore floor.
+        Water if beach.is_some_and(|field| field.share(x, z) > 0.25) => {
+            return [0, 0, 0, id as u8];
+        }
         Water | Lakeshore => return [0, 0, 255, id as u8],
-        Meadow | OpenMire | Lawn | KeptLawn => return [0, 0, 0, id as u8],
+        Meadow | OpenMire | Lawn | KeptLawn | Beach => return [0, 0, 0, id as u8],
         _ => {}
     }
     let mut forest = 0;
@@ -22,7 +27,7 @@ fn texel(map: &BiomeMap, x: f32, z: f32) -> [u8; 4] {
         for (dx, wx) in [(-8., 1), (0., 2), (8., 1)] {
             let weight = wx * wz;
             match map.class_at(x + dx, z + dz) {
-                Water | Lakeshore | Meadow | OpenMire | Lawn | KeptLawn => continue,
+                Water | Lakeshore | Meadow | OpenMire | Lawn | KeptLawn | Beach => continue,
                 DryHeathForest | Esker => dry += weight,
                 _ => {}
             }
@@ -45,10 +50,12 @@ pub(super) fn grid(map: &BiomeMap, rect: Vector4) -> VarDictionary {
     if w > 4096 || h > 4096 {
         return out;
     }
+    let (east, south) = (x + (w - 1) as f32 * cell, z + (h - 1) as f32 * cell);
+    let beach = BeachField::over(map, (x, z), (east, south));
     let mut pixels = vec![[0u8; 4]; w * h];
     let row = |(j, row): (usize, &mut [[u8; 4]])| {
         for (i, p) in row.iter_mut().enumerate() {
-            *p = texel(map, x + i as f32 * cell, z + j as f32 * cell);
+            *p = texel(map, beach.as_ref(), x + i as f32 * cell, z + j as f32 * cell);
         }
     };
     // Small stamp grids cost less than dispatching a pool job.
@@ -88,13 +95,13 @@ mod tests {
             row[8..].fill(Biome::DryHeathForest as u8);
         }
         map.replace_from_dense(&dense).unwrap();
-        let sample = |map: &BiomeMap| [-16., -8., 0., 8.].map(|x| texel(map, x, 0.)[1]);
+        let sample = |map: &BiomeMap| [-16., -8., 0., 8.].map(|x| texel(map, None, x, 0.)[1]);
         assert_eq!(sample(&map), [0, 64, 191, 255]);
         for row in dense.chunks_mut(w) {
             row[..8].fill(Biome::Lawn as u8);
         }
         map.replace_from_dense(&dense).unwrap();
         assert_eq!(sample(&map), [0, 0, 255, 255]);
-        assert_eq!(texel(&map, -8., 0.), [0, 0, 0, 12]);
+        assert_eq!(texel(&map, None, -8., 0.), [0, 0, 0, 12]);
     }
 }

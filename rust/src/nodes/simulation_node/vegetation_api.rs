@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::nodes::sim::core::VegetationEditUndo;
+use crate::simulation::biome::beach::{BeachField, REACH_M as BEACH_REACH_M};
 use crate::simulation::network::roadbed::PieceId;
 use crate::simulation::terrain::graded::{GradedSurface, GroundClass, QueryScratch};
 use crate::simulation::vegetation::edits::{
@@ -19,6 +20,7 @@ pub(crate) use land_cover::PatchLandCover;
 pub(crate) use land_cover_jobs::LandCoverJobs;
 use world::VegetationWorld;
 
+mod beach_litter;
 pub(super) mod bedrock;
 mod brush;
 mod built;
@@ -379,11 +381,14 @@ impl SimulationNode {
     /// The shore's water plants over `rect` (x world x, y world z) on the patch textures' 8 m
     /// texels, laid out as [`Self::get_biome_grid`]'s (`VEG-47`): `reed` and `lily`
     /// (PackedByteArray, one density a texel, 0 none to 255 full, row-major `width` x `height`),
+    /// `sand` (the same of a painted beach's sand, `VEG-58`),
     /// `origin`, `texel_m`, and `revision`, which moves when an edit changed water that these
-    /// texels' field reads (up to 512 m away). Reeds stand in up to 1.3 m of sheltered water up to
-    /// 150 m out from the shore, in patches with clear edges; lilies in 0.6-2.2 m of calmer water
-    /// around and between them (`simulation::water::plants`). Each texel mixes the four water
-    /// samples around its centre. Empty for a bad rect, over 4,096 texels a side or before the
+    /// texels' field reads (up to 512 m away) or a stroke reached the land type about them. Reeds
+    /// stand in up to 1.3 m of sheltered water up to 150 m out from the shore, in patches with
+    /// clear edges; lilies in 0.6-2.2 m of calmer water around and between them
+    /// (`simulation::water::plants`). Each texel mixes the four water
+    /// samples around its centre. None stand where a painted beach's sand runs on under the water
+    /// (`VEG-58`). Empty for a bad rect, over 4,096 texels a side or before the
     /// first publication. From the per-frame publication, never the core lock: `O(texels)` over
     /// cached 512 m blocks; a block is built on its first read and after a water edit within
     /// reach, `O((B + 2P)^2 x 16)` (`B = P = 64` samples on an 8 m world).
@@ -400,6 +405,7 @@ impl SimulationNode {
         let mut reed = vec![0u8; width * height];
         let mut lily = vec![0u8; width * height];
         let texel_m = bounds.z / width as f32;
+        let map = self.biome_map();
         let revision = self.water_plants.lock().unwrap().fill_texels(
             surface.water(),
             queries.world_epoch,
@@ -409,8 +415,17 @@ impl SimulationNode {
             &mut reed,
             &mut lily,
         );
+        let sand = beach_water(&map, bounds, width, &mut reed, &mut lily);
+        let revision = revision.wrapping_add(map.generation_over(
+            (bounds.x - BEACH_REACH_M, bounds.y - BEACH_REACH_M),
+            (
+                bounds.x + bounds.z + BEACH_REACH_M,
+                bounds.y + bounds.w + BEACH_REACH_M,
+            ),
+        ));
         out.set("reed", PackedByteArray::from(reed));
         out.set("lily", PackedByteArray::from(lily));
+        out.set("sand", PackedByteArray::from(sand));
         out.set("origin", Vector2::new(bounds.x, bounds.y));
         out.set("texel_m", texel_m);
         out.set("width", width as i64);
@@ -842,6 +857,39 @@ pub(crate) fn rect_texel_grid(rect: Rect2) -> Option<(Vector4, usize, usize)> {
         texels.x as usize,
         texels.y as usize,
     ))
+}
+
+// The share of a beach's sand at each texel's centre, 0 to 255, and the plants taken off the texels
+// where it runs on under the water: people keep a beach's water open, and sand is poor ground for
+// reeds. Without a beach in reach only an allocation, else O(texels + texels in the beaches' box
+// x samples in reach).
+fn beach_water(
+    map: &crate::simulation::biome::BiomeMap,
+    bounds: Vector4,
+    width: usize,
+    reed: &mut [u8],
+    lily: &mut [u8],
+) -> Vec<u8> {
+    let mut sand = vec![0u8; reed.len()];
+    let max = (bounds.x + bounds.z, bounds.y + bounds.w);
+    let Some(field) = BeachField::over(map, (bounds.x, bounds.y), max) else {
+        return sand;
+    };
+    let texel_m = bounds.z / width as f32;
+    for (at, sand) in sand.iter_mut().enumerate() {
+        let x = bounds.x + ((at % width) as f32 + 0.5) * texel_m;
+        let z = bounds.y + ((at / width) as f32 + 0.5) * texel_m;
+        let share = field.share(x, z);
+        if share > 0.0 {
+            *sand = (share * 255.0).round() as u8;
+            // Open well before the sand ends, so no reeds stand on what is drawn as sand.
+            let open = 1.0 - (share * 3.0).min(1.0);
+            for plants in [&mut reed[at], &mut lily[at]] {
+                *plants = (f32::from(*plants) * open).round() as u8;
+            }
+        }
+    }
+    sand
 }
 
 /// One class id byte per texel of a [`patch_texel_grid`] or [`rect_texel_grid`] (`bounds`, `width` x `height`),

@@ -177,6 +177,10 @@ water_exposure_bounds={
 "type": "vec4",
 "value": Vector4(0, 0, 0, 0)
 }
+water_sand_map={
+"type": "sampler2D",
+"value": ""
+}
 water_reed_map={
 "type": "sampler2D",
 "value": ""

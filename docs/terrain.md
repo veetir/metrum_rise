@@ -29529,7 +29529,8 @@ stands on it: a road or building grades the ground and the class under it stays.
 Classes (`rust/src/simulation/biome.rs`; the ids are save data, appended, never renumbered): 0
 mesic forest (MT, OMT), 1 herb-rich forest (lehto), 2 dry heath forest (VT, CT), 3 rocky forest
 (bedrock, thin soil), 4 spruce mire (korpi), 5 pine mire (räme), 6 open mire (neva, letto), 7
-lakeshore, 8 meadow (field, pasture, park), 9 esker, 10 clearcut (young regrowth), 11 water.
+lakeshore, 8 meadow (field, pasture, park), 9 esker, 10 clearcut (young regrowth), 11 water, 12
+lawn, 13 kept lawn, 14 beach (`VEG-58`, painted only).
 
 Two layers:
 
@@ -29683,11 +29684,12 @@ A player paints the map's classes with the biome brush: in a game from the Terra
 Land type tile (`biome_brush_tool.gd`, key 8 on the palette), before one in the world editor's
 Land Types tool (key 0). The list offers the classes the current art covers, by plain name and
 a drawn patch of each ground (`assets/ui/biomes/`): mesic forest, dry heath, rocky forest,
-lakeshore, meadow, lawn and kept lawn. Herb-rich forest, the three mires, esker and clearcut still load, draw and
+lakeshore, meadow, lawn, kept lawn and beach. Herb-rich forest, the three mires, esker and clearcut still load, draw and
 generate but are not offered until their look is worked on; water is the lakes' own and never
 painted. The Bedrock tile's Expose rock and Cover rock have drawn pictures too. While the brush is the tool the terrain shows the biome view (15), the
 classes in their debug colours, and the disc on the ground is the painted class's colour.
-Ctrl with the wheel sizes the brush (8 to 256 m radius), Shift steps the class.
+Ctrl with the wheel sizes the brush (8 to 256 m radius), Shift steps the class. A beach is painted
+in the natural view, on its own sand, and starts at a 12 m radius of its own.
 
 `SimulationNode.paint_biome(pos, radius, class, stroke, wait)` (`editing/biome_paint.rs`) writes
 the class on every sample whose position lies in the disc, except water samples, into the
@@ -29735,6 +29737,64 @@ one revision, one undo entry, undo byte for byte; water stays; the save and the 
 keep the painting, which does not make a world surveyed), `godot/tests/biome_map_api_test.gd`
 (the texels inside the disc and none outside, the generations, the refusals, the view follows a
 stamp), `godot/tests/vegetation_edit_test.gd` (the palette's Land type tile).
+
+#### Painted beaches (`VEG-58`)
+
+A sandy lake beach of the Finnish kind, small and unbuilt, after Valkeinen in Kuopio: muted, slightly
+pink grey-beige sand between grass and water. One stroke of the biome brush along a shore makes
+one. It changes no ground height, grows no tree, bush, floor plant or blade of its own, shows no
+bedrock and keeps reeds and lilies out of its water. No save format change: class 14 is one more id
+in the stored bytes, and a save without a beach draws as before.
+
+The share of sand (`simulation/biome/beach.rs`, `BeachField`). The brush writes 8 m samples and never
+water, so the class alone would end in stairs at the back and stop short of the waterline. The share
+at a point is the beach's part of a Gaussian (4.5 m) over the land samples around it, water samples
+left out, times a fade from 14 to 24 m (`REACH_M`) from the nearest beach sample. So the back edge
+is a smooth curve, and the sand runs on under the shallows of the beach and not of the shore beside
+it. Everything that follows a stroke (vegetation patches, the biome texture, the floor's chunks, the
+water plants) therefore looks `REACH_M` past the samples written.
+
+It is baked into the grass care texture's fourth channel at 2 m (`vegetation_api/grass.rs`), stored
+inverted (255 is no sand), so a patch without one keeps the shared opaque default texture and the
+terrain shader reads the share from a texel it already fetched. The far backdrop has no care
+texture and takes the class from its biome texture.
+
+The sand (`beach_sand.gdshaderinc`) replaces turf, floor and lake bed colour in the terrain shader,
+inside one branch that ground without a beach never enters:
+
+- The edge is frayed by noise from metres down to a finger's width (`beach_edge.gdshaderinc`). The grass
+  ends by the same rule a little farther out, so the turf and its tufts break up into the sand together.
+- Three bands by the height over the water beside the point (`beach_waterline`): soaked to about 0.4 m,
+  with a film that mirrors a little of the sky, damp to about 0.9 m, then dry. Their edges wander, and
+  two faint broken lines mark older water levels. The bands fade out within the last cell that has a wet
+  corner, where the level is still known.
+- Under the water the sand darkens into the lake bed by 3.2 m of depth. The water over it is clearer
+  and tinted like weak tea down to 3.4 m (`water_beach_share` in `water.gdshader`), from a third layer
+  of `get_water_plant_grid`, `sand`, which `water_plant_tint.gd` publishes as `water_sand_map`. Water
+  deeper than that reads nothing more, and other lakes keep their colour.
+- Moist and bleached patches about 10 m across, and tone at about 25 m, 4 m and 0.6 m; each lattice is
+  turned against the others, so nothing repeats. The grain is drawn at the pixel's own size, two
+  octaves handed over by distance down to 6 mm, so it stays sharp close by and never shimmers.
+- Trodden relief: overlapping hollows about 0.6 and 0.3 m across and up to 5 cm deep with low rims,
+  crumbs of 13 cm, clods of 4 cm close by, and wind ripples 16 cm apart where fewer feet go. They tilt the normal. The ground's
+  soft sun term keeps at least 0.82 of the light on any slope and hid them, so `light()` scales the
+  sand's by how each slope faces the sun against flat sand (0 to 2.2): soft at noon, raking when the sun
+  is low. That term also counts the ground's albedo twice; sand takes only its brightness the second
+  time, or a low sun turned it orange. Each hollow also
+  loses light by its depth for its width, which is all the relief there is under a cloud. The relief
+  stands in dry sand only, more in some parts than
+  others, and goes as a pixel grows from 3 to 10 cm, into slightly darker sand.
+- Cost: no texture read more than the beach's share and its waterline; the work of about twelve noise
+  reads a pixel close by and four in the distance, and five more along the edge and under the water.
+
+The litter (`beach_litter.gd`, `get_beach_litter`): pebbles (the pack's reduced shore stone, scaled
+down), twigs, pine cones and scraps of straw, needles and leaves, as real models. They gather along the
+two old water lines, by the shader's own noise, and in the grass edge; a few pebbles lie between. One
+MultiMesh a kind holds all within 45 m of the camera, thinning from 26 m, so a beach in view costs at
+most four draws, without shadows. They take the open ground's ambient under a cloud, as the sand does. The pieces keep 1 m off roads and stand on the ground as the
+terrain's triangles draw it.
+
+Left out so far: shaping the ground into a beach's gentle slope, larger stones, and beach plants.
 
 #### Trees by biome (`VEG-03`)
 

@@ -7,9 +7,11 @@
 ## Reads get_water_plant_grid (reed density, lily density, 8 m texels) over a WINDOW_M square
 ## around the camera into two R8 textures, the globals water_reed_map and water_lily_map with
 ## their bounds water_plant_bounds (x, z origin, x, z size), which water.gdshader mixes into the
-## water by distance. The window moves in RECENTRE_M steps, so it is read again only once the
+## water by distance. A third, water_sand_map, holds the painted beaches' sand (`VEG-58`), over which
+## the shallows are clearer and browner. The window moves in RECENTRE_M steps, so it is read again only once the
 ## camera has crossed one, or when the field under it may have changed: the land cover epoch
-## moved and the floor revision over the window and the field's reach did. At most one read per POLL_FRAMES.
+## moved and the floor revision over the window and the field's reach, or the land type's (a painted
+## beach keeps its water open), did. At most one read per POLL_FRAMES.
 ## A read is O(texels) over the field's cached blocks, the missing ones built in parallel.
 extends Node
 
@@ -25,8 +27,9 @@ var simulation_node: Node
 var _origin := Vector2(INF, INF)
 var _land_epoch := -1
 var _floor_revision := -1
+var _biome_generation := -1
 var _last_read_frame := -POLL_FRAMES
-# The reed and lily textures, by layer name.
+# The reed, lily and sand textures, by layer name.
 var _textures := {}
 
 func _process(_delta: float) -> void:
@@ -45,9 +48,11 @@ func _process(_delta: float) -> void:
 	_land_epoch = epoch
 	var revision := int(simulation_node.get_floor_revision(origin - Vector2.ONE * FIELD_REACH_M,
 		WINDOW_M + 2.0 * FIELD_REACH_M))
-	if not moved and revision == _floor_revision:
+	var biome := int(simulation_node.get_biome_generation(origin, WINDOW_M))
+	if not moved and revision == _floor_revision and biome == _biome_generation:
 		return
 	_floor_revision = revision
+	_biome_generation = biome
 	_origin = origin
 	_last_read_frame = frame
 	_read()
@@ -58,7 +63,7 @@ func _read() -> void:
 	var height := int(grid.get("height", 0))
 	if width == 0 or height == 0:
 		return
-	for layer: String in ["reed", "lily"]:
+	for layer: String in ["reed", "lily", "sand"]:
 		var image := Image.create_from_data(width, height, false, Image.FORMAT_R8, grid[layer])
 		var texture: ImageTexture = _textures.get(layer)
 		if texture == null or texture.get_size() != Vector2(width, height):

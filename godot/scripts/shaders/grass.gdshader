@@ -65,6 +65,7 @@ global uniform vec4 scene_floor_ambient_light : source_color;
 #include "res://scripts/shaders/biome_class.gdshaderinc"
 #include "res://scripts/shaders/understory_share.gdshaderinc"
 #include "res://scripts/shaders/ground_grass.gdshaderinc"
+#include "res://scripts/shaders/beach_edge.gdshaderinc"
 #include "res://scripts/shaders/terrain_grain.gdshaderinc"
 #include "res://scripts/shaders/water_contour.gdshaderinc"
 #include "res://scripts/shaders/weather_wind.gdshaderinc"
@@ -309,6 +310,12 @@ void vertex() {
 		forest_cover *= 1.0 - mown;
 		root_share *= mix(1.0, 0.43 + 0.57 * growth.b, meadow);
 		root_share = mix(root_share, mix(0.76, 1.0, state.z), mown) * (1.0 - max(growth.a, 0.0) * 0.67);
+		// No grass on a beach (VEG-58): it ends by the ground's own edge, the last tufts out on the
+		// sand.
+		float sand = 1.0 - textureLod(grass_care, land_uv, 0.0).a;
+		if (sand > 0.0) {
+			root_share *= 1.0 - beach_edge(sand - BEACH_TUFT_REACH, xz, 0.0);
+		}
 		if (land.a < 0.10) floor_ground *= 1.0 - max(mown, margin);
 		keep = cell_random(cell, 347u + part_salt) >= floor_ground && natural > 0.99
 			// Dry where the water as drawn does not reach: the bilinear depth is above zero over
