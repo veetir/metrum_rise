@@ -6,7 +6,7 @@ e.g. ui.click); sound_bank_test.gd fails for a shipped event that is not. Placeh
 other people's recordings (a source.txt in the event folder) stay in the sound workshop and are
 never added here.
 
-Synthesized with tools/sounds/workshop, tools/sounds/drive_sounds.py and tools/sounds/extra_sounds.py:
+Synthesized with tools/sounds/workshop and the scripts in tools/sounds:
 ambience.homes.near
 ambience.industry.near
 ambience.shops.near

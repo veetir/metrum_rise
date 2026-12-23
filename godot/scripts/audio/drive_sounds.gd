@@ -37,6 +37,8 @@ const SHIFT_BLOW := 0.45
 const BLOW_FROM := 0.4
 # The knock from which a hit is a crash, m/s into the wall.
 const CRASH_MPS := 6.0
+# A fence is heard again only after the car has been off it this long.
+const FENCE_REST_S := 0.5
 
 # One loop and the level it is moving to.
 class Loop:
@@ -57,6 +59,7 @@ var _boost := 0.0
 # The boost while the engine last pulled, 0 once it is let out.
 var _held_boost := 0.0
 var _scrape := 0.0
+var _fence_rest := 0.0
 var _ray := 0
 var _walls := PackedFloat32Array()
 var _ground_elapsed := 0.0
@@ -112,10 +115,14 @@ func hit(into: float) -> void:
 		_shot("bump", linear_to_db(clampf(into / CRASH_MPS, 0.2, 1.0)))
 
 
-## A metal fence run into at `into` m/s: the mesh springs and rings, and a hard hit is a crash too.
+## A metal fence run into at `into` m/s: one jingle of the mesh, and a hard hit is a crash too.
 func fence_hit(into: float) -> void:
-	if into > 0.8:
-		_shot("fence", linear_to_db(clampf(into / 12.0, 0.25, 1.0)))
+	var leaning := _fence_rest > 0.0
+	_fence_rest = FENCE_REST_S
+	if leaning or into <= 0.8:
+		return
+	# Past the echo, which would repeat so sharp a sound.
+	_shot("fence", linear_to_db(clampf(into / 12.0, 0.25, 1.0)), "World")
 	if into > CRASH_MPS:
 		_shot("crash", linear_to_db(clampf(into / 40.0, 0.15, 0.5)))
 
@@ -140,6 +147,7 @@ func follow(delta: float, car: Node3D, gears: DriveGears, obstacles: DriveObstac
 	if not _running:
 		return
 	var pace := absf(car.speed)
+	_fence_rest = maxf(_fence_rest - delta, 0.0)
 	_look_round(delta, car, obstacles)
 	_boost = move_toward(_boost, gears.load * clampf((gears.rpm / gears.red_line - 0.3) / 0.4, 0.0, 1.0),
 		delta * (1.4 if gears.load > 0.5 else 5.0))
@@ -217,9 +225,9 @@ func _bed(name: String, level: float, pitch: float) -> void:
 		loop.player.pitch_scale = clampf(pitch, PITCH_BOUNDS.x, PITCH_BOUNDS.y)
 
 
-func _shot(name: String, gain_db := 0.0) -> void:
+func _shot(name: String, gain_db := 0.0, bus := BUS) -> void:
 	if _running and _sound.bank.events.has(PREFIX + name):
-		_sound.play(PREFIX + name, gain_db, BUS)
+		_sound.play(PREFIX + name, gain_db, bus)
 
 
 # A few rays a frame to the walls round the car, the trees near it and what is overhead, turned into

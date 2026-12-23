@@ -59,8 +59,9 @@ The next play of that event uses the new file, and a running loop restarts with 
 Every shipped sound is synthesized, so its source is text that can be changed and rendered again.
 `tools/sounds/workshop/` holds the Csound instruments of the interface, tool, street and building
 sounds; `render.py` there, run from `godot/assets/sounds/`, renders them. `tools/sounds/drive_sounds.py
-godot/assets/sounds/world/drive` renders the driven vehicle's, and `tools/sounds/extra_sounds.py
-godot/assets/sounds` its fence, meadow and forest floor and the hover sounds. A new event needs a line in
+godot/assets/sounds/world/drive` renders the driven vehicle's, `tools/sounds/ground_sounds.py
+godot/assets/sounds` its fence, meadow and forest floor, and `tools/sounds/hover_sounds.py
+godot/assets/sounds` the hover sounds. A new event needs a line in
 `credits.txt`. `tools/sounds/drive_preview.py` mixes a short drive without the
 game.
 
@@ -157,7 +158,8 @@ Drive mode ([`vehicles.md`](vehicles.md#drive-mode)) has its own sounds under `w
 - **Knocks.** `shift`, `crash`, `bump`, `fence`, `sign` and `hedge`.
 - **Echo.** All of it plays on the `Drive` bus, made under World when the mode starts. Two rays a
   frame look for building walls up to 40 m away: a wall answers from its own side with a delay,
-  walls all round and trees add reverb, and a tunnel or a deck overhead adds the most.
+  walls all round and trees add reverb, and a tunnel or a deck overhead adds the most. The fence skips it:
+  repeated, its jingle sounds like several.
 
 ## Settings
 
