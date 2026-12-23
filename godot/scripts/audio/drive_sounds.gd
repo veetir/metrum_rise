@@ -5,8 +5,9 @@
 ##
 ## The engine is a set of loops recorded at fixed revs, under power and rolling, named by the revs
 ## (`world.drive.car_on.3300`). The two nearest the gearbox's revs play together, bent to them. All
-## of it runs through its own bus, whose delays and reverb follow the walls and trees that
-## drive_obstacles.gd finds round the car.
+## of it runs through its own bus, whose reverb follows the walls and trees that drive_obstacles.gd
+## finds round the car. A second copy goes through the echo's bus into the first: so the walls can
+## answer duller than the car sounds, and stay when the camera leaves it.
 extends Node
 
 const DriveGears := preload("res://scripts/tools/drive_gears.gd")
@@ -16,6 +17,7 @@ const PREFIX := "world.drive."
 const BEDS: Array[String] = ["screech", "scrub", "dirt", "grass", "forest", "roll", "wind", "scrape",
 	"turbo"]
 const BUS := "Drive"
+const ECHO_BUS := "DriveEcho"
 # How fast a level follows its target, 1/s, and the level that counts as silence.
 const LEVEL_RATE := 14.0
 const SILENT := 0.002
@@ -27,10 +29,24 @@ const ECHO_M := DriveObstacles.WALLS_AHEAD_M
 # The echo's level beside a wall, and how it falls with the distance: 1 is evenly.
 const ECHO_LEVEL := 0.7
 const ECHO_FALL := 1.3
+# What is left of an echo's highs: hard, smooth walls, and homes with their wood, plaster and gardens.
+const HARD_ECHO_HZ := 18000.0
+const HOME_ECHO_HZ := 1300.0
+# The share of the echo's level, and of the reverb, that homes give back.
+const HOME_ECHO := 0.8
+const HOME_REVERB := 0.6
+# Decibels for each tenfold of the camera's usual distance: the car, and its echo and the ground.
+const CAR_FALL_DB := 16.0
+const ECHO_FALL_DB := 6.0
+const NEAREST := 0.75
+const ECHO_SHOTS := 4
 const GROUND_INTERVAL_S := 0.12
 # Milliseconds to a wall's echo on the left and the right; unequal, so they don't merge.
 const LEFT_ECHO_MS := 68.0
 const RIGHT_ECHO_MS := 109.0
+# Beds that fall otherwise than the car as the camera leaves it.
+const FALLS_DB: Dictionary[String, float] = {
+	"grass": ECHO_FALL_DB, "forest": ECHO_FALL_DB, "dirt": ECHO_FALL_DB, "wind": 0.0}
 # What a ground off the road sounds like, by its biome's name; any other is dirt.
 const GROUND_BEDS: Dictionary[String, String] = {
 	"meadow": "grass", "mesic_forest": "forest", "herb_rich_forest": "forest",
@@ -46,6 +62,10 @@ const FENCE_REST_S := 0.5
 # One loop and the level it is moving to.
 class Loop:
 	var player: AudioStreamPlayer
+	# Its copy for the echo.
+	var echo: AudioStreamPlayer
+	# Heard where the camera is or all round it, so it does not fall with the distance as the car.
+	var fall_db := CAR_FALL_DB
 	var base_db := 0.0
 	var gain := 0.0
 	var target := 0.0
@@ -56,6 +76,7 @@ var _beds: Dictionary[String, Loop] = {}
 # By kind ("car_on"), sorted by revs.
 var _engines: Dictionary[String, Array] = {}
 var _delay: AudioEffectDelay
+var _dull: AudioEffectLowPassFilter
 var _reverb: AudioEffectReverb
 var _running := false
 var _boost := 0.0
@@ -65,6 +86,13 @@ var _scrape := 0.0
 var _fence_rest := 0.0
 var _ray := 0
 var _walls := PackedFloat32Array()
+var _home := PackedFloat32Array()
+var _homely := 0.0
+# The camera's distance in tenfolds of its usual one.
+var _away := 0.0
+var _echo_shots: Array[AudioStreamPlayer] = []
+var _shot_echoes := false
+var _shot_db := 0.0
 var _ground_elapsed := 0.0
 var _paved := true
 var _ground := "dirt"
@@ -77,15 +105,23 @@ func _ready() -> void:
 	if _sound == null:
 		return
 	_walls.resize(RAYS)
+	_home.resize(RAYS)
 	_make_bus()
+	for i in ECHO_SHOTS:
+		_echo_shots.append(_player(ECHO_BUS))
+	_sound.event_played.connect(_on_event_played)
 	_sound.bank_reloaded.connect(_on_bank_reloaded)
 	_load()
 
 
 func _exit_tree() -> void:
 	for loop in _loops():
-		loop.player.stop()
-		loop.player.stream = null
+		for player: AudioStreamPlayer in [loop.player, loop.echo]:
+			player.stop()
+			player.stream = null
+	for player in _echo_shots:
+		player.stop()
+		player.stream = null
 
 
 ## Starts the engine; the sounds fade in.
@@ -95,6 +131,7 @@ func begin() -> void:
 	_held_boost = 0.0
 	_scrape = 0.0
 	_walls.fill(0.0)
+	_home.fill(0.0)
 	_ground_elapsed = GROUND_INTERVAL_S
 
 
@@ -151,6 +188,8 @@ func follow(delta: float, car: Node3D, gears: DriveGears, obstacles: DriveObstac
 		return
 	var pace := absf(car.speed)
 	_fence_rest = maxf(_fence_rest - delta, 0.0)
+	var reach: float = car.camera_reach()
+	_away = lerpf(_away, log(maxf(reach, NEAREST)) / log(10.0), 1.0 - exp(-8.0 * delta))
 	_look_round(delta, car, obstacles)
 	_boost = move_toward(_boost, gears.load * clampf((gears.rpm / gears.red_line - 0.3) / 0.4, 0.0, 1.0),
 		delta * (1.4 if gears.load > 0.5 else 5.0))
@@ -189,10 +228,16 @@ func _process(delta: float) -> void:
 		if loop.gain < SILENT and loop.target < SILENT or loop.gain < SILENT and not _running:
 			if loop.player.playing:
 				loop.player.stop()
+				loop.echo.stop()
 			continue
-		loop.player.volume_db = loop.base_db + linear_to_db(maxf(loop.gain, 0.0001))
+		var level := loop.base_db + linear_to_db(maxf(loop.gain, 0.0001))
+		loop.player.volume_db = level - loop.fall_db * _away
+		loop.echo.volume_db = level - minf(loop.fall_db, ECHO_FALL_DB) * _away
+		loop.echo.pitch_scale = loop.player.pitch_scale
 		if not loop.player.playing and loop.player.stream != null:
-			loop.player.play(randf() * loop.player.stream.get_length())
+			var from := randf() * loop.player.stream.get_length()
+			loop.player.play(from)
+			loop.echo.play(from)
 
 
 func _mix_engine(gears: DriveGears, kind: String) -> void:
@@ -230,7 +275,21 @@ func _bed(name: String, level: float, pitch: float) -> void:
 
 func _shot(name: String, gain_db := 0.0, bus := BUS) -> void:
 	if _running and _sound.bank.events.has(PREFIX + name):
-		_sound.play(PREFIX + name, gain_db, bus)
+		_shot_echoes = bus == BUS
+		_shot_db = gain_db
+		_sound.play(PREFIX + name, gain_db - CAR_FALL_DB * _away, bus)
+		_shot_echoes = false
+
+
+# The echo of a knock that has just started: the same recording on the echo's bus.
+func _on_event_played(id: String, file: String) -> void:
+	if not _shot_echoes:
+		return
+	var player: AudioStreamPlayer = _echo_shots.pop_front()
+	_echo_shots.append(player)
+	player.stream = _sound.variant_stream(id, file)
+	player.volume_db = _sound.bank.events[id].settings.volume_db + _shot_db - ECHO_FALL_DB * _away
+	player.play()
 
 
 # A few rays a frame to the walls round the car, the trees near it and what is overhead, turned into
@@ -240,7 +299,9 @@ func _look_round(delta: float, car: Node3D, obstacles: DriveObstacles) -> void:
 	for i in RAYS_A_FRAME:
 		_ray = (_ray + 1) % RAYS
 		var way := Vector2.from_angle(TAU * _ray / RAYS)
-		_walls[_ray] = 1.0 - obstacles.wall_distance(at, way, ECHO_M) / ECHO_M
+		var far := obstacles.wall_distance(at, way, ECHO_M)
+		_walls[_ray] = 1.0 - far / ECHO_M
+		_home[_ray] = _walls[_ray] * float(obstacles.is_home_wall(at, way, far))
 	_ground_elapsed += delta
 	if _ground_elapsed >= GROUND_INTERVAL_S:
 		_ground_elapsed = 0.0
@@ -253,9 +314,11 @@ func _look_round(delta: float, car: Node3D, obstacles: DriveObstacles) -> void:
 	var left_wall := 0.0
 	var right_wall := 0.0
 	var walls := 0.0
+	var homes := 0.0
 	for i in RAYS:
 		var side := Vector2.from_angle(TAU * i / RAYS).dot(right)
 		walls += _walls[i] / RAYS
+		homes += _home[i] / RAYS
 		if side > 0.4:
 			right_wall = maxf(right_wall, _walls[i])
 		elif side < -0.4:
@@ -264,12 +327,18 @@ func _look_round(delta: float, car: Node3D, obstacles: DriveObstacles) -> void:
 	var now := Vector4(left_wall, right_wall, minf(walls * 2.0, 1.0), trees)
 	if _covered:
 		now = Vector4(1.0, 1.0, 1.0, 0.0)
-	_open = _open.lerp(now, 1.0 - exp(-4.0 * delta))
-	_delay.tap1_level_db = linear_to_db(0.0001 + ECHO_LEVEL * pow(_open.x, ECHO_FALL))
-	_delay.tap2_level_db = linear_to_db(0.0001 + ECHO_LEVEL * pow(_open.y, ECHO_FALL))
-	_reverb.wet = 0.03 + 0.36 * _open.z + 0.22 * _open.w + (0.18 if _covered else 0.0)
+	var blend := 1.0 - exp(-4.0 * delta)
+	_open = _open.lerp(now, blend)
+	if walls > 0.0 or _covered:
+		_homely = lerpf(_homely, 0.0 if _covered else homes / walls, blend)
+	var level := ECHO_LEVEL * lerpf(1.0, HOME_ECHO, _homely)
+	# Even steps to the ear.
+	_dull.cutoff_hz = HARD_ECHO_HZ * pow(HOME_ECHO_HZ / HARD_ECHO_HZ, _homely)
+	_delay.tap1_level_db = linear_to_db(0.0001 + level * pow(_open.x, ECHO_FALL))
+	_delay.tap2_level_db = linear_to_db(0.0001 + level * pow(_open.y, ECHO_FALL))
+	_reverb.wet = 0.03 + 0.36 * _open.z * lerpf(1.0, HOME_REVERB, _homely) + 0.22 * _open.w + (0.18 if _covered else 0.0)
 	_reverb.room_size = lerpf(0.35, 0.8, _open.z)
-	_reverb.damping = lerpf(0.35, 0.85, _open.w / (_open.w + _open.z + 0.05))
+	_reverb.damping = maxf(lerpf(0.35, 0.85, _open.w / (_open.w + _open.z + 0.05)), 0.9 * _homely)
 
 
 func _loops() -> Array[Loop]:
@@ -280,18 +349,33 @@ func _loops() -> Array[Loop]:
 	return all
 
 
-# The bus under World, so the World volume covers it.
-func _make_bus() -> void:
-	var index := AudioServer.get_bus_index(BUS)
+func _player(bus: String) -> AudioStreamPlayer:
+	var player := AudioStreamPlayer.new()
+	player.bus = bus
+	add_child(player)
+	return player
+
+
+# A bus of this name without effects. A bus can only send to one before it.
+func _clean_bus(name: String, send: String) -> int:
+	var index := AudioServer.get_bus_index(name)
 	if index < 0:
 		index = AudioServer.bus_count
 		AudioServer.add_bus(index)
-		AudioServer.set_bus_name(index, BUS)
-		AudioServer.set_bus_send(index, "World")
+		AudioServer.set_bus_name(index, name)
+		AudioServer.set_bus_send(index, send)
 	while AudioServer.get_bus_effect_count(index) > 0:
 		AudioServer.remove_bus_effect(index, 0)
+	return index
+
+
+# The car's bus under World, so the World volume covers it, and the echo's into the car's reverb.
+func _make_bus() -> void:
+	var index := _clean_bus(BUS, "World")
+	var echo := _clean_bus(ECHO_BUS, BUS)
 	_delay = AudioEffectDelay.new()
-	_delay.dry = 1.0
+	# The echo alone: the car itself plays on its own bus.
+	_delay.dry = 0.0
 	_delay.tap1_delay_ms = LEFT_ECHO_MS
 	_delay.tap1_pan = -0.85
 	_delay.tap1_level_db = -80.0
@@ -304,7 +388,11 @@ func _make_bus() -> void:
 	_reverb.hipass = 0.15
 	_reverb.predelay_msec = 25.0
 	_reverb.predelay_feedback = 0.0
-	AudioServer.add_bus_effect(index, _delay)
+	_dull = AudioEffectLowPassFilter.new()
+	_dull.cutoff_hz = HARD_ECHO_HZ
+	_dull.db = AudioEffectFilter.FILTER_12DB
+	AudioServer.add_bus_effect(echo, _delay)
+	AudioServer.add_bus_effect(echo, _dull)
 	AudioServer.add_bus_effect(index, _reverb)
 
 
@@ -318,6 +406,7 @@ func _on_bank_reloaded(changed: PackedStringArray) -> void:
 func _load() -> void:
 	for loop in _loops():
 		loop.player.queue_free()
+		loop.echo.queue_free()
 	_beds.clear()
 	_engines.clear()
 	for id: String in _sound.bank.ids():
@@ -325,11 +414,12 @@ func _load() -> void:
 			continue
 		var parts := id.trim_prefix(PREFIX).split(".")
 		var loop := Loop.new()
-		loop.player = AudioStreamPlayer.new()
+		loop.player = _player(BUS)
 		loop.player.stream = _sound.loop_stream(id)
-		loop.player.bus = BUS
+		loop.echo = _player(ECHO_BUS)
+		loop.echo.stream = loop.player.stream
+		loop.fall_db = FALLS_DB.get(parts[0], CAR_FALL_DB)
 		loop.base_db = _sound.bank.events[id].settings.volume_db
-		add_child(loop.player)
 		if parts.size() == 2 and parts[1].is_valid_int():
 			loop.rpm = float(parts[1])
 			_engines.get_or_add(parts[0], []).append(loop)

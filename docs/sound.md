@@ -159,7 +159,10 @@ Drive mode ([`vehicles.md`](vehicles.md#drive-mode)) has its own sounds under `w
 - **Echo.** All of it plays on the `Drive` bus, made under World when the mode starts. Four rays a
   frame look for building walls up to 96 m away: a wall answers from its own side with a delay,
   walls all round and trees add reverb, and a tunnel or a deck overhead adds the most. The fence skips it:
-  repeated, its jingle sounds like several.
+  repeated, its jingle sounds like several. The echo is a second copy of the sounds on the
+  `DriveEcho` bus, so homes can answer duller and softer than hard walls.
+- **Camera.** The car gets quieter as the camera moves away from it; its echo and the ground much
+  less, the wind not at all.
 
 ## Settings
 

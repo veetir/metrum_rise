@@ -225,6 +225,13 @@ func loop_stream(id: String) -> AudioStream:
 		return null
 	return _stream(event.variants[0], true)
 
+## The recording `file` of the event `id`, to play once elsewhere: `event_played` names it.
+func variant_stream(id: String, file: String) -> AudioStream:
+	for path: String in bank.events.get(id, {}).get("variants", []):
+		if path.get_file() == file:
+			return _stream(path, false)
+	return null
+
 ## Stops every voice of `id`, or of every event when `id` is empty.
 func stop(id := "") -> void:
 	for pool: Dictionary in [_voices, _voices_3d]:

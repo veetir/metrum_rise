@@ -75,6 +75,9 @@ var _outlines: Dictionary[Array, PackedVector3Array] = {}
 var _wall_shape := Shape.new()
 # The trees in each square read.
 var _trees: Dictionary[Vector2i, int] = {}
+# The WALL_CELL_M squares with a home's wall, and whether the building round a centre is a home.
+var _home_walls: Dictionary[Vector2i, bool] = {}
+var _homes: Dictionary[Vector2, bool] = {}
 # The squares whose building walls are read.
 var _walled: Dictionary[Vector2i, bool] = {}
 var _signs: Node
@@ -96,6 +99,8 @@ func begin(simulation: Node, tree: SceneTree, at: Vector2) -> void:
 	_parts.clear()
 	_part_chunks.clear()
 	_walled.clear()
+	_home_walls.clear()
+	_homes.clear()
 	_walls.clear()
 	_trees.clear()
 	_cells.clear()
@@ -182,6 +187,11 @@ func wall_distance(at: Vector2, way: Vector2, reach: float) -> float:
 			return far
 		far += WALL_CELL_M * 0.75
 	return reach
+
+
+## Whether the wall `wall_distance` found that `far` along `way` is a home's.
+func is_home_wall(at: Vector2, way: Vector2, far: float) -> bool:
+	return _home_walls.has(Vector2i(((at + way * far) / WALL_CELL_M).floor()))
 
 
 ## How much forest stands round `at`, 0 in the open to 1.
@@ -274,8 +284,18 @@ func _read_buildings(key: Vector2i, origin: Vector2) -> void:
 			continue
 		part.placed = true
 		var lines := _outline(part.mesh, (part.base_y + BUMPER_M - part.pose.origin.y) / part.pose.basis.y.y)
+		var home := _is_home(part.pose * part.mesh.get_aabb().get_center())
 		for i in range(0, lines.size(), 2):
-			_add_wall(part.pose * lines[i], part.pose * lines[i + 1], part.base_y)
+			_add_wall(part.pose * lines[i], part.pose * lines[i + 1], part.base_y, home)
+
+
+func _is_home(at: Vector3) -> bool:
+	var centre: Variant = simulation_node.pick_building_at(at.x, at.z)
+	if centre == null:
+		return false
+	if not _homes.has(centre):
+		_homes[centre] = simulation_node.get_building_info_at(centre.x, centre.y).get("zone_type", "") == "residential"
+	return _homes[centre]
 
 
 # Where the mesh's triangles cross `height`: the walls at the car's bumper as pairs of points. So a
@@ -315,7 +335,7 @@ func _outline(mesh: ArrayMesh, height: float) -> PackedVector3Array:
 
 
 # A stretch of wall, in every WALL_CELL_M square a car touching it can have a circle's middle in.
-func _add_wall(from: Vector3, to: Vector3, base_y: float) -> void:
+func _add_wall(from: Vector3, to: Vector3, base_y: float, home: bool) -> void:
 	var a := Vector2(from.x, from.z)
 	var b := Vector2(to.x, to.z)
 	var low := Vector2i(((a.min(b) - Vector2.ONE * WALL_REACH_M) / WALL_CELL_M).floor())
@@ -328,6 +348,8 @@ func _add_wall(from: Vector3, to: Vector3, base_y: float) -> void:
 				walls.append(Vector3(a.x, base_y, a.y))
 				walls.append(Vector3(b.x, base_y, b.y))
 				_walls[Vector2i(x, z)] = walls
+				if home:
+					_home_walls[Vector2i(x, z)] = true
 
 
 func _read_plants(key: Vector2i, origin: Vector2) -> void:

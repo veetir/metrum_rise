@@ -390,6 +390,11 @@ func _look_by(yaw: float, pitch: float) -> void:
 	_look_pitch = clampf(_look_pitch + pitch, -0.9, 0.1)
 
 
+## The camera's distance from the car against the one a drive starts with, 1 there.
+func camera_reach() -> float:
+	return _distance / clampf(_size.x * CAMERA_LENGTHS, NEAR_M, FAR_M)
+
+
 func _zoom(notches: float) -> void:
 	_distance = clampf(_distance / pow(1.15, notches), NEAR_M, FAR_M)
 
