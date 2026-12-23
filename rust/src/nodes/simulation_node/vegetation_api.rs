@@ -19,6 +19,7 @@ pub(crate) use land_cover::PatchLandCover;
 pub(crate) use land_cover_jobs::LandCoverJobs;
 use world::VegetationWorld;
 
+mod beach_litter;
 pub(super) mod bedrock;
 mod brush;
 mod built;
