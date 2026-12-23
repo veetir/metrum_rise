@@ -20243,7 +20243,8 @@ slot when the renderer leaves the tree.
   without sidewalks was dark near the camera while the far lamp map (plan positions only) still
   lit it.
 - Kinds: 8 m galvanised steel (residential), wooden pole with an older sodium-coloured luminaire
-  (residential edges whose cosmetic age is above 0.65), 10 m main-road pole (more than two lanes),
+  (residential edges whose cosmetic age is above 0.65; its arm leaves the pole's top in a tight
+  bend and runs nearly straight to the head, as on Finnish roads), 10 m main-road pole (more than two lanes),
   post-top path light (footpaths). Spacing belongs to the family: 30 m residential (minimum 12 m),
   36 m main (14 m), 20 m path (8 m). A twin-arm median pole exists for divided roads. Spacings and
   offsets are look-dev defaults, not a lighting calculation.
