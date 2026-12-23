@@ -34,6 +34,9 @@ const UIStyle := preload("res://scripts/ui/ui_style.gd")
 const CarMenu := preload("res://scripts/ui/car_menu.gd")
 const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
 const TyreMarks := preload("res://scripts/tools/tyre_marks.gd")
+const DriveGears := preload("res://scripts/tools/drive_gears.gd")
+const DriveGauge := preload("res://scripts/ui/drive_gauge.gd")
+const DriveSounds := preload("res://scripts/audio/drive_sounds.gd")
 
 enum State { OFF, PLACING, DRIVING }
 
@@ -54,7 +57,7 @@ const CAR_GRIP := 36.0
 const TRUCK_GRIP := 9.0
 const CAR_SLIDE_GRIP := 14.0
 const TRUCK_SLIDE_GRIP := 6.0
-const ROLLING_DRAG := 1.5
+const ROLLING_DRAG := 1.1
 # The tightest bend, at low speed.
 const CAR_TURN_RADIUS := 4.5
 const TRUCK_TURN_RADIUS := 9.0
@@ -65,9 +68,14 @@ const LIFT_BITE := 1.25
 const BEND_DRAG := 0.12
 const MAX_STEER := 0.6
 const STEER_RATE := 7.0
-# How fast the car takes up a new rate of turn, and its travel the heading, 1/s. The travel lags,
-# so the nose points into the bend first.
-const YAW_RESPONSE := 14.0
+# The car's weight about its middle: how fast the turn follows the stick, 1/s, and how much of the
+# swing is damped. Below 1 the tail swings past a little and settles.
+const CAR_YAW_RATE := 11.5
+const TRUCK_YAW_RATE := 6.0
+const YAW_DAMPING := 0.52
+# The travel follows the heading, 1/s: it lags, so the nose points into the bend first, and lags
+# more off the accelerator, when the weight leaves the rear tyres.
+const LIGHT_REAR := 0.65
 const GRIP_RATE := 8.0
 # Drifting: the slip at full stick, with and without the handbrake, the slip kept with the stick
 # let go, and how fast the slip follows the stick, 1/s.
@@ -81,12 +89,29 @@ const SLIDE_RATE := 9.0
 const BITE_RATE := 2.8
 const HANDBRAKE_BRAKING := 6.0
 const DRIFT_DRAG := 0.2
+# The body on its springs: how fast they swing, rad/s, how much is damped, how far the body squats
+# and leans for each m/s² and how far at most, radians and metres.
+const CAR_SPRING := 10.5
+const TRUCK_SPRING := 7.0
+const SPRING_DAMPING := 0.35
+const SQUAT := 0.0024
+const BODY_ROLL := 0.06
+const BODY_ROLL_MPS2 := 20.0
+const SPRING_TRAVEL_M := 0.08
+const SPRING_TILT := 0.09
 # A crash: the share of the speed into a wall that comes back, and the scrape along it, 1/s.
 const BOUNCE := 0.25
+# A hedge gives way and takes the speed instead.
+const HEDGE_BOUNCE := 0.08
 const SCRAPE_DRAG := 0.8
 const SCRAPE_TURN_RATE := 5.0
 # What a knocked-over sign costs.
 const SIGN_SPEED_LOSS := 0.06
+# A hedge run into sways: how far for each m/s, at most, how fast (rad/s) and how it dies, 1/s.
+const HEDGE_SWAY_M := 0.045
+const HEDGE_MOST_M := 0.42
+const HEDGE_SWAY_RATE := 21.0
+const HEDGE_SWAY_FADE := 2.6
 const DYNAMICS_STEP := 1.0 / 120.0
 # The farthest the car moves between two looks at what it hits.
 const MOVE_M := 0.6
@@ -123,6 +148,7 @@ const BRAKE := 2
 const INDICATOR_LEFT := 4
 const INDICATOR_RIGHT := 8
 const REVERSE := 16
+const DRIVEN := 512
 
 var simulation_node: Node
 var input_manager: Node
@@ -169,7 +195,13 @@ var _fall := 0.0
 var _braking := false
 var _drifting := false
 var _handbrake := false
-var _sway := 0.0
+var _yaw_push := 0.0
+var _yaw_weight := CAR_YAW_RATE
+# The body's height, pitch and lean on its springs, and how fast each moves.
+var _spring := CAR_SPRING
+var _body := Vector3.ZERO
+var _body_speed := Vector3.ZERO
+var _ground_before := Vector3.ZERO
 var _marks: TyreMarks
 var _obstacles := DriveObstacles.new()
 var _look_yaw := 0.0
@@ -180,7 +212,13 @@ var _distance := 7.0
 var _view_before := PackedFloat32Array()
 var _hidden: Array[Node] = []
 var _hud: CanvasLayer
-var _speed_label: Label
+var _gauge: DriveGauge
+var _gears := DriveGears.new()
+var _sounds: DriveSounds
+# The hedge last run into: where, which way, how far and since when it sways.
+var _hedge_at := Vector2.ZERO
+var _hedge_push := Vector2.ZERO
+var _hedge_time := 0.0
 
 
 func _ready() -> void:
@@ -220,6 +258,9 @@ func stop() -> void:
 	_car.visible = false
 	_light.visible = false
 	_hud.visible = false
+	_sounds.end()
+	_hedge_push = Vector2.ZERO
+	_sway_hedge(0.0)
 	_menu.visible = false
 	input_manager._configure_world_camera_policy()
 	var camera := _camera()
@@ -409,8 +450,10 @@ func start(at: Vector3, yaw: float) -> void:
 	yaw_rate = 0.0
 	slide = 0.0
 	_drifting = false
-	_sway = 0.0
+	_yaw_push = 0.0
 	_marks.lift()
+	_gears.reset()
+	_sounds.begin()
 	_fall = 0.0
 	_look_yaw = 0.0
 	_look_pitch = 0.0
@@ -522,6 +565,7 @@ func _turn(pads: Array[int]) -> float:
 func advance(delta: float, pedal: float, turn: float, handbrake := false) -> void:
 	_handbrake = handbrake
 	var from := travel
+	var speed_before := speed
 	# In small steps, so the car handles the same at any frame rate.
 	var steps := maxi(ceili(delta / DYNAMICS_STEP), 1)
 	var moved := Vector2.ZERO
@@ -534,9 +578,7 @@ func advance(delta: float, pedal: float, turn: float, handbrake := false) -> voi
 	var wheels := lerpf(turn * MAX_STEER * clampf(1.6 - absf(speed) / 30.0, 0.3, 1.0), turn * 0.2 - slip, slide)
 	steer = move_toward(steer, clampf(wheels, -MAX_STEER, MAX_STEER), STEER_RATE * delta)
 	_roll = wrapf(_roll + (0.0 if handbrake else speed * delta / _wheel_radius), 0.0, TAU)
-	# The body leans out of the bend.
-	var pull := 0.0 if delta <= 0.0 else angle_difference(from, travel) / delta * speed
-	_sway = lerpf(_sway, clampf(pull / _grip, -1.0, 1.0) * 0.06, 1.0 - exp(-8.0 * delta))
+	var sideways := 0.0 if delta <= 0.0 else angle_difference(from, travel) / delta * speed
 	# In short moves, so a fast car does not pass through a wall between two frames.
 	moved *= cos(_pitch)
 	var moves := maxi(ceili(moved.length() / MOVE_M), 1)
@@ -545,10 +587,13 @@ func advance(delta: float, pedal: float, turn: float, handbrake := false) -> voi
 		if _collide(delta / moves):
 			break
 	_settle(delta, Vector2(-sin(heading), -cos(heading)))
+	_swing_body(delta, 0.0 if delta <= 0.0 else (speed - speed_before) / delta, sideways)
 	_draw_car()
 	_mark_road()
 	_follow(delta)
-	_speed_label.text = "%d km/h" % roundi(absf(speed) * 3.6)
+	_sway_hedge(delta)
+	_sounds.follow(delta, self, _gears, _obstacles, _is_truck())
+	_gauge.show_state(roundi(absf(speed) * 3.6), _gears.gear, _gears.rpm)
 
 
 ## The angle from where the car moves to where it points; positive with the nose to the left.
@@ -567,12 +612,14 @@ func _advance_turn(delta: float, pedal: float, turn: float) -> void:
 	slide = move_toward(slide, 1.0 if _drifting else 0.0, (SLIDE_RATE if _drifting else BITE_RATE) * delta)
 	# With grip: the bend the stick asks for, as tight as the tyres hold at this speed.
 	var grip_yaw := turn * signf(speed) * minf(minf(pace / _turn_radius, MAX_TURN_RATE), _grip * (1.0 if pedal > 0.0 else LIFT_BITE) / maxf(pace, 0.1))
-	var grip_travel := GRIP_RATE * slip
+	var grip_travel := GRIP_RATE * slip * (1.0 if pedal > 0.0 else LIGHT_REAR)
 	# Sliding: the stick sets the slip, and the travel bends towards where the nose points.
 	var wanted := turn * (HANDBRAKE_SLIP if _handbrake else DRIFT_SLIP) + signf(slip) * DRIFT_HOLD * minf(absf(slip) / 0.1, 1.0)
 	var slide_travel := _slide_grip * clampf(slip / 0.6, -1.0, 1.0) / maxf(pace, DRIFT_MIN_SPEED)
 	var slide_yaw := slide_travel + DRIFT_RATE * (wanted - slip)
-	yaw_rate = lerpf(yaw_rate, lerpf(grip_yaw, slide_yaw, slide), 1.0 - exp(-YAW_RESPONSE * delta))
+	_yaw_push += (_yaw_weight * _yaw_weight * (lerpf(grip_yaw, slide_yaw, slide) - yaw_rate)
+		- 2.0 * YAW_DAMPING * _yaw_weight * _yaw_push) * delta
+	yaw_rate += _yaw_push * delta
 	heading = wrapf(heading + yaw_rate * delta, -PI, PI)
 	# Squared, so the tyres bite gently out of a drift.
 	var hold := (1.0 - slide) * (1.0 - slide)
@@ -581,12 +628,13 @@ func _advance_turn(delta: float, pedal: float, turn: float) -> void:
 
 func _advance_speed(delta: float, pedal: float) -> void:
 	_braking = pedal < 0.0 and speed > 0.1
+	var pull := _gears.advance(delta, speed, pedal, slide, _handbrake)
 	if pedal > 0.0 and not (_handbrake and not _drifting):
 		if speed < 0.0:
 			_braking = true
 			speed = minf(speed + _brake_rate * delta, 0.0)
 		else:
-			speed += _acceleration * maxf(1.0 - speed / _top_speed, -0.3) * pedal * delta
+			speed += _acceleration * pull * maxf(1.0 - pow(speed / _top_speed, 1.5), -0.3) * delta
 	elif pedal < 0.0:
 		if speed > 0.0:
 			speed = maxf(speed + pedal * _brake_rate * delta, 0.0)
@@ -601,13 +649,17 @@ func _advance_speed(delta: float, pedal: float) -> void:
 	speed -= speed * DRIFT_DRAG * absf(sin(slip_angle())) * delta
 
 
-# The rear tyres mark the ground while they slide sideways or the handbrake locks them.
+## How hard the rear tyres slide, 0 to 1: sideways, or locked by the handbrake.
+func skid() -> float:
+	if _fall > 0.0 or absf(speed) <= 2.0:
+		return 0.0
+	var strength := smoothstep(MARK_SLIP, 0.45, absf(slip_angle())) * slide
+	return maxf(strength, 0.6) if _handbrake else strength
+
+
+# The rear tyres mark the ground while they slide.
 func _mark_road() -> void:
-	var strength := 0.0
-	if _fall <= 0.0 and absf(speed) > 2.0:
-		strength = smoothstep(MARK_SLIP, 0.45, absf(slip_angle())) * slide
-		if _handbrake:
-			strength = maxf(strength, 0.6)
+	var strength := skid()
 	for wheel in 2:
 		var at := _car.global_transform * Vector3((wheel - 0.5) * _track, 0.0, _rear_axle)
 		if strength > 0.0:
@@ -650,6 +702,7 @@ func _collide(delta: float) -> bool:
 			continue
 		if not contact.shape.sign_at.is_empty():
 			_obstacles.knock_over(contact.shape, velocity if absf(speed) > 0.5 else -contact.normal)
+			_sounds.sign_hit()
 			speed *= 1.0 - SIGN_SPEED_LOSS
 			velocity *= 1.0 - SIGN_SPEED_LOSS
 			continue
@@ -660,7 +713,16 @@ func _collide(delta: float) -> bool:
 		if into >= 0.0:
 			continue
 		struck = true
-		velocity -= normal * into * (1.0 + BOUNCE)
+		if contact.shape.is_hedge:
+			_sounds.hedge_hit(-into)
+			if -into > 0.5:
+				_hedge_at = at - normal * radius
+				_hedge_push = -normal * minf(-into * HEDGE_SWAY_M, HEDGE_MOST_M)
+				_hedge_time = 0.0
+		else:
+			_sounds.hit(-into)
+			_sounds.scrape((velocity - normal * into).length())
+		velocity -= normal * into * (1.0 + (HEDGE_BOUNCE if contact.shape.is_hedge else BOUNCE))
 		velocity *= exp(-SCRAPE_DRAG * delta)
 		speed = velocity.length()
 		if speed < 0.1:
@@ -674,6 +736,19 @@ func _collide(delta: float) -> bool:
 			speed = -minf(speed, REVERSE_SPEED_MPS)
 			travel = atan2(velocity.x, velocity.y)
 	return struck
+
+
+# Shakes the hedge run into: hedge.gdshader leans its leaves by this near the knock.
+func _sway_hedge(delta: float) -> void:
+	_hedge_time += delta
+	var lean := _hedge_push * cos(_hedge_time * HEDGE_SWAY_RATE) * exp(-_hedge_time * HEDGE_SWAY_FADE)
+	if _hedge_time > 2.5:
+		_hedge_push = Vector2.ZERO
+	RenderingServer.global_shader_parameter_set("hedge_knock", Vector4(_hedge_at.x, _hedge_at.y, lean.x, lean.y))
+
+
+func _is_truck() -> bool:
+	return _size.x > CAR_LENGTH_M
 
 
 # Sets the car's height, pitch and lean from the ground under its wheels.
@@ -702,6 +777,30 @@ func _settle(delta: float, ahead: Vector2) -> void:
 	car_position.y = y
 
 
+# The body's height, pitch and lean follow the wheels' through springs, pushed by the car's own
+# pull (`ahead` and `sideways`, m/s²): it squats, dives, leans out of a bend and bounces on a bump.
+func _swing_body(delta: float, ahead: float, sideways: float) -> void:
+	var ground := Vector3(car_position.y, _pitch, _lean)
+	if delta <= 0.0:
+		_body = ground
+		_body_speed = Vector3.ZERO
+		_ground_before = ground
+		return
+	var ground_speed := (ground - _ground_before) / delta
+	_ground_before = ground
+	# A climb or a jolt this fast is a step in the ground, not a slope.
+	ground_speed = ground_speed.clamp(Vector3(-12.0, -2.0, -2.0), Vector3(12.0, 2.0, 2.0))
+	var rest := ground + Vector3(0.0, clampf(ahead, -14.0, 12.0) * SQUAT, BODY_ROLL * tanh(sideways / BODY_ROLL_MPS2))
+	var steps := maxi(ceili(delta / DYNAMICS_STEP), 1)
+	var step := delta / steps
+	for i in steps:
+		_body_speed += ((rest - _body) * _spring * _spring
+			- (_body_speed - ground_speed) * 2.0 * SPRING_DAMPING * _spring) * step
+		_body += _body_speed * step
+	var most := Vector3(SPRING_TRAVEL_M, SPRING_TILT, SPRING_TILT)
+	_body = _body.clamp(ground - most, ground + most)
+
+
 # The surface the car can stand on at `at`: the top one, or, where that is over the car (a deck
 # above, a tunnel's hill), the first one below its roof. Its own height when none answers.
 func _ground(at: Vector2, from_y: float) -> float:
@@ -713,9 +812,11 @@ func _ground(at: Vector2, from_y: float) -> float:
 
 
 func _draw_car() -> void:
-	var frame := Basis(Vector3.UP, heading) * Basis(Vector3.RIGHT, _pitch) * Basis(Vector3.BACK, -_lean - _sway)
+	var frame := Basis(Vector3.UP, heading) * Basis(Vector3.RIGHT, _pitch) * Basis(Vector3.BACK, -_lean)
 	_car.global_transform = Transform3D(frame, car_position)
-	var lamps := LIGHTS_ON | _indicators
+	var body := _body - Vector3(car_position.y, _pitch, _lean)
+	RenderingServer.global_shader_parameter_set("driven_body", body)
+	var lamps := LIGHTS_ON | DRIVEN | _indicators
 	if _braking:
 		lamps |= BRAKE
 	if speed < -0.1:
@@ -760,6 +861,9 @@ func _build() -> void:
 		add_child(_car)
 		_marks = TyreMarks.new()
 		add_child(_marks)
+		_sounds = DriveSounds.new()
+		add_child(_sounds)
+		_gears.shifted.connect(_sounds.shifted)
 		_light = SpotLight3D.new()
 		_light.shadow_enabled = false
 		_light.light_volumetric_fog_energy = 0.0
@@ -808,7 +912,11 @@ func _show_car(look: int, paint: int) -> void:
 # drives by its length.
 func _measure(entry: Dictionary) -> void:
 	_size = entry["size"]
-	var truck := _size.x > CAR_LENGTH_M
+	var truck := _is_truck()
+	_gears.fit(truck)
+	_yaw_weight = TRUCK_YAW_RATE if truck else CAR_YAW_RATE
+	_spring = TRUCK_SPRING if truck else CAR_SPRING
+	_gauge.fit(_gears.red_line)
 	_top_speed = TRUCK_TOP_SPEED_MPS if truck else CAR_TOP_SPEED_MPS
 	_acceleration = TRUCK_ACCELERATION if truck else CAR_ACCELERATION
 	_brake_rate = TRUCK_BRAKING if truck else CAR_BRAKING
@@ -834,16 +942,9 @@ func _measure(entry: Dictionary) -> void:
 func _build_hud() -> void:
 	_hud = CanvasLayer.new()
 	add_child(_hud)
-	_speed_label = Label.new()
-	_speed_label.add_theme_font_size_override("font_size", 28)
-	_speed_label.add_theme_color_override("font_color", UIStyle.TEXT_PRIMARY)
-	_speed_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.7))
-	_speed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_speed_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hud.add_child(_speed_label)
-	_speed_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 28)
-	_speed_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_speed_label.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_gauge = DriveGauge.new()
+	_hud.add_child(_gauge)
+	_gauge.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 20)
 	_menu = CarMenu.new()
 	_menu.visible = false
 	_menu.chosen.connect(_show_car)

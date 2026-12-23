@@ -1528,7 +1528,9 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
   has a wall 0.6 m above its ground (`get_building_part_rows` places the parts), so parking bays,
   paved yards and the ground under a canopy are open. Buildings, trees, large rocks, hedges,
   fences, yard props and lamp posts stop the car or scrape along it. Road signs and marker posts
-  fall over and stand again when their road chunk is next built. Bushes are driven through. Deep
+  fall over and stand again when their road chunk is next built. A hedge
+  takes the speed softly and its leaves shake round the knock (`hedge_knock` in `hedge.gdshader`).
+  Bushes are driven through. Deep
   water and the map's edge stop the car.
 - **Drawing.** The car is one instance of the catalogue's nearest tier with the body shader's own
   per-car data, so its wheels steer and roll and its lamps, brake lights and indicators work as
@@ -1538,6 +1540,14 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
   asks for the surface under its own height instead, so it stays on the road it is on.
 - **Handling** is an arcade model that follows the vehicle's length. Up to 6 m it is a car,
   180 km/h at most; a longer one is a truck, 90 km/h at most, slower to gain speed, brake and turn.
+- **Weight.** The turn follows the stick through a damped swing, so the tail comes round a moment
+  later, passes its line a little and settles. The body stands on its own springs over the wheels:
+  it squats, dives, leans out of a bend and bounces over a kerb (`driven_body` in
+  `vehicle_body.gdshader`, for the driven car only).
+- **Gears** (`godot/scripts/tools/drive_gears.gd`). Six gears and reverse, changed by themselves,
+  with a dip in the pull at each change. The gauge at the bottom right
+  (`godot/scripts/ui/drive_gauge.gd`) shows the revs, the speed and the gear.
+- **Sound.** See [`sound.md`](sound.md#the-driven-vehicle).
 - **Drifting.** The handbrake in a bend breaks the grip. The stick then sets how far the car slides
   sideways, the accelerator holds the slide, and letting go of it ends the drift.
 - **Tyre marks** (`godot/scripts/tools/tyre_marks.gd`). Sliding and locked rear tyres mark the
@@ -1560,7 +1570,8 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
 | Leave | Start | Esc |
 
 In the menu, up and down choose the vehicle and left and right its paint. The game reads a gamepad
-nowhere else. `godot/tests/drive_mode_test.gd` covers the motion, the menu and the gamepad.
+nowhere else. `godot/tests/drive_mode_test.gd` covers the motion, the gears, the springs,
+the menu and the gamepad.
 
 ## Planned: beams, later lamps and glass (`RENDER-67`)
 

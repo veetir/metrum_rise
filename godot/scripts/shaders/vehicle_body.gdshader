@@ -13,6 +13,8 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 // The steer, roll, brake, indicator and reverse values come from Rust (`RENDER-66`,
 // nodes/sim/render/vehicle_signals.rs and car_visual.rs).
 
+// The driven car's body on its springs (drive_mode.gd): metres up, radians nose up, radians of lean.
+global uniform vec3 driven_body;
 global uniform vec2 scene_window_clock; // hour, true solar elevation
 
 uniform sampler2D albedo_texture : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
@@ -53,6 +55,10 @@ varying flat float draw_fade;
 // Lamp bits of INSTANCE_CUSTOM.z (docs/vehicles.md "Per-car data"), and above them a parked
 // car's: it follows a held terrain stroke's live change (Rust's `FOLLOWS_STROKE`, `TERRAIN-74`).
 const int FOLLOWS_STROKE = 256;
+// The one car the player drives, whose body moves over its wheels.
+const int DRIVEN = 512;
+// The height the body tilts about, metres.
+const float BODY_AXIS_M = 0.35;
 const int LIGHTS_ON = 1;
 const int BRAKE = 2;
 const int INDICATOR_LEFT = 4;
@@ -91,6 +97,17 @@ void vertex() {
 		mat3 turn = mat3(vec3(cos(steer), 0.0, -sin(steer)), vec3(0.0, 1.0, 0.0), vec3(sin(steer), 0.0, cos(steer)));
 		mat3 rotation = turn * spin;
 		VERTEX = wheel.xyz + rotation * (VERTEX - wheel.xyz);
+		NORMAL = rotation * NORMAL;
+		TANGENT = rotation * TANGENT;
+		BINORMAL = rotation * BINORMAL;
+	} else if ((int(INSTANCE_CUSTOM.z + 0.5) & DRIVEN) != 0) {
+		float nose = driven_body.y;
+		float lean = -driven_body.z;
+		mat3 tip = mat3(vec3(1.0, 0.0, 0.0), vec3(0.0, cos(nose), sin(nose)), vec3(0.0, -sin(nose), cos(nose)));
+		mat3 roll = mat3(vec3(cos(lean), sin(lean), 0.0), vec3(-sin(lean), cos(lean), 0.0), vec3(0.0, 0.0, 1.0));
+		mat3 rotation = tip * roll;
+		vec3 axis = vec3(0.0, BODY_AXIS_M, 0.0);
+		VERTEX = axis + vec3(0.0, driven_body.x, 0.0) + rotation * (VERTEX - axis);
 		NORMAL = rotation * NORMAL;
 		TANGENT = rotation * TANGENT;
 		BINORMAL = rotation * BINORMAL;

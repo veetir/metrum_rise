@@ -68,6 +68,14 @@ terrain_biome_debug_bounds={
 "value": Vector4(0, 0, 0, 0)
 }
 
+driven_body={
+"type": "vec3",
+"value": Vector3(0, 0, 0)
+}
+hedge_knock={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
 vegetation_brush_enabled={
 "type": "bool",
 "value": false

@@ -29,6 +29,11 @@ const float CORE_INSET_M = 0.06;
 const float OPEN_COVER = 0.05;
 const float FOREST_COVER = 0.20;
 
+// A car run into the hedge (drive_mode.gd): where, and how far it leans right now, metres.
+global uniform vec4 hedge_knock;
+// How far from the knock the hedge still moves, metres.
+const float KNOCK_REACH_M = 2.2;
+
 uniform sampler2D leaves : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 
 varying flat vec2 keeps;
@@ -91,6 +96,11 @@ void vertex() {
 		VERTEX = origin + row * along + vec3(side.x, 0.0, side.y) * across + vec3(0.0, height, 0.0);
 		float gust;
 		VERTEX += vegetation_wind_offset(origin.xz, COLOR.a, weather_wind.x, distance_m, VIEWPORT_SIZE, gust);
+		vec2 from_knock = (VERTEX.xz - hedge_knock.xy) / KNOCK_REACH_M;
+		float shaken = exp(-dot(from_knock, from_knock)) * min(height, 2.0);
+		// Each leaf cluster a little behind the next, so the hedge shivers and does not just tilt.
+		VERTEX.xz += hedge_knock.zw * shaken * (0.75 + 0.5 * fract(anchor.x * 7.3 + anchor.y * 3.1 + height * 2.7));
+		VERTEX.y -= length(hedge_knock.zw) * shaken * 0.25;
 		open_sky.rgb *= hedge_open_sky(NORMAL.y);
 		COLOR.rgb *= form.z * vegetation_canopy_shade(origin.xz, distance_m, CANOPY_BASE_TOP_M);
 	}

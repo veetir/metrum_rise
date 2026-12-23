@@ -34,6 +34,8 @@ const HEDGE_HALF_WIDTH_M := 0.45
 const LOWEST_M := 0.35
 # A shape this far above or below the car is on another level.
 const LEVEL_M := 3.0
+# Trees in the nine squares round the car that make it a forest.
+const FOREST_TREES := 150.0
 
 
 ## An outline from above: a polygon, or a circle round `centre` when `points` is empty.
@@ -44,6 +46,7 @@ class Shape:
 	var base_y := 0.0
 	# A road sign: its chunk, kind and place among the chunk's signs of that kind.
 	var sign_at: Array = []
+	var is_hedge := false
 
 
 ## A building part waiting for the car to come near.
@@ -64,6 +67,8 @@ var _walls: Dictionary[Vector2i, PackedVector3Array] = {}
 # Each mesh's outline at a height, kept between drives.
 var _outlines: Dictionary[Array, PackedVector3Array] = {}
 var _wall_shape := Shape.new()
+# The trees in each square read.
+var _trees: Dictionary[Vector2i, int] = {}
 var _signs: Node
 var _lamps: Node
 var _cells: Dictionary[Vector2i, Array] = {}
@@ -83,6 +88,7 @@ func begin(simulation: Node, tree: SceneTree, at: Vector2) -> void:
 	_parts.clear()
 	_part_chunks.clear()
 	_walls.clear()
+	_trees.clear()
 	_cells.clear()
 	_fences.clear()
 	_fence_rows.clear()
@@ -146,6 +152,26 @@ func hit(at: Vector2, radius: float, y: float) -> Dictionary:
 			out = at - shape.centre
 		return {"shape": shape, "normal": out.normalized(), "depth": radius + best if inside else radius - best}
 	return {}
+
+
+## How far the nearest building wall is from `at` along `way`, to about WALL_CELL_M; `reach` when
+## there is none. For the echo of a drive.
+func wall_distance(at: Vector2, way: Vector2, reach: float) -> float:
+	var far := WALL_CELL_M * 0.75
+	while far < reach:
+		if _walls.has(Vector2i(((at + way * far) / WALL_CELL_M).floor())):
+			return far
+		far += WALL_CELL_M * 0.75
+	return reach
+
+
+## How much forest stands round `at`, 0 in the open to 1.
+func trees_near(at: Vector2) -> float:
+	var count := 0
+	for x in range(-1, 2):
+		for z in range(-1, 2):
+			count += _trees.get(_key(at) + Vector2i(x, z), 0)
+	return minf(count / FOREST_TREES, 1.0)
 
 
 ## Knocks sign `shape` over, away from `push`.
@@ -292,11 +318,15 @@ func _read_plants(key: Vector2i, origin: Vector2) -> void:
 		if species == TreeSpecies.ROCK and radius < LOWEST_M:
 			continue
 		_add(_circle(Vector2(plants[i], plants[i + 2]), radius, plants[i + 1]), key)
+		if species != TreeSpecies.ROCK:
+			_trees[key] = _trees.get(key, 0) + 1
 	var hedges: PackedFloat32Array = simulation_node.get_vegetation_hedge_runs(origin, CELL_M)
-	for i in range(0, hedges.size() - 6, 7):
+	for i in range(0, hedges.size() - 5, 6):
 		var along := Vector2(cos(hedges[i + 3]), -sin(hedges[i + 3])) * hedges[i + 4] * 0.5
-		_add(_box(Vector2(hedges[i], hedges[i + 2]), along, along.orthogonal().normalized() * HEDGE_HALF_WIDTH_M,
-			hedges[i + 1]), key)
+		var hedge := _box(Vector2(hedges[i], hedges[i + 2]), along,
+			along.orthogonal().normalized() * HEDGE_HALF_WIDTH_M, hedges[i + 1])
+		hedge.is_hedge = true
+		_add(hedge, key)
 
 
 # Lamp posts or signs: five floats each, `x, y, z, yaw, kind` from their chunk's origin.

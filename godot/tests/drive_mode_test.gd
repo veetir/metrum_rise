@@ -20,6 +20,17 @@ class Ground extends Node:
 	func get_camera_water_surface_at(at: Vector2) -> float: return water.call(at)
 	func get_terrain_world_size() -> Vector2: return Vector2(4000.0, 4000.0)
 	func get_vehicle_catalogue() -> Dictionary: return {"revision": 1, "looks": []}
+	func get_hovered_edge(_x: float, _z: float) -> int: return 0
+	func pick_building_at(_x: float, _z: float) -> Variant: return null
+	func get_decorative_tree_patch(_origin: Vector2, _size: float, _far: bool) -> PackedFloat32Array: return PackedFloat32Array()
+	# The hedge rows, in the bridge's six floats.
+	var hedges := PackedFloat32Array()
+	func get_vegetation_hedge_runs(origin: Vector2, size: float) -> PackedFloat32Array:
+		var found := PackedFloat32Array()
+		for i in range(0, hedges.size(), 6):
+			if Rect2(origin, Vector2(size, size)).has_point(Vector2(hedges[i], hedges[i + 2])):
+				found.append_array(hedges.slice(i, i + 6))
+		return found
 	# One building part, 40 m ahead of the start and turned a quarter.
 	var part := PackedFloat32Array()
 	func get_building_part_rows(chunk: Vector2i) -> PackedFloat32Array:
@@ -102,6 +113,53 @@ func _run() -> void:
 	_drive(mode, 0.7, 1.0, 1.0)
 	expect(mode.heading > 0.1 and mode.car_position.x < -0.5, "full left turns left")
 
+	# The gearbox works its way up with a dip in the pull at each change, and back down.
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	var highest_gear := 0
+	var to_hundred := 0.0
+	var pulled := true
+	var changes := 0
+	for i in 900:
+		mode.advance(STEP, 1.0, 0.0)
+		if mode.speed < 100.0 / 3.6:
+			to_hundred += STEP
+		if pulled and mode._gears.is_shifting():
+			changes += 1
+		pulled = not mode._gears.is_shifting()
+		highest_gear = maxi(highest_gear, mode._gears.gear)
+	print("gears: 100 km/h in %.1f s, gear %d and %d changes in 15 s, %d km/h" % [to_hundred, highest_gear, changes, mode.speed * 3.6])
+	expect(to_hundred > 3.5 and to_hundred < 6.0, "100 km/h in about five seconds (%.1f)" % to_hundred)
+	expect(highest_gear >= 5 and changes == highest_gear - 1, "each gear is taken once (%d, %d)" % [highest_gear, changes])
+	_drive(mode, 6.0, -1.0)
+	expect(mode._gears.gear == 0 and mode.speed < 0.0, "the brake ends in reverse gear")
+
+	# The body squats, dives and leans on its springs, and comes to rest.
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	_drive(mode, 0.5, 1.0)
+	expect(mode._body.y > 0.01, "it squats under power (%.3f)" % mode._body.y)
+	_drive(mode, 2.0, 1.0)
+	_drive(mode, 0.3, -1.0)
+	expect(mode._body.y < -0.03, "it dives under the brakes (%.3f)" % mode._body.y)
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	mode.speed = 20.0
+	_drive(mode, 0.6, 1.0, 1.0)
+	var lean: float = mode._body.z
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	mode.speed = 20.0
+	_drive(mode, 0.6, 1.0, -1.0)
+	expect(absf(lean) > 0.04 and signf(lean) != signf(mode._body.z), "it leans out of a bend (%.3f, %.3f)" % [lean, mode._body.z])
+	# Letting go of the stick, the tail swings past straight and settles.
+	var past := 0.0
+	for i in 90:
+		mode.advance(STEP, 1.0, 0.0)
+		past = maxf(past, mode.yaw_rate)
+	print("weight: lean %.3f, the tail swings back at %.2f rad/s, rests at %.4f" % [lean, past, mode.yaw_rate])
+	expect(past > 0.05 and past < 0.6 and absf(mode.yaw_rate) < 0.02, "the tail swings past and settles (%.2f, %.3f)" % [past, mode.yaw_rate])
+
 	# With grip the car goes where it points; the handbrake in a bend makes it slide and mark the
 	# road, the accelerator holds the drift, and letting go of everything ends it.
 	mode.start(Vector3.ZERO, 0.0)
@@ -170,6 +228,21 @@ func _run() -> void:
 			deepest = minf(deepest, mode.car_position.z)
 		expect(deepest < -33.5 and deepest > -35.5, "the wall stops the car, not the yard (%.1f)" % deepest)
 	ground.part.clear()
+
+	# Every hedge of a square stops the car, softer than a wall, and shakes.
+	for x: float in [-40.0, -20.0, 0.0]:
+		ground.hedges.append_array([x, 0.0, -30.0, 0.0, 12.0, 0.0])
+	mode.start(Vector3(0.0, 0.0, 0.0), 0.0)
+	mode.set_process(false)
+	var into_hedge := 0.0
+	var shaken := 0.0
+	for i in 300:
+		mode.advance(STEP, 1.0, 0.0)
+		into_hedge = minf(into_hedge, mode.car_position.z)
+		shaken = maxf(shaken, mode._hedge_push.length())
+	expect(into_hedge > -28.5 and into_hedge < -25.0, "a hedge stops the car (%.1f)" % into_hedge)
+	expect(shaken > 0.2, "a hedge shakes (%.2f)" % shaken)
+	ground.hedges.clear()
 
 	# A wall across the way stops the car, one along the way is scraped, a sign falls.
 	var obstacles: DriveMode.DriveObstacles = mode._obstacles
