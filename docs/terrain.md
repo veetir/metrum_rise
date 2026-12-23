@@ -2574,8 +2574,8 @@ drawn crowns answer the sun more than the ground's diffuse does, so one albedo c
 
 Zoomed out, Kuopio took 38 ms a frame at the player's settings. The GPU was the limit, not the
 render thread (1-4 ms), and half the resolution saved 1.4 ms: the cost was the map's 1,296 patch
-draws (25 ms) and their water (6 ms). Above a camera height of 4,000 m (first 10,500 m) every resident patch is
-now held as one whose water waits is (`TERRAIN-58`) and its backdrop cell draws; below 3,600 m the
+draws (25 ms) and their water (6 ms). Above a camera height of 2,000 m (first 10,500 m, then 4,000 m) every resident patch is
+now held as one whose water waits is (`TERRAIN-58`) and its backdrop cell draws; below 1,800 m the
 patches return. It is one height for the whole map, so no ring of coarser
 ground shows in a view. A block that cannot draw its cells, or a stream without a graded book,
 refuses it. Far holds are not counted in `held_count`, which means patches waiting for water.
@@ -2603,7 +2603,7 @@ Between 4 and 10 km the patches still took 27 to 34 ms. Three changes let the ce
 - the cells' flat water takes the water's own gusts (`water_ruffle`, now in
   `water_waves.gdshaderinc`), the sky light ruffled water scatters, the clouds it reflects and the
   dusk sky, each by the water's own formula. Before, far lakes were dark and smooth;
-- the switch is at 4,000 m up and 3,600 m down.
+- the switch was at 4,000 m up and 3,600 m down; `RENDER-106` below lowers it.
 
 | Camera distance, 07:47 | patches | cells |
 |---|---|---|
@@ -2631,6 +2631,22 @@ the skirts cover the step between neighbours. No new vertices or textures.
 | 20 km | 20.4 ms | 15.5 ms |
 
 The picture differs by 0.5 of 255 on average at 7 km, 0.35 at 12 km: a few small shore details.
+
+### The far map from 2 km (2026-12-23, `RENDER-106`)
+
+Between 2 and 4 km the patches were the slowest views left, 24 to 32 ms. The switch is now at 2,000 m of
+camera height up and 1,800 m down; trees and built patches still draw there as before. Lost: water plants
+from 2 km up (they were from 4 km), and the narrowest ponds break up a little at 32 m.
+
+| Camera distance, pitch | patches | cells |
+|---|---|---|
+| 2.5 km, steep, 07:47 | 26.3 ms | 19.3 ms |
+| 2.5 km, steep, sunset | 28.8 ms | 20.9 ms |
+| 3 km, tilted, 07:47 | 28.7 ms | 21.1 ms |
+| 3 km, tilted, sunset | 32.0 ms | 23.6 ms |
+
+The slowest view left is a tilted one just below the switch (2.2 km away, 1.5 km up): 28 ms by day,
+32 ms at night.
 
 ### The lake mirror stops with height (2026-12-23, `RENDER-102`)
 

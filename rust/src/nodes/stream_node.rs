@@ -3111,8 +3111,8 @@ fn product_from_dictionary(data: &VarDictionary) -> Option<VegetationProduct> {
 
 // Camera height, metres, above which the whole map draws from the backdrop's cells, and below which
 // it draws its patches again (`RENDER-101`).
-const FAR_MAP_ON_M: f32 = 4_000.0;
-const FAR_MAP_OFF_M: f32 = 3_600.0;
+const FAR_MAP_ON_M: f32 = 2_000.0;
+const FAR_MAP_OFF_M: f32 = 1_800.0;
 // The post-load window's longest life outside the load's hold, seconds (AUDIT-stream-2 finding
 // 5): a load settles its patches in 0.6-8.5 s (Kuopio, 100k); a camera that never lets them
 // settle no longer keeps their own budget for the session.
