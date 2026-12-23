@@ -377,7 +377,9 @@ func _run() -> void:
 	expect(mode._indicators == DriveMode.INDICATOR_LEFT, "left on the pad indicates left")
 
 	_test_tunnel(mode, ground)
+	expect(not DriveMode.SceneLighting.window_spill, "driving draws no window spill")
 	mode.stop()
 	expect(not mode.is_driving() and not mode._car.visible, "stop puts the car away")
+	expect(DriveMode.SceneLighting.window_spill, "the map view draws window spill again")
 	print("drive_mode_test: %s" % ("OK" if failures == 0 else "%d failures" % failures))
 	quit(1 if failures else 0)

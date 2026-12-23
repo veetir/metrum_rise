@@ -111,6 +111,9 @@ const SHADOW_DEBUG_OVERLAY := "debug_overlay"
 
 ## Sun elevation in degrees as last applied, for scripts that switch on at dusk (street lights).
 static var current_sun_elevation_deg := 90.0
+## Whether lit windows spill light around them (SSIL). Drive mode clears it: from a car the spill
+## does not show, and it takes about 3 ms of each frame from sunset to sunrise.
+static var window_spill := true
 
 var _distance_fade_environment: Environment
 ## Benchmarks clear this to measure the frame without SSIL; gameplay never changes it.
@@ -295,6 +298,7 @@ func _ready() -> void:
 # The reflection global outlives this scene; left pointing at the freed panorama, every
 # material that reads globals would fail to bind until the next scene published a new one.
 func _exit_tree() -> void:
+	window_spill = true
 	if _cloud_effect != null:
 		RenderingServer.global_shader_parameter_set("weather_cloud_reflection", null)
 		RenderingServer.global_shader_parameter_set("weather_cloud_reflection_soft", null)
@@ -412,7 +416,7 @@ func _apply_environment_palette(sample: DayCycleConfig.Sample) -> void:
 	_distance_fade_environment.fog_light_color = sample.fog_color
 	_distance_fade_environment.fog_sun_scatter = sample.fog_sun_scatter
 	_distance_fade_environment.ssil_enabled = (
-		ssil_allowed and sample.sun_elevation_deg < WINDOW_LIGHT_MAX_SUN_ELEVATION_DEG
+		ssil_allowed and window_spill and sample.sun_elevation_deg < WINDOW_LIGHT_MAX_SUN_ELEVATION_DEG
 	)
 
 func _apply_shader_globals(sample: DayCycleConfig.Sample) -> void:

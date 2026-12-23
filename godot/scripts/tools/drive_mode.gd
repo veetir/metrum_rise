@@ -269,6 +269,7 @@ func stop() -> void:
 	_car.visible = false
 	_light.visible = false
 	_hud.visible = false
+	SceneLighting.window_spill = true
 	_sounds.end()
 	_taxi.end()
 	_hedge_push = Vector2.ZERO
@@ -502,6 +503,7 @@ func start(at: Vector3, yaw: float) -> void:
 	_yaw_push = 0.0
 	_marks.lift()
 	_gears.reset()
+	SceneLighting.window_spill = false
 	_sounds.begin()
 	_taxi.end()
 	_taxi.obstacles = _obstacles
