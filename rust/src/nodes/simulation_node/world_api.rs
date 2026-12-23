@@ -187,7 +187,8 @@ impl SimulationNode {
             Ok(roads_left_out) => {
                 self.world_load_error.clear();
                 self.world_load_notice = if roads_left_out > 0 {
-                    "This map's road could not be built. Draw one in from the map's edge.".to_owned()
+                    "This map's road could not be built. Draw one in from the map's edge."
+                        .to_owned()
                 } else {
                     String::new()
                 };

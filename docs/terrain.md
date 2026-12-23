@@ -29124,11 +29124,15 @@ Deterministic non-goals of this refactor:
 - `load_world_definition` (the world editor, benchmarks, probes) loads the land alone; the core
   keeps the strokes and the editor's save writes them back. The editor has no tool for them.
 - `godot/bootstrap/worlds/lakeside.sqlite` is the first hand-authored map: 2,048 m square on a 4 m
-  cell, invented land with no surveyed data. `tools/author_lake_world.py` holds its shapes and
-  writes it (numpy, scipy). A lake with a sandy beach (biome `Beach`, stored painted) beside open
+  cell, invented land with no surveyed data. `tools/author_lake_world.py` holds its
+  places in named tables (hills, woods, groves, openings, shore points) and writes it (numpy,
+  scipy). A lake with a sandy beach (biome `Beach`, stored painted) beside open
   ground near the centre, a river in from the north and out to the south-east at the lake's level,
   low forested hills with clearings in the north, a pond at its own level, a granite knoll in the
   east, and a two-lane road in from the west edge.
+- A world file holds biome classes, not single plants: the lone trees of the open ground come from
+  the generator's even scatter on `Meadow` and `Lawn`, and reeds and lilies from the shape of the
+  shore. Hand-placed trees exist only as a city's `VegetationEdits`.
 
 ### 4. Gameplay `New Game` Now Loads A Selected `WorldDefinition`
 
