@@ -836,11 +836,15 @@ void fragment() {
 	// fragment of the pixel hides it and it shows only where none is drawn (T24 (a2), a drawing
 	// rule only; the geometry and queries stay exact). Pushed along the pass's own ray, the
 	// shadow and depth passes keep it behind the road too.
+	// The cells draw the plain variant as well, so this one keeps only that ground and the backstop
+	// below: everywhere else it would shade what the early depth test hides from the plain one.
 	DEPTH = FRAGCOORD.z;
+	cut = true;
 	if (cell_mask_here.sdf < 0.0) {
 		cut = cell_mask_here.sdf <= -cell_pixel_m || cell_mask_here.road_top < -1e29;
 		float rise = var_world_pos.y - cell_mask_here.road_top;
-		if (!cut && rise > 0.0) {
+		cut = cut || rise <= 0.0;
+		if (!cut) {
 			// The push: `push_fall` metres of fall along the ray away from the camera, which the
 			// ray covers in `push_fall / ray_fall` metres (`ray_fall`, the sine of its
 			// depression, in [-1, 1]).
@@ -876,7 +880,7 @@ void fragment() {
 			}
 		}
 	}
-	if (cut && var_cell_backstop != 0) {
+	if (cut && var_cell_backstop != 0 && cell_mask_here.sdf < 0.0) {
 		// The backstop (T65 option (c), `ROAD-112` round G2): a road preview's pose replaced the
 		// published pieces whose cut this installed tile's bake holds, and the road draws the
 		// pose's pieces instead, whose edges may lie lower or higher than the cut's edge or leave
@@ -946,7 +950,13 @@ void fragment() {
 #endif
 	// The reflection camera sees most land from below. Its underside only has to hide what lies
 	// behind a bank, so it skips the ground's shading.
-	if (WATER_REFLECTION_UNDERSIDE && !FRONT_FACING) {
+#ifdef TERRAIN_GRADED_BEHIND
+	bool unshaded = !cut;
+	unshaded = !(unshaded || quad_mixed(float(unshaded)) > 0.0);
+#else
+	bool unshaded = false;
+#endif
+	if (unshaded || (WATER_REFLECTION_UNDERSIDE && !FRONT_FACING)) {
 		// A shaded bank's mean colour; light() reads the cloud term, so it is set as well.
 		var_cloud_sun = 1.0;
 		paved_surface = 0.0;

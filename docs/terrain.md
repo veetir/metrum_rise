@@ -5322,7 +5322,10 @@ triangle, and the tile is flagged if it exceeds 1 mm at an end of that part (the
 tolerance above). A flagged tile's cells
 draw in their level's behind-the-road MultiMesh with a third material variant
 (`terrain_graded_behind.gdshader`, `TERRAIN_GRADED_BEHIND`): (a2)'s depth push within one pixel
-inside a seam; every other cell keeps (a) and the early depth test. The rule (the mask) is the
+inside a seam; every other cell keeps (a) and the early depth test. Since 2026-12-23 such a
+cell draws the plain variant too and the behind-the-road one over it (a material overlay), which
+keeps only that band's ground and the preview backstop: writing depth made a flagged tile shade
+all its hidden ground, 15 of 41 ms in a road cut on the Kuopio save. The rule (the mask) is the
 same in both variants; only what the band's ground above the road top does differs. A cell set
 holds the variant's four MultiMeshes and materials only once its patch shows a flagged tile
 (`TERRAIN-07-G` round 10, [cell sets](#godot-tile-renderer)).
