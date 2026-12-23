@@ -431,9 +431,8 @@ func _on_node_added(node: Node) -> void:
 		var hover := _on_button_hovered.bind(node)
 		if not node.mouse_entered.is_connected(hover):
 			node.mouse_entered.connect(hover)
-		var press := _on_button_pressed.bind(node)
-		if not node.has_meta(NO_CLICK_META) and not node.pressed.is_connected(press):
-			node.pressed.connect(press, CONNECT_DEFERRED)
+		if not node.has_meta(NO_CLICK_META) and not node.pressed.is_connected(_on_button_pressed):
+			node.pressed.connect(_on_button_pressed, CONNECT_DEFERRED)
 	elif node.name == &"InputManager" and node.has_signal("tool_changed"):
 		node.tool_changed.connect(_on_tool_changed)
 		if node.has_signal("simulation_speed_changed"):
@@ -458,8 +457,9 @@ func _on_button_hovered(button: BaseButton) -> void:
 	if not button.disabled:
 		play(button.get_meta(HOVER_META, "ui.hover"))
 
-## Deferred so a tool or speed change from this press can play its own sound first.
-func _on_button_pressed(_button: BaseButton) -> void:
+## Deferred so a tool or speed change from this press can play its own sound first. It takes no
+## button: a press may free the one it came from before this runs.
+func _on_button_pressed() -> void:
 	if Engine.get_process_frames() == _ui_action_frame:
 		return
 	play("ui.click")
