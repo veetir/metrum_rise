@@ -92,7 +92,7 @@ func show_rotors(share: float, spin: float, tail_spin: float) -> void:
 	_tail.rotation.x = tail_spin
 	var blur := smoothstep(BLUR.x, BLUR.y, share)
 	for blade in _blades:
-		blade.albedo_color.a = 1.0 - 0.72 * blur
+		blade.albedo_color.a = 1.0 - 0.84 * blur
 		blade.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if blur > 0.0 else BaseMaterial3D.TRANSPARENCY_DISABLED
 	for disc in _discs:
 		disc.visible = blur > 0.0

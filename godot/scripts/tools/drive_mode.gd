@@ -887,6 +887,7 @@ func _board() -> void:
 	_look_back = false
 	_stick_look = false
 	_air.take_seat()
+	_sounds.begin()
 	_air.advance(0.0, HelicopterBody.Command.new())
 	_show_in_menu()
 
@@ -928,6 +929,7 @@ func _fly(delta: float, pads: Array[int], steering: bool) -> void:
 	command.climb = clampf(command.climb, -1.0, 1.0)
 	_air.look = Vector2(_look_yaw + (PI if _look_back else 0.0), _look_pitch)
 	_air.advance(delta, command)
+	_hear_helicopter(delta)
 
 
 # The menu's choice: a look of the catalogue's cars, then one of the people, then the helicopter. It
@@ -1020,6 +1022,14 @@ func _process(delta: float) -> void:
 func _wind_down(delta: float) -> void:
 	if _heli_waits:
 		_air.body.idle(delta)
+		if by == By.FOOT:
+			_hear_helicopter(delta)
+
+
+func _hear_helicopter(delta: float) -> void:
+	var camera := get_viewport().get_camera_3d()
+	var away := camera.global_position.distance_to(_air.body.at) if camera != null else Flying.START_DISTANCE_M
+	_sounds.fly(delta, _air.body, away / Flying.START_DISTANCE_M, _obstacles)
 
 
 # One step on foot from the controls. The mouse turns the view, so it is held while the menu is away.
@@ -1533,6 +1543,7 @@ func _build() -> void:
 		_air = Flying.new(simulation_node, _obstacles)
 		_air.visible = false
 		_air.body.bumped.connect(_shake)
+		_air.body.bumped.connect(_sounds.hit)
 		add_child(_air)
 		_light = SpotLight3D.new()
 		_light.shadow_enabled = false
