@@ -2738,6 +2738,17 @@ triangles) and 1.55 to 1.75 ms on a forest road (340 draws, 0.56 M), at midday a
 0.55 ms of one frame's CPU. At eleven places along the roads, the hilltops among them, the picture with it differs
 from the one without by no more than two pictures without it do (swaying trees).
 
+### Depth written by a shader (2026-12-24, `RENDER-113`)
+
+A shader that writes `DEPTH` gives up the early depth test: each of its pixels is shaded in full before the GPU
+learns that something hides it. Nothing drawn in the open world should write it without need.
+
+- **Concrete** (`concrete.gdshader`) wrote its depth a hair behind the deck edges it meets. Kuopio's eleven road
+  tunnels, one 2.7 km long, are lined with it, so their walls were shaded under the ground from every road. The
+  offset is now in `vertex()`, 2 mm a metre of distance: the old one, constant in the depth buffer, set concrete
+  back 0.2 m at 10 m but 25 m at 100 m. It saves 1.0 to 1.6 ms a frame wherever measured (M2 Pro, player settings,
+  fullscreen, from the car, midday and sunset), and bridges look the same at 5 to 80 m.
+
 ### The lake mirror stops with height (2026-12-23, `RENDER-102`)
 
 At 2.5 km over Kuopio a frame took 41.5 ms, the slowest of the whole zoom range: the lake's mirror
