@@ -17,6 +17,7 @@
 //! Bounds: `O(samples + road vertices)` a build; `O(RAYS x steps)` a horizon (about 160,000
 //! reads); `O(rays over the box)` a test.
 
+use crate::thread_pools;
 use rayon::prelude::*;
 use std::f32::consts::TAU;
 
@@ -78,7 +79,7 @@ pub(crate) struct Ground<'a, H, W> {
 }
 
 impl Occluders {
-    /// Builds world `world`'s blockers. `O(samples + graded)`, on the caller's pool.
+    /// Builds world `world`'s blockers. `O(samples + graded)`, in the background pool.
     pub(crate) fn build<H, W>(world: u64, ground: &Ground<'_, H, W>) -> Self
     where
         H: Fn(usize, usize) -> f32 + Sync,
@@ -89,32 +90,36 @@ impl Occluders {
         let side = last.map(|last| last / per_cell);
         let mut heights = vec![0.0f32; side[0] * side[1]];
         // A cell's own samples, its shared edges included.
-        heights
-            .par_chunks_mut(side[0].max(1))
-            .enumerate()
-            .for_each(|(z, row)| {
-                for (x, cell) in row.iter_mut().enumerate() {
-                    let mut low = f32::INFINITY;
-                    for j in z * per_cell..=(z + 1) * per_cell {
-                        for i in x * per_cell..=(x + 1) * per_cell {
-                            low = low.min((ground.height)(i, j));
-                        }
-                    }
-                    *cell = low;
-                }
-            });
         let mut tops = vec![f32::NEG_INFINITY; ground.patches[0] * ground.patches[1]];
-        tops.par_chunks_mut(ground.patches[0].max(1))
-            .enumerate()
-            .for_each(|(z, row)| {
-                for (x, top) in row.iter_mut().enumerate() {
-                    for j in z * ground.interval..=((z + 1) * ground.interval).min(last[1]) {
-                        for i in x * ground.interval..=((x + 1) * ground.interval).min(last[0]) {
-                            *top = top.max((ground.height)(i, j) + (ground.depth)(i, j).max(0.0));
+        thread_pools::install_background(|| {
+            heights
+                .par_chunks_mut(side[0].max(1))
+                .enumerate()
+                .for_each(|(z, row)| {
+                    for (x, cell) in row.iter_mut().enumerate() {
+                        let mut low = f32::INFINITY;
+                        for j in z * per_cell..=(z + 1) * per_cell {
+                            for i in x * per_cell..=(x + 1) * per_cell {
+                                low = low.min((ground.height)(i, j));
+                            }
+                        }
+                        *cell = low;
+                    }
+                });
+            tops.par_chunks_mut(ground.patches[0].max(1))
+                .enumerate()
+                .for_each(|(z, row)| {
+                    for (x, top) in row.iter_mut().enumerate() {
+                        for j in z * ground.interval..=((z + 1) * ground.interval).min(last[1]) {
+                            for i in x * ground.interval..=((x + 1) * ground.interval).min(last[0])
+                            {
+                                *top =
+                                    top.max((ground.height)(i, j) + (ground.depth)(i, j).max(0.0));
+                            }
                         }
                     }
-                }
-            });
+                });
+        });
         let mut out = Self {
             world,
             side,
