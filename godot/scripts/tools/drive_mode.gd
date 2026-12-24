@@ -136,6 +136,8 @@ const SPOILING_MPS := 2.0
 const SHAKE_FROM_MPS := 1.5
 const SHAKE_FULL_MPS := 16.0
 const MARK_WIDTH_M := 0.22
+# A groove in sand with its pushed-up rims.
+const GROOVE_WIDTH_M := 0.42
 const STICK_DEADZONE := 0.15
 # A common USB pad (2563:0575, "PS3/PC Gamepad") that the engine doesn't know on macOS. It is read
 # directly only with SDL_JOYSTICK_MFI=0; Apple's controller layer hides its identity.
@@ -249,6 +251,7 @@ var _body := Vector3.ZERO
 var _body_speed := Vector3.ZERO
 var _ground_before := Vector3.ZERO
 var _marks: TyreMarks
+var _grooves: TyreMarks
 var _obstacles := DriveObstacles.new()
 # What the car rolls on, and the speed it allows.
 var _ground_kind := "road"
@@ -547,6 +550,7 @@ func start(at: Vector3, yaw: float) -> void:
 	_drift.spoil()
 	_yaw_push = 0.0
 	_marks.lift()
+	_grooves.lift()
 	_gears.reset()
 	SceneLighting.window_spill = false
 	_sounds.begin()
@@ -779,12 +783,38 @@ func skid() -> float:
 
 # The rear tyres mark the ground while they slide.
 func _mark_road() -> void:
-	var strength := skid()
+	# Rubber stays on asphalt and stone only.
+	var strength := skid() if _ground_kind == "road" else 0.0
 	for wheel in 2:
-		var at := _car.global_transform * Vector3((wheel - 0.5) * _track, 0.0, _rear_axle)
-		if strength > 0.0:
-			at.y = _ground(Vector2(at.x, at.z), car_position.y)
-		_marks.lay(wheel, at, MARK_WIDTH_M, strength * 0.8)
+		_marks.lay(wheel, _wheel_mark(wheel, _rear_axle) if strength > 0.0 else Vector3.ZERO, MARK_WIDTH_M, strength * 0.8)
+	_groove_sand()
+
+
+# Every wheel presses a groove into dry or wet sand. A sliding one ploughs a wider one. The front
+# wheels' grooves show only where the rear ones do not roll over them.
+func _groove_sand() -> void:
+	if _ground_kind != "beach" or _fall > 0.0:
+		_grooves.lift()
+		return
+	if absf(speed) < 0.2:
+		return
+	var reach := _rear_axle + _front_axle
+	var beside := absf(reach * (sin(slip_angle()) + yaw_rate * reach * 0.5 / maxf(absf(speed), 2.0)))
+	var width := GROOVE_WIDTH_M * (1.0 + 1.3 * absf(sin(slip_angle())))
+	for wheel in 4:
+		var front := wheel >= 2
+		var depth := smoothstep(0.16, 0.32, beside) if front else 1.0
+		var at := _wheel_mark(wheel % 2, -_front_axle if front else _rear_axle)
+		var water: float = simulation_node.get_camera_water_surface_at(Vector2(at.x, at.z))
+		if is_finite(water):
+			depth *= smoothstep(0.0, 0.04, at.y - water)
+		_grooves.lay(wheel, at, width, depth)
+
+
+func _wheel_mark(side: int, axle: float) -> Vector3:
+	var at := _car.global_transform * Vector3((side - 0.5) * _track, 0.0, axle)
+	at.y = _ground(Vector2(at.x, at.z), car_position.y)
+	return at
 
 
 # Moves the car over the ground; deep water and the world's edge stop it.
@@ -1054,6 +1084,8 @@ func _build() -> void:
 		add_child(_car)
 		_marks = TyreMarks.new()
 		add_child(_marks)
+		_grooves = TyreMarks.new(TyreMarks.SAND, 4, 8192, 120.0)
+		add_child(_grooves)
 		_sounds = DriveSounds.new()
 		add_child(_sounds)
 		_taxi = DriveTaxi.new()

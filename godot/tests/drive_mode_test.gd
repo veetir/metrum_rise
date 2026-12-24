@@ -308,10 +308,26 @@ func _run() -> void:
 	_drive(mode, 3.0, 1.0, 0.8)
 	expect(mode.slip_angle() > 0.4 and mode.speed > 10.0, "the accelerator holds the drift (%.2f, %.1f m/s)" % [mode.slip_angle(), mode.speed])
 	expect(mode._marks.multimesh.visible_instance_count > 100, "a drift marks the road")
+	expect(mode._grooves.multimesh.visible_instance_count == 0, "a road takes no grooves")
 	_drive(mode, 1.5, 1.0, -0.6)
 	expect(mode.slip_angle() < -0.2, "the stick swings the drift over")
 	_drive(mode, 1.5, 0.0)
 	expect(absf(mode.slip_angle()) < 0.05 and mode.slide == 0.0, "the tyres bite again")
+	# On sand the wheels press grooves, sliding or not, and no rubber stays there. In a straight line
+	# the rear wheels roll over the front ones' grooves.
+	mode.simulation_node.kind = "beach"
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	mode._marks.clear()
+	mode._grooves.clear()
+	_drive(mode, 2.0, 1.0)
+	var pressed: int = mode._grooves.multimesh.visible_instance_count
+	expect(pressed > 10 and pressed % 2 == 0, "two grooves in the sand (%d pieces)" % pressed)
+	for i in 40:
+		mode.advance(STEP, 1.0, 1.0, true)
+	expect(mode._grooves.multimesh.visible_instance_count > pressed, "a slide ploughs the sand")
+	expect(mode._marks.multimesh.visible_instance_count == 0, "no rubber on sand")
+	mode.simulation_node.kind = "road"
 	var turned: Array[float] = []
 	for step: float in [1.0 / 30.0, 1.0 / 120.0]:
 		mode.start(Vector3.ZERO, 0.0)

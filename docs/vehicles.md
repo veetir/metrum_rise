@@ -1576,8 +1576,14 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
 - **Sound.** See [`sound.md`](sound.md#the-driven-vehicle).
 - **Drifting.** The handbrake in a bend breaks the grip. The stick then sets how far the car slides
   sideways, the accelerator holds the slide, and letting go of it ends the drift.
-- **Tyre marks** (`godot/scripts/tools/tyre_marks.gd`). Sliding and locked rear tyres mark the
-  ground. A mark stays for a minute and fades in half a minute; the newest 4096 pieces are kept.
+- **Tyre marks** (`godot/scripts/tools/tyre_marks.gd`). Sliding and locked rear tyres leave rubber
+  on roads and paving, nowhere else. A mark stays for a minute and fades in half a minute; the
+  newest 4096 pieces are kept.
+- **Grooves in sand** (`sand_tracks.gdshader`, laid by the same script). On a beach every wheel
+  presses a groove with raised rims and the tread's bars, wider and smooth where the car slides. The
+  front wheels' grooves are drawn only where the rear wheels do not roll over them, and none under
+  water. The groove multiplies the ground by the light its walls would take from the sun, so dry and
+  wet sand keep their colour. Grooves stay two minutes; the newest 8192 pieces are kept.
 - **Car menu** (`godot/scripts/ui/car_menu.gd`). One row per look in the vehicle catalogue, so a
   vehicle added by a pack appears by itself, and the paints of a look that takes paint. The choice
   applies at once to the car on the road.
