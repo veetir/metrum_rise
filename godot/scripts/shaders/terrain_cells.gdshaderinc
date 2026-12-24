@@ -206,6 +206,21 @@ vec4 cell_vertex_texel(CellFrame frame, ivec2 p) {
 	return cell_texel(ivec2(cell_index_at(p.x, frame.spacing.x), cell_index_at(p.y, frame.spacing.y)), frame.slot);
 }
 
+#ifdef TERRAIN_GRADED_BEHIND
+// Whether the behind-the-road variant keeps nothing of any triangle of a mesh vertex (hm, its
+// texel), `RENDER-113`. The texel holds the seam's distance up to the bake's band, three spacings
+// or more (tile.rs `band_m`), and a triangle reaches 1.42 spacings: beyond the band all of it lies
+// over 1.58 from a seam. Under a road that must also be more than `pixel_m`, a pixel's reach on
+// the ground, as the variant keeps that much inside the seam. Not for a vertex moved onto a wall,
+// nor beside a tile side, where a coarser neighbour's lattice stretches triangles.
+bool cell_far_from_seam(CellFrame frame, ivec2 p, vec4 texel, float pixel_m) {
+	int spacing = frame.spacing.x;
+	float sdf = texel.g > 0.0 || pixel_m < 0.79 * float(spacing) ? abs(texel.g) : 0.0;
+	return sdf > 1.5 * float(spacing) - 0.001 && texel.a < 8192.0
+		&& min(p.x, p.y) > spacing && max(p.x, p.y) < CELL_SIDE_HM - spacing;
+}
+#endif
+
 // Whether a mesh vertex (hm) takes a building pad's height: the pad bit of its texel's material
 // word (tile.rs `PAD_BIT`, `TERRAIN-74`).
 bool cell_pad_vertex(CellFrame frame, ivec2 p) {
