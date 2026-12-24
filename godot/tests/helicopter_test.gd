@@ -153,6 +153,11 @@ func _run() -> void:
 	_airborne(body)
 	_fly(body, 15.0, _order(0.0, 0.0, 0.0, -1.0))
 	expect(not body.on_ground and body.height < 1.0, "not on a bank")
+	for across: Vector2 in [Vector2.RIGHT, Vector2.UP, Vector2(0.7, 0.7)]:
+		ground.top = func(at: Vector2) -> float: return -0.4 * absf(at.dot(across))
+		_airborne(body)
+		_fly(body, 15.0, _order(0.0, 0.0, 0.0, -1.0))
+		expect(not body.on_ground and body.height < 1.0, "nor on a ridge along %s" % across.orthogonal())
 	ground.top = func(_at: Vector2) -> float: return 0.0
 	var part := Obstacles.Part.new()
 	var box := BoxMesh.new()
@@ -170,6 +175,24 @@ func _run() -> void:
 	expect(body.on_ground and absf(body.at.y - 12.0) < 0.02, "it lands on a roof (%.2f)" % body.at.y)
 	_fly(body, 3.0, _order(0.0, 0.0, 0.0, 1.0))
 	expect(body.at.y > 20.0, "and leaves it")
+
+	# A helipad's thin deck.
+	var pad := Obstacles.Part.new()
+	var deck := BoxMesh.new()
+	deck.size = Vector3(18.0, 0.1, 18.0)
+	pad.mesh = ArrayMesh.new()
+	pad.mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, deck.get_mesh_arrays())
+	pad.pose = Transform3D(Basis.IDENTITY, Vector3(112.0, 0.05, 112.0))
+	pad.into = pad.pose.affine_inverse()
+	for x in range(3, 8):
+		for z in range(3, 8):
+			obstacles._parts.get_or_add(Vector2i(x, z), []).append(pad)
+	_airborne(body, Vector3(112.0, 0.0, 112.0))
+	body.at = Vector3(112.0, 30.0, 112.0)
+	_fly(body, 15.0, _order(0.0, 0.0, 0.0, -1.0))
+	expect(body.on_ground and absf(body.at.y - 0.1) < 0.02, "it stands on a helipad (%.3f)" % body.at.y)
+	_fly(body, 3.0, _order(0.0, 0.0, 0.0, 1.0))
+	expect(body.at.y > 8.0, "and starts from it (%.1f)" % body.at.y)
 
 	# Flown into the building's side: a bump, and the rotor stays out of the wall.
 	bumps.clear()

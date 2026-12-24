@@ -152,9 +152,25 @@ func _run() -> void:
 	_walk(mode, 6.0, Vector2(0.0, 1.0), true)
 	expect(body.at.z > -196.0, "the map ends %s" % body.at)
 
-	# A fence stops them at any speed.
+	# A helipad's thin deck is stepped onto.
 	body = _begin(mode)
 	var obstacles: DriveMode.DriveObstacles = mode._obstacles
+	var deck := DriveMode.DriveObstacles.Part.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(18.0, 0.1, 18.0)
+	deck.mesh = ArrayMesh.new()
+	deck.mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, box.get_mesh_arrays())
+	deck.pose = Transform3D(Basis.IDENTITY, Vector3(0.0, 0.05, -12.0))
+	deck.into = deck.pose.affine_inverse()
+	for x in range(-1, 1):
+		for z in range(-1, 1):
+			obstacles._parts.get_or_add(Vector2i(x, z), []).append(deck)
+	_walk(mode, 6.0, Vector2(0.0, 1.0))
+	expect(body.at.z < -5.0 and absf(body.at.y - 0.1) < 0.02, "the helipad is walked on %s" % body.at)
+	obstacles._parts.clear()
+
+	# A fence stops them at any speed.
+	body = _begin(mode)
 	obstacles._add(obstacles._box(Vector2(0.0, -10.0), Vector2(12.0, 0.0), Vector2(0.0, 0.05), 0.0), obstacles._key(Vector2(0.0, -10.0)))
 	for i in 60:
 		mode._foot.advance(0.1, Vector2(0.0, 1.0), true)

@@ -40,6 +40,8 @@ const SETTLE_RATE := 16.0
 const GRAVITY := 9.81
 # Higher over the ground than this they are on a building.
 const ON_ROOF_M := 2.0
+# A deck this low, as a helipad's, is stood on from the ground.
+const LOW_DECK_M := 0.2
 # The walk's poses drawn out for a brisk walk and drawn in for a slow one (`pedestrian_walk.gdshader`).
 const SLOW_REACH := 0.35
 const WALK_REACH := 1.1
@@ -240,9 +242,10 @@ func _draw() -> void:
 # The ground, or the roof they were put on: near the ground a building's floor is its yard's.
 func _ground(point: Vector2, from_y: float) -> float:
 	var ground := DriveGround.height(simulation_node, point, from_y)
-	if from_y < ground + ON_ROOF_M:
+	var top := obstacles.roof_below(Vector3(point.x, from_y + DriveGround.STEP_UP_M, point.y))
+	if from_y < ground + ON_ROOF_M and top > ground + LOW_DECK_M:
 		return ground
-	return maxf(ground, obstacles.roof_below(Vector3(point.x, from_y + DriveGround.STEP_UP_M, point.y)))
+	return maxf(ground, top)
 
 
 func _water_depth(point: Vector2) -> float:

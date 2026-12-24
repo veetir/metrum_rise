@@ -1641,7 +1641,7 @@ last, with its paints. It holds its height and hovers when the controls are let 
 - **Speed.** 151 km/h ahead, half of it within 3 seconds, and 115 m to stop from it. It climbs at
   9 m/s and stops 320 m above the ground, and turns back softly at the map's edge.
 - **Landing.** It slows by itself near the ground and settles at 0.7 m/s, on any ground up to 16°
-  and on flat roofs, not on water or treetops. On the ground the rotor idles and is ready to lift off
+  and on flat roofs, not on a ridge, water or treetops. On the ground the rotor idles and is ready to lift off
   at once; it winds down after the player gets out, which only works on the ground.
 - **Solid things** are the car's, with roofs and treetops added. Hitting one is a bump that turns
   it away; nothing breaks.
@@ -1652,6 +1652,30 @@ last, with its paints. It holds its height and hovers when the controls are let 
   (`full`), others change at 45 and 160 m.
 - **Paints** are `PAINTS`. Only the medical one carries text, MEDIHELI and ELÄ, which is a mesh part
   of its own (`lettering`, from `LETTERING` in the script).
+
+### Helipad
+
+`building.transit.helipad`, in the bundled pack `aviation`, under Services > Transit. A lot of 3 × 3
+cells by a street, with a round deck of 18 m, its H, 16 green edge lights and a windsock. It is flat
+and clear, so Tools > Fly and landing work on it as on other level ground; nothing else happens there yet.
+
+`tools/helipad_models.py` builds its models in Blender. The deck, markings and lights are one part,
+0.1 m thick, so a building can carry the same `helipad_deck.glb` on its roof as a mesh part at the roof's
+height, with `window_brightness = 8` for the lights, which burn while it is dark. The lot's paving
+under the deck keeps the grass off it.
+
+**Later, not built.** What each would need:
+
+- *Helicopter transport between helipads:* which pads are linked, and helicopters flown by the game
+  along those links (`helicopter_body.gd` takes a `Command` from anyone; a route follower that writes
+  it is missing, and so is keeping two machines apart). Passengers and fares belong to the
+  simulation's transit, not to this mode.
+- *Deliveries by helicopter:* jobs of the phone (`drive_taxi.gd`) whose ends are helipads or level
+  ground near industry, and loading while the rotor idles.
+- *Medical flights:* a hospital with the deck on its roof, a patient at a place, a search for level ground
+  near it (`has_room`, `find_room`), and crew who walk to the patient and back with a stretcher
+  (`walker_body.gd` can be steered and paced by the game; it has no carrying pose, and finds no way
+  round obstacles). The model has a sliding door, but it does not open yet, and a stretcher part.
 
 ### Jobs
 

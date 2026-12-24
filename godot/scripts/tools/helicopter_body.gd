@@ -52,6 +52,8 @@ const TOUCH_MPS := 0.7
 const CUSHION := 0.95
 # Skids on ground steeper than this do not hold.
 const STEEPEST := 0.28
+# Nor a ridge or a step that stands this much out of the plane between them.
+const MOST_RIDGE_M := 0.25
 # It keeps this much air over water and treetops.
 const OVER_WATER_M := 1.2
 const INTO_CROWNS_M := 1.0
@@ -360,11 +362,14 @@ func _feel() -> void:
 	var ahead := (ends[0] + ends[1] - ends[2] - ends[3]) / (4.0 * SKID.y)
 	var aside := (ends[1] + ends[3] - ends[0] - ends[2]) / (4.0 * SKID.x)
 	_slope = Vector2(atan(ahead), -atan(aside))
-	_floor = maxf((ends[0] + ends[1] + ends[2] + ends[3]) * 0.25, _solid_y(here) - 0.1)
-	_can_land = _slope.length() < STEEPEST
+	var middle := (ends[0] + ends[1] + ends[2] + ends[3]) * 0.25
+	var ridge := _solid_y(here) - middle
+	var twist := absf(ends[0] + ends[3] - ends[1] - ends[2]) * 0.25
+	_floor = maxf(middle, middle + ridge - 0.1)
+	_can_land = _slope.length() < STEEPEST and maxf(ridge, twist) < MOST_RIDGE_M
 	if not _can_land:
 		_slope = Vector2.ZERO
-		_floor = maxf(maxf(ends[0], ends[1]), maxf(ends[2], ends[3])) + 0.3
+		_floor = maxf(maxf(maxf(ends[0], ends[1]), maxf(ends[2], ends[3])), middle + ridge) + 0.3
 	var water: float = simulation_node.get_camera_water_surface_at(here)
 	if is_finite(water) and water + OVER_WATER_M > _floor and _floor < water + 0.1:
 		_floor = water + OVER_WATER_M
