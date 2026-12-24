@@ -79,6 +79,7 @@ func _ready() -> void:
 	_build_menu_bar()
 	if scene_kind == SCENE_GAMEPLAY:
 		_build_pause_menu()
+		add_to_group(&"game_menu")
 		_conditions_wheel = ConditionsWheel.new(_scene_root, is_pause_menu_open)
 		add_child(_conditions_wheel)
 

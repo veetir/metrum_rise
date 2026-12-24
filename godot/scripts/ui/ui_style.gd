@@ -211,6 +211,11 @@ static func place_window_near_cursor(window: Window, screen_pos: Vector2, viewpo
 	y = clampf(y, top_margin, max_y)
 	window.position = Vector2i(int(round(x)), int(round(y)))
 
+## Whether a menu covers the game (`top_menu.gd`): what belongs to the city then hides.
+static func is_game_covered(tree: SceneTree) -> bool:
+	var menu := tree.get_first_node_in_group(&"game_menu")
+	return menu != null and menu.is_overlay_open()
+
 ## The mouse's back (thumb) button pressed: a menu takes it as Esc, as a browser takes it as Back.
 static func is_mouse_back(event: InputEvent) -> bool:
 	var button := event as InputEventMouseButton

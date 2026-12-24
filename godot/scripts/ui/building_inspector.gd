@@ -16,6 +16,9 @@
 ## loading bays). A row that needs the player is yellow. A fact the info does not carry is left
 ## out, and the rarer figures (power cost and imports, rejected parking places) are tooltips.
 ##
+## The card stays beside its building while the camera moves, and closes when the building leaves
+## the view. A menu over the game hides it.
+##
 ## The inspected building and its land keep their light while all around them darkens
 ## (`land_light.gd`), until its card closes.
 extends Node
@@ -41,6 +44,8 @@ var _land_light := LandLight.new()
 
 func _ready() -> void:
 	add_child(_land_light)
+	# After the camera has moved.
+	process_priority = 100
 
 # The halo becomes a child only in _ready; an inspector freed without entering the tree (a test
 # building one bare) would leak it with its mesh and material.
@@ -51,6 +56,8 @@ func _notification(what: int) -> void:
 func _process(_delta: float) -> void:
 	if _open_windows.is_empty() or simulation_node == null:
 		return
+	for key: String in _open_windows.keys():
+		_keep_beside_building(key)
 
 	var absolute_hour := _current_absolute_hour()
 	if absolute_hour < 0 or absolute_hour == _last_observed_hour:
@@ -98,6 +105,7 @@ func try_inspect(world_pos: Vector3, screen_pos: Vector2 = Vector2.ZERO, toggle 
 	entry["cursor"] = screen_pos
 	_place_window_near_cursor(window, screen_pos)
 	window.show()
+	_keep_beside_building(key)
 	_last_observed_hour = _current_absolute_hour()
 	return true
 
@@ -109,6 +117,32 @@ func close_window() -> void:
 	var keys := _open_windows.keys()
 	for key_variant in keys:
 		_close_entry(str(key_variant))
+
+# Moves the card with its building on the screen, from where it opened or was last dragged to.
+func _keep_beside_building(key: String) -> void:
+	var entry: Dictionary = _open_windows[key]
+	var window: Window = entry["window"]
+	var covered := UIStyle.is_game_covered(get_tree())
+	if window.visible == covered:
+		window.visible = not covered
+	var camera := get_viewport().get_camera_3d()
+	if covered or camera == null:
+		return
+	var anchor: Vector3 = entry["anchor_pos"]
+	var view := get_viewport().get_visible_rect()
+	var at := camera.unproject_position(anchor)
+	if camera.is_position_behind(anchor) or not view.has_point(at):
+		# A link can open a building that is not in view yet.
+		if entry.get("seen", false):
+			_close_entry(key)
+		return
+	if not entry.get("seen", false) or window.position != entry["placed"]:
+		entry["seen"] = true
+		entry["beside"] = Vector2(window.position) - at
+	var last := (view.size - Vector2(window.size)).max(Vector2.ZERO)
+	window.position = Vector2i((at + (entry["beside"] as Vector2)).clamp(
+		Vector2(0.0, minf(UIStyle.WINDOW_TOP_MARGIN, last.y)), last).round())
+	entry["placed"] = window.position
 
 func _refresh_open_windows() -> void:
 	var keys := _open_windows.keys()
@@ -180,11 +214,9 @@ func _close_entry(key: String) -> void:
 		window.queue_free()
 
 func _update_anchor(entry: Dictionary, info: Dictionary) -> void:
-	entry["anchor_pos"] = Vector3(
-		float(info.get("center_x", 0.0)),
-		0.0,
-		float(info.get("center_z", 0.0))
-	)
+	var at := Vector2(float(info.get("center_x", 0.0)), float(info.get("center_z", 0.0)))
+	var y: float = simulation_node.get_world_surface_height(at) if simulation_node.has_method("get_world_surface_height") else 0.0
+	entry["anchor_pos"] = Vector3(at.x, y, at.y)
 
 func _building_key(info: Dictionary) -> String:
 	return "%.3f:%.3f" % [

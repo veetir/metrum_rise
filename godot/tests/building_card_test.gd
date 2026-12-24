@@ -20,6 +20,10 @@ class SimulationStub extends Node:
 	func set_building_service_funding_override_at(_x: float, _z: float, _service: String, value: float) -> void:
 		funding = value
 
+class MenuStub extends Node:
+	var open := true
+	func is_overlay_open() -> bool: return open
+
 var _failures := 0
 var _inspector: Inspector
 var _entry: Dictionary
@@ -53,6 +57,7 @@ func _run() -> void:
 	_test_look()
 	_inspector._open_windows.clear()
 	await _test_window(sim)
+	await _test_follows_building(sim)
 
 	scene.free()
 	SceneLighting.current_sun_elevation_deg = 90.0
@@ -233,6 +238,41 @@ func _test_window(sim: SimulationStub) -> void:
 	_expect(window.size.y < int(needed.y) and window.position == before + Vector2i(25, 15), "A refresh refits the card where it was dragged")
 	(entry["parts"]["close"] as Button).pressed.emit()
 	_expect(not _inspector.is_inspecting() and window.is_queued_for_deletion(), "× closes the card")
+
+# The card moves with its building on the screen, hides under a menu and closes out of view.
+func _test_follows_building(sim: SimulationStub) -> void:
+	var camera := Camera3D.new()
+	_inspector.add_child(camera)
+	camera.look_at_from_position(Vector3(5, 60, 65), Vector3(5, 0, 5))
+	camera.current = true
+	sim.info = factory({"center_x": 5.0, "center_z": 5.0})
+	_inspector.try_inspect(Vector3(5, 0, 5), Vector2(300, 200))
+	var window: Window = _inspector._open_windows.values()[0]["window"]
+	await process_frame
+	await process_frame
+	var building := Vector3(5, 0, 5)
+	var beside := Vector2(window.position) - camera.unproject_position(building)
+	camera.position.x += 6.0
+	await process_frame
+	await process_frame
+	var moved := Vector2(window.position) - camera.unproject_position(building)
+	_expect(moved.distance_to(beside) < 2.0, "The card keeps its place beside the building: %s, %s" % [beside, moved])
+	var menu := MenuStub.new()
+	menu.add_to_group(&"game_menu")
+	_inspector.add_child(menu)
+	await process_frame
+	await process_frame
+	_expect(not window.visible and _inspector.is_inspecting(), "A menu over the game hides the card")
+	menu.open = false
+	await process_frame
+	await process_frame
+	_expect(window.visible, "The card is back when the menu closes")
+	camera.position.x += 500.0
+	await process_frame
+	await process_frame
+	_expect(not _inspector.is_inspecting(), "The card closes when its building leaves the view")
+	menu.free()
+	camera.free()
 
 # The tooltip of the row, line or cell that holds the label `key`.
 func _tooltip(key: String) -> String:
