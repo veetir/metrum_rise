@@ -2748,6 +2748,11 @@ learns that something hides it. Nothing drawn in the open world should write it 
   offset is now in `vertex()`, 2 mm a metre of distance: the old one, constant in the depth buffer, set concrete
   back 0.2 m at 10 m but 25 m at 100 m. It saves 1.0 to 1.6 ms a frame wherever measured (M2 Pro, player settings,
   fullscreen, from the car, midday and sunset), and bridges look the same at 5 to 80 m.
+- **The behind-the-road ground** (`terrain_graded_behind.gdshader`, T49 (c)) has to write it, but keeps only a pixel
+  inside a road's edge, or the backstop. `cell_far_from_seam` drops in the vertex stage the triangles that cannot
+  hold any of it: those farther from the edge than the bake's band, and under a road only where a pixel reaches less
+  far than that. It saves 1.5 ms by a tunnel at midday and 2.0 at night, 1.0 and 1.6 on a road along a hill, and
+  nothing where no such ground is in view. The picture is the same at nineteen places.
 
 ### The lake mirror stops with height (2026-12-23, `RENDER-102`)
 
