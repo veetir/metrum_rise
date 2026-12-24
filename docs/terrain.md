@@ -26858,6 +26858,26 @@ committed patch payloads are ready. Time per dab is proportional to the brush sa
 plus local protection queries when the mask moves. The live upload is proportional to
 the affected patch textures.
 
+**Global textures stay put (`TERRAIN-100`, 2026-12-24).** The live change and the protection mask
+are global shader textures that the terrain, the plants, hedges, cars and buildings read. Setting
+such a global to another texture queues every material that reads any global of that name for a new
+uniform set and notifies every instance drawn with it: 150 ms of render-thread time on the Kuopio
+map. The change's texture was made anew each time the changed rectangle grew. Both are now
+installed once and only updated: the change's rows go into a 512-sample square (1 km at 2 m
+cells; a longer single stroke doubles it, one such frame), the mask's into a 256-sample one.
+Frame times of a held 60 m Raise moving in a 20 m loop, M2 Pro, 1600 x 1000, uncapped, no change
+to the settings, 95th percentile (worst), milliseconds:
+
+| Kuopio, camera 90 m away | Before the stroke | Stroke, old | Stroke, new |
+|---|---:|---:|---:|
+| Forest | 14-19 | 194 (231) | 19 (20) |
+| Boulders | 17 | 207 (222) | 18 (18) |
+| Open ground | 14-16 | 206 (241) | 14 (14) |
+
+With the change's texture left out and everything else live, the old build's stroke frames read
+14 ms: the height uploads, the plants' lift, the shadows and the waits for the core are not the
+cost.
+
 The main thread's visits to the simulation core (round TB1, `CODE-26`'s rule): a hover frame
 reads the hit from the published surface and the preview (status, mask, Flatten's target)
 through `try_lock_core`, keeping the last preview while the core is busy, so it never waits;

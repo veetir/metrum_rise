@@ -294,6 +294,10 @@ var _stroke_change_texture: ImageTexture
 var _stroke_change_shown := false
 const STROKE_CHANGE := &"terrain_stroke_change"
 const STROKE_CHANGE_GRID := &"terrain_stroke_change_grid"
+# Samples a side of the change's texture: 1 km at 2 m cells. It is installed once, with the world:
+# giving a global another texture rebuilds every material that reads one and tells every instance
+# drawn with them (150 ms of a stroke frame in a large forest, `TERRAIN-100`).
+const STROKE_CHANGE_SIDE := 512
 var _terrain_debug_patch_creates: int = 0
 var _terrain_debug_patch_removes: int = 0
 var _terrain_debug_patch_uploads: int = 0
@@ -312,6 +316,7 @@ func _notification(what: int) -> void:
 
 func _ready() -> void:
 	add_child(_world_noise)
+	_install_stroke_change(STROKE_CHANGE_SIDE)
 	var console := get_node_or_null("/root/DebugConsole")
 	if console != null:
 		console.visual_mode_changed.connect(_on_visual_mode_changed)
@@ -1195,21 +1200,28 @@ func apply_game_terrain_heights(updates: Array) -> void:
 ## Installs a held stroke's live change (`game_terrain_stroke_frame`'s "change": the first
 ## sample's world XZ, the spacing, the size and the R32F rows), which the graded pads, the
 ## vegetation, the parked cars and the bay paint read until the last live patch commits.
-## O(the change's samples): one upload.
+## The rows go into one corner of the installed texture, zeros around them. O(its texels): one
+## upload.
 func apply_game_terrain_change(change: Dictionary) -> void:
 	var size: Vector2i = change["size"]
-	if _stroke_change_image == null:
-		_stroke_change_image = Image.new()
-	_stroke_change_image.set_data(size.x, size.y, false, Image.FORMAT_RF, change["bytes"])
-	if _stroke_change_texture == null or _stroke_change_texture.get_size() != Vector2(size):
-		_stroke_change_texture = ImageTexture.create_from_image(_stroke_change_image)
-		RenderingServer.global_shader_parameter_set(STROKE_CHANGE, _stroke_change_texture)
+	var side := _stroke_change_image.get_width()
+	if maxi(size.x, size.y) > side:
+		_install_stroke_change(nearest_po2(maxi(size.x, size.y)))
 	else:
-		_stroke_change_texture.update(_stroke_change_image)
+		_stroke_change_image.fill(Color(0.0, 0.0, 0.0))
+	_stroke_change_image.blit_rect(
+		Image.create_from_data(size.x, size.y, false, Image.FORMAT_RF, change["bytes"]),
+		Rect2i(Vector2i.ZERO, size), Vector2i.ZERO)
+	_stroke_change_texture.update(_stroke_change_image)
 	var origin: Vector2 = change["origin"]
 	RenderingServer.global_shader_parameter_set(STROKE_CHANGE_GRID,
 		Vector4(origin.x, origin.y, float(change["cell_m"]), 1.0))
 	_stroke_change_shown = true
+
+func _install_stroke_change(side: int) -> void:
+	_stroke_change_image = Image.create_empty(side, side, false, Image.FORMAT_RF)
+	_stroke_change_texture = ImageTexture.create_from_image(_stroke_change_image)
+	RenderingServer.global_shader_parameter_set(STROKE_CHANGE, _stroke_change_texture)
 
 # The live patch `key` committed or left: the change stops once no patch draws live heights.
 func _stroke_change_patch_done(key: Vector2i) -> void:
