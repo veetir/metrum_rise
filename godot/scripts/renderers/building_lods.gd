@@ -35,8 +35,8 @@ var _source_parts: Dictionary = {}
 var _source_materials: Dictionary = {}
 # The window brightness each converted mesh carries, and per [shared mesh, brightness] the
 # converted copy made when another asset reuses that mesh at a different brightness.
-var _mesh_brightness: Dictionary = {}
-var _brightness_variants: Dictionary = {}
+var _mesh_looks: Dictionary = {}
+var _look_variants: Dictionary = {}
 var _scheme_variants: Dictionary = {}
 # Batch keys pack tier/deserted/scheme into one int; the stride is the widest authored
 # scheme table in this catalog, so a key stays unique across every part.
@@ -121,8 +121,8 @@ func reload_resources() -> void:
 	var revision: int = simulation_node.asset_files_revision()
 	if resources == null or revision != _imported_revision:
 		_source_materials.clear()
-		_mesh_brightness.clear()
-		_brightness_variants.clear()
+		_mesh_looks.clear()
+		_look_variants.clear()
 		resources = BuildingMeshes.new()
 		_imported_revision = revision
 	generation = int(description.generation)
@@ -135,7 +135,8 @@ func reload_resources() -> void:
 		for path: String in part.paths:
 			var mesh: Mesh = _placeholder if path.is_empty() else resources.load_mesh(path)
 			if mesh != null:
-				mesh = _converted(mesh, float(part.get("window_brightness", WindowMaterials.DEFAULT_BRIGHTNESS)))
+				mesh = _converted(mesh, float(part.get("window_brightness", WindowMaterials.DEFAULT_BRIGHTNESS)),
+					str(part.get("interior", "")))
 			chain.append(mesh)
 			loaded.append(1 if mesh != null else 0)
 			if mesh == null:
@@ -162,31 +163,31 @@ func reload_resources() -> void:
 # geometry is duplicated. The shader carries the asset's window brightness, and BuildingMeshes
 # shares a mesh between assets that use the same model: another asset reusing it at a different
 # brightness gets its own converted copy, the only case that duplicates geometry.
-func _converted(mesh: Mesh, window_brightness: float) -> Mesh:
+func _converted(mesh: Mesh, window_brightness: float, interior: String) -> Mesh:
 	if not _source_materials.has(mesh):
 		var originals: Array[BaseMaterial3D] = []
 		for surface in mesh.get_surface_count():
 			var source := mesh.surface_get_material(surface) as BaseMaterial3D
 			originals.append(source)
 			if source != null:
-				mesh.surface_set_material(surface, WindowMaterials.create_building(source, window_brightness))
+				mesh.surface_set_material(surface, WindowMaterials.create_building(source, window_brightness, false, interior))
 		_source_materials[mesh] = originals
-		_mesh_brightness[mesh] = window_brightness
+		_mesh_looks[mesh] = [window_brightness, interior]
 		return mesh
-	if is_equal_approx(_mesh_brightness[mesh], window_brightness):
+	if _mesh_looks[mesh] == [window_brightness, interior]:
 		return mesh
-	var key := [mesh, window_brightness]
-	if not _brightness_variants.has(key):
+	var key := [mesh, window_brightness, interior]
+	if not _look_variants.has(key):
 		var variant := mesh.duplicate() as Mesh
 		var originals: Array = _source_materials[mesh]
 		for surface in variant.get_surface_count():
 			if originals[surface] != null:
 				variant.surface_set_material(surface,
-					WindowMaterials.create_building(originals[surface], window_brightness))
+					WindowMaterials.create_building(originals[surface], window_brightness, false, interior))
 		_source_materials[variant] = originals
-		_mesh_brightness[variant] = window_brightness
-		_brightness_variants[key] = variant
-	return _brightness_variants[key]
+		_mesh_looks[variant] = [window_brightness, interior]
+		_look_variants[key] = variant
+	return _look_variants[key]
 
 func get_source_mesh(asset_id: String, part_index: int) -> Mesh:
 	return _source_parts.get("%s|part:%d" % [asset_id, part_index])
@@ -292,7 +293,7 @@ func _scheme_group(part: int, lod: int, scheme: int) -> Dictionary:
 			if source != null and bindings.has(source.resource_name):
 				replacement = WindowMaterials.create_building(
 					SchemeMaterials.variant(source, bindings[source.resource_name]),
-					float(catalog[part]["window_brightness"]))
+					float(catalog[part]["window_brightness"]), false, str(catalog[part].get("interior", "")))
 			if replacement != null:
 				replaced += 1
 			replacements.append(replacement)

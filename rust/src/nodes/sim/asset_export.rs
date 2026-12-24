@@ -139,6 +139,9 @@ pub struct ExportParams {
     /// Saved asset-wide HDR window emission strength, independent of preview multipliers.
     #[serde(default = "crate::assets::asset::BuildingData::default_window_brightness")]
     pub window_brightness: f32,
+    /// What is seen behind the windows (`[windows] interior`); omitted: automatic.
+    #[serde(default)]
+    pub interior: Option<String>,
     /// Coordinated building appearance metadata; omitted for source-only materials.
     #[serde(default)]
     pub appearance: Option<crate::assets::asset::BuildingAppearance>,
@@ -530,6 +533,9 @@ fn build_asset_toml(p: &ExportParams) -> Result<String, String> {
         let encoded = toml::to_string(&table).map_err(|error| error.to_string())?;
         out.push('\n');
         out.push_str(&encoded);
+    }
+    if let Some(interior) = &p.interior {
+        out.push_str(&format!("\n[windows]\ninterior = {}\n", toml_string(interior)));
     }
     Ok(out)
 }
@@ -947,11 +953,14 @@ pub fn get_asset_manifest_json_internal(
         "get_asset_manifest_json: loading '{}'",
         qualified_id
     );
-    serde_json::to_string(&manifest_document(&entry.pack_id, &entry.manifest)).unwrap_or_default()
+    let mut params = manifest_document(&entry.pack_id, &entry.manifest);
+    crate::assets::asset::AssetWindows::of_asset(&entry.asset_dir).write_params(&mut params);
+    serde_json::to_string(&params).unwrap_or_default()
 }
 
 /// The editor document's `params` for manifest `m` of pack `pack_id`: what the editor opens
-/// (`get_asset_manifest_json`) and the asset command-line tool edits and checks. O(manifest).
+/// (`get_asset_manifest_json`) and the asset command-line tool edits and checks. The manifest does
+/// not hold `[windows]`: both add it (`AssetWindows::write_params`). O(manifest).
 pub(crate) fn manifest_document(pack_id: &str, m: &AssetManifest) -> serde_json::Value {
     let mut obj = serde_json::json!({
         "pack_id": pack_id,
@@ -1240,6 +1249,39 @@ mod tests {
                 validate_asset_params_internal(&data.to_string()).contains("window_brightness")
             );
         }
+    }
+
+    #[test]
+    fn the_word_behind_the_windows_round_trips_through_the_asset_folder() {
+        let mut data: serde_json::Value =
+            serde_json::from_str(&minimal_building_json("building.residential.windows")).unwrap();
+        let plain: ExportParams = serde_json::from_value(data.clone()).unwrap();
+        assert!(!validated_tomls(&plain).unwrap().0.contains("[windows]"));
+        let folder = std::env::temp_dir().join(format!("metrum-windows-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for word in crate::assets::asset::windows::INTERIORS {
+            data["interior"] = serde_json::json!(word);
+            let params: ExportParams = serde_json::from_value(data.clone()).unwrap();
+            let (toml, _) = validated_tomls(&params).unwrap();
+            std::fs::write(folder.join("asset.toml"), &toml).unwrap();
+            let mut registry = crate::assets::registry::AssetRegistry::new();
+            registry.register(
+                "test-pack",
+                AssetManifest::from_str(&toml).unwrap(),
+                folder.to_string_lossy().into_owned(),
+            );
+            let loaded: serde_json::Value =
+                serde_json::from_str(&get_asset_manifest_json_internal(
+                    &registry,
+                    "test-pack:building.residential.windows",
+                ))
+                .unwrap();
+            assert_eq!(loaded["interior"], word);
+        }
+        std::fs::remove_file(folder.join("asset.toml")).unwrap();
+        std::fs::remove_dir(&folder).unwrap();
+        data["interior"] = serde_json::json!("castle");
+        assert!(validate_asset_params_internal(&data.to_string()).contains("'castle' is not known"));
     }
 
     // `BUILD-05`: a setback surface's mark exports, loads and opens again; an unmarked one

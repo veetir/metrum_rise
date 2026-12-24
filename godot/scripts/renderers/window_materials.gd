@@ -105,6 +105,16 @@ static func create(source: BaseMaterial3D, preview: bool = false, brightness: fl
 		material.set_shader_parameter("cutout_facts", screen_door)
 	return material
 
-## The material of a building, whose windows have rooms behind them.
-static func create_building(source: BaseMaterial3D, brightness: float = DEFAULT_BRIGHTNESS, preview := false) -> ShaderMaterial:
-	return create(source, preview, brightness, Vector2.ZERO, false, false, Vector2.ZERO, Vector2.ZERO, true)
+## The words of `[windows] interior`, in the order of window_rooms.gdshaderinc's numbers.
+const INTERIORS: Array[String] = ["", "home", "shop", "office", "hall", "none"]
+
+## The material of a building, whose windows have rooms behind them: `interior`'s, or the building's
+## use decides where it is empty.
+static func create_building(source: BaseMaterial3D, brightness: float = DEFAULT_BRIGHTNESS, preview := false,
+		interior := "") -> ShaderMaterial:
+	var material := create(source, preview, brightness, Vector2.ZERO, false, false, Vector2.ZERO, Vector2.ZERO, true)
+	set_interior(material, interior)
+	return material
+
+static func set_interior(material: ShaderMaterial, interior: String) -> void:
+	material.set_shader_parameter("window_interior", maxi(INTERIORS.find(interior), 0))

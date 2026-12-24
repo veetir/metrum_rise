@@ -190,6 +190,8 @@ var _ghost_aabb: AABB = AABB()
 var _ghost_has_mesh: bool = false
 var _ghost_pick: RefCounted
 var _ghost_materials: PreviewMaterials
+# The edited asset's `[windows] interior`, empty for automatic.
+var _window_interior := ""
 
 var _width_cells: int = 1
 var _depth_cells: int = 1
@@ -375,6 +377,7 @@ func _append_part(scene: Node3D, native_path: String) -> AABB:
 	part_root.add_child(scene)
 	_mesh_parts.append(part_root)
 	var materials := PreviewMaterials.new()
+	materials.set_interior(_window_interior)
 	materials.capture(scene)
 	materials.apply(_emission_mode, _emission_strength, _emission_clock, _emission_schedule)
 	_part_lod_cache.append({native_path: {"scene": scene, "materials": materials, "triangles": _triangle_count(scene), "picking": _build_pick_geometry(scene)}})
@@ -435,6 +438,7 @@ func _cache_lod(part_index: int, path: String) -> bool:
 	scene.process_mode = Node.PROCESS_MODE_DISABLED
 	_mesh_parts[part_index].add_child(scene)
 	var materials := PreviewMaterials.new()
+	materials.set_interior(_window_interior)
 	materials.capture(scene)
 	_part_lod_cache[part_index][path] = {"scene": scene, "materials": materials, "triangles": _triangle_count(scene), "picking": _build_pick_geometry(scene)}
 	return true
@@ -550,6 +554,17 @@ func set_preview_emission(mode: int, strength: float, clock: Vector2 = Vector2(1
 			materials.apply(mode, strength, clock, schedule)
 	if _ghost_materials != null:
 		_ghost_materials.apply(mode, strength, clock, schedule)
+
+## Show what the asset says is behind its windows, in every cached tier and those loaded later.
+func set_window_interior(interior: String) -> void:
+	if _window_interior == interior:
+		return
+	_window_interior = interior
+	for cache in _part_lod_cache:
+		for path: String in cache:
+			cache[path]["materials"].set_interior(interior)
+	if _ghost_materials != null:
+		_ghost_materials.set_interior(interior)
 
 func mesh_part_count() -> int:
 	return _mesh_parts.size()
@@ -922,6 +937,7 @@ func load_ghost(native_path: String, scale_value: float, width_cells: int, depth
 	pick_revision += 1
 	_apply_ghost_material(scene)
 	_ghost_materials = PreviewMaterials.new()
+	_ghost_materials.set_interior(_window_interior)
 	_ghost_materials.capture(scene)
 	_ghost_materials.apply(_emission_mode, _emission_strength, _emission_clock, _emission_schedule)
 	_position_ghost()

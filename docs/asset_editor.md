@@ -4862,6 +4862,59 @@ player's pixel count): **17.25 against 17.06 ms** a few metres from a house wall
 over a street of houses. `window_rooms_test.gd` covers the baked rectangles and that they agree
 between tiers; it runs headless.
 
+### What an asset says about its windows — RENDER-118
+
+By default the game picks the rooms of `RENDER-117` by the building's use: homes behind a residence,
+a shop behind a business. An asset can say otherwise. **Model → Behind the windows** writes a table
+of its own into `asset.toml`; **Automatic** writes nothing, and every asset without it looks as before:
+
+```toml
+[windows]
+interior = "office"
+```
+
+| `interior` | Behind the glass |
+|---|---|
+| absent | the building's use decides |
+| `home` | rooms with a lamp, furniture, curtains or a blind |
+| `shop` | one room a window, shelves and machines, even light |
+| `office` | rooms of about 3 m, desks with screens, cooler even light |
+| `hall` | one high, deep and empty room behind each window |
+| `none` | no room: an even lit pane by night, dark reflecting glass by day; for frosted glass or a stairwell |
+
+- The word decides the look only. When the lights are on stays with the building's use (`RENDER-09`).
+- An unknown word or key, or `[windows]` on anything but a building, is refused with the reason.
+- `rust/src/assets/asset/windows.rs` owns the table. It is checked with the manifest and kept beside
+  it, not in it: the render catalogue and the editor's document read it from the asset's folder.
+  Each word is a uniform of the building's materials; two assets that share a model and differ in
+  the word get a mesh each, as with `window_brightness`.
+
+**A building with an interior of its own.** Model the room and put clear glass in front of it, on a
+surface **without an emission texture**. It gets no traced room and is drawn as authored by day and by
+night, whatever the word says. What glows inside needs an emission texture with a colour in it (the
+largest channel at least 12 % above the smallest); it shines in the building's hours. A grey one would
+be taken for a window, and an emission colour without a texture is not drawn in the game.
+`window_interior_test.gd` checks all but the last two on a model written as `.glb` and loaded as a pack's.
+
+The word costs nothing measurable: in the measurement of `RENDER-117`, repeated, rooms took 0.2 ms at a
+house wall and 0.1 ms over the street of houses.
+
+**Planned, not built.** Two more keys fit beside `interior` without changing files written today:
+
+```toml
+[windows]
+interior = "hall"                  # what is behind every window not named below
+interior_image = "interior.png"    # planned: the asset's own picture of its room
+
+[[windows.window]]                 # planned: one window, or a group of them
+material = "stairwell_glass"
+interior = "none"
+```
+
+The picture would be mapped with depth into the same traced room. `window_rooms.gdshaderinc` is made for
+it: `room_trace` finds where the view ray meets the room and `room_colour` alone says what is there, so
+the picture takes the place of that one step. Until they are built both keys are refused as unknown.
+
 ### Shared LOD policy and automatic inspection — TOOLS-05
 
 `rust/src/assets/lod_policy.rs` owns the allocation-free projection and selection functions;

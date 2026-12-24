@@ -79,7 +79,7 @@ func set_field(key: String, value: Variant) -> void:
 			if not tag.strip_edges().is_empty():
 				tags.append(tag.strip_edges())
 		value = tags
-	elif key in ["asset_set", "economy_profile"] and str(value).is_empty():
+	elif key in ["asset_set", "economy_profile", "interior"] and str(value).is_empty():
 		value = null
 	document.set_parameter(key, value, "Edit " + key)
 
@@ -105,6 +105,7 @@ func _document_changed() -> void:
 	descriptor = JSON.parse_string(policy.inspect_json(JSON.stringify(params)))["descriptor"]
 	var view = _editor._view
 	view._preview_panel.set_asset_window_profile(str(params.get("zone_type", "")) == "residential")
+	_editor._preview.set_window_interior(str(params["interior"]) if params.get("interior") != null else "")
 	view._preview_panel.set_asset_window_brightness(PreviewGeometry.number(params, "window_brightness", 3.0))
 	for key: String in view.fields:
 		if key.begins_with("_"):
@@ -178,6 +179,9 @@ func _update_choices(key: String, control: OptionButton, value: Variant) -> void
 			selected = "none"
 		elif selected in OLD_HEDGES:
 			selected = "clipped"
+	elif key == "interior":
+		choices.append_array([{"id": "", "label": "Automatic"}, {"id": "home", "label": "Home"}, {"id": "shop", "label": "Shop"},
+			{"id": "office", "label": "Office"}, {"id": "hall", "label": "Hall"}, {"id": "none", "label": "Nothing, plain glass"}])
 	elif key == "economy_profile":
 		choices.append({"id": "", "label": "Unassigned"})
 		for profile: Dictionary in descriptor.get("profiles", []):
