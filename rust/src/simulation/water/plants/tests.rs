@@ -173,6 +173,11 @@ fn an_edit_rebuilds_only_the_blocks_within_reach() {
     let mut cache = WaterPlantCache::default();
     let (near, near_revision) = cache.block(&water, 1, 0, 0);
     let (far, far_revision) = cache.block(&water, 1, 4, 4);
+    // The same over a rectangle, without the blocks.
+    let revision = |water: &WaterSystem, at: f32| {
+        revision_over(water, (at - 100.0, at - 100.0), (at + 100.0, at + 100.0))
+    };
+    let (near_over, far_over) = (revision(&water, -900.0), revision(&water, 900.0));
     // A cached block is handed out again unchanged.
     assert!(Arc::ptr_eq(&near, &cache.block(&water, 1, 0, 0).0));
 
@@ -185,6 +190,8 @@ fn an_edit_rebuilds_only_the_blocks_within_reach() {
     assert!(!Arc::ptr_eq(&near, &near_after));
     assert_eq!(far_revision_after, far_revision);
     assert!(Arc::ptr_eq(&far, &far_after));
+    assert_ne!(revision(&water, -900.0), near_over);
+    assert_eq!(revision(&water, 900.0), far_over);
 
     // A new world restarts the revisions; its epoch keeps its blocks apart.
     let (other, _) = lake_world();

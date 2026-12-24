@@ -468,7 +468,7 @@ impl SimulationNode {
             &mut lily,
         );
         let sand = beach_water(&map, bounds, width, &mut reed, &mut lily);
-        let revision = revision.wrapping_add(map.generation_over(
+        let revision = revision.wrapping_add(map.class_generation_over(
             (bounds.x - BEACH_REACH_M, bounds.y - BEACH_REACH_M),
             (
                 bounds.x + bounds.z + BEACH_REACH_M,
@@ -484,6 +484,34 @@ impl SimulationNode {
         out.set("height", height as i64);
         out.set("revision", revision as i64);
         out
+    }
+
+    /// Moves when [`Self::get_water_plant_grid`] over the `span` metre square at `origin` may
+    /// have changed: its water, or the land type a painted beach comes from. Dry ground shaped
+    /// beside the water leaves it. -1 for a bad square. O(512 m blocks under the square), from
+    /// the per-frame publication.
+    #[func]
+    pub fn get_water_plant_revision(&self, origin: Vector2, span: f32) -> i64 {
+        let queries = self.frame_queries();
+        let Some(surface) = &queries.surface else {
+            return -1;
+        };
+        if !origin.is_finite() || !span.is_finite() || span <= 0.0 {
+            return -1;
+        }
+        let water = crate::simulation::water::plants::revision_over(
+            surface.water(),
+            (origin.x, origin.y),
+            (origin.x + span, origin.y + span),
+        );
+        let classes = self.biome_map().class_generation_over(
+            (origin.x - BEACH_REACH_M, origin.y - BEACH_REACH_M),
+            (
+                origin.x + span + BEACH_REACH_M,
+                origin.y + span + BEACH_REACH_M,
+            ),
+        );
+        water.wrapping_add(classes) as i64
     }
 
     /// What brush preset `option` plants, for its menu thumbnail: a fixed handful of plants
@@ -2060,16 +2088,21 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
     built::apply_lots(world, origin, n, step, &mut open, &mut margin);
     // Keep the dry, verge-cleared locations for loose stones. No exposed
     // sample supplies a plant root, a duff texel or a water impostor.
-    for (index, kind) in open.iter_mut().enumerate() {
-        if *kind == 0 && water_depth[index] == 0.0 {
-            continue;
-        }
-        let p = origin + Vector2::new((index % n) as f32, (index / n) as f32) * step;
-        if bedrock::reserved(world, p) {
-            *kind *= 2;
-            water_depth[index] = 0.0;
-            water_level[index] = 0.0;
-        }
+    // On the pool: on boulder ground this was most of the call (`TERRAIN-104`).
+    let bedrock: Vec<usize> = crate::thread_pools::install(|| {
+        (0..n * n)
+            .into_par_iter()
+            .with_min_len(n)
+            .filter(|&index| {
+                let p = origin + Vector2::new((index % n) as f32, (index / n) as f32) * step;
+                (open[index] != 0 || water_depth[index] != 0.0) && bedrock::reserved(world, p)
+            })
+            .collect()
+    });
+    for index in bedrock {
+        open[index] *= 2;
+        water_depth[index] = 0.0;
+        water_level[index] = 0.0;
     }
     FloorLattice {
         n,

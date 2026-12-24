@@ -85,7 +85,7 @@ func sync_floor(sim: Node) -> void:
 	_floor_revision = revision
 	for i in materials.size():
 		var rect := _floor_rects[i]
-		var stamp: int = sim.get_biome_generation(rect.position - Vector2.ONE * 16.0,
+		var stamp: int = sim.get_biome_class_generation(rect.position - Vector2.ONE * 16.0,
 			maxf(rect.size.x, rect.size.y) + 32.0)
 		if stamp == _floor_generations[i]:
 			continue

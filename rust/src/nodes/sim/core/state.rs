@@ -188,10 +188,10 @@ pub struct SimCore {
     /// water and terrain generations, which restart with each world, still changes.
     pub(crate) world_epoch: u64,
     /// Where morning mist can lie, derived from the water and terrain; see `refresh_mist_map`.
-    pub(crate) mist_map: std::sync::Arc<crate::nodes::sim::render::mist::MistMap>,
-    /// World epoch and water/terrain generations `mist_map` was built from.
+    pub(crate) mist_map: std::sync::Arc<crate::nodes::sim::render::mist::MistSlot>,
+    /// World epoch and water/terrain generations the last build of `mist_map` started from.
     pub(crate) mist_map_key: [u64; 4],
-    /// When `mist_map` was last rebuilt, to bound rebuilds during continuous edits.
+    /// When that build started, to bound rebuilds during continuous edits.
     pub(crate) mist_map_built_at: Option<std::time::Instant>,
     /// Terrain heightmap.
     pub heightmap: TerrainSystem,
