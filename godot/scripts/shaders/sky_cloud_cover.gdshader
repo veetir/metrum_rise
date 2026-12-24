@@ -51,6 +51,13 @@ vec3 atmosphere(vec3 eye) {
 		haze, twilight);
 }
 
+// The glare round the sun on an HDR screen: shares of the disk's extra light, and their reach.
+const float GLARE_NEAR = 0.42;
+const float GLARE_NEAR_DEG = 1.1;
+const float GLARE_FAR = 0.07;
+const float GLARE_FAR_DEG = 5.0;
+const float GLARE_LOW_SUN = 0.4;
+
 vec3 add_disk(
 	vec3 color,
 	vec3 eye,
@@ -82,6 +89,12 @@ vec3 add_disk(
 		halo_strength *= illumination * illumination;
 	}
 	disk *= disk_gain;
+	// On an HDR screen the light round the disk is as real as the disk: the air's glare, steep near
+	// its edge and long towards the sky.
+	float past = degrees(max(angle - radius, 0.0));
+	// A low sun has a wide bright halo of its own.
+	float glare = (disk_gain - 1.0) * mix(GLARE_LOW_SUN, 1.0, smoothstep(0.08, 0.3, body.y));
+	disk += glare * (GLARE_NEAR * exp(-past / GLARE_NEAR_DEG) + GLARE_FAR * exp(-past / GLARE_FAR_DEG));
 	float halo_range = radians(max(halo_deg, 0.01));
 	float halo_base = clamp(1.0 - angle / halo_range, 0.0, 1.0);
 	float halo = pow(halo_base, 1.0 / max(sun_curve, 0.02));
