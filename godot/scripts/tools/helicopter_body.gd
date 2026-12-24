@@ -17,7 +17,7 @@ const AHEAD_MPS := 42.0
 const BACK_MPS := 14.0
 const SIDE_MPS := 13.0
 const CLIMB_MPS := 9.0
-const SINK_MPS := 7.5
+const SINK_MPS := 16.0
 # How eagerly it goes for the speed asked for, 1/s, and the most it can pull, m/s².
 const EAGERNESS := 0.85
 const MOST_PULL := 8.5
@@ -47,9 +47,9 @@ const TAIL_RAD_S := 210.0
 # It flies this high over what is below at most, eased in over the band below.
 const CEILING_M := 320.0
 const CEILING_BAND_M := 45.0
-# The sinking speed the ground's cushion leaves: this at the ground and so much more a metre up.
+# It touches down this fast at most, and brakes this hard, m/s², to come to it.
 const TOUCH_MPS := 0.7
-const CUSHION := 0.95
+const FLARE := 6.5
 # Skids on ground steeper than this do not hold.
 const STEEPEST := 0.28
 # Nor a ridge or a step that stands this much out of the plane between them.
@@ -251,12 +251,13 @@ func _fly(delta: float, command: Command) -> void:
 	var climb := command.climb * (CLIMB_MPS if command.climb > 0.0 else SINK_MPS)
 	climb = minf(climb, (_floor + CEILING_M - at.y) / CEILING_BAND_M * CLIMB_MPS)
 	# The cushion, and the ground rising ahead lifts it in good time.
-	climb = maxf(climb, -(TOUCH_MPS + CUSHION * (at.y - _floor)))
+	var sink := _soft_sink()
+	climb = maxf(climb, -sink)
 	var ahead_floor := _ahead_floor()
 	if ahead_floor > _floor + 0.3:
 		climb = maxf(climb, (ahead_floor + 1.0 - at.y) * 1.2)
 	velocity.y = lerpf(velocity.y, climb, 1.0 - exp(-CLIMB_RATE * delta))
-	velocity.y = maxf(velocity.y, -(TOUCH_MPS + CUSHION * maxf(at.y - _floor, 0.0)))
+	velocity.y = maxf(velocity.y, -sink)
 	var moves := maxi(ceili(velocity.length() * delta / MOVE_M), 1)
 	for i in moves:
 		_move(velocity * delta / moves)
@@ -267,6 +268,12 @@ func _fly(delta: float, command: Command) -> void:
 			on_ground = true
 			velocity = Vector3.ZERO
 		velocity.y = maxf(velocity.y, 0.0)
+
+
+# The fastest sink from here that still settles softly. The last metre and a half goes gentler yet.
+func _soft_sink() -> float:
+	var over := maxf(at.y - _floor, 0.0)
+	return sqrt(TOUCH_MPS * TOUCH_MPS + 2.0 * FLARE * over * minf(over / 1.5, 1.0))
 
 
 # The speed fades out towards the map's edge.

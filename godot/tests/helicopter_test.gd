@@ -145,6 +145,16 @@ func _run() -> void:
 	expect(body.rotor > HelicopterBody.IDLE - 0.05, "the rotor idles")
 	_fly(body, 5.0, _order())
 	expect(absf(body.rotor - HelicopterBody.IDLE) < 0.01 and body.on_ground, "and it waits")
+	for drop: float in [34.0, 150.0]:
+		_airborne(body)
+		body.at.y = drop
+		landings.clear()
+		clock = 0.0
+		while not body.on_ground and clock < 60.0:
+			body.advance(STEP, _order(0.0, 0.0, 0.0, -1.0))
+			clock += STEP
+		print("descent: from %.0f m in %.1f s, touches at %.2f m/s" % [drop, clock, landings[0]])
+		expect(clock < drop / 13.0 + 3.0 and landings[0] < 0.9, "it comes down quickly and settles softly")
 	ground.top = func(at: Vector2) -> float: return at.x * 0.12
 	_airborne(body)
 	_fly(body, 15.0, _order(0.0, 0.0, 0.0, -1.0))
