@@ -19,7 +19,8 @@ const ON_OFF := ["Off", "On"]
 # Terrain memory choices in GameSettings.TERRAIN_MEMORY_CHOICES order; Automatic's label names
 # what it resolves to here.
 const TERRAIN_MEMORY_LABELS := ["Automatic (%d MB)", "256 MB", "512 MB", "1,024 MB", "Whole map"]
-const TOGGLES := [GameSettings.KEY_FULLSCREEN, GameSettings.KEY_VSYNC, GameSettings.KEY_SHOW_FPS]
+const TOGGLES := [GameSettings.KEY_FULLSCREEN, GameSettings.KEY_VSYNC, GameSettings.KEY_SHOW_FPS,
+	GameSettings.KEY_HDR]
 
 var _initial := {}
 var _pending := {}
@@ -42,6 +43,9 @@ func _build_ui() -> void:
 	_add_choice("Fullscreen", GameSettings.KEY_FULLSCREEN, ON_OFF, "")
 	if DisplayServer.get_screen_count() > 1:
 		_add_choice("Display", GameSettings.KEY_SCREEN, _screen_labels(), "")
+	if GameSettings.has_hdr():
+		_add_choice("HDR", GameSettings.KEY_HDR, ON_OFF,
+			"Shows the sun, lamps and reflections brighter than white on a screen that supports it.")
 	_add_choice("V-Sync", GameSettings.KEY_VSYNC, ON_OFF,
 		"Waits for the display refresh before showing a frame, which prevents tearing.")
 	_max_fps = _add_choice("Max FPS", GameSettings.KEY_MAX_FPS, MAX_FPS_LABELS,
@@ -124,6 +128,7 @@ func reset_defaults() -> void:
 	_pending = {
 		GameSettings.KEY_FULLSCREEN: GameSettings.DEFAULT_FULLSCREEN,
 		GameSettings.KEY_SCREEN: DisplayServer.get_primary_screen(),
+		GameSettings.KEY_HDR: GameSettings.DEFAULT_HDR,
 		GameSettings.KEY_VSYNC: GameSettings.DEFAULT_VSYNC,
 		GameSettings.KEY_SHOW_FPS: GameSettings.DEFAULT_SHOW_FPS,
 		GameSettings.KEY_MAX_FPS: GameSettings.DEFAULT_MAX_FPS,
@@ -144,6 +149,8 @@ func _persisted_values() -> Dictionary:
 		# outside Options, and Apply must not undo that.
 		GameSettings.KEY_FULLSCREEN: GameSettings.current_fullscreen(),
 		GameSettings.KEY_SCREEN: GameSettings.current_screen(),
+		GameSettings.KEY_HDR: bool(GameSettings.get_value(
+			GameSettings.SECTION_GRAPHICS, GameSettings.KEY_HDR, GameSettings.DEFAULT_HDR)),
 		GameSettings.KEY_VSYNC: GameSettings.get_vsync_enabled(),
 		GameSettings.KEY_SHOW_FPS: GameSettings.get_show_fps(),
 		GameSettings.KEY_MAX_FPS: GameSettings.get_max_fps(),

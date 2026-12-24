@@ -32,6 +32,7 @@ const KEY_WINDOW_X := "window_x"
 const KEY_WINDOW_Y := "window_y"
 const KEY_FULLSCREEN := "fullscreen"
 const KEY_SCREEN := "screen"
+const KEY_HDR := "hdr"
 const KEY_BUILDING_LOD_QUALITY := "building_lod_quality"
 const KEY_VSYNC := "vsync"
 const KEY_MAX_FPS := "max_fps"
@@ -49,6 +50,7 @@ const DEFAULT_OPTIONS_CATEGORY := "display"
 const DEFAULT_OPTIONS_WINDOW_WIDTH := 820
 const DEFAULT_OPTIONS_WINDOW_HEIGHT := 540
 const DEFAULT_FULLSCREEN := false
+const DEFAULT_HDR := true
 const DEFAULT_BUILDING_LOD_QUALITY := 1
 const DEFAULT_VSYNC := true
 ## 0 is unlimited.
@@ -150,11 +152,18 @@ static func save_fullscreen_enabled(enabled: bool) -> Error:
 ## The screen the game opens on; the main one when the saved one is not connected.
 static func get_screen() -> int:
 	var primary := DisplayServer.get_primary_screen()
-	# The HDR trial needs the screen that has it, scene_lighting.gd.
-	if OS.get_environment("METRUM_HDR") == "1":
-		return primary
 	var screen := int(_graphics_value(KEY_SCREEN, primary))
 	return screen if screen >= 0 and screen < DisplayServer.get_screen_count() else primary
+
+## Whether to draw brighter than white on a screen that can; one that cannot draws as before.
+## METRUM_HDR=0 turns it off for a tool whose pictures must match other screens.
+static func get_hdr() -> bool:
+	return has_hdr() and OS.get_environment("METRUM_HDR") != "0" and bool(_graphics_value(KEY_HDR, DEFAULT_HDR))
+
+## Only macOS is tried so far.
+static func has_hdr() -> bool:
+	return OS.get_name() == "macOS" and DisplayServer.has_feature(DisplayServer.FEATURE_HDR_OUTPUT) \
+		and not _is_benchmark_run()
 
 static func get_building_lod_quality() -> int:
 	var value := int(_graphics_value(KEY_BUILDING_LOD_QUALITY, DEFAULT_BUILDING_LOD_QUALITY))
@@ -545,6 +554,7 @@ static func _write_defaults(cfg: ConfigFile) -> void:
 	cfg.set_value(SECTION_OPTIONS_WINDOW, KEY_WINDOW_HEIGHT, DEFAULT_OPTIONS_WINDOW_HEIGHT)
 	cfg.set_value(SECTION_GRAPHICS, KEY_FULLSCREEN, DEFAULT_FULLSCREEN)
 	cfg.set_value(SECTION_GRAPHICS, KEY_BUILDING_LOD_QUALITY, DEFAULT_BUILDING_LOD_QUALITY)
+	cfg.set_value(SECTION_GRAPHICS, KEY_HDR, DEFAULT_HDR)
 	cfg.set_value(SECTION_GRAPHICS, KEY_VSYNC, DEFAULT_VSYNC)
 	cfg.set_value(SECTION_GRAPHICS, KEY_MAX_FPS, DEFAULT_MAX_FPS)
 	cfg.set_value(SECTION_GRAPHICS, KEY_SHOW_FPS, DEFAULT_SHOW_FPS)

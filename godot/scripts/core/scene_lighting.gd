@@ -20,7 +20,7 @@ const WATER_SKY_GREY_DEG := Vector2(4.0, 16.0)
 # Share of the sunset correction under a low sun, whose palette dims the sky 2.6 times while the tone
 # curve still draws it bright: it keeps a lake's mirror at its midday strength instead of near black.
 const WATER_LOW_SUN_SHARE := 0.85
-# The HDR trial, on with METRUM_HDR=1. ACES ends at the screen's white, so an HDR screen takes AgX,
+# HDR output (`GameSettings.get_hdr`). ACES ends at the screen's white, so an HDR screen takes AgX,
 # whose curve ends at the screen's own peak. Contrast and exposure are fitted to give the ACES
 # picture below white, within 3 % of the display value on a street at noon, at a low sun and at
 # night, for peaks of 2 to 16 times white; the exposure gain goes from the low sun's to noon's.
@@ -441,9 +441,15 @@ func _apply_key_light(sample: DayCycleConfig.Sample) -> void:
 		_sun.global_position
 	)
 
-# Follows the window between an HDR and a plain screen, and the screen's brightness.
+func _request_hdr() -> void:
+	var window := get_window()
+	window.hdr_output_requested = GameSettings.get_hdr()
+	_apply_hdr(window.get_output_max_linear_value())
+
+# Follows the window between an HDR and a plain screen, and the screen's brightness: `peak` is its
+# brightest over its white, 1 on a screen without HDR.
 func _apply_hdr(peak: float) -> void:
-	_hdr = peak > 1.05
+	_hdr = peak > 1.05 and GameSettings.get_hdr()
 	RenderingServer.global_shader_parameter_set("scene_hdr_sources", HDR_SOURCES if _hdr else 1.0)
 	RenderingServer.global_shader_parameter_set("scene_hdr_sky", Vector2.ONE)
 	_distance_fade_environment.tonemap_mode = (
@@ -692,11 +698,8 @@ func _configure_environment(scene_root: Node) -> void:
 	environment.fog_aerial_perspective = 0.0
 	environment.fog_sky_affect = 0.0
 	_distance_fade_environment = environment
-	if OS.get_environment("METRUM_HDR") == "1":
-		var window := get_window()
-		window.hdr_output_requested = true
-		window.output_max_linear_value_changed.connect(_apply_hdr)
-		_apply_hdr.call_deferred(window.get_output_max_linear_value())
+	get_window().output_max_linear_value_changed.connect(_apply_hdr)
+	_request_hdr.call_deferred()
 	_contact_effect = ContactShadowEffect.new()
 	_cloud_effect = WeatherCloudEffect.new()
 	_mist_effect = WeatherMistEffect.new()
@@ -820,6 +823,8 @@ func apply_graphics_settings() -> void:
 	if is_instance_valid(_sun):
 		_apply_shadow_quality(_sun)
 	GameSettings.apply_terrain_relief()
+	if _distance_fade_environment != null:
+		_request_hdr()
 
 func _apply_shadow_quality(sun: DirectionalLight3D) -> void:
 	apply_shadow_quality(sun, GameSettings.get_shadow_quality())

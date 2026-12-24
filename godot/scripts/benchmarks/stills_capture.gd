@@ -57,6 +57,7 @@ var _failed := false
 var _parcel_drawings: Array = []
 
 func _initialize() -> void:
+	OS.set_environment("METRUM_HDR", "0")
 	call_deferred("_run")
 
 func _run() -> void:

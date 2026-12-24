@@ -24,6 +24,8 @@ uniform vec4 deck_air; // Linear horizon radiance and closed fraction.
 // key-light energy can disagree. A sun on the horizon has to stay visible long after it has
 // stopped being a useful key light, and the moon is not a Godot light at all.
 global uniform vec2 scene_hdr_sky; // light and colour the drawn day sky keeps there
+// AgX turns a bright blue towards violet; this turns the drawn day sky back.
+const vec3 HDR_SKY_TINT = vec3(0.8, 1.15, 1.0);
 global uniform float scene_hdr_sources; // light sources on an HDR screen, scene_lighting.gd
 uniform vec3 sun_disk_direction = vec3(0.0, 1.0, 0.0);
 uniform vec4 sun_disk_color : source_color = vec4(1.0, 0.97, 0.92, 1.0);
@@ -104,6 +106,7 @@ void sky() {
 	if (!AT_CUBEMAP_PASS) {
 		base_color = mix(vec3(dot(base_color, vec3(0.2126, 0.7152, 0.0722))), base_color,
 			scene_hdr_sky.y) * scene_hdr_sky.x;
+		base_color *= mix(HDR_SKY_TINT, vec3(1.0), scene_hdr_sky.y);
 		base_color += night_sky(EYEDIR, length(fwidth(EYEDIR)));
 	}
 	base_color = add_disk(
