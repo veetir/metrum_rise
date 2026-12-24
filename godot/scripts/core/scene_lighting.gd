@@ -17,6 +17,9 @@ class_name SceneLighting
 # that comes in: dawn and dusk keep theirs.
 const WATER_DAY_SKY_GREY := 0.65
 const WATER_SKY_GREY_DEG := Vector2(4.0, 16.0)
+# Share of the sunset correction under a low sun, whose palette dims the sky 2.6 times while the tone
+# curve still draws it bright: it keeps a lake's mirror at its midday strength instead of near black.
+const WATER_LOW_SUN_SHARE := 0.85
 # The HDR trial, on with METRUM_HDR=1. ACES ends at the screen's white, so an HDR screen takes AgX,
 # whose curve ends at the screen's own peak. Contrast and exposure are fitted to give the ACES
 # picture below white, within 3 % of the display value on a street at noon, at a low sun and at
@@ -39,6 +42,7 @@ const NightSkyBake := preload("res://scripts/renderers/night_sky_bake.gd")
 const WaterReflection := preload("res://scripts/renderers/water_reflection.gd")
 const WeatherGustMap := preload("res://scripts/renderers/weather_gust_map.gd")
 const WeatherCloudShape := preload("res://scripts/renderers/weather_cloud_shape.gd")
+const ContactShadowEffect := preload("res://scripts/renderers/contact_shadow_effect.gd")
 const WeatherCloudEffect := preload("res://scripts/renderers/weather_cloud_effect.gd")
 const WeatherMistEffect := preload("res://scripts/renderers/weather_mist_effect.gd")
 # Weather for scenes with no simulation, such as the asset editor: settled fair cumulus, still.
@@ -104,13 +108,6 @@ const SHADOW_BLUR := 1.0
 # the shadows cost 10.3 ms of a 34.6 ms frame and dropping them moved 0.13 % of the pixels by more
 # than 8/255; the low moon shades nearly every pixel, so the penumbra filter alone was 6.7 ms.
 const MOON_SHADOW_MIN_ENERGY := 0.05
-# Contact shadow where things meet: a wall on its yard, a hedge on its lawn, a rock on the forest
-# floor. Radius in metres of the world. Under 3 intensity it does not read at the game camera;
-# at 6 a pale wall gets a dark halo. The light share is what it takes of direct light as well.
-const SSAO_RADIUS_M := 3.0
-const SSAO_INTENSITY := 4.5
-const SSAO_POWER := 1.5
-const SSAO_LIGHT_AFFECT := 0.30
 const GROUND_SHADOW_AMBIENT := 0.50
 const GROUND_SHADOW_SUN_STRENGTH := 0.50
 const GROUND_SHADOW_MIN_VISIBILITY := 0.02
@@ -161,6 +158,7 @@ var _sun: DirectionalLight3D
 var _sun_penumbra_deg := SUN_ANGULAR_DISTANCE_DEG
 var _moon_penumbra := false
 var _sky_material: Material
+var _contact_effect: ContactShadowEffect
 var _cloud_effect: WeatherCloudEffect
 var _mist_effect: WeatherMistEffect
 var _mist_map_generation := -1
@@ -525,7 +523,7 @@ func _apply_weather_globals(sample: DayCycleConfig.Sample, air: Vector3, clouds:
 		Vector4(sun.x, sun.y, sun.z, sun_lit if simulated and cloud_shadows_allowed else 0.0)
 	)
 	_apply_cloud_shadow_window(clouds, sun, simulated)
-	_apply_water_sky(sample, sample.afterglow * (1.0 - deck),
+	_apply_water_sky(sample, maxf(sample.afterglow, WATER_LOW_SUN_SHARE * sample.golden) * (1.0 - deck),
 		smoothstep(WATER_SKY_GREY_DEG.x, WATER_SKY_GREY_DEG.y,
 			sample.sun_elevation_deg) * (1.0 - deck))
 	_apply_mist(sample, wind, high_clouds.w)
@@ -543,8 +541,8 @@ func _apply_weather_globals(sample: DayCycleConfig.Sample, air: Vector3, clouds:
 
 # The clear sky the lakes mirror, for water.gdshader. The engine's own reflection of it comes from
 # the radiance map, dimmed to `sky_radiance_scale` for leaves and roofs, while the reflected clouds
-# are not. By day the water keeps that; `share` (the afterglow under a broken deck) brings the
-# clear sky up to the clouds. The drawn sky pales as the tone curve brightens it, but the few per
+# are not. By day the water keeps that; `share` (the low sun and the afterglow, under a broken deck)
+# brings the clear sky up to the clouds. The drawn sky pales as the tone curve brightens it, but the few per
 # cent of it a lake mirrors stay dark and kept its full blue: with `day` the water mirrors a sky
 # that has lost WATER_DAY_SKY_GREY of its colour. Globals, so nothing here dirties the radiance map.
 func _apply_water_sky(sample: DayCycleConfig.Sample, share: float, day: float) -> void:
@@ -685,11 +683,6 @@ func _configure_environment(scene_root: Node) -> void:
 	environment.background_mode = Environment.BG_SKY
 	environment.sky = _create_hemisphere_sky()
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ssao_enabled = true
-	environment.ssao_radius = SSAO_RADIUS_M
-	environment.ssao_intensity = SSAO_INTENSITY
-	environment.ssao_power = SSAO_POWER
-	environment.ssao_light_affect = SSAO_LIGHT_AFFECT
 	environment.fog_enabled = false
 	environment.fog_mode = Environment.FOG_MODE_DEPTH
 	environment.fog_density = 1.0
@@ -704,10 +697,11 @@ func _configure_environment(scene_root: Node) -> void:
 		window.hdr_output_requested = true
 		window.output_max_linear_value_changed.connect(_apply_hdr)
 		_apply_hdr.call_deferred(window.get_output_max_linear_value())
+	_contact_effect = ContactShadowEffect.new()
 	_cloud_effect = WeatherCloudEffect.new()
 	_mist_effect = WeatherMistEffect.new()
 	var compositor := Compositor.new()
-	compositor.compositor_effects = [_cloud_effect, _mist_effect]
+	compositor.compositor_effects = [_contact_effect, _cloud_effect, _mist_effect]
 	world_environment.compositor = compositor
 	RenderingServer.global_shader_parameter_set(
 		"weather_cloud_reflection", _cloud_effect.reflection_texture
@@ -850,7 +844,16 @@ static func apply_shadow_quality(sun: DirectionalLight3D, quality: int) -> void:
 	sun.set("directional_shadow_blend_splits", splits == 4)
 	RenderingServer.directional_soft_shadow_filter_set_quality(
 		RenderingServer.SHADOW_QUALITY_HARD if low
-		else ProjectSettings.get_setting("rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality"))
+		else soft_shadow_filter_quality(GameSettings.draws_motion_vectors((Engine.get_main_loop() as SceneTree).root)))
+
+## The filter behind soft sun shadows. Godot turns the filter's sample pattern every frame, so a
+## temporal upscaler averages the medium filter's samples into the shadow the project's filter
+## draws, for half the cost. Without one a thin trunk's shadow breaks into dots at medium. The low
+## filter is no option even then: its few blocker samples miss the trunk, whose shadow fades away.
+static func soft_shadow_filter_quality(temporal: bool) -> RenderingServer.ShadowQuality:
+	if temporal:
+		return RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM
+	return ProjectSettings.get_setting("rendering/lights_and_shadows/directional_shadow/soft_shadow_filter_quality")
 
 func _print_debug_if_requested(scene_root: Node) -> void:
 	if not is_lighting_debug_enabled():

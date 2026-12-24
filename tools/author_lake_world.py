@@ -8,8 +8,10 @@ in the east, and one main road in from the west. The tables of named places belo
 source: change one entry and run the script again. World X is east, Z is south, metres from the
 centre. The output is deterministic: the same numpy and scipy give the same bytes.
 
-The file is a `WorldDefinition` of format 8 (`rust/src/simulation/world_definition.rs`), which is
-the first with `world_starting_roads`. Needs numpy and scipy. `--preview FILE.npz` also writes the
+The trees of the open ground are placed one by one or grove by grove in `lake_world_plants.py`; the
+forests are areas here, which the game fills. The file is a `WorldDefinition` of format 9
+(`rust/src/simulation/world_definition.rs`), the first with `world_starting_plants`.
+Needs numpy and scipy. `--preview FILE.npz` also writes the
 grids, for drawing the map outside the game.
 """
 
@@ -25,8 +27,10 @@ from scipy import ndimage
 from scipy.interpolate import CubicSpline
 from scipy.spatial import cKDTree
 
+from lake_world_plants import plants
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
-FORMAT_VERSION = 8
+FORMAT_VERSION = 9
 SIDE = 2048.0
 CELL = 4.0
 CHUNK_M = 512.0
@@ -80,20 +84,21 @@ ROCKY_POINTS = [(400, 500, 60), (606, 190, 48), (690, 480, 40), (212, 512, 36), 
 
 # Ground: (place, x, z, length, width, bearing from north, height).
 HILLS = [
-    ("north-west hill", -740, -740, 560, 320, 155, 19),
-    ("hill over the town", -400, -590, 430, 260, 150, 17),
-    ("north hill", 150, -800, 520, 300, 158, 21),
-    ("north-east hill", 440, -400, 400, 230, 150, 11),
-    ("far north-east hill", 860, -760, 480, 300, 155, 19),
-    ("birch hill", -640, 560, 420, 250, 152, 11),
-    ("south hill", -250, 860, 340, 200, 150, 9),
-    ("south-east hill", 480, 860, 420, 220, 150, 9),
+    ("north-west hill", -740, -740, 560, 340, 155, 31),
+    ("hill over the town", -400, -590, 440, 290, 150, 27),
+    ("north hill", 150, -800, 540, 330, 158, 34),
+    ("north-east hill", 440, -400, 400, 250, 150, 17),
+    ("far north-east hill", 860, -760, 480, 320, 155, 30),
+    ("birch hill", -640, 560, 440, 290, 152, 18),
+    ("south hill", -250, 860, 360, 230, 150, 14),
+    ("south-east hill", 480, 860, 420, 240, 150, 14),
     ("town rise", -120, 20, 620, 480, 100, 3.2),
+    ("island", 500, 330, 74, 44, 100, 3.6),
     ("bridge west bank", 2, -300, 90, 64, 160, 1.8),
     ("bridge east bank", 92, -278, 90, 64, 160, 2.2),
 ]
 # 7. The granite knoll, with its lookout top, and a lower shoulder by the lake.
-KNOLLS = [("lookout", 800, -130, 420, 300, 160, 29), ("shoulder", 905, 130, 230, 170, 150, 11)]
+KNOLLS = [("lookout", 800, -130, 420, 310, 160, 38), ("shoulder", 905, 130, 230, 170, 150, 14)]
 LOOKOUT = [("lookout top", [(818, -146), (778, -112)], 27),
            ("open rock face towards the lake", [(778, -112), (738, -62)], 15)]
 # 8. The ground rises this much over the last stretch to the map's edge, away from road and rivers.
@@ -117,36 +122,13 @@ WOODS = [
     ("west edge, north", [(-1060, -330), (-1050, -40)], 90),
     ("west edge, south", [(-1060, 520), (-1040, 860)], 100),
     ("wood in the north field", [(-560, -120), (-470, -80)], 34),
-    ("wood in the west field", [(-520, 20), (-440, 40)], 24),
     ("wood in the south field", [(-250, 430), (-120, 470), (-60, 540)], 48),
 ]
-# Birch, aspen and grey alder.
+# Birch, aspen and grey alder in stands large enough for a forest floor.
 LEAFY = [
     ("birch hill", [(-690, 640), (-590, 470)], 100),
     ("birch hill's foot by the road", [(-640, 340), (-560, 330)], 34),
     ("south field", [(-300, 830), (-210, 740)], 62),
-    ("town grove, north-west", [(-225, -66), (-186, -94)], 24),
-    ("town grove, north", [(24, -88), (52, -66)], 21),
-    ("town grove by the road", [(-176, 136), (-160, 130)], 15),
-    ("town grove, east slope", [(64, 62), (74, 78)], 14),
-    ("town grove, south slope", [(-104, 236), (-78, 250)], 18),
-    ("copse between the fields", [(-345, -176), (-280, -204)], 24),
-    ("copse by the west field", [(-706, 44), (-664, 6)], 22),
-    ("copse by the road", [(-424, 206), (-404, 212)], 15),
-    ("copse on the east bank", [(196, -214), (238, -182)], 24),
-    ("behind the beach, north", [(74, 206), (48, 236)], 15),
-    ("behind the beach, middle", [(22, 322), (20, 350)], 12),
-    ("behind the beach, south", [(38, 412), (62, 452)], 17),
-]
-# 5. Alder and willow along the river, in runs; the gaps are the bridge and the open bend.
-RIVER_TREES = [
-    ("upper river, west", [(-232, -900), (-172, -790), (-232, -650), (-158, -486)], 15),
-    ("upper river, east", [(-172, -900), (-122, -790), (-172, -640), (-150, -590)], 15),
-    ("above the bridge, west", [(-52, -396), (-22, -352)], 11),
-    ("above the bridge, east", [(14, -396), (38, -352)], 10),
-    ("below the bridge, east", [(94, -206), (140, -138), (196, -96), (232, 10)], 13),
-    ("below the bridge, west", [(44, -200), (62, -160)], 9),
-    ("river mouth, west", [(176, 40), (214, 98), (252, 134)], 12),
 ]
 # Open ground cut out of the forest: clearings, and the links between them.
 OPEN = [
@@ -301,7 +283,6 @@ def build():
     opened = np.maximum(reach(OPEN, .6 * wander), ROAD_STRIP + 5 * noise(17, 60) - road_d)
     woods = np.minimum(woods, -opened)
     leafy = np.minimum(leafy, road_d - ROAD_STRIP)
-    alders = np.minimum(reach(RIVER_TREES, 3 * fine), shore - 3)
 
     biome = np.full(X.shape, MEADOW, np.uint8)
     forest = woods > 0
@@ -309,10 +290,11 @@ def build():
     # Birch and alder also in stretches of the forest edge and along the lake's shore.
     broad = ((woods < 38) & (noise(18, 170) > .3)) | ((shore < 45) & (noise(19, 150) > -.35))
     biome[forest & broad] = HERB
-    biome[(leafy > 0) | (alders > 0)] = HERB
+    biome[leafy > 0] = HERB
     biome[knoll + .11 * noise(22, 65) > .52] = ROCKY
     biome[reach(LOOKOUT, 26 * noise(25, 44)) > 0] = MEADOW | ROCK_ADD
     biome[(island < 0) & (shore > 0)] = ROCKY | PAINTED
+    biome[island + 5 * noise(9, 91) < -9] = MESIC | PAINTED  # soil on its back, for its pines
     biome[(point > .45) & (shore > 0) & (shore < 26) & forest] = ROCKY | PAINTED
     mire = (pond < 34 + 13 * noise(23, 70)) & (pond > 0)
     biome[mire] = OPEN_MIRE
@@ -336,6 +318,28 @@ def road_points():
     line = spline(ROAD, step=20.0)
     line[-1] = ROAD[-1]
     return [(round(float(x), 2), round(float(z), 2)) for x, z in line]
+
+
+def starting_plants(world):
+    """The plants of `lake_world_plants.py`, clear of this world's water, road, steeps and rock."""
+    # Metres to the nearest wet sample, less the sample the water's edge may lie beyond it.
+    shore = (ndimage.distance_transform_edt(world["biome"] != WATER) - 1) * CELL
+
+    def dry(x, z):
+        return ndimage.map_coordinates(shore, [[(z + SIDE / 2) / CELL], [(x + SIDE / 2) / CELL]], order=1)[0]
+
+    def rise(x, z, reach):
+        """The most the ground differs from the point's own height within `reach`."""
+        near = np.arange(-reach, reach + .1, reach / 3)
+        row = (z + SIDE / 2 + near[:, None] + 0 * near) / CELL
+        col = (x + SIDE / 2 + near + 0 * near[:, None]) / CELL
+        heights = ndimage.map_coordinates(world["height"], [row, col], order=1)
+        return np.abs(heights - heights[3, 3]).max()
+
+    def rocky(x, z):
+        return world["biome"][round((z + SIDE / 2) / CELL), round((x + SIDE / 2) / CELL)] & 0x0f == ROCKY
+
+    return plants(dry, rise, rocky, spline(ROAD))
 
 
 def report(world):
@@ -396,6 +400,10 @@ CREATE TABLE world_starting_roads(
     road INTEGER NOT NULL, point INTEGER NOT NULL, world_x REAL NOT NULL, world_z REAL NOT NULL,
     fwd_lanes INTEGER NOT NULL, bkw_lanes INTEGER NOT NULL, PRIMARY KEY(road, point)
 );
+CREATE TABLE world_starting_plants(
+    world_x REAL NOT NULL, world_z REAL NOT NULL, yaw REAL NOT NULL, scale REAL NOT NULL,
+    species INTEGER NOT NULL, variant INTEGER NOT NULL
+);
 """
 
 
@@ -417,6 +425,7 @@ def write(path, world):
     db.executemany("INSERT INTO world_open_water_fills VALUES (?,?,?)", world["open_fills"])
     db.executemany("INSERT INTO world_starting_roads VALUES (0,?,?,?,1,1)",
                    [(i, x, z) for i, (x, z) in enumerate(road_points())])
+    db.executemany("INSERT INTO world_starting_plants VALUES (?,?,?,?,?,?)", starting_plants(world))
     db.commit()
     db.execute("VACUUM")
     db.close()

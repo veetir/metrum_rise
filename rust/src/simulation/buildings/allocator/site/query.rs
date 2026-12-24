@@ -435,6 +435,13 @@ impl RampOverrides for CapturedRamps {
 }
 
 impl BuildingSiteTerrainSnapshot {
+    /// The footprint and pad height of every captured site.
+    pub(crate) fn for_each_pad(&self, pad: &mut impl FnMut(&[Vector2], f32)) {
+        for site in &self.sites {
+            pad(&site.footprint_world, site.support_height_m);
+        }
+    }
+
     /// Pushes to `out` the captured sites of `snapshots` that a graded terrain site query of
     /// `rect` reads (`TERRAIN-07-E`, the road tool's preview): the allocator's own test
     /// ([`SiteRectQuery`]) at each snapshot's captured radius, a site captured by several

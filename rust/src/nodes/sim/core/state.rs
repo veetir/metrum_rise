@@ -291,6 +291,8 @@ pub struct SimCore {
     /// The loaded world definition's starting roads (`TERRAIN-99`), which a new game lays and the
     /// world editor writes back; not saved in a game.
     pub(crate) world_starting_roads: Vec<StartingRoad>,
+    /// Plants a new game on the loaded world starts with.
+    pub(crate) world_starting_plants: Vec<crate::simulation::vegetation::edits::AuthoredPlant>,
     /// Authored natural-resource deposit layers when editing or playing from a `WorldDefinition`.
     pub(crate) resource_deposits: ResourceDepositSystem,
     /// Authored biome classes from the world definition (`VEG-53`); what a world-definition
@@ -516,6 +518,7 @@ impl SimCore {
             world_lake_fills: Vec::new(),
             world_open_water_fills: Vec::new(),
             world_starting_roads: Vec::new(),
+            world_starting_plants: Vec::new(),
             resource_deposits: ResourceDepositSystem::from_world_config(&config),
             authored_biomes: AuthoredBiomes::from_world_config(&config),
             biome_map: Arc::new(BiomeMap::from_world_config(&config)),

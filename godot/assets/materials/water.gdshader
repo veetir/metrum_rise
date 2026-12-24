@@ -39,7 +39,7 @@ global uniform vec4 scene_sun_color : source_color;
 global uniform vec4 scene_sky_color : source_color;
 // The clear sky as the sky shader draws it (`_apply_water_sky` in scene_lighting.gd).
 global uniform sampler2D scene_sky_view : filter_linear, repeat_disable;
-// x: solar slice. y: saturation. z: haze. w: share of the sunset correction, 0 by day and night.
+// x: solar slice. y: saturation. z: haze. w: share of the low sun's correction, 0 by day and night.
 global uniform vec4 scene_sky_state;
 // xyz: gain. w: share of the visible sky the radiance map keeps.
 global uniform vec4 scene_sky_gain;
@@ -958,9 +958,9 @@ void fragment() {
 			vec3 clear_sky = sky_atmosphere(scene_sky_view, reflected_world, weather_sun.xyz,
 				scene_sky_state.x, scene_sky_gain.xyz, scene_sky_state.y, scene_sky_state.z,
 				scene_sky_twilight);
-			RADIANCE = vec4(water_day_sky(clear_sky, scene_water_sky_grey.x),
-				scene_water_sky_grey.y);
-			EMISSION += clear_sky * scene_sky_state.w * max(fresnel_mix - engine, 0.0)
+			vec3 day_sky = water_day_sky(clear_sky, scene_water_sky_grey.x);
+			RADIANCE = vec4(day_sky, scene_water_sky_grey.y);
+			EMISSION += mix(clear_sky, day_sky, scene_water_sky_grey.y) * scene_sky_state.w * max(fresnel_mix - engine, 0.0)
 				* (1.0 - reflection_weight) * (1.0 - reflected_cloud.a);
 		}
 		// Near the horizon the reflected disk remains bright even as the

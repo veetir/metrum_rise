@@ -425,6 +425,7 @@ void fragment() {
 	float blade_id = 0.0;
 	float relative_tip = 0.0;
 	vec2 head = vec2(0.0);
+	vec2 on_head = vec2(0.0);
 	for (float k = -1.0; k <= 1.0; k += 1.0) {
 		float slot = floor(slot_x) + k;
 		vec2 h = hash22(vec2(slot + card_blade.y * 17.0, slot_w * 3.0 + card_blade.y));
@@ -457,6 +458,7 @@ void fragment() {
 			blade_id = h.x;
 			relative_tip = t;
 			head = vec2(spike, bloom);
+			on_head = vec2((slot_x - centre) / 0.72, petal);
 		}
 	}
 	if (cover <= 0.0) {
@@ -476,11 +478,19 @@ void fragment() {
 	color = mix(color, dry, (0.05 + 0.2 * blade_tone) * blade_height * (1.0 - field_cover) * blade_near);
 	color = mix(color, vec3(0.45, 0.35, 0.19), meadow * blade_near * head.x);
 	// Buttercup and dandelion yellow, or the white of cow parsley and oxeye, one kind a card.
-	vec3 petals = lawn_flowers > 0.0 || fract(card_blade.y * 7.31) < 0.42
+	bool yellow = lawn_flowers > 0.0 || fract(card_blade.y * 7.31) < 0.42;
+	float from_eye = length(on_head);
+	// Up close a white head is a ring of petals, not a disc.
+	if (!yellow && head.y > 0.0 && slot_w <= 1.0
+			&& from_eye > 0.70 + 0.34 * abs(cos(atan(on_head.y, on_head.x) * 5.5 + blade_id * 40.0))) {
+		discard;
+	}
+	vec3 petals = yellow
 		? vec3(0.74, 0.55, 0.08) : vec3(0.84, 0.82, 0.70);
 	color = mix(color, petals, max(meadow, lawn_flowers) * blade_near * min(1.0, head.y * 3.0));
 	// The yellow eye of a daisy.
-	color = mix(color, vec3(0.62, 0.46, 0.08), meadow * blade_near * smoothstep(0.90, 0.97, head.y));
+	color = mix(color, vec3(0.62, 0.46, 0.08), meadow * blade_near * step(0.001, head.y)
+		* (1.0 - smoothstep(0.30, 0.40, from_eye)));
 	// From the sward's shade at the base, the ground's own value under the blades, to a light tip,
 	// toned by the patch; a blade that has shrunk with distance is the ground's mean colour.
 	color *= mix(1.0, mix(GRASS_TURF_SHADE, BLADE_TIP_VALUE, blade_height) * mix(0.96, 1.04, blade_tone),

@@ -173,14 +173,32 @@ The three left are the first frames after the test moves the camera across the m
 
 ## Contact shadow (RENDER-95)
 
-Where things meet, a wall on its yard or a rock on the forest floor, the engine's SSAO darkens the
-ambient and `SSAO_LIGHT_AFFECT` of the direct light (`SSAO_*` in `scene_lighting.gd`, 2026-12-22).
-The terrain, grass and site ground used to emit their ambient floor, which SSAO cannot reach. They
-now hand the same amount to the engine as `IRRADIANCE`: stills with SSAO off match the emitted
-floor. Intensity was chosen from paired stills of a street, a forest floor and a lake: 1.6 was
-invisible, 3 faint, 6 drew a halo round pale walls. The water's mirror keeps SSAO off. It costs
-about 1.8 ms of a 30.5-30.9 ms frame on an M2 Pro, fullscreen at half render scale; its lowest
-quality saved only 0.14 ms of that.
+Where things meet, a wall on its yard or a rock on the forest floor, their surroundings shut off
+part of the sky. `contact_shadow_effect.gd` darkens that in the opaque frame, before the sky and the
+water, in four compute passes (`contact_shadow.glsl`) from the depth buffer alone: distances at half
+the size, 12 taps within `REACH_M`, a depth-aware 4 x 4 softening, and a depth-aware laying over the
+full frame. It fades out over 50 to 300 m. The water's mirror and an orthographic camera draw none.
+
+It stands in for the engine's SSAO, whose picture (radius 3 m, intensity 4.5, power 1.5, 0.30 of the
+direct light) was chosen from paired stills of a street, a forest floor and a lake on 2026-12-22.
+SSAO makes the engine draw a buffer of normals along with the depth, and that alone was 2.2-2.6 ms
+of its cost: its lowest quality saved 0.14 ms, a compositor effect that only asked for the normals
+cost as much. M2 Pro, player settings, fullscreen at half render scale, 2026-12-24:
+
+| Camera | Engine's SSAO | This one |
+|---|---|---|
+| Tunnel street, 14:00 / 20:30 / 0:00 | 2.9 / 3.0 / 2.9 ms | 0.5 / 0.4 / 0.5 ms |
+| Forest road, 14:00 / 20:30 / 0:00 | 2.6 / 2.4 / 2.7 ms | 0.4 / 0.4 / 0.3 ms |
+
+What differs from SSAO: it cannot tell the sun's light from the ambient, so the share a pixel takes
+goes by the brightness about it, softened with the shadow so that a
+pavement's bright grains do not stand out (`DARK_SHARE`, `BRIGHT_SHARE`), and faces that do not look up take
+`STEEP_SHARE` of it. The foot of a wall or a hedge and a car's lower body therefore darken a little
+less, and a lamp's light at night a little more. The shares were fitted to stills of the engine's at three
+places in Kuopio and three hours.
+
+The terrain, grass and site ground hand their ambient floor to the engine as `IRRADIANCE`; they used
+to emit it, which SSAO could not reach.
 
 ## Shadow fill — RENDER-86
 
@@ -1795,6 +1813,14 @@ positions from 06:30 to 17:30, the trunk's shadow runs whole from its root to it
 Quality `3` costs half as much but still breaks the trunk shadow midway. The low shadow setting
 keeps its hard filter and is unaffected.
 
+Those pictures were taken at native resolution. The filter turns its samples every frame, so under a
+temporal upscaler (`Render scale` below Native) the frames average out and quality `3` draws the
+trunk's shadow whole, a trace lighter than `4`; `SceneLighting.soft_shadow_filter_quality` picks it
+there. At 50% on the M2 Pro in the Kuopio save, driving view, it saves `0.9` to `1.1 ms` of a
+`27 ms` frame at 14:00 and `1.6` to `2.8 ms` of `29` to `30 ms` at 20:30, when low sun makes the
+penumbra search wide. Quality `2` saves more, but its shadow of a pine trunk nearly disappears even
+with the upscaler.
+
 Cost, as the p50 frame time of the matched idle benchmark: 120 frames at 1600x900, 13:00, clear
 weather, on the M2 Pro, against the branch head in a separate worktree, with runs alternated:
 
@@ -2685,6 +2711,43 @@ from 2 km up (they were from 4 km), and the narrowest ponds break up a little at
 
 The slowest view left is a tilted one just below the switch (2.2 km away, 1.5 km up): 28 ms by day,
 32 ms at night.
+
+### What a hill hides (2026-12-24, `RENDER-112`)
+
+From a car most of the map lies behind the nearest rises, yet everything in the frustum was drawn. Over 63
+places on Kuopio's roads the terrain alone hides 65 % of the ground between 1 and 2 km and 86 % between 2 and
+4 km, and of the trees 37 % and 71 %. A lake behind a hill still cost the copies of the screen and the depth
+its shader reads.
+
+- **The blockers** (`stream/horizon.rs`, `Occluders`): one height a 32 m cell, the lowest of its samples. The
+  coarsest ground drawn near enough to block a view has the same lattice, so no drawn triangle dips under its
+  cell. Around a road's or a pad's vertex the cells are lowered to it, rising by half the gap to it, for two
+  cells: a cutting and a bore hide nothing, though the source heights still hold the hill. A background job
+  (`simulation_node/async_horizon.rs`) builds them again from the published surface when that moved.
+- **The horizon** (`Horizon`): along 1,024 directions the steepest slope of the ground up to each distance, a
+  metre lower than it is. It is looked again after 2 m of camera travel or half a metre of height.
+- **What it hides**: a patch 450 m or farther away whose box lies wholly below the horizon. Its ground, graded
+  cells and water draw nothing (the hold of `TERRAIN-58`), nor does its backdrop cell; a vegetation patch hides
+  its instances that cast no shadow. Casters stay, because at a low sun a hidden tree's shadow can reach ground
+  in sight, and so do the mirror's instances. A shown patch has to lie a metre deeper before it goes.
+- `StreamNode.set_horizon_culling(false)` draws all of it, for a comparison; `in_view_hidden` counts the patches
+  hidden in the frustum.
+
+M2 Pro, player settings, fullscreen, from the car: 0.85 to 0.92 ms less a frame in a town street (253 draws, 0.32 M
+triangles) and 1.55 to 1.75 ms on a forest road (340 draws, 0.56 M), at midday and at sunset alike. A look takes
+0.55 ms of one frame's CPU. At eleven places along the roads, the hilltops among them, the picture with it differs
+from the one without by no more than two pictures without it do (swaying trees).
+
+### Depth written by a shader (2026-12-24, `RENDER-113`)
+
+A shader that writes `DEPTH` gives up the early depth test: each of its pixels is shaded in full before the GPU
+learns that something hides it. Nothing drawn in the open world should write it without need.
+
+- **Concrete** (`concrete.gdshader`) wrote its depth a hair behind the deck edges it meets. Kuopio's eleven road
+  tunnels, one 2.7 km long, are lined with it, so their walls were shaded under the ground from every road. The
+  offset is now in `vertex()`, 2 mm a metre of distance: the old one, constant in the depth buffer, set concrete
+  back 0.2 m at 10 m but 25 m at 100 m. It saves 1.0 to 1.6 ms a frame wherever measured (M2 Pro, player settings,
+  fullscreen, from the car, midday and sunset), and bridges look the same at 5 to 80 m.
 
 ### The lake mirror stops with height (2026-12-23, `RENDER-102`)
 
@@ -26129,6 +26192,11 @@ under a closed deck. After a jump in time the reflected clouds keep the old ligh
 for some seconds, because the panorama refreshes a quarter of its texels a frame into a long
 history; a clock that runs shows none of it.
 
+From about 18:00 to 20:30 in June the palette dims the sky up to 2.6 times (`Sample.golden`) while
+the tone curve still draws it bright, so the lake was near black under a blue sky. The top-up runs
+through those hours too, at `WATER_LOW_SUN_SHARE` of its weight, which holds the mirror at its midday
+strength (2026-12-24).
+
 By day the water does not take the clear sky from that map at all. The drawn sky pales as the tone
 curve brightens it, but the few per cent a lake mirrors stay dark and kept the full blue, so lakes
 were ultramarine. `water_day_sky` (`sky_atmosphere.gdshaderinc`) gives the engine a sky that has
@@ -29157,12 +29225,13 @@ Deterministic non-goals of this refactor:
 - no automatic hydrology extraction from hydrography vectors or rasters
 - no full river-channel authoring tool yet
 
-### Starting roads and the lakeside map (`TERRAIN-99`)
+### Starting roads, starting plants and the lakeside map (`TERRAIN-99`)
 
 - World format 8 adds `world_starting_roads` (`road`, `point`, `world_x`, `world_z`, `fwd_lanes`,
   `bkw_lanes`; one row a point, at least two points a road, at most the road tool's lanes each
-  way). Formats 1 to 7 still load and have none; a game before format 8 refuses a format-8 world
-  as newer. The city save format is unchanged: a laid road is saved as any road.
+  way). Formats 1 to 7 still load and have none; an older game
+  refuses a newer world's format. The city save format is unchanged: a laid road is saved as any
+  road.
 - `SimulationNode::start_new_game` lays them after the land, water and biomes
   (`SimCore::lay_starting_roads_internal`): each is committed as a road tool stroke that follows
   the ground, and an end within the border threshold of the world's edge becomes a border
@@ -29177,9 +29246,19 @@ Deterministic non-goals of this refactor:
   ground near the centre, a river in from the north and out to the south-east at the lake's level,
   low forested hills with clearings in the north, a pond at its own level, a granite knoll in the
   east, and a two-lane road in from the west edge.
-- A world file holds biome classes, not single plants: the lone trees of the open ground come from
-  the generator's even scatter on `Meadow` and `Lawn`, and reeds and lilies from the shape of the
-  shore. Hand-placed trees exist only as a city's `VegetationEdits`.
+- World format 9 adds `world_starting_plants` (`world_x`, `world_z`, `yaw`, `scale`, `species`,
+  `variant`, as `AuthoredPlant` holds them): the map's hand-placed trees, bushes and boulders. A new
+  game plants them after the roads (`lay_starting_plants`) as ordinary `VegetationEdits`, so the
+  city save format is unchanged and the bulldozer takes them as any plant. In a world that has any,
+  the generator's lone trees on `Meadow` are left out (as removals in the same edits), whatever
+  forest density the player picks; the young growth at a forest's edge stays, and forests are still
+  the generator's, except that a generated tree in a hand-placed one's way gives way to it. A plant
+  without a free site is left out and named in the debug log. The world
+  editor keeps the plants but has no tool for them.
+- The lakeside map's plants are in tables in `tools/lake_world_plants.py`: groves on grass, alder
+  clumps along the river, birches by the road, trees that stand alone, field stones with rowan and
+  juniper, shore boulders, the island, and lupines on the road's verges. The script keeps the game's clearances, so none is left
+  out. Reeds and lilies come from the shape of the shore.
 
 ### 4. Gameplay `New Game` Now Loads A Selected `WorldDefinition`
 
