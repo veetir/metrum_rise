@@ -182,9 +182,8 @@ impl SimulationNode {
     /// `worker_capacity`, compact business summary fields, `budget_distress`,
     /// `economy_broken`, `broken`, `pending_redevelopment`, `rezone_grace_days`,
     /// `economy_profile`, `center_x`, `center_z`, residential/farm household aggregates,
-    /// extractor reserve fields, `footprint` (the building's outline as world points just above
-    /// its base, the bulldoze highlight's), and `inventory` (Array of `{name, amount}`
-    /// Dictionaries).
+    /// extractor reserve fields, `land` (the polygon of its parcel or lot, and that of its field
+    /// or pit), and `inventory` (Array of `{name, amount}` Dictionaries).
     #[func]
     pub fn get_building_info_at(&self, world_x: f32, world_z: f32) -> VarDictionary {
         use crate::simulation::economy::definitions::EconomyProfileRuntimeKind;
@@ -194,6 +193,7 @@ impl SimulationNode {
             REPLENISHMENT_STABLE, REPLENISHMENT_WAITING_FOR_SHOPPER, building_inventory_fill_ratio,
             building_operation_factors,
         };
+        use crate::simulation::buildings::allocator::LandKind;
         use crate::simulation::work_area::profile_kind_uses_explicit_work_area;
         use crate::simulation::zoning::ZoneType;
 
@@ -270,17 +270,22 @@ impl SimulationNode {
             dict.set("dock_drives", PackedStringArray::from_iter(drives.iter().map(|s| GString::from(s.as_str()))));
         }
         dict.set("building_id", best_idx as i64);
-        // The outline the inspector rings, at the bulldoze highlight's height.
-        if let Some(site) = core.allocator.building_sites.get(best_idx) {
-            let y =
-                site.support_height_m + crate::nodes::sim::editing::BULLDOZE_HIGHLIGHT_Y_OFFSET_M;
-            let footprint = PackedVector3Array::from_iter(
-                site.footprint_world
-                    .iter()
-                    .map(|p| Vector3::new(p.x, y, p.y)),
-            );
-            dict.set("footprint", footprint);
+        // The land it holds, which the inspector lights.
+        let mut land = core.allocator.land_of(best_idx, cell_m);
+        if let LandKind::Built(id) = b.parcel_id.kind()
+            && let Some(parcel) = core.parcels.built().get(id)
+        {
+            land.push(parcel.polygon.clone());
         }
+        dict.set(
+            "land",
+            VarArray::from_iter(land.iter().map(|polygon| {
+                PackedVector2Array::from_iter(polygon.iter().map(|&[x, z]| {
+                    Vector2::new((x as f64 / 1000.0) as f32, (z as f64 / 1000.0) as f32)
+                }))
+                .to_variant()
+            })),
+        );
         let asset_display_name = core
             .allocator
             .registry

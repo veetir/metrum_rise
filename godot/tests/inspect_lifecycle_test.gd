@@ -142,15 +142,15 @@ func _run() -> void:
 		window.unfocusable = true
 		building.add_child(window)
 		building._open_windows["fixture"] = {"window": window}
-		building._halo.show_footprint(PackedVector3Array([Vector3(0, 0, 0), Vector3(10, 0, 0), Vector3(10, 0, 10), Vector3(0, 0, 10)]), Color.RED)
-		_expect(building._halo.visible and building._halo.mesh != null, "the inspected building is ringed")
+		building._land_light.show_land([PackedVector2Array([Vector2(0, 0), Vector2(10, 0), Vector2(10, 10), Vector2(0, 10)])])
+		_expect(building._land_light.visible, "the inspected building's land is lit")
 		if action == "escape":
 			_key(KEY_ESCAPE)
 		elif action == "ground":
 			tool._unhandled_input(click)
 		else:
 			_key(KEY_V)
-		_expect(not building.is_inspecting() and not building._halo.visible, action + " closes the building inspector and its ring")
+		_expect(not building.is_inspecting() and not building._land_light.visible, action + " closes the building inspector and its light")
 	tool.active = false
 	scene.free()
 	quit(_failures)

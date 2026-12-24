@@ -16,14 +16,13 @@
 ## loading bays). A row that needs the player is yellow. A fact the info does not carry is left
 ## out, and the rarer figures (power cost and imports, rejected parking places) are tooltips.
 ##
-## The inspected building is ringed on the map in the zone's accent (`footprint_halo.gd`, from
-## the info's `footprint`) until its card closes.
+## The inspected building and its land keep their light while all around them darkens
+## (`land_light.gd`), until its card closes.
 extends Node
 
 const UIStyle = preload("res://scripts/ui/ui_style.gd")
 const Card = preload("res://scripts/ui/building_card.gd")
-const Accents = preload("res://scripts/ui/inspector_card.gd")
-const FootprintHalo = preload("res://scripts/renderers/footprint_halo.gd")
+const LandLight = preload("res://scripts/renderers/land_light.gd")
 const SceneLighting = preload("res://scripts/core/scene_lighting.gd")
 
 ## The window's width at UI scale 1, the shadow's margin included; the height follows the content.
@@ -38,16 +37,16 @@ const INPUT_LOW_DAYS := 1.0
 
 var _open_windows: Dictionary = {}
 var _last_observed_hour: int = -1
-var _halo := FootprintHalo.new()
+var _land_light := LandLight.new()
 
 func _ready() -> void:
-	add_child(_halo)
+	add_child(_land_light)
 
 # The halo becomes a child only in _ready; an inspector freed without entering the tree (a test
 # building one bare) would leak it with its mesh and material.
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_PREDELETE and is_instance_valid(_halo) and _halo.get_parent() == null:
-		_halo.free()
+	if what == NOTIFICATION_PREDELETE and is_instance_valid(_land_light) and _land_light.get_parent() == null:
+		_land_light.free()
 
 func _process(_delta: float) -> void:
 	if _open_windows.is_empty() or simulation_node == null:
@@ -175,7 +174,7 @@ func _close_entry(key: String) -> void:
 		return
 
 	_open_windows.erase(key)
-	_halo.hide_halo()
+	_land_light.hide_land()
 	var window: Window = entry["window"]
 	if is_instance_valid(window):
 		window.queue_free()
@@ -208,7 +207,7 @@ func _populate(entry: Dictionary, info: Dictionary) -> void:
 	entry["info"] = info
 	var stats_body: VBoxContainer = entry["stats_body"]
 	var zone := str(info.get("zone_type", ""))
-	_halo.show_footprint(info.get("footprint", PackedVector3Array()), Accents.ACCENTS.get(zone, UIStyle.HUD_ACCENT))
+	_land_light.show_land(info.get("land", []))
 	(entry["title_label"] as Label).text = _display_name(info)
 	var look := Card.look_for(zone, SceneLighting.current_sun_elevation_deg < NIGHT_SUN_DEG)
 	var parts: Dictionary = entry.get("parts", {})
