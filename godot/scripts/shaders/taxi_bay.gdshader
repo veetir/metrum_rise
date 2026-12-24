@@ -12,11 +12,17 @@ uniform sampler2D screen_texture : hint_screen_texture, filter_nearest;
 uniform vec3 colour : source_color = vec3(1.0);
 // Half the stretch's width and length, metres. In the box's space x points to the kerb and -z ahead.
 uniform vec2 half_m = vec2(1.6, 4.5);
+// A chequered finish line across the lane, white and black.
+uniform bool finish = false;
 
 // The light over the surface's own, and the least it gives in the dark.
 const float GAIN = 2.6;
 const float NIGHT = 0.06;
 const float REACH_UP_M = 0.35;
+// The finish line's checks, across the lane and along it: long, as a driver sees them flattened.
+const vec2 CHECK_M = vec2(0.5, 1.1);
+const float ROWS = 3.0;
+const float FINISH_GAIN = 1.5;
 
 varying flat mat4 to_bay;
 
@@ -40,5 +46,18 @@ void fragment() {
 	glow *= 1.0 - smoothstep(REACH_UP_M * 0.6, REACH_UP_M, abs(at.y));
 	vec3 under = texture(screen_texture, SCREEN_UV).rgb;
 	float bright = dot(under, vec3(0.2126, 0.7152, 0.0722));
-	ALBEDO = mix(under, colour * max(bright * GAIN, NIGHT), clamp(glow, 0.0, 0.95));
+	float gain = finish ? FINISH_GAIN : 1.0;
+	ALBEDO = mix(under, colour * max(bright * GAIN, NIGHT) * gain, clamp(glow * gain, 0.0, 0.95));
+	if (finish) {
+		// A pixel's size on the ground, wider along the view; past a square's size the checks go grey.
+		float pixel = length(view.xyz / view.w) * 2.0 / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
+		vec2 soft = vec2(pixel, pixel * 4.0) / CHECK_M;
+		vec2 square = vec2(at.x + half_m.x, at.z) / CHECK_M;
+		vec2 wave = clamp((abs(fract(square * 0.5) - 0.5) - 0.25) * 2.0 / max(soft, vec2(0.001)), -0.5, 0.5) * 2.0;
+		float check = 0.5 + 0.5 * wave.x * wave.y;
+		vec2 inside = clamp((vec2(half_m.x, ROWS * 0.5 * CHECK_M.y) - abs(at.xz)) / (soft * CHECK_M) + 0.5, 0.0, 1.0);
+		float line_on = inside.x * inside.y * (1.0 - smoothstep(REACH_UP_M * 0.6, REACH_UP_M, abs(at.y)));
+		vec3 white = vec3(max(bright * 4.5, 0.22));
+		ALBEDO = mix(ALBEDO, mix(under * 0.12, white, check), line_on * 0.92);
+	}
 }

@@ -156,6 +156,7 @@ func _ready() -> void:
 	_path_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_path_mesh)
 	_goal_bay = _make_bay(UIStyle.HUD_ACCENT)
+	_goal_bay.material_override.set_shader_parameter("finish", true)
 	_goal_bay.visible = false
 
 

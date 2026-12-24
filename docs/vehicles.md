@@ -1590,7 +1590,8 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
   across, repeats over the world and holds when and which way a wheel last rolled; squares are cleared
   as they come into it. A plant over 30 m from the car costs one distance test.
 - **Lit kerbs** (`taxi_bay.gdshader`). The light at a stop finds its surface in the depth buffer, so it
-  lies on road, markings and kerb as they are and follows their slope.
+  lies on road, markings and kerb as they are and follows their slope. A destination also has a
+  chequered finish line across the lane, white and black.
 - **Braking.** Standing on the brake locks the tyres within a sixth of a second: they screech and leave
   rubber, the nose dives and the camera surges towards the car. It stops from 100 km/h in about
   1.8 seconds. A light brake only slows it. The
