@@ -40,6 +40,10 @@ const CAR_FALL_DB := 16.0
 const ECHO_FALL_DB := 6.0
 const NEAREST := 0.75
 const ECHO_SHOTS := 4
+# Wind and tyre noise are heard for minutes on end at speed: the wind's level, and what is left of
+# the road's roar there.
+const WIND := 0.3
+const FAST_ROLL := 0.6
 const GROUND_INTERVAL_S := 0.12
 # Milliseconds to a wall's echo on the left and the right; unequal, so they don't merge.
 const LEFT_ECHO_MS := 68.0
@@ -212,8 +216,8 @@ func follow(delta: float, car: Node3D, gears: DriveGears, obstacles: DriveObstac
 	for name: String in ["dirt", "grass", "forest"]:
 		# A slide tears up the soil under the grass and moss.
 		_bed(name, rough * (1.0 if name == _ground else (0.5 * skid if name == "dirt" else 0.0)), 0.85 + pace / 80.0)
-	_bed("roll", smoothstep(1.0, 35.0, pace) * paved, 0.75 + pace / 60.0)
-	_bed("wind", pow(clampf(pace / 50.0, 0.0, 1.0), 1.6), 0.7 + pace / 80.0)
+	_bed("roll", smoothstep(1.0, 35.0, pace) * lerpf(1.0, FAST_ROLL, smoothstep(15.0, 40.0, pace)) * paved, 0.75 + pace / 60.0)
+	_bed("wind", WIND * pow(clampf(pace / 50.0, 0.0, 1.0), 1.6), 0.7 + pace / 80.0)
 	_bed("scrape", _scrape, 0.8 + pace / 60.0)
 	_bed("turbo", 0.0 if truck else _boost * _boost, 0.45 + 0.65 * gears.rpm / gears.red_line)
 	_scrape = 0.0

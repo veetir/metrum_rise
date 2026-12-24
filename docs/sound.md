@@ -150,8 +150,9 @@ Drive mode ([`vehicles.md`](vehicles.md#drive-mode)) has its own sounds under `w
   (`car_on.3300`, `truck_off.1050`). The two nearest the gearbox's revs play together, bent to
   them, and the accelerator fades between pulling and rolling. A folder with another number adds
   another step.
-- **Tyres and wind.** `screech` follows the drift, `scrub` hard bends, braking and setting off,
-  `roll` the road, `scrape` a wall alongside, `wind` the speed.
+- **Tyres and wind.** `screech` follows the drift and locked tyres, `scrub` hard bends, braking and
+  setting off, `roll` the road, `scrape` a wall alongside, `wind` the speed. Wind and road are heard
+  for minutes on end, so both stay low at speed (`WIND`, `FAST_ROLL`).
 - **Ground.** Off the road the biome under the car picks the loop: `grass` in a meadow, `forest` on
   a forest floor, `dirt` elsewhere and under a slide.
 - **Turbo.** `turbo` rises with the boost, which builds up under power. `blow_off` lets it out:
