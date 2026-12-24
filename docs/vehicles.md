@@ -1643,6 +1643,8 @@ last, with its paints. It holds its height and hovers when the controls are let 
 - **Landing.** It sinks at up to 16 m/s, brakes by itself near the ground and settles at 0.7 m/s (34 m
   in 3.9 s, 150 m in 11 s), on any ground up to 16° and on flat roofs, not on a ridge, water or
   treetops. On the ground the rotor idles and is ready to lift off at once; it winds down after the player gets out, which only works on the ground.
+- **No landing.** Where it cannot stand, holding down says why in one plain line (`no_landing`): too
+  steep, too uneven, water or trees. Let go and the line goes.
 - **Solid things** are the car's, with roofs and treetops added. Hitting one is a bump that turns
   it away; nothing breaks.
 - **The model** is built by `tools/helicopter_model.py` in Blender, with nothing taken from elsewhere:

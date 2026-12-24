@@ -112,6 +112,7 @@ var _tilt_speed := Vector2.ZERO
 var _roof := INF
 var _floor := 0.0
 var _can_land := true
+var _why_not := ""
 var _slope := Vector2.ZERO
 var _time := 0.0
 var _spin := 0.0
@@ -179,6 +180,11 @@ func find_room() -> void:
 			if _contacts(at).is_empty() and at.y > _floor + 2.0:
 				break
 	_draw(0.0)
+
+
+## Why it stays in the air here though it is as low as it goes, one plain line; empty where it lands.
+func no_landing() -> String:
+	return "" if on_ground or _can_land or at.y > _floor + 0.5 else _why_not
 
 
 ## Whether it stands on a building.
@@ -374,6 +380,7 @@ func _feel() -> void:
 	var twist := absf(ends[0] + ends[3] - ends[1] - ends[2]) * 0.25
 	_floor = maxf(middle, middle + ridge - 0.1)
 	_can_land = _slope.length() < STEEPEST and maxf(ridge, twist) < MOST_RIDGE_M
+	_why_not = "" if _can_land else "Too steep to land" if _slope.length() >= STEEPEST else "Too uneven to land"
 	if not _can_land:
 		_slope = Vector2.ZERO
 		_floor = maxf(maxf(maxf(ends[0], ends[1]), maxf(ends[2], ends[3])), middle + ridge) + 0.3
@@ -381,11 +388,13 @@ func _feel() -> void:
 	if is_finite(water) and water + OVER_WATER_M > _floor and _floor < water + 0.1:
 		_floor = water + OVER_WATER_M
 		_can_land = false
+		_why_not = "Can't land on water"
 	for tree: DriveObstacles.Shape in obstacles.trees_round(here, TREE_REACH_M):
 		var top: float = tree.base_y + tree.tall - INTO_CROWNS_M
 		if top > _floor and at.y > top - 0.4:
 			_floor = top
 			_can_land = false
+			_why_not = "Can't land on trees"
 
 
 # The ground or roof at `point`, the nearest below the machine.

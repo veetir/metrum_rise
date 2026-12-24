@@ -13,6 +13,7 @@ var failures := 0
 
 
 class Ground extends Node:
+	var kind := "meadow"
 	var top := func(_at: Vector2) -> float: return 0.0
 	var water := func(_at: Vector2) -> float: return NAN
 	func get_world_surface_height(at: Vector2) -> float: return top.call(at)
@@ -20,6 +21,7 @@ class Ground extends Node:
 		return top.call(at) if top.call(at) <= from_y else NAN
 	func get_camera_water_surface_at(at: Vector2) -> float: return water.call(at)
 	func get_terrain_world_size() -> Vector2: return Vector2(1000.0, 1000.0)
+	func get_drive_ground(_at: Vector3) -> String: return kind
 	func get_vehicle_catalogue() -> Dictionary: return {"revision": 1, "looks": []}
 	func pick_building_at(_x: float, _z: float) -> Variant: return null
 
@@ -163,11 +165,13 @@ func _run() -> void:
 	_airborne(body)
 	_fly(body, 15.0, _order(0.0, 0.0, 0.0, -1.0))
 	expect(not body.on_ground and body.height < 1.0, "not on a bank")
+	expect(body.no_landing() == "Too steep to land", "it says why: %s" % body.no_landing())
 	for across: Vector2 in [Vector2.RIGHT, Vector2.UP, Vector2(0.7, 0.7)]:
 		ground.top = func(at: Vector2) -> float: return -0.4 * absf(at.dot(across))
 		_airborne(body)
 		_fly(body, 15.0, _order(0.0, 0.0, 0.0, -1.0))
 		expect(not body.on_ground and body.height < 1.0, "nor on a ridge along %s" % across.orthogonal())
+		expect(body.no_landing() == "Too uneven to land", "it says why: %s" % body.no_landing())
 	ground.top = func(_at: Vector2) -> float: return 0.0
 	var part := Obstacles.Part.new()
 	var box := BoxMesh.new()
@@ -233,10 +237,12 @@ func _run() -> void:
 	body.at = Vector3(-199.0, 25.0, 0.0)
 	_fly(body, 15.0, _order(0.0, 0.0, 0.0, -1.0))
 	expect(not body.on_ground and body.at.y > 13.5, "a treetop is no landing place (%.2f)" % body.at.y)
+	expect(body.no_landing() == "Can't land on trees", "it says why: %s" % body.no_landing())
 	ground.water = func(_at: Vector2) -> float: return 2.0
 	_airborne(body, Vector3(200.0, 0.0, 0.0))
 	_fly(body, 15.0, _order(0.0, 0.0, 0.0, -1.0))
 	expect(not body.on_ground and absf(body.at.y - 2.0 - HelicopterBody.OVER_WATER_M) < 0.1, "it hovers over water (%.2f)" % body.at.y)
+	expect(body.no_landing() == "Can't land on water", "it says why: %s" % body.no_landing())
 	ground.water = func(_at: Vector2) -> float: return NAN
 
 	# The ceiling and the map's edge are soft.
@@ -294,5 +300,18 @@ func _play(ground: Node) -> void:
 	expect(mode.by == DriveMode.By.FOOT and not mode._heli_waits and not mode._air.visible, "on the ground the menu changes it for a person")
 	mode._menu.move(1)
 	expect(mode.by == DriveMode.By.AIR and mode._air.body.on_ground, "and back")
+	# Over a bank the player is told, only while holding down.
+	ground.top = func(at: Vector2) -> float: return at.x * 0.5
+	for i in 240:
+		mode._air.advance(STEP, _order(0.0, 0.0, 0.0, 1.0))
+	for i in 1200:
+		mode._air.advance(STEP, _order(0.0, 0.0, 0.0, -1.0))
+	mode._tell_landing(0.1, -1.0)
+	expect(not mode._landing_line.visible, "a tap says nothing")
+	mode._tell_landing(1.0, -1.0)
+	expect(mode._landing_line.visible and mode._landing_line.text == "Too steep to land", "held down, it says why (%s)" % mode._landing_line.text)
+	mode._tell_landing(0.1, 0.0)
+	expect(not mode._landing_line.visible, "let go, it is gone")
+	ground.top = func(_at: Vector2) -> float: return 0.0
 	mode.stop()
 	expect(not mode.is_driving() and not mode._air.visible, "the city comes back")
