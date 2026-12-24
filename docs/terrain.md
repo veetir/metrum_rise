@@ -26708,7 +26708,7 @@ Current deterministic rules:
 **Y** opens Raise and lower. Pick a mode in the Terrain panel or cycle with **Shift + wheel**.
 **Ctrl + wheel** changes the diameter in 10 m steps from 20 to 200 m, starting at 60 m. **G**
 cycles Gentle, Normal and Strong. Raise and Lower move the centre by 3%, 10% and 30% of
-the diameter per second. Flatten, Ramp and Smooth reach their target across the inner disc
+the diameter per second, at most 16 m a second. Flatten, Ramp and Smooth reach their target across the inner disc
 in about 2.0, 0.7 and 0.2 seconds. Right mouse inverts Raise and Lower and does nothing in the other modes. Escape in Flatten,
 Smooth and Ramp backs out one level: placed ramp anchors first, then back to Raise; Escape in
 Raise or Lower closes the brush. Selecting the active mode's button again also backs out. Size, strength and mode persist
@@ -26716,8 +26716,8 @@ for the session.
 
 Flatten holds the source height sampled at press; pressed on a building's pad or paved yard,
 it holds that building's floor (support) height, so one stroke levels the yard flush with it.
-The preview and label show the same target. Smooth uses the pre-stroke heights in
-each sample's 3 × 3 neighbourhood (its reach therefore depends on the cell size, `TERRAIN-72`). For Ramp, click A and B on the terrain, then drag.
+The preview and label show the same target. Smooth averages the pre-stroke heights within a
+quarter of the brush's radius of each sample, and at least its neighbours (`TERRAIN-101`). For Ramp, click A and B on the terrain, then drag.
 The target follows the grade between them and clamps at the ends. The label shows the
 target, anchor elevations and grade. Select Ramp again to reset the anchors.
 
@@ -26857,6 +26857,18 @@ touched since the previous frame. The installed textures carry those heights unt
 committed patch payloads are ready. Time per dab is proportional to the brush samples
 plus local protection queries when the mask moves. The live upload is proportional to
 the affected patch textures.
+
+**Slumping sides (`TERRAIN-101`, 2026-12-24).** A gameplay stroke of any mode leaves ground that
+stands like loose earth. After each frame's dabs `terrain_brush/slump.rs` settles the ground they
+moved: two neighbouring samples may differ by a slope of 0.6 (31 degrees), eased down to 0.18 where
+the change is still under 5 m, or by what they differed before the stroke, so natural cliffs, banks
+and slopes stay. The change spreads outwards first, beyond the brush, so a deeper pit is a wider pit.
+Ground on a road bed or a building's pad does not move; there, and between raised and lowered
+ground, the change is drawn back instead, so the ground beside a road rises or falls at that slope
+from its edge. One Raise or Lower press changes the ground by at most 0.35 of the brush's diameter
+(7 m at 20 m, 21 m at 60 m, 70 m at 200 m), slowing down over the last 40 %; another press goes on
+from there. Nothing is refused, and saved ground is not touched on load. Undo and redo hold the
+slumped samples bit for bit.
 
 **Global textures stay put (`TERRAIN-100`, 2026-12-24).** The live change and the protection mask
 are global shader textures that the terrain, the plants, hedges, cars and buildings read. Setting

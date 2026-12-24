@@ -4647,7 +4647,7 @@ mod tests {
         assert_eq!(road_bits(&core), before);
 
         let mut core = roads_follow_core_with(true);
-        raise_at(&mut core, at, 10.0, 2.0, 4.0);
+        raise_at(&mut core, at, 60.0, 2.0, 4.0);
         assert_eq!(
             core.game_terrain_rejection,
             Some("A road or path would be steeper than 1:3")
@@ -4661,8 +4661,9 @@ mod tests {
         let mut core = roads_follow_core();
         let before = road_bits(&core);
         let samples = core.heightmap.clone_source_dense();
-        // A 24 m spike 20 m across: no road profile within 1:3 climbs it.
-        assert!(raise_at(&mut core, Vector2::ZERO, 10.0, 2.0, 4.0));
+        // A 40 m hill 120 m across, its sides as steep as a stroke leaves them (`TERRAIN-101`): no
+        // road profile within 1:3 climbs it.
+        assert!(raise_at(&mut core, Vector2::ZERO, 60.0, 2.0, 4.0));
         assert_eq!(
             core.game_terrain_rejection,
             Some("A road or path would be steeper than 1:3")
@@ -4680,7 +4681,7 @@ mod tests {
 
     #[test]
     fn gameplay_terrain_strength_scales_with_diameter() {
-        for (radius, speed) in [(30.0, 6.0), (100.0, 20.0)] {
+        for (radius, speed) in [(30.0, 6.0), (100.0, 16.0)] {
             for (mode, sign) in [
                 (TerrainBrushMode::Raise, 1.0),
                 (TerrainBrushMode::Lower, -1.0),
