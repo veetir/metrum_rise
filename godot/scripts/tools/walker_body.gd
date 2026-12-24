@@ -10,10 +10,12 @@ const DriveGround := preload("res://scripts/tools/drive_ground.gd")
 const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
 
 ## Who can be walked with: the name in the menu, the key in agents.gd's `walker_mmis`, the look that
-## picks clothes and hair, and how far one stride cycle of its clip carries it, metres.
+## picks clothes and hair, how far one stride cycle of its walk carries it, metres, and its run.
 const PEOPLE: Array[Dictionary] = [
-	{"name": "Man", "type": 0, "look": 0.031, "stride_m": 1.62},
-	{"name": "Woman", "type": 2, "look": 0.36, "stride_m": 1.70}]
+	{"name": "Man", "type": 0, "look": 0.031, "stride_m": 1.62,
+		"run": "res://assets/models/characters/Quaternius/VAT/male_vat_run.exr"},
+	{"name": "Woman", "type": 2, "look": 0.36, "stride_m": 1.70,
+		"run": "res://assets/models/characters/Quaternius/VAT/female_vat_run.exr"}]
 
 const WALK_MPS := 2.6
 const JOG_MPS := 5.2
@@ -38,11 +40,14 @@ const SETTLE_RATE := 16.0
 const GRAVITY := 9.81
 # Higher over the ground than this they are on a building.
 const ON_ROOF_M := 2.0
-# The clip's poses drawn out for a jog and drawn in for a slow walk (`pedestrian_walk.gdshader`).
+# The walk's poses drawn out for a brisk walk and drawn in for a slow one (`pedestrian_walk.gdshader`).
 const SLOW_REACH := 0.35
 const WALK_REACH := 1.1
-const JOG_REACH := 1.5
 const REACH_RATE := 9.0
+# The ground a cycle of the run covers (tools/walker_run.py), and the paces between which it takes over.
+const RUN_STRIDE_M := 3.1
+const RUN_FROM_MPS := 3.0
+const RUN_FULL_MPS := 4.2
 
 const STEP_EVENT := "world.footstep"
 const STEP_HEARD_M := 12.0
@@ -57,10 +62,13 @@ var heading := 0.0
 var velocity := Vector2.ZERO
 var phase := 0.0
 var reach := 0.0
+## The share of the run in the poses.
+var running := 0.0
 var person := 0
 
 var _fall := 0.0
 var _figure: MultiMeshInstance3D
+var _materials: Dictionary[int, ShaderMaterial] = {}
 
 
 func _init(simulation: Node, walkers: Node, solid: DriveObstacles) -> void:
@@ -76,6 +84,7 @@ func stand(where: Vector3, yaw: float, who: int) -> void:
 	heading = yaw
 	velocity = Vector2.ZERO
 	reach = 0.0
+	running = 0.0
 	_fall = 0.0
 	become(who)
 
@@ -93,10 +102,23 @@ func become(who: int) -> void:
 	if agents != null and agents.walker_mmis.has(PEOPLE[who]["type"]):
 		var drawn: MultiMeshInstance3D = agents.walker_mmis[PEOPLE[who]["type"]]
 		multimesh.mesh = drawn.multimesh.mesh
-		_figure.material_override = drawn.material_override
+		_figure.material_override = _own_material(who, drawn.material_override)
 	multimesh.instance_count = 1
 	_figure.multimesh = multimesh
 	_draw()
+
+
+# The city's material with the run added, one for each person.
+func _own_material(who: int, city: ShaderMaterial) -> ShaderMaterial:
+	if not _materials.has(who):
+		var own := city.duplicate() as ShaderMaterial
+		var clip := Image.load_from_file(ProjectSettings.globalize_path(PEOPLE[who]["run"]))
+		if clip == null:
+			push_error("The run is missing: %s" % PEOPLE[who]["run"])
+		else:
+			own.set_shader_parameter("run_texture", ImageTexture.create_from_image(clip))
+		_materials[who] = own
+	return _materials[who]
 
 
 ## One step towards `way`, up to 1 long, at a share of `pace` m/s. O(1) ground reads and the
@@ -189,13 +211,13 @@ func _step(delta: float, moved: float) -> void:
 	var pace := moved / delta if delta > 0.0 else 0.0
 	var wanted := 0.0
 	if pace > 0.1 and _fall <= 0.0:
-		wanted = lerpf(SLOW_REACH, WALK_REACH, minf(pace / WALK_MPS, 1.0)) if pace < WALK_MPS \
-			else lerpf(WALK_REACH, JOG_REACH, minf((pace - WALK_MPS) / (JOG_MPS - WALK_MPS), 1.0))
+		wanted = lerpf(SLOW_REACH, WALK_REACH, minf(pace / WALK_MPS, 1.0))
 	reach = lerpf(reach, wanted, 1.0 - exp(-REACH_RATE * delta))
+	running = lerpf(running, smoothstep(RUN_FROM_MPS, RUN_FULL_MPS, pace), 1.0 - exp(-REACH_RATE * delta))
 	if wanted <= 0.0:
 		return
 	var was := phase
-	phase += moved / (PEOPLE[person]["stride_m"] * maxf(reach, SLOW_REACH))
+	phase += moved / stride_m()
 	if floori(phase * 2.0) > floori(was * 2.0):
 		var sound := get_node_or_null("/root/Sound")
 		if sound != null:
@@ -203,10 +225,16 @@ func _step(delta: float, moved: float) -> void:
 	phase = fposmod(phase, 1.0)
 
 
+## The ground a cycle of the legs covers now.
+func stride_m() -> float:
+	return lerpf(PEOPLE[person]["stride_m"] * maxf(reach, SLOW_REACH), RUN_STRIDE_M, running)
+
+
 func _draw() -> void:
 	# The models face +Z.
 	_figure.multimesh.set_instance_transform(0, Transform3D(Basis(Vector3.UP, heading + PI), at))
-	_figure.multimesh.set_instance_custom_data(0, Color(phase, PEOPLE[person]["look"], 0.0, reach - 1.0))
+	_figure.multimesh.set_instance_custom_data(0, Color(phase, PEOPLE[person]["look"], 0.0,
+		1.0 + running if running > 0.001 else reach - 1.0))
 
 
 # The ground, or the roof they were put on: near the ground a building's floor is its yard's.

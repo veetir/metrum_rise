@@ -1616,9 +1616,11 @@ woman after the cars, so the player can change to either at any time, and back.
   door, or by another side when that one is blocked. The car stays, solid, with its lamps off; the
   same button within 1.6 m of it gets in. Jobs wait meanwhile.
 - **Legs.** The model and walk are the city's walkers' (`pedestrian_walk.gdshader`). A stride covers
-  1.62 m (man) or 1.70 m (woman) of ground, measured from the feet, and the cycle follows the metres
-  walked, so no foot slides. Faster, the stride lengthens (`INSTANCE_CUSTOM.w`) and the body leans;
-  standing brings the legs together.
+  the ground its legs do (`stride_m`), so no foot slides; a slow walk has shorter strides, and
+  standing brings the legs together. From 3.0 to 4.2 m/s a run takes over: 3.1 m a cycle, 1.7 cycles
+  a second at full pace. Only the player's walker has it (`<who>_vat_run.exr`, `INSTANCE_CUSTOM.w`
+  over 1). `tools/walker_run.py` makes it from the walk alone: it finds the skeleton in the baked
+  walk again and poses a run on it.
 - **Ground** (`drive_ground.gd`, shared with the car). They step up what the ground does within a
   step, slide along walls and rock, fall off an edge, wade to 0.75 m and swim back if they fall in.
 - **Solid things** are the car's (`drive_obstacles.gd`): buildings, fences, hedges, rocks, trunks,

@@ -93,8 +93,9 @@ func _run() -> void:
 			cycles += fposmod(body.phase - was, 1.0)
 			was = body.phase
 		var metres := body.at.distance_to(from)
-		print("legs: %.2f m/s, %.2f cycles a second, reach %.2f" % [metres / 2.0, cycles / 2.0, body.reach])
-		expect(absf(metres / cycles - WalkerBody.PEOPLE[0]["stride_m"] * body.reach) < 0.05, "no foot slides")
+		print("legs: %.2f m/s, %.2f cycles a second, running %.2f" % [metres / 2.0, cycles / 2.0, body.running])
+		expect(absf(metres / cycles - body.stride_m()) < 0.05, "no foot slides")
+		expect(absf(body.running - float(jog)) < 0.02, "only a jog runs")
 	_walk(mode, 1.0, Vector2.ZERO)
 	var rest := body.at
 	_walk(mode, 1.0, Vector2.ZERO)
