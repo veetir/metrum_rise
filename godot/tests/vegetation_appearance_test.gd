@@ -356,7 +356,7 @@ func _impostor_mesh_index() -> int:
 
 func _check_impostors(vegetation: Node3D) -> void:
 	var metadata := Species.impostor_metadata()
-	assert(metadata.frames == 8 and metadata.frame_px == 64)
+	assert(metadata.frames == 8 and metadata.frame_px in [64.0, 128.0])
 	assert(MeshExport.impostor_source_json(vegetation.meshes).sha256_text() == metadata.source_sha256,
 		"Tree impostor bake is stale: run the vegetation repository's tools/rebake_impostors.sh")
 	# The forest floor's bake: one layer per impostor model, in order, from today's reduced models.
@@ -396,7 +396,8 @@ func _check_impostors(vegetation: Node3D) -> void:
 			var texture: Texture2DArray = material.get_shader_parameter(channel + "_atlas")
 			# One layer per near variant, so a tree keeps its own shape across the handover.
 			assert(texture.get_layers() == Species.VARIANT_COUNTS[species])
-			assert(texture.get_width() == 512 and texture.get_height() == 512 and texture.has_mipmaps())
+			var side := int(metadata.frames * metadata.frame_px)
+			assert(texture.get_width() == side and texture.get_height() == side and texture.has_mipmaps())
 		for variant in range(Species.VARIANT_COUNTS[species]):
 			assert(variant >= Species.modelled_variants(species)
 				or metadata.forms.has(Species.impostor_form(species, variant)))

@@ -58,7 +58,8 @@ void vertex() {
 		* vegetation_gust_sheen(gust);
 	shadow_keep = vegetation_shadow_keep(view_distance_m);
 	crossfade = hands_over > 0.5
-		? vegetation_crossfade(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz) : 0.0;
+		? vegetation_crossfade(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz,
+			vegetation_small_tree_reach(length(MODEL_MATRIX[1].xyz))) : 0.0;
 	// The shadow pass takes no dither: near the camera one level casts whole, and the impostor
 	// caster farther out; see vegetation_branched_casts.
 	bool shadow_pass = vegetation_shadow_pass(CAMERA_POSITION_WORLD, MAIN_CAM_INV_VIEW_MATRIX[3].xyz);

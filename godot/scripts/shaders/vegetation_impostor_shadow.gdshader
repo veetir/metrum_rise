@@ -28,6 +28,10 @@ const float LIGHT_SETBACK = 0.12;
 // the blend cost every caster three fetches over a larger quad, and the views' shapes differ least
 // where a tree is a few texels wide in a coarse cascade.
 uniform float tree_shadow_blend_m = 150.0;
+// Distance a small tree casts to, times its share of the handover distances
+// (vegetation_small_tree_reach). Saplings stand under and between grown
+// trees, whose shadows cover theirs, and each is a few texels in the coarse cascades.
+uniform float tree_small_shadow_m = 150.0;
 
 // The three baked views around the light, blended by their barycentric weights as the visible
 // impostor blends them around the camera. With one view, the nearest, the shadow held a view's
@@ -89,8 +93,10 @@ void vertex() {
 	if (stroke_lift != 0.0) {
 		VERTEX += inverse(mat3(MODEL_MATRIX)) * vec3(0.0, stroke_lift, 0.0);
 	}
-	// A tree that still casts from its branches draws no caster.
-	if (distance(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz) < tree_shadow_handover_m) {
+	// A tree that still casts from its branches draws no caster, nor does a small tree far off.
+	float away = distance(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
+	float reach = vegetation_small_tree_reach(length(MODEL_MATRIX[1].xyz));
+	if (away < tree_shadow_handover_m || (reach < 1.0 && away > tree_small_shadow_m * reach)) {
 		VERTEX = vec3(0.0);
 	}
 }

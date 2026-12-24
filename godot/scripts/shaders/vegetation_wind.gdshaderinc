@@ -5,8 +5,20 @@ uniform float tree_crossfade_end_m = 200.0;
 
 // Share of one tree drawn as its impostor. Measured to the main camera and not the rendering
 // one, so the shadow pass hands over the same tree at the same moment as the colour pass.
-float vegetation_crossfade(vec3 tree_origin, vec3 main_camera) {
-	return smoothstep(tree_crossfade_begin_m, tree_crossfade_end_m, distance(tree_origin, main_camera));
+// `reach` is the tree's share of the distances (vegetation_small_tree_reach).
+float vegetation_crossfade(vec3 tree_origin, vec3 main_camera, float reach) {
+	return smoothstep(tree_crossfade_begin_m, tree_crossfade_end_m,
+		distance(tree_origin, main_camera) / reach);
+}
+
+// Share of the handover distances a tree keeps, by its placement scale: a sapling of 4 m covers at
+// 70 m the pixels a grown tree does at 200 m, so it becomes its impostor there. Trees of the upper
+// storey, whose scales start at this one, keep the distances whole. The impostors of a patch are
+// submitted from SMALL_TREE_REACH_MIN of the handover (vegetation_product.rs, the same number).
+const float SMALL_TREE_FULL_SCALE = 0.66;
+const float SMALL_TREE_REACH_MIN = 0.4;
+float vegetation_small_tree_reach(float tree_scale) {
+	return clamp(tree_scale / SMALL_TREE_FULL_SCALE, SMALL_TREE_REACH_MIN, 1.0);
 }
 
 // Whether this vertex is drawn for a shadow map. Only the colour pass renders from the main

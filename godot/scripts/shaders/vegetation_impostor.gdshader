@@ -146,7 +146,8 @@ void vertex() {
 	// The layer lane carries the stand closure below one half; see vegetation.gd.
 	frame_uv2_keep = vec4(project_frame(offset, cell2), vegetation_shadow_keep(view_distance_m),
 		2.0 * fract(INSTANCE_CUSTOM.x));
-	float crossfade = vegetation_crossfade(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
+	float crossfade = vegetation_crossfade(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz,
+			vegetation_small_tree_reach(length(MODEL_MATRIX[1].xyz)));
 	// The water's reflection world holds impostors only, so every tree draws in full there.
 	if ((CAMERA_VISIBLE_LAYERS & (1u << 19u)) != 0u) {
 		crossfade = 1.0;

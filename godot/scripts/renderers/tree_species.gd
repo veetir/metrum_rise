@@ -32,7 +32,8 @@ const TREE_RECEIVE_FADE_M := 80.0
 const TREE_RECEIVE_MARGIN_M := 20.0
 # Distances over which each tree hands over from its branched level to its impostor, by its own
 # distance to the camera; see vegetation_wind.gdshaderinc. At 1080p and a 75-degree field of view
-# a 15 m tree covers 70 px at the start and 53 px at the end, against 64 px baked views.
+# a 15 m tree covers 70 px at the start and 53 px at the end, against 128 px baked views (64 in
+# older packs); a high-resolution screen shows it at twice that or more.
 const TREE_CROSSFADE_M := 50.0
 # Distance past which no tree is drawn, and the band each tree dissolves over before it. The
 # ground takes the stand over across the same band; see CANOPY_FAR_SIDE_RATIO.
@@ -989,6 +990,7 @@ static func impostor_material(species: int) -> ShaderMaterial:
 		material.set_shader_parameter("leaf_albedo_scale", leaf_scales)
 		material.set_shader_parameter("leaf_chroma", leaf_chromas)
 		material.set_shader_parameter("frame_bounds", _impostor_frame_bounds(species, metadata))
+		material.set_shader_parameter("tree_frame_px", float(metadata.frame_px))
 		material.set_shader_parameter("impostor_radiance_match", IMPOSTOR_RADIANCE_MATCH[species])
 		var volume: Vector3 = IMPOSTOR_VOLUME[species]
 		material.set_shader_parameter("volume_lift_gain", volume.x)
@@ -1020,7 +1022,8 @@ static func impostor_shadow_material(species: int) -> ShaderMaterial:
 		var visible := impostor_material(species)
 		var material := ShaderMaterial.new()
 		material.shader = preload("res://scripts/shaders/vegetation_impostor_shadow.gdshader")
-		for parameter in ["albedo_atlas", "bounds_centre", "bounds_size", "frame_bounds"]:
+		for parameter in ["albedo_atlas", "bounds_centre", "bounds_size", "frame_bounds",
+				"tree_frame_px"]:
 			material.set_shader_parameter(parameter, visible.get_shader_parameter(parameter))
 		material.set_shader_parameter("tree_shadow_handover_m", TREE_SHADOW_HANDOVER_M)
 		material.set_shader_parameter("tree_shadow_blend_m", TREE_SHADOW_BLEND_M)

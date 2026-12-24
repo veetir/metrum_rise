@@ -1248,6 +1248,10 @@ impl VegetationProduct {
     }
 }
 
+// The share of the handover distances the smallest trees keep, as the shader's constant of the same
+// name (vegetation_wind.gdshaderinc, vegetation_small_tree_reach).
+const SMALL_TREE_REACH_MIN: f64 = 0.4;
+
 // A canopy batch's range (`lod_range`): the caster lives as long as the patch; the near level
 // reaches past the handover by the tree origins' reach from the shared centre, and the
 // impostor begins that much before the handover begins when the patch also has a near level.
@@ -1260,7 +1264,7 @@ fn canopy_range(batch: &Batch, reach: f64, inputs: &ProductInputs) -> [f32; 2] {
         return [0.0, (s.near_m + reach) as f32];
     }
     let begin = if inputs.near_band {
-        max_f64(s.crossfade_begin_m - reach, 0.0)
+        max_f64(s.crossfade_begin_m * SMALL_TREE_REACH_MIN - reach, 0.0)
     } else {
         0.0
     };
