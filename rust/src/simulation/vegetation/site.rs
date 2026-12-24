@@ -51,6 +51,30 @@ pub(crate) enum CanopyMix {
 const ROWAN_EDGE_SHARE: f32 = 0.55;
 
 impl CanopyMix {
+    /// A mean mix as one stand of it draws it, by `lead` in 0 to 1: spruce-led low, birch-led high,
+    /// with the pine between them. Over all leads the shares keep near the mean.
+    pub(crate) fn in_stand(self, lead: f32) -> Self {
+        let CanopyMix::Named {
+            conifer,
+            spruce,
+            aspen,
+            alder,
+            rowan,
+        } = self
+        else {
+            return self;
+        };
+        // Value noise gathers around its middle; this spreads it over the stands.
+        let t = ((lead - 0.5) * 2.6).clamp(-1.0, 1.0);
+        CanopyMix::Named {
+            conifer: (conifer - 0.30 * t - 0.05 * t.abs()).clamp(0.0, 1.0),
+            spruce: (spruce - 0.38 * t).clamp(0.0, 1.0),
+            aspen,
+            alder,
+            rowan,
+        }
+    }
+
     /// A stand's mix with its rowans rising toward a meadow, over the map's one-sample ramp; a
     /// mix without rowan has none at its edge either. Which stems stand does not change.
     pub(crate) fn toward_meadow(self, site: impl FnOnce() -> BiomeSample) -> Self {
@@ -101,6 +125,18 @@ pub(crate) struct StandProfile {
 }
 
 impl StandProfile {
+    /// The young growth of a clump beside a road through a meadow, `clump` 0 to 1: birch and grey
+    /// alder with a little spruce and rowan, two to seven metres tall.
+    pub(crate) fn roadside_growth(self, clump: f32) -> Self {
+        named(
+            self.canopy + 0.55 * clump,
+            self.understory + 0.45 * clump,
+            self.rock,
+            0.22 + 0.20 * clump,
+            [0.12, 0.80, 0.05, 0.35, 0.12],
+        )
+    }
+
     /// Young birch, grey alder, rowan and shrubs among rejected meadow candidates. The native
     /// bilinear stencil stays inside the brush's one-sample invalidation rim.
     pub(crate) fn meadow_fringe(self, site: BiomeSample) -> Self {
@@ -428,5 +464,39 @@ mod tests {
                 assert!((share * 100.0 - percent).abs() < 1e-4, "{biome:?}: {shares:?}");
             }
         }
+    }
+
+    // A mesic stand is led by one tree (`VEG-61`), and the stands together keep the mean mix.
+    #[test]
+    fn mesic_stands_have_a_lead_and_keep_the_mean() {
+        let generator = VegetationGenerator::default();
+        let mean = generator
+            .stand_profile(Biome::MesicForest, LandCover::Surveyed, true)
+            .mix;
+        let shares = |mix: CanopyMix| match mix {
+            CanopyMix::Named {
+                conifer, spruce, ..
+            } => [conifer * spruce, conifer * (1.0 - spruce), 1.0 - conifer],
+            CanopyMix::Generic => panic!("a surveyed mesic stand names its mix"),
+        };
+        let [spruce, _, broadleaf] = shares(mean.in_stand(0.0));
+        assert!(
+            spruce > 0.8 && broadleaf < 0.05,
+            "spruce-led: {spruce} {broadleaf}"
+        );
+        let [spruce, _, broadleaf] = shares(mean.in_stand(1.0));
+        assert!(
+            broadleaf > 0.5 && spruce < 0.15,
+            "birch-led: {spruce} {broadleaf}"
+        );
+        let mut total = [0.0; 3];
+        for step in 0..=100 {
+            let stand = shares(mean.in_stand(step as f32 / 100.0));
+            total = std::array::from_fn(|k| total[k] + stand[k] / 101.0);
+        }
+        for (stands, mean) in total.iter().zip(shares(mean)) {
+            assert!((stands - mean).abs() < 0.08, "{total:?}");
+        }
+        assert_eq!(CanopyMix::Generic.in_stand(0.9), CanopyMix::Generic);
     }
 }

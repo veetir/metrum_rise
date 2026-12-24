@@ -21,7 +21,7 @@ use crate::nodes::sim::core::{
 };
 use crate::nodes::sim::benchmark::road_edit::RoadEditMetrics;
 use crate::nodes::sim::road_tool::validate_road_candidate_against_water;
-use crate::nodes::simulation_node::vegetation_api::{self, CANOPY_CLEAR_RADIUS_M};
+use crate::nodes::simulation_node::vegetation_api::{self, CANOPY_CLEAR_RADIUS_M, ROADSIDE_REACH_M};
 use crate::simulation::agriculture::PolygonFootprint;
 use crate::simulation::buildings::allocator::{
     ExplicitPlacementKind, ExplicitServicePlacementPreview, ExplicitServicePlacementRejection,
@@ -3068,12 +3068,13 @@ impl SimCore {
             .sync_new_lane_heights(&self.region_graph);
         let road_terrain_patches = self.publish_roadbed_terrain_changes();
         // Generated trees keep clear of walkways and poles beside them, possibly from a
-        // neighboring terrain patch; the canopy margin covers both setbacks.
+        // neighboring terrain patch, and a forest grows its edge toward a road (`VEG-61`).
+        let reach = Vector2::splat(ROADSIDE_REACH_M);
         for &chunk in &changed_chunks {
             let [min_x, min_z, max_x, max_z] = self.transit_network.roadbed.chunk_bounds(chunk);
             self.invalidate_vegetation_over((
-                Vector2::new(min_x as f32, min_z as f32),
-                Vector2::new(max_x as f32, max_z as f32),
+                Vector2::new(min_x as f32, min_z as f32) - reach,
+                Vector2::new(max_x as f32, max_z as f32) + reach,
             ));
         }
         let compile_ms = compile_start

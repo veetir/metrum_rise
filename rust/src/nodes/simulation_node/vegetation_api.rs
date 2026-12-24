@@ -110,6 +110,9 @@ fn candidate(x: i32, z: i32, cell_m: f32, salt: u32) -> [f32; 4] {
 /// Room a canopy plant is cleared over, in metres. Also the margin a field polygon grows by
 /// before its patches are restaled, because a tree this far outside it can still be affected.
 pub(crate) const CANOPY_CLEAR_RADIUS_M: f32 = 6.0;
+pub(crate) use tree_clearance::ROADSIDE_REACH_M;
+// The open ground an undergrowth tree, at most 9 m tall, keeps around it.
+const UNDERGROWTH_CLEAR_RADIUS_M: f32 = 4.0;
 
 // A missing sample means water or an engineered surface owns the position. The radius is
 // the plant's own clearance: a bush does not need a canopy tree's room.
@@ -1519,10 +1522,18 @@ fn evaluate_cell(
         .filter(|plant| placement_clear(core, plant.x, plant.z, cell.layer))
         .filter(|plant| !core.on_lot(Vector2::new(plant.x, plant.z)))
         .filter(|plant| {
-            // An undergrowth tree needs a tree's room, not a shrub's.
+            // An undergrowth tree needs a small tree's room: more than a shrub, less than a stem
+            // of the canopy, so a roadside's young trees stand near the verge.
             cell.layer != VegetationLayer::Understory
                 || f32::from(plant.species) >= SPECIES_BUSH
-                || placement_clear(core, plant.x, plant.z, VegetationLayer::Canopy)
+                || (clear_site(
+                    core,
+                    plant.x,
+                    plant.z,
+                    UNDERGROWTH_CLEAR_RADIUS_M,
+                    3.0,
+                    false,
+                ) && tree_clearance::clear(core, plant.x, plant.z))
         })
 }
 
@@ -1559,17 +1570,31 @@ fn generated_candidate(
     let mut profile = generator.stand_profile(biome, land_cover, forest);
     let rock = !canopy && hash(cx, cz, salt.wrapping_add(5)).is_multiple_of(8);
     let roll = unit(cx, cz, salt.wrapping_add(6));
+    let mut clump = 0.0;
     // Keep established stems intact. Only a rejected, non-rock meadow
     // candidate can become young growth. No new cells or clearance path.
     if biome == Biome::Meadow && !forest && !rock {
         let base = if canopy { profile.canopy } else { profile.understory };
         if roll > base {
             profile = profile.meadow_fringe(biome_map.biome_at(x, z));
+            // Young birch and alder gather in clumps along a road through open land. The roads
+            // are asked only inside a clump.
+            clump = roadside_clump(x, z, generator.config.seed);
+            if clump > 0.0 && tree_clearance::road_edge(core, x, z, ROADSIDE_REACH_M) {
+                profile = profile.roadside_growth(clump);
+            } else {
+                clump = 0.0;
+            }
         }
     }
+    // One field for both layers, so a stand's young trees follow its old ones.
+    let lead = || stand_lead(x, z, generator.config.seed);
     let (species, variant, density) = if canopy {
         let mut mix = profile.mix;
         if forest && roll <= profile.canopy {
+            if biome == Biome::MesicForest {
+                mix = mix.in_stand(lead());
+            }
             mix = mix.toward_meadow(|| biome_map.biome_at(x, z));
         }
         let (species, variant) = canopy_tree(mix, cx, cz, salt);
@@ -1602,7 +1627,20 @@ fn generated_candidate(
         match crate::nodes::sim::render::vegetation_product::scattered_bush_pin(x, z) {
             Some(pin) => pin,
             None => {
-                // The slots of the retired ground forms: undergrowth trees take a few of them.
+                // The slots of the retired ground forms: undergrowth trees take a few of them,
+                // and a roadside clump all the slots its density let through.
+                if clump > 0.0 {
+                    let (species, pin, scale) =
+                        undergrowth_tree(biome, profile.mix, ROADSIDE_LEAD, || true, cx, cz, salt)?;
+                    return Some(Plant {
+                        x,
+                        z,
+                        yaw,
+                        scale,
+                        species,
+                        variant: pin,
+                    });
+                }
                 if !forest
                     || land_cover != LandCover::Surveyed
                     || profile.height < STOREY_MIN_HEIGHT
@@ -1610,7 +1648,10 @@ fn generated_candidate(
                 {
                     return None;
                 }
-                let (species, pin, scale) = undergrowth_tree(profile.mix, cx, cz, salt)?;
+                let edge =
+                    || tree_clearance::road_edge(core, x, z, tree_clearance::ROAD_EDGE_REACH_M);
+                let (species, pin, scale) =
+                    undergrowth_tree(biome, profile.mix, lead(), edge, cx, cz, salt)?;
                 return Some(Plant {
                     x,
                     z,
@@ -1663,7 +1704,14 @@ const LOWER_STOREY_ROWAN: f32 = 0.4;
 // Share of the retired ground forms' understory slots that grow an undergrowth tree in the middle
 // of a grove, and the trees' heights in metres. They stand on the understory grid, so they add stems.
 const UNDERGROWTH_SHARE: f32 = 0.08;
+// The same in a mesic forest, where spruce seeds itself under every stand.
+const MESIC_UNDERGROWTH_SHARE: f32 = 0.18;
+// The share of those slots that grow a tree of the forest's edge beside a road.
+const ROAD_EDGE_SHARE: f32 = 0.70;
+// The stand lead of a roadside clump in a meadow: birch, alder and rowan, few spruces.
+const ROADSIDE_LEAD: f32 = 1.0;
 const UNDERGROWTH_M: (f32, f32) = (2.2, 6.5);
+const ROAD_EDGE_M: (f32, f32) = (2.4, 9.0);
 
 // A surveyed stand's stem: one of the upper storey, or a young or suppressed tree under it, drawn
 // from the smallest model of its kind. The stem count and the positions do not change.
@@ -1711,12 +1759,41 @@ fn wild_shrub_scale(pin: u8, cx: i32, cz: i32, salt: u32) -> f32 {
     }
 }
 
+// What leads the mesic stand at a point, 0 to 1: spruce low, birch high, pine and the mean mix
+// between. Stands are about 90 m across, as a managed forest's compartments are of one tree.
+fn stand_lead(x: f32, z: f32, seed: u32) -> f32 {
+    value_noise(x / 90.0, z / 90.0, seed.wrapping_add(0x5a7d_1e4d))
+}
+
+// How thickly a meadow's roadside clump grows at a point, 0 between the clumps to 1 inside them:
+// clumps a few tens of metres long with longer open stretches between.
+fn roadside_clump(x: f32, z: f32, seed: u32) -> f32 {
+    let field = value_noise(x / 32.0, z / 32.0, seed.wrapping_add(0x3c61_b2a7));
+    ((field - 0.52) / 0.16).clamp(0.0, 1.0)
+}
+
 // An undergrowth tree in one of the understory's empty slots, as (species, pin, scale): mostly
 // shade-bearing spruce with some rowan and birch, or young pine where pine leads, from the
-// smallest model of each. None for most slots.
-fn undergrowth_tree(mix: CanopyMix, cx: i32, cz: i32, salt: u32) -> Option<(u8, u8, f32)> {
-    let share = UNDERGROWTH_SHARE * undergrowth_grove(cx, cz, salt);
-    if unit(cx, cz, salt.wrapping_add(25)) >= share {
+// smallest model of each. Beside a road (`road_edge`) it is the forest's edge instead: young
+// birch, alder, rowan and spruce close together, green to the ground. None for most slots inside.
+fn undergrowth_tree(
+    biome: crate::simulation::biome::Biome,
+    mix: CanopyMix,
+    lead: f32,
+    road_edge: impl FnOnce() -> bool,
+    cx: i32,
+    cz: i32,
+    salt: u32,
+) -> Option<(u8, u8, f32)> {
+    let share = if biome == crate::simulation::biome::Biome::MesicForest {
+        MESIC_UNDERGROWTH_SHARE
+    } else {
+        UNDERGROWTH_SHARE
+    } * undergrowth_grove(cx, cz, salt);
+    let slot = unit(cx, cz, salt.wrapping_add(25));
+    // The roads are asked only where the answer matters.
+    let edge = slot < ROAD_EDGE_SHARE && road_edge();
+    if slot >= share && !edge {
         return None;
     }
     let CanopyMix::Named {
@@ -1727,16 +1804,23 @@ fn undergrowth_tree(mix: CanopyMix, cx: i32, cz: i32, salt: u32) -> Option<(u8, 
     };
     let pine_led = spruce < 0.3;
     let draw = unit(cx, cz, salt.wrapping_add(26));
+    let conifers = if edge && !pine_led {
+        0.50 - 0.35 * lead
+    } else {
+        0.65
+    };
     // Eskers and heaths grow no broadleaf at all.
-    let (species, pin) = if draw < 0.65 || conifer >= 1.0 {
+    let (species, pin) = if draw < conifers || conifer >= 1.0 {
         (SPECIES_CONIFER, if pine_led { 4 } else { 9 })
-    } else if draw < 0.85 {
+    } else if draw < conifers + 0.20 {
         (SPECIES_BROADLEAF, ROWAN_FIRST_VARIANT + 3)
+    } else if edge && !pine_led && draw < conifers + 0.38 {
+        (SPECIES_BROADLEAF, ALDER_FIRST_VARIANT + 1)
     } else {
         (SPECIES_BROADLEAF, 4)
     };
     let model = canopy_model_height_m(species as usize, usize::from(pin) - 1)?;
-    let (low, high) = UNDERGROWTH_M;
+    let (low, high) = if edge { ROAD_EDGE_M } else { UNDERGROWTH_M };
     let height = low + (high - low) * unit(cx, cz, salt.wrapping_add(27)).powf(1.4);
     Some((species as u8, pin, height / model))
 }

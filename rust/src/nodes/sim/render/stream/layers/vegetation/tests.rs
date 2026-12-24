@@ -304,7 +304,8 @@ fn a_scripted_sequence_draws_one_version_and_its_command_digest_is_pinned() {
 // nine and three, so the meshes after them register earlier (it was `0x15b78fbbb0da4f9c`). The
 // canopy height table follows the rebuilt tree models, which moves the soft height cap (with the
 // old table the sequence gives `0xb0383757405de99b`).
-const GOLDEN_DIGEST: u64 = 0xadb5_8c1b_ac7c_aa81;
+// `VEG-61` re-pinned it: a patch's impostors begin nearer, for its small trees.
+const GOLDEN_DIGEST: u64 = 0x27961db512a462d7;
 
 #[test]
 fn installs_take_class_then_distance_then_key_order_within_the_budget() {

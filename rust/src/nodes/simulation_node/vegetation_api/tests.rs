@@ -2282,6 +2282,37 @@ fn surveyed_land_cover_puts_forest_where_the_map_has_it() {
     assert!(share(counts[3]) < 0.05, "open mire is open in a stand: {}", share(counts[3]));
 }
 
+// `VEG-61`: beside a road most of the empty slots grow a tree of the forest's edge, broadleaves
+// among them; inside, a mesic stand grows more young spruce than another forest.
+#[test]
+fn a_forest_closes_its_edge_toward_a_road() {
+    use crate::simulation::biome::{Biome, LandCover};
+    let generator = VegetationGenerator::default();
+    let grown = |biome: Biome, edge: bool| {
+        let mix = generator
+            .stand_profile(biome, LandCover::Surveyed, true)
+            .mix;
+        (0..10_000)
+            .filter_map(|c| undergrowth_tree(biome, mix, 0.5, || edge, c % 100, c / 100, 0x51))
+            .collect::<Vec<_>>()
+    };
+    let inside = grown(Biome::MesicForest, false);
+    let edge = grown(Biome::MesicForest, true);
+    assert!((6_800..7_200).contains(&edge.len()), "{}", edge.len());
+    assert!(inside.len() * 3 < edge.len(), "{}", inside.len());
+    assert!(inside.len() > 2 * grown(Biome::HerbRichForest, false).len());
+    let broadleaf = |trees: &[(u8, u8, f32)]| {
+        let count = trees
+            .iter()
+            .filter(|t| f32::from(t.0) == SPECIES_BROADLEAF)
+            .count();
+        count as f32 / trees.len() as f32
+    };
+    assert!(broadleaf(&edge) > broadleaf(&inside) + 0.2);
+    // Where pine leads, the edge keeps the mix of the undergrowth inside.
+    assert!(broadleaf(&grown(Biome::Esker, true)) < 0.4);
+}
+
 // A surveyed forest has trees of every size: some canopy stems stand under the others, undergrowth
 // trees fill the 2-8 m the canopy leaves empty, and a stand-field world keeps its one storey.
 #[test]

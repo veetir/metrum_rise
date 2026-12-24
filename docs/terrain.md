@@ -1489,11 +1489,31 @@ worlds without surveyed land cover are unchanged.
 | --- | --- | ---: |
 | Upper | canopy stems, placement scale × `UPPER_STOREY_SCALE` 0.88 | 10–25 |
 | Lower | `LOWER_STOREY_SHARE` 25 % of the canopy stems, the smallest model of the kind or rowan | 4–11 |
-| Undergrowth | in groves, up to `UNDERGROWTH_SHARE` 8 % of the understory slots left by the retired ground forms | 2.2–6.5 |
+| Undergrowth | in groves, up to `UNDERGROWTH_SHARE` 8 % (mesic 18 %) of the understory slots left by the retired ground forms | 2.2–6.5 |
+| Road edge | within 13 m of a carriageway, `ROAD_EDGE_SHARE` 70 % of the same slots | 2.4–9.0 |
 | Saplings and junipers | the wild bushes, most of them low, higher in groves | 0.5–2.6 |
 
-The heights are before the renderer's jitter. Only the undergrowth adds trees. It keeps a tree's
-clearance from roads, buildings and yards. The upper storey follows field data: 474 plots at
+**Road edges and stands (`VEG-61`, 2026-12-24).** Set beside photographs of Finnish roads, the
+forest ended at the verge as a few mature trunks over bare floor, and its species changed tree by
+tree. A forest now closes toward a road for vehicles (`tree_clearance::road_edge`; footpaths and
+tunnels open no edge) with young spruce, rowan, grey alder and birch. A road edit restales the
+plants `ROADSIDE_REACH_M` around it. Mesic stands on a surveyed world are led by spruce or by
+birch over a field about 90 m across (`stand_lead`, `CanopyMix::in_stand`); all stands together
+keep the mean mix of the table below, and the edge's trees follow the same field.
+
+Open land gets the clumps of young birch and grey alder that line Finnish field roads
+(`roadside_clump`, `StandProfile::roadside_growth`): a few tens of metres long with longer open
+stretches between, within `ROADSIDE_REACH_M` 20 m of a carriageway, on unpainted meadow only.
+
+Trees under scale 0.66 pay less for being many. They hand over to their impostor from 0.4 to 1
+times the grown trees' distance, by scale (`vegetation_small_tree_reach`), and stop casting past
+150 m times the same share (`tree_small_shadow_m`).
+
+The far trees' baked views are 128 px in BC3 (`VEG-62`); `tree_frame_px` carries the size a pack
+states in `metadata.frame_px`, 64 in older ones.
+
+The heights are before the renderer's jitter. Only the undergrowth and the road edge add trees. They keep
+4 m of open ground around them, against 6 m for the canopy. The upper storey follows field data: 474 plots at
 Varkaus, 70 km south of Kuopio, have a mean height of 17.0 m (standard deviation 5.1 m) with 1505
 stems a hectare ([Silva Fennica 42(4), 237](https://silvafennica.fi/pdf/237)). The game draws
 about 64 canopy stems a hectare, so a stand stays far more open than a real one.
