@@ -110,6 +110,12 @@ func menu_toggle_zoning_overlay() -> void:
 func menu_drive() -> void:
 	input_manager.menu_drive()
 
+func menu_walk() -> void:
+	input_manager.menu_walk()
+
+func menu_fly() -> void:
+	input_manager.menu_fly()
+
 ## Holds the rendered daylight at one hour of day, or follows the simulation clock again when
 ## `hour` is negative. The clock itself never stops: only the lighting is pinned.
 func menu_set_time_of_day(hour: float, day_choice := "") -> void:

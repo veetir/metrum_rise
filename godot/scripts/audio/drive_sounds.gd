@@ -10,12 +10,14 @@
 ## answer duller than the car sounds, and stay when the camera leaves it.
 extends Node
 
+const DriveGround := preload("res://scripts/tools/drive_ground.gd")
 const DriveGears := preload("res://scripts/tools/drive_gears.gd")
 const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
+const HelicopterBody := preload("res://scripts/tools/helicopter_body.gd")
 
 const PREFIX := "world.drive."
 const BEDS: Array[String] = ["screech", "scrub", "dirt", "grass", "forest", "roll", "wind", "scrape",
-	"turbo"]
+	"turbo", "heli_rotor", "heli_slap", "heli_turbine"]
 const BUS := "Drive"
 const ECHO_BUS := "DriveEcho"
 # How fast a level follows its target, 1/s, and the level that counts as silence.
@@ -45,6 +47,8 @@ const ECHO_SHOTS := 4
 const WIND := 0.3
 const FAST_ROLL := 0.6
 const GROUND_INTERVAL_S := 0.12
+# Walls answer a helicopter less the higher it is, and from this height not at all.
+const ECHO_UP_M := 60.0
 # Milliseconds to a wall's echo on the left and the right; unequal, so they don't merge.
 const LEFT_ECHO_MS := 68.0
 const RIGHT_ECHO_MS := 109.0
@@ -192,9 +196,16 @@ func follow(delta: float, car: Node3D, gears: DriveGears, obstacles: DriveObstac
 		return
 	var pace := absf(car.speed)
 	_fence_rest = maxf(_fence_rest - delta, 0.0)
-	var reach: float = car.camera_reach()
-	_away = lerpf(_away, log(maxf(reach, NEAREST)) / log(10.0), 1.0 - exp(-8.0 * delta))
-	_look_round(delta, car, obstacles)
+	_hear_from(delta, car.camera_reach())
+	_look_round(delta, car.car_position, car.heading, car.simulation_node, obstacles, 1.0)
+	if _ground_elapsed == 0.0:
+		var at := Vector2(car.car_position.x, car.car_position.z)
+		var simulation: Node = car.simulation_node
+		_paved = simulation.get_hovered_edge(at.x, at.y) >= 0 or simulation.pick_building_at(at.x, at.y) != null
+		if not _paved:
+			_ground = GROUND_BEDS.get(simulation.get_biome_at(at.x, at.y).get("primary_name", ""), "dirt")
+	for name: String in ["heli_rotor", "heli_slap", "heli_turbine"]:
+		_bed(name, 0.0, 1.0)
 	_boost = move_toward(_boost, gears.load * clampf((gears.rpm / gears.red_line - 0.3) / 0.4, 0.0, 1.0),
 		delta * (1.4 if gears.load > 0.5 else 5.0))
 	if gears.load > 0.7:
@@ -221,6 +232,24 @@ func follow(delta: float, car: Node3D, gears: DriveGears, obstacles: DriveObstac
 	_bed("scrape", _scrape, 0.8 + pace / 60.0)
 	_bed("turbo", 0.0 if truck else _boost * _boost, 0.45 + 0.65 * gears.rpm / gears.red_line)
 	_scrape = 0.0
+
+
+## One frame of a helicopter, flown or running down where it stands. `reach` is the camera's distance
+## as a share of the usual one.
+func fly(delta: float, machine: HelicopterBody, reach: float, obstacles: DriveObstacles) -> void:
+	if not _running:
+		return
+	_hear_from(delta, reach)
+	_look_round(delta, machine.at, machine.heading, machine.simulation_node, obstacles,
+		1.0 - clampf(machine.height / ECHO_UP_M, 0.0, 1.0))
+	for loop in _loops():
+		loop.target = 0.0
+	var turning := machine.rotor
+	var beat := turning * turning
+	_bed("heli_rotor", beat * lerpf(0.6, 1.0, machine.load), turning)
+	_bed("heli_slap", beat * smoothstep(0.45, 1.0, machine.load), turning)
+	_bed("heli_turbine", smoothstep(0.0, 0.7, turning) * lerpf(0.6, 1.0, machine.load), 0.55 + 0.45 * turning)
+	_bed("wind", WIND * pow(clampf(machine.velocity.length() / 50.0, 0.0, 1.0), 1.6), 0.7 + machine.velocity.length() / 80.0)
 
 
 func _process(delta: float) -> void:
@@ -296,25 +325,26 @@ func _on_event_played(id: String, file: String) -> void:
 	player.play()
 
 
+func _hear_from(delta: float, reach: float) -> void:
+	_away = lerpf(_away, log(maxf(reach, NEAREST)) / log(10.0), 1.0 - exp(-8.0 * delta))
+
+
 # A few rays a frame to the walls round the car, the trees near it and what is overhead, turned into
 # the echo: walls answer from their own side, trees with a short dull tail, a tunnel with a long one.
-func _look_round(delta: float, car: Node3D, obstacles: DriveObstacles) -> void:
-	var at := Vector2(car.car_position.x, car.car_position.z)
+# `share` is how much of the walls is heard.
+func _look_round(delta: float, from: Vector3, heading: float, simulation: Node, obstacles: DriveObstacles, share: float) -> void:
+	var at := Vector2(from.x, from.z)
 	for i in RAYS_A_FRAME:
 		_ray = (_ray + 1) % RAYS
 		var way := Vector2.from_angle(TAU * _ray / RAYS)
 		var far := obstacles.wall_distance(at, way, ECHO_M)
-		_walls[_ray] = 1.0 - far / ECHO_M
+		_walls[_ray] = (1.0 - far / ECHO_M) * share
 		_home[_ray] = _walls[_ray] * float(obstacles.is_home_wall(at, way, far))
 	_ground_elapsed += delta
 	if _ground_elapsed >= GROUND_INTERVAL_S:
 		_ground_elapsed = 0.0
-		var simulation: Node = car.simulation_node
-		_paved = simulation.get_hovered_edge(at.x, at.y) >= 0 or simulation.pick_building_at(at.x, at.y) != null
-		if not _paved:
-			_ground = GROUND_BEDS.get(simulation.get_biome_at(at.x, at.y).get("primary_name", ""), "dirt")
-		_covered = simulation.get_world_surface_height(at) > car.car_position.y + car.STEP_UP_M
-	var right := Vector2(cos(car.heading), -sin(car.heading))
+		_covered = simulation.get_world_surface_height(at) > from.y + DriveGround.STEP_UP_M
+	var right := Vector2(cos(heading), -sin(heading))
 	var left_wall := 0.0
 	var right_wall := 0.0
 	var walls := 0.0
@@ -327,7 +357,7 @@ func _look_round(delta: float, car: Node3D, obstacles: DriveObstacles) -> void:
 			right_wall = maxf(right_wall, _walls[i])
 		elif side < -0.4:
 			left_wall = maxf(left_wall, _walls[i])
-	var trees := obstacles.trees_near(at)
+	var trees := obstacles.trees_near(at) * share
 	var now := Vector4(left_wall, right_wall, minf(walls * 2.0, 1.0), trees)
 	if _covered:
 		now = Vector4(1.0, 1.0, 1.0, 0.0)

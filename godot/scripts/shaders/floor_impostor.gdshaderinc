@@ -328,7 +328,7 @@ void vertex() {
 	cloud_sun = vegetation_cloud_sun(MODEL_MATRIX[3].xyz);
 	// Ground cover, as the floor's cards: no base shade under a trunk.
 	canopy_light = vegetation_canopy_shade(MODEL_MATRIX[3].xz, view_distance_m, CANOPY_BASE_TOP_M);
-	float stroke_lift = terrain_stroke_change_at(MODEL_MATRIX[3].xz);
+	float stroke_lift = terrain_stroke_change_since(MODEL_MATRIX[3].xz, floor_strokes);
 	if (stroke_lift != 0.0) {
 		VERTEX += inverse(mat3(MODEL_MATRIX)) * vec3(0.0, stroke_lift, 0.0);
 	}

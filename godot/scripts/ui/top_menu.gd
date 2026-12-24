@@ -45,6 +45,8 @@ enum ActionId {
 	CITY_DEMAND = 22,
 	TOOLS_OPEN_ASSET_EDITOR = 30,
 	TOOLS_DRIVE = 31,
+	TOOLS_WALK = 32,
+	TOOLS_FLY = 33,
 	HELP_SHORTCUTS = 40,
 	HELP_ABOUT = 41,
 	ASSET_RELOAD_PACKS = 50,
@@ -197,6 +199,8 @@ func _build_gameplay_menus(menu_bar: MenuBar) -> void:
 
 	var tools_popup := _add_menu_popup(menu_bar, "Tools")
 	tools_popup.add_item("Drive", ActionId.TOOLS_DRIVE)
+	tools_popup.add_item("Walk", ActionId.TOOLS_WALK)
+	tools_popup.add_item("Fly", ActionId.TOOLS_FLY)
 	tools_popup.add_item("Open Asset Editor", ActionId.TOOLS_OPEN_ASSET_EDITOR)
 	tools_popup.id_pressed.connect(_on_tools_menu_pressed)
 
@@ -362,6 +366,12 @@ func _on_tools_menu_pressed(id: int) -> void:
 		ActionId.TOOLS_DRIVE:
 			if _scene_root and _scene_root.has_method("menu_drive"):
 				_scene_root.menu_drive()
+		ActionId.TOOLS_WALK:
+			if _scene_root and _scene_root.has_method("menu_walk"):
+				_scene_root.menu_walk()
+		ActionId.TOOLS_FLY:
+			if _scene_root and _scene_root.has_method("menu_fly"):
+				_scene_root.menu_fly()
 
 func _on_help_menu_pressed(id: int) -> void:
 	match id:

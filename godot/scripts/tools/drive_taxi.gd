@@ -224,6 +224,17 @@ func phone_covers(at: Vector2) -> bool:
 	return _phone != null and _phone.covers(at)
 
 
+## Puts the jobs away while the player is not in the car, and takes them up again as they were.
+func rest(on: bool) -> void:
+	visible = not on
+	set_process(not on)
+	if _hud != null:
+		if on:
+			_phone.close()
+		_hud.visible = not on
+		_phone.visible = not on
+
+
 ## Closes: everyone is a walker of the city again.
 func end() -> void:
 	if _phone != null:

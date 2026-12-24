@@ -91,8 +91,9 @@ uniform vec2 cutout_facts = vec2(0.18, 32.0);
 #include "res://scripts/shaders/agent_draw_fade.gdshaderinc"
 #endif
 #endif
-// Distant hedge runs only (window_materials.gd `create`'s `follows_ground`, `TERRAIN-74`).
-#ifdef WINDOW_FOLLOWS_GROUND
+// Distant hedge runs (window_materials.gd `create`'s `follows_ground`, `TERRAIN-74`) and the
+// forest floor's models and duff sheets (`TERRAIN-105`).
+#if defined(WINDOW_FOLLOWS_GROUND) || defined(WINDOW_FLOOR_FADE)
 #include "res://scripts/shaders/terrain_stroke_change.gdshaderinc"
 #endif
 
@@ -125,6 +126,20 @@ void vertex() {
 			distance(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz), VIEWPORT_SIZE);
 		VERTEX += transpose(mat3(MODEL_MATRIX)) * bend / (scale * scale);
 	}
+	// The floor stands on the ground as terrain strokes leave it (`TERRAIN-105`): a sheet left at
+	// its built height hangs over lowered ground and hides the plants that went down with it. Water
+	// level does not follow the bed, so the floating lilies stay (open sky, no sway).
+#ifdef FLOOR_DUFF
+	// The sheet's vertices are in world metres.
+	VERTEX.y += terrain_stroke_change_since(VERTEX.xz, floor_strokes);
+#else
+	if (!floor_open_sky || floor_sway_height_m > 0.0) {
+		float floor_lift = terrain_stroke_change_since(MODEL_MATRIX[3].xz, floor_strokes);
+		if (floor_lift != 0.0) {
+			VERTEX += inverse(mat3(MODEL_MATRIX)) * vec3(0.0, floor_lift, 0.0);
+		}
+	}
+#endif
 	// Past the floor's ring: every triangle collapses to the origin and rasterizes nothing.
 	if (!floor_fade_keeps(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz)) {
 		VERTEX = vec3(0.0);

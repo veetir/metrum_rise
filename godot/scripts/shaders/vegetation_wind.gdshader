@@ -65,7 +65,7 @@ void vertex() {
 		VERTEX = driven_pressed(VERTEX, MODEL_MATRIX[3].y);
 	}
 	// A held terrain stroke's live change at the plant's foot: it stands on the live ground.
-	VERTEX.y += terrain_stroke_change_at(MODEL_MATRIX[3].xz);
+	VERTEX.y += terrain_stroke_change_since(MODEL_MATRIX[3].xz, floor_strokes);
 }
 
 void fragment() {

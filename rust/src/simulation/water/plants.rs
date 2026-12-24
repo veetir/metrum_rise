@@ -389,6 +389,25 @@ fn block_revision(water: &WaterSystem, lattice: Lattice, bx: usize, bz: usize) -
     sum
 }
 
+/// The water's revision under the field inside the world rectangle `min..max`: it moves when the
+/// water of any block with a texel there would rebuild it. O(blocks under the rectangle x the
+/// render patches each reads).
+pub(crate) fn revision_over(water: &WaterSystem, min: (f32, f32), max: (f32, f32)) -> u64 {
+    let lattice = Lattice::of(water);
+    let (world_w, world_h) = water.world_size();
+    let block = |at: f32, extent: f32, samples: usize| {
+        let sample = ((at + extent * 0.5) / lattice.cell_m).max(0.0) as usize;
+        sample.min(samples - 1) / lattice.block
+    };
+    let mut sum = 0u64;
+    for bz in block(min.1, world_h, lattice.height)..=block(max.1, world_h, lattice.height) {
+        for bx in block(min.0, world_w, lattice.width)..=block(max.0, world_w, lattice.width) {
+            sum = sum.wrapping_add(block_revision(water, lattice, bx, bz));
+        }
+    }
+    sum
+}
+
 struct CachedBlock {
     // The world's epoch and the block's water revision it was built at.
     key: (u64, u64),

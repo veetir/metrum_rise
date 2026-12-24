@@ -11,6 +11,9 @@ instance uniform float floor_cut = 1.0;
 // Previous nearest band and fraction of newly available detail.
 instance uniform vec2 floor_detail = vec2(0.0, 1.0);
 instance uniform bool floor_hold = false;
+// Terrain strokes in the ground this draw was built on (understory_floor.gd `_stand_on`), for
+// terrain_stroke_change_since; other users of these shaders keep -1 and follow the live one alone.
+instance uniform int floor_strokes = -1;
 uniform vec2 floor_fade_m = vec2(1.0e9, 2.0e9);
 // The band over which a reduced model takes over from its full one (understory_floor.gd
 // _switch_m): the full model's floor_fade_m is this band, and its reduced model's floor_fade_in_m.

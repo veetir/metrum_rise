@@ -57,6 +57,16 @@ func _init(shader: Shader = RUBBER, wheels := 2, size := 4096, hold_s := 60.0) -
 	set_process(false)
 
 
+## The menu's pipeline prewarm templates (`RENDER-43`): the shader on the quad.
+static func pipeline_prewarm_surfaces() -> Array:
+	var pairs := []
+	for shader: Shader in [RUBBER, SAND]:
+		var paint := ShaderMaterial.new()
+		paint.shader = shader
+		pairs.append([PlaneMesh.new(), paint])
+	return pairs
+
+
 func _process(delta: float) -> void:
 	_now += delta
 	(multimesh.mesh as PlaneMesh).material.set_shader_parameter("now", _now)

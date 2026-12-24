@@ -215,12 +215,26 @@ impl SimulationNode {
             (origin.x + span + pad, origin.y + span + pad),
         ) as i64
     }
+
+    /// [`Self::get_biome_generation`] for the classes alone, which a terrain stroke leaves while
+    /// it moves the exposed bedrock: what a product of [`Self::get_floor_blend`] keys on.
+    #[func]
+    pub fn get_biome_class_generation(&self, origin: Vector2, span: f32) -> i64 {
+        if !origin.is_finite() || !span.is_finite() || span <= 0.0 {
+            return -1;
+        }
+        let pad = crate::simulation::biome::beach::REACH_M;
+        self.biome_map().class_generation_over(
+            (origin.x - pad, origin.y - pad),
+            (origin.x + span + pad, origin.y + span + pad),
+        ) as i64
+    }
 }
 
 // Include the bracketing samples, the forest kernel on their far side and a beach's reach.
 fn patch_generation(map: &BiomeMap, bounds: Vector4) -> u64 {
     let pad = map.cell_m() + crate::simulation::biome::beach::REACH_M;
-    map.generation_over(
+    map.class_generation_over(
         (bounds.x - pad, bounds.y - pad),
         (bounds.x + bounds.z + pad, bounds.y + bounds.w + pad),
     )

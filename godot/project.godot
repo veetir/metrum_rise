@@ -52,12 +52,16 @@ terrain_brush_ramp_count={
 "value": 0
 }
 terrain_stroke_change={
-"type": "sampler2D",
+"type": "sampler2DArray",
 "value": ""
 }
 terrain_stroke_change_grid={
 "type": "vec4",
 "value": Vector4(0, 0, 0, 0)
+}
+terrain_stroke_change_strokes={
+"type": "mat4",
+"value": Projection(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 }
 terrain_biome_debug_map={
 "type": "sampler2D",
