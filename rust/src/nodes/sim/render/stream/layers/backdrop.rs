@@ -770,6 +770,17 @@ impl BackdropLayer {
         self.cells.set_far(far)
     }
 
+    /// Asks `hides` of every patch whether the terrain hides it from the camera (`RENDER-112`):
+    /// its index, its key and whether it is hidden now. `O(patches)`.
+    pub(crate) fn set_hidden(&mut self, hides: impl Fn(usize, PatchKey, bool) -> bool) {
+        self.cells.set_hidden(hides);
+    }
+
+    /// Whether the terrain hides patch `key` (`RENDER-112`): it draws nothing. `O(1)`.
+    pub(crate) fn is_hidden(&self, key: PatchKey) -> bool {
+        self.cells.is_hidden(key)
+    }
+
     /// The patches something is built on, which the far map leaves drawn (`RENDER-101`).
     /// `O(patches)`.
     pub(crate) fn set_built(&mut self, built: &[PatchKey]) {
