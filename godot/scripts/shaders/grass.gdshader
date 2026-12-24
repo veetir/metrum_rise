@@ -70,6 +70,7 @@ global uniform vec4 scene_floor_ambient_light : source_color;
 #include "res://scripts/shaders/water_contour.gdshaderinc"
 #include "res://scripts/shaders/weather_wind.gdshaderinc"
 #include "res://scripts/shaders/grass_wind.gdshaderinc"
+#include "res://scripts/shaders/driven_press.gdshaderinc"
 #include "res://scripts/shaders/weather_clouds.gdshaderinc"
 #include "res://scripts/shaders/terrain_relief_light.gdshaderinc"
 #include "res://scripts/shaders/weather_rain.gdshaderinc"
@@ -390,6 +391,7 @@ void vertex() {
 		blade_xz += turn[1] * arch * height * UV.y * UV.y * mix(0.65, 1.40, care);
 		blade_xz += downwind * sin(bend) * height * UV.y;
 		vec3 world = root_position + vec3(blade_xz.x, root_slope_y + cos(bend) * height * UV.y, blade_xz.y);
+		world = driven_pressed(world, root_position.y + root_slope_y);
 		VERTEX = world - MODEL_MATRIX[3].xyz;
 		// The ground's own normal under a soft tip tilt that makes rolling light waves, so a
 		// slope's blades take the light its ground takes and no card reads as a paper fin.

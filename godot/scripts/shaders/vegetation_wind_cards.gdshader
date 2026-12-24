@@ -3,6 +3,7 @@ render_mode world_vertex_coords, cull_disabled;
 
 #include "res://scripts/shaders/vegetation_wind.gdshaderinc"
 #include "res://scripts/shaders/terrain_stroke_change.gdshaderinc"
+#include "res://scripts/shaders/driven_press.gdshaderinc"
 #include "res://scripts/shaders/floor_fade.gdshaderinc"
 #include "res://scripts/shaders/terrain_brush.gdshaderinc"
 
@@ -75,6 +76,9 @@ void vertex() {
 	} else if (shadow_pass && hands_over > 0.5) {
 		VERTEX = vegetation_caster_setback(VERTEX, MODEL_MATRIX[3].xyz, length(MODEL_MATRIX[1].xyz),
 			INV_VIEW_MATRIX[2].xyz);
+	}
+	if (hands_over < 0.5) {
+		VERTEX = driven_pressed(VERTEX, MODEL_MATRIX[3].y);
 	}
 	// A held terrain stroke's live change at the plant's foot: it stands on the live ground.
 	VERTEX.y += terrain_stroke_change_at(MODEL_MATRIX[3].xz);

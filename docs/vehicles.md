@@ -1584,6 +1584,11 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
   front wheels' grooves are drawn only where the rear wheels do not roll over them, and none under
   water. The groove multiplies the ground by the light its walls would take from the sun, so dry and
   wet sand keep their colour. Grooves stay two minutes; the newest 8192 pieces are kept.
+- **Pressed plants** (`grass_tracks.gd`, `driven_press.gdshaderinc`). Grass, herbs, flowers, saplings
+  and the forest floor under the car stand no higher than its floor, so none poke through it, and lie
+  flat where its wheels rolled. They rise again after 25 to 45 seconds. A map of 0.25 m squares, 64 m
+  across, repeats over the world and holds when and which way a wheel last rolled; squares are cleared
+  as they come into it. A plant over 30 m from the car costs one distance test.
 - **Car menu** (`godot/scripts/ui/car_menu.gd`). One row per look in the vehicle catalogue, so a
   vehicle added by a pack appears by itself, and the paints of a look that takes paint. The choice
   applies at once to the car on the road.

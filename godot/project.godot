@@ -72,6 +72,18 @@ driven_body={
 "type": "vec3",
 "value": Vector3(0, 0, 0)
 }
+driven_place={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+driven_reach={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+driven_tracks={
+"type": "sampler2D",
+"value": ""
+}
 hedge_knock={
 "type": "vec4",
 "value": Vector4(0, 0, 0, 0)

@@ -11,6 +11,7 @@ render_mode world_vertex_coords, cull_disabled;
 
 #include "res://scripts/shaders/vegetation_wind.gdshaderinc"
 #include "res://scripts/shaders/terrain_stroke_change.gdshaderinc"
+#include "res://scripts/shaders/driven_press.gdshaderinc"
 #include "res://scripts/shaders/terrain_brush.gdshaderinc"
 
 const float SWITCH_FADE = 1.2;
@@ -87,6 +88,7 @@ void vertex() {
 		if (kind == KIND_BLADE) VERTEX.y = foot.y + (VERTEX.y - foot.y) * grown;
 		float gust;
 		VERTEX += vegetation_wind_offset(origin.xz, COLOR.a, weather_wind.x, distance_m, VIEWPORT_SIZE, gust);
+		VERTEX = driven_pressed(VERTEX, foot.y);
 	}
 	ground_mix = smoothstep(30.0, 220.0, distance_m);
 	shade = vegetation_canopy_shade(origin.xz, distance_m, CANOPY_BASE_TOP_M);

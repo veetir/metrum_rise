@@ -10,6 +10,7 @@
 
 #include "res://scripts/shaders/vegetation_wind.gdshaderinc"
 #include "res://scripts/shaders/terrain_stroke_change.gdshaderinc"
+#include "res://scripts/shaders/driven_press.gdshaderinc"
 
 const float SCATTER_FADE = 1.2;
 // Crown cover averaged over 40 m (the instance custom lane) at which a plant stops standing in
@@ -56,5 +57,6 @@ void vertex() {
 	if (keeps.x >= min(keeps.y, 1.0)) {
 		VERTEX = origin;
 	}
+	VERTEX = driven_pressed(VERTEX, origin.y);
 	VERTEX.y += terrain_stroke_change_at(origin.xz);
 }

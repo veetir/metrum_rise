@@ -33,6 +33,7 @@ const SceneLighting := preload("res://scripts/core/scene_lighting.gd")
 const UIStyle := preload("res://scripts/ui/ui_style.gd")
 const CarMenu := preload("res://scripts/ui/car_menu.gd")
 const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
+const GrassTracks := preload("res://scripts/tools/grass_tracks.gd")
 const TyreMarks := preload("res://scripts/tools/tyre_marks.gd")
 const DriveGears := preload("res://scripts/tools/drive_gears.gd")
 const DriveGauge := preload("res://scripts/ui/drive_gauge.gd")
@@ -252,6 +253,7 @@ var _body_speed := Vector3.ZERO
 var _ground_before := Vector3.ZERO
 var _marks: TyreMarks
 var _grooves: TyreMarks
+var _grass := GrassTracks.new()
 var _obstacles := DriveObstacles.new()
 # What the car rolls on, and the speed it allows.
 var _ground_kind := "road"
@@ -315,6 +317,7 @@ func stop() -> void:
 	_hud.visible = false
 	SceneLighting.window_spill = true
 	_sounds.end()
+	_grass.lift()
 	_taxi.end()
 	_hedge_push = Vector2.ZERO
 	_sway_hedge(0.0)
@@ -551,6 +554,7 @@ func start(at: Vector3, yaw: float) -> void:
 	_yaw_push = 0.0
 	_marks.lift()
 	_grooves.lift()
+	_grass.lift()
 	_gears.reset()
 	SceneLighting.window_spill = false
 	_sounds.begin()
@@ -696,6 +700,8 @@ func advance(delta: float, pedal: float, turn: float, handbrake := false) -> voi
 	_swing_body(delta, 0.0 if delta <= 0.0 else (speed - speed_before) / delta, sideways)
 	_draw_car()
 	_mark_road()
+	_grass.roll(delta, Vector2(car_position.x, car_position.z), Vector2(-sin(heading), -cos(heading)),
+		Vector2(_size.y, _size.x) * 0.5, _rear_axle, _track, _ground_kind != "road" and _fall <= 0.0)
 	_follow(delta)
 	_sway_hedge(delta)
 	_drift.advance(delta, slip_angle(), speed)
