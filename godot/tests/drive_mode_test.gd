@@ -153,15 +153,20 @@ func _test_view(mode: Node3D) -> void:
 	var camera := root.get_viewport().get_camera_3d()
 	mode.start(Vector3.ZERO, 0.0)
 	mode.set_process(false)
-	var still := camera.fov
+	mode.stop()
+	var city := camera.fov
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	var still: float = mode.VIEW_DEG
+	expect(is_equal_approx(camera.fov, still), "a drive starts narrow, %s" % camera.fov)
 	_drive(mode, 12.0, 1.0)
-	expect(camera.fov > still + 6.0 and camera.fov <= still + mode.WIDE_DEG + 0.01, "speed widens the view, %s to %s" % [still, camera.fov])
+	expect(camera.fov > still + 15.0 and camera.fov <= still + mode.WIDE_DEG + 0.01, "speed widens the view, %s to %s" % [still, camera.fov])
 	mode.start(Vector3.ZERO, 0.0)
 	mode.set_process(false)
 	expect(is_equal_approx(camera.fov, still), "a new drive starts narrow, %s" % camera.fov)
 	_drive(mode, 12.0, 1.0)
 	mode.stop()
-	expect(is_equal_approx(camera.fov, still), "the view is given back, %s" % camera.fov)
+	expect(is_equal_approx(camera.fov, city), "the view is given back, %s" % camera.fov)
 	mode.start(Vector3.ZERO, 0.0)
 	mode.set_process(false)
 

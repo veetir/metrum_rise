@@ -1550,8 +1550,10 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
 - **Ground.** Off the road the car keeps less speed (`get_drive_ground`, `GROUND_SPEED_MPS`): about
   95 km/h on a lawn, a yard's grass or a verge, 35 in a meadow, 30 on a beach, 10 among a forest's
   trees and 8 in a mire; a truck 0.7 of that. Roads and paving slow nothing.
-- **View.** The camera's view angle widens with speed, by nothing below 40 km/h and 12 degrees at
-  180 (`WIDE_DEG`), and is given back after the drive.
+- **View.** The camera's vertical view angle is 60 degrees at rest (`VIEW_DEG`) and widens with the
+  square of the speed: 66 degrees at 70 km/h, 71 at 100, 76 at 120 and 90 from 162 (`WIDE_DEG`). It
+  starts narrower than the city's 75, near the chase cameras of driving games, because widening an
+  already wide view hardly shows. The city's own angle is given back after the drive.
 - **Drawing.** The car is one instance of the catalogue's nearest tier with the body shader's own
   per-car data, so its wheels steer and roll and its lamps, brake lights and indicators work as
   they do on traffic.

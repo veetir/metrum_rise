@@ -154,13 +154,15 @@ const CAMERA_HEIGHT_RATE := 6.0
 
 # The camera aims at this share of the vehicle's height, from this many lengths behind.
 const AIM_HEIGHT := 0.9
-const CAMERA_LENGTHS := 1.6
+const CAMERA_LENGTHS := 2.1
 const CAMERA_PITCH := -0.2
 const CAMERA_CLEARANCE_M := 0.7
-# The view widens with speed: degrees added at the most, between which speeds, and how fast, 1/s.
-const WIDE_DEG := 12.0
-const WIDE_FROM_MPS := 11.0
-const WIDE_AT_MPS := 50.0
+# The vertical view angle of a car at rest, the degrees speed adds at the most, the speed that adds
+# them all, and how fast the view follows, 1/s. It grows with the square of the speed, as in Unity's
+# Boat Attack: little in town, most of it past 100 km/h.
+const VIEW_DEG := 60.0
+const WIDE_DEG := 30.0
+const WIDE_AT_MPS := 45.0
 const WIDE_RATE := 2.5
 const NEAR_M := 3.5
 const FAR_M := 40.0
@@ -1034,7 +1036,7 @@ func _follow(delta: float) -> void:
 	var eye := Vector2(pivot.x + sin(yaw) * reach, pivot.z + cos(yaw) * reach)
 	var need := _ground(eye, pivot.y) + CAMERA_CLEARANCE_M - pivot.y
 	pitch = minf(pitch, -asin(clampf(need / _distance, 0.0, 0.95)))
-	var wide := _fov_before + WIDE_DEG * smoothstep(WIDE_FROM_MPS, WIDE_AT_MPS, absf(speed))
+	var wide := VIEW_DEG + WIDE_DEG * minf(pow(speed / WIDE_AT_MPS, 2.0), 1.0)
 	camera.fov = wide if delta <= 0.0 else lerpf(camera.fov, wide, 1.0 - exp(-WIDE_RATE * delta))
 	camera.terrain_clearance_enabled = false
 	camera.set_view_state(PackedFloat32Array([pivot.x, pivot.y, pivot.z, yaw, pitch, _distance, 0.0]))
