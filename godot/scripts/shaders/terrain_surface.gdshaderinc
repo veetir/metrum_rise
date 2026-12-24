@@ -771,6 +771,19 @@ void vertex() {
 	NORMAL = terrain_normal;
 	var_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	var_view_distance_m = length((MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
+#ifdef TERRAIN_GRADED_BEHIND
+	// Twice a pixel's reach along this ground, for the change of the view over a triangle; without
+	// bound in the shadow pass, whose pixels are others.
+	vec3 to_camera = CAMERA_POSITION_WORLD - var_world_pos;
+	float seam_pixel_m = PROJECTION_MATRIX[3][3] != 0.0 ? 1e30
+		: 4.0 * dot(to_camera, to_camera) / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y
+			* max(abs(dot(to_camera, NORMAL)), 1e-3));
+	if (cell_far_from_seam(cell, cell_p, cell_texel_here, seam_pixel_m) && var_cell_backstop == 0) {
+		// No early depth test spares this variant's fragments, and it keeps none here: a vertex
+		// that is not a number drops its triangles.
+		VERTEX = vec3(uintBitsToFloat(0x7fc00000u));
+	}
+#endif
 #endif
 }
 
