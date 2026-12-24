@@ -166,6 +166,12 @@ orbit, clears the previous city's save filename, and pauses after rebuilding the
 Normal play and debug inspection use the same terrain-anchored focus, initial framing, movement,
 and zoom. Debug only extends the orbit pitch to look upward from beneath terrain; the focus
 continues to follow the ground while the camera may pass below it in that upward view.
+
+The focus follows the broad shape of the land, not the exact ground under it (`TERRAIN-102`): the
+mean of the middle heights of 32 points around it, out to 1.2 times the zoom distance (6 to
+160 m), eased over a quarter of a second. A pit, a mound or a stroke of the terrain brush smaller
+than that neither dips nor jumps the camera. The ground near the eye still lifts it, so it never
+goes under. Following a vehicle, restoring a saved view and jumping to a place use the exact ground.
 Gameplay `Save` and `Load` (also Ctrl+S, Ctrl+L and the pause menu) open the save browser on
 `user://saves/`.
 

@@ -53,7 +53,11 @@ var _anchor_count := 0
 var _last_sample_us := 0
 var _preview_enabled := false
 var _mask_image := Image.new()
-var _mask_texture: ImageTexture
+# Installed once and as wide as any mask (a 200 m brush at 1 m cells): another texture for a global
+# rebuilds every material that reads one (`TERRAIN-100`).
+const MASK_SIDE := 256
+var _mask_shown := Image.create_empty(MASK_SIDE, MASK_SIDE, false, Image.FORMAT_R8)
+var _mask_texture := ImageTexture.create_from_image(_mask_shown)
 var _mask_revision := -1
 var _mask_texture_revision := -1
 var _mask_grid := Vector4.ZERO
@@ -73,6 +77,7 @@ func _ready() -> void:
 func setup(manager: Node) -> void:
 	_manager = manager
 	_sim = manager.simulation_node
+	RenderingServer.global_shader_parameter_set(MASK, _mask_texture)
 	var layer := CanvasLayer.new()
 	layer.layer = 5
 	add_child(layer)
@@ -331,15 +336,11 @@ func _show_preview(hit: Vector3, mouse: Vector2, preview := PackedFloat32Array()
 		if _mask_texture_revision != _mask_revision:
 			_mask_texture_revision = _mask_revision
 			_cell_m = float(_sim.get_terrain_patch_layout()["terrain_cell_m"])
-			if _mask_texture == null or _mask_texture.get_width() != side:
-				_mask_texture = ImageTexture.create_from_image(_mask_image)
-				RenderingServer.global_shader_parameter_set(MASK, _mask_texture)
-			else:
-				_mask_texture.update(_mask_image)
-		mask_grid = Vector4(_mask_origin.x, _mask_origin.y, _cell_m, side)
+			_mask_shown.fill(Color.BLACK)
+			_mask_shown.blit_rect(_mask_image, Rect2i(0, 0, side, side), Vector2i.ZERO)
+			_mask_texture.update(_mask_shown)
+		mask_grid = Vector4(_mask_origin.x, _mask_origin.y, _cell_m, MASK_SIDE)
 	if mask_grid != _mask_grid:
-		if _mask_grid == Vector4.ZERO:
-			RenderingServer.global_shader_parameter_set(MASK, _mask_texture)
 		_mask_grid = mask_grid
 		RenderingServer.global_shader_parameter_set(MASK_GRID, _mask_grid)
 	var state := 1.0 if stroke_button == MOUSE_BUTTON_NONE else 2.0
@@ -445,7 +446,6 @@ func _clear_preview() -> void:
 	RenderingServer.global_shader_parameter_set(GRADE, _grade)
 	RenderingServer.global_shader_parameter_set(RAMP_COUNT, 0)
 	RenderingServer.global_shader_parameter_set(RAMP, Vector4.ZERO)
-	RenderingServer.global_shader_parameter_set(MASK, null)
 	_mask_grid = Vector4.ZERO
 	RenderingServer.global_shader_parameter_set(MASK_GRID, _mask_grid)
 	_mask_revision = -1
