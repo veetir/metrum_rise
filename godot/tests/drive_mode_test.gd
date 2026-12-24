@@ -485,7 +485,10 @@ func _run() -> void:
 	look.axis_value = -1.0
 	Input.parse_input_event(look)
 	Input.flush_buffered_events()
-	for i in 60:
+	for i in 6:
+		mode._look_with_stick([0] as Array[int], STEP)
+	expect(mode._look_yaw > 0.0 and mode._look_yaw < 0.15, "it sets off gently (%.3f)" % mode._look_yaw)
+	for i in 150:
 		mode._look_with_stick([0] as Array[int], STEP)
 	var held: float = mode._look_yaw
 	for i in 200:
@@ -494,7 +497,7 @@ func _run() -> void:
 	look.axis_value = 0.0
 	Input.parse_input_event(look)
 	Input.flush_buffered_events()
-	for i in 90:
+	for i in 180:
 		mode._look_with_stick([0] as Array[int], STEP)
 	expect(absf(mode._look_yaw) < 0.02, "a released stick looks ahead")
 

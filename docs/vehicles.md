@@ -1727,7 +1727,7 @@ Only the taxi's tips use the points; the screen does not show them.
 | Steer | left stick | A and D, left and right |
 | Handbrake | right shoulder button | Space |
 | Car menu | top button | C |
-| Look round | right stick: the view stays where it is held, up to 109° aside | middle-button drag |
+| Look round | right stick: the view sets off gently, stays where it is held, up to 109° aside (`stick_look.gd`, the same in the air and on foot) | middle-button drag |
 | Look back | press the right stick | none |
 | Indicators | pad left and right | Q and E |
 | Camera distance | pad up and down | wheel |

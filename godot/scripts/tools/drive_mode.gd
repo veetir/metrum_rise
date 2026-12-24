@@ -42,6 +42,7 @@ const CarMenu := preload("res://scripts/ui/car_menu.gd")
 const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
 const DriveGround := preload("res://scripts/tools/drive_ground.gd")
 const GrassTracks := preload("res://scripts/tools/grass_tracks.gd")
+const StickLook := preload("res://scripts/tools/stick_look.gd")
 const Flying := preload("res://scripts/tools/flying.gd")
 const HelicopterBody := preload("res://scripts/tools/helicopter_body.gd")
 const HelicopterModel := preload("res://scripts/tools/helicopter_model.gd")
@@ -168,10 +169,8 @@ const MARK_WIDTH_M := 0.22
 # A groove in sand with its pushed-up rims.
 const GROOVE_WIDTH_M := 0.42
 const STICK_DEADZONE := 0.15
-# The right stick held all the way looks this far aside, up and down, and the view gets there at
-# this rate, 1/s.
+# The right stick held all the way looks this far aside, up and down.
 const STICK_LOOK := Vector2(1.9, 0.5)
-const STICK_LOOK_RATE := 9.0
 # A common USB pad (2563:0575, "PS3/PC Gamepad") that the engine doesn't know on macOS. It is read
 # directly only with SDL_JOYSTICK_MFI=0; Apple's controller layer hides its identity.
 const PS3_PC_PAD := "030033dd632500007505000000020000,PS3/PC Gamepad,a:b1,b:b2,x:b0,y:b3," \
@@ -271,6 +270,7 @@ var _menu: CarMenu
 var _stick_held := false
 var _look_back := false
 var _stick_look := false
+var _look_ease := StickLook.new()
 var _wait_for_release := false
 # The controller last driven with, or -1 on the keyboard.
 var _pad := -1
@@ -713,6 +713,7 @@ func _set_car(at: Vector3, yaw: float) -> void:
 	_look_pitch = 0.0
 	_look_back = false
 	_stick_look = false
+	_look_ease.reset()
 	_indicators = 0
 	_pitch = 0.0
 	_lean = 0.0
@@ -890,6 +891,7 @@ func _board() -> void:
 	_look_pitch = 0.0
 	_look_back = false
 	_stick_look = false
+	_look_ease.reset()
 	_air.take_seat()
 	_sounds.begin()
 	_air.advance(0.0, HelicopterBody.Command.new())
@@ -1075,9 +1077,11 @@ func _look_with_stick(pads: Array[int], delta: float) -> void:
 	if not _stick_look:
 		return
 	stick = stick.clampf(-1.0, 1.0)
-	var near := 1.0 - exp(-STICK_LOOK_RATE * delta)
-	_look_yaw = lerpf(_look_yaw, -stick.x * STICK_LOOK.x, near)
-	_look_pitch = clampf(lerpf(_look_pitch, -stick.y * STICK_LOOK.y, near), -0.9, 0.1)
+	var bent := StickLook.bend(stick)
+	var turned := _look_ease.towards(Vector2(_look_yaw, _look_pitch),
+		Vector2(-bent.x * STICK_LOOK.x, clampf(-bent.y * STICK_LOOK.y, -0.9, 0.1)), delta)
+	_look_yaw = turned.x
+	_look_pitch = turned.y
 	_stick_look = stick != Vector2.ZERO or absf(_look_yaw) + absf(_look_pitch) > 0.01
 
 
