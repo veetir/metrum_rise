@@ -249,7 +249,7 @@ func _run() -> void:
 			mode.advance(STEP, 0.0 if hand else -1.0, 0.0, hand)
 			took += STEP
 		print("stop from 100 km/h: %.2f s, %.1f m, handbrake %s" % [took, -mode.car_position.z, hand])
-		expect(took > 0.7 and took < (1.6 if hand else 1.2), "it stops hard (%.2f s)" % took)
+		expect(took > 1.4 and took < (2.6 if hand else 2.0), "it stops hard, not at once (%.2f s)" % took)
 		expect(mode._marks.multimesh.visible_instance_count > 10, "locked tyres mark the road")
 	mode.start(Vector3.ZERO, 0.0)
 	mode.set_process(false)

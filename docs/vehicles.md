@@ -1592,8 +1592,9 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
 - **Lit kerbs** (`taxi_bay.gdshader`). The light at a stop finds its surface in the depth buffer, so it
   lies on road, markings and kerb as they are and follows their slope.
 - **Braking.** Standing on the brake locks the tyres within a sixth of a second: they screech and leave
-  rubber, and the car stops from 100 km/h in about a second. A light brake does neither. The
-  handbrake in a straight line stops it a little later; in a drift it slows the car as little as before.
+  rubber, the nose dives and the camera surges towards the car. It stops from 100 km/h in about
+  1.8 seconds. A light brake only slows it. The
+  handbrake in a straight line stops it a little later; in a drift it slows the car less.
 - **Car menu** (`godot/scripts/ui/car_menu.gd`). One row per look in the vehicle catalogue, so a
   vehicle added by a pack appears by itself, and the paints of a look that takes paint. The choice
   applies at once to the car on the road.

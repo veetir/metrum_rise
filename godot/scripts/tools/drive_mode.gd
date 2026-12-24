@@ -53,8 +53,8 @@ const TRUCK_TOP_SPEED_MPS := 25.0
 const REVERSE_SPEED_MPS := 9.0
 const CAR_ACCELERATION := 8.5
 const TRUCK_ACCELERATION := 2.4
-const CAR_BRAKING := 27.0
-const TRUCK_BRAKING := 13.0
+const CAR_BRAKING := 15.5
+const TRUCK_BRAKING := 8.0
 # The sideways acceleration a bend can take with grip, and while sliding.
 const CAR_GRIP := 36.0
 const TRUCK_GRIP := 9.0
@@ -103,13 +103,18 @@ const SLIDE_RATE := 9.0
 const BITE_RATE := 2.8
 const HANDBRAKE_BRAKING := 6.0
 # The handbrake pulled in a straight line locks the wheels: it stops the car, short of the brake.
-const HANDBRAKE_STOPPING := 19.0
+const HANDBRAKE_STOPPING := 11.0
 # The brake stood on locks the tyres: from this much pedal and this speed, m/s, so many times a
 # second, and how hard they then slide. A dab stays below it.
 const LOCK_PEDAL := 0.8
 const LOCK_SPEED := 7.0
 const LOCK_RATE := 7.0
 const LOCK_SKID := 0.8
+# What it does to the body and the view: a deeper dive, radians, and the camera carried on towards
+# the car, a share of its distance, at this rate, 1/s.
+const LOCK_DIVE := 0.024
+const LOCK_SURGE := 0.14
+const SURGE_RATE := 6.0
 const DRIFT_DRAG := 0.2
 # The body on its springs: how fast they swing, rad/s, how much is damped, how far the body squats
 # and leans for each m/s² and how far at most, radians and metres.
@@ -257,6 +262,7 @@ var _drifting := false
 var _drift := DriftMeter.new()
 var _handbrake := false
 var _lock := 0.0 # how far the brake has locked the tyres, 0 to 1
+var _surge := 0.0 # how far the view has followed it
 var _yaw_push := 0.0
 var _yaw_weight := CAR_YAW_RATE
 # The body's height, pitch and lean on its springs, and how fast each moves.
@@ -576,6 +582,7 @@ func start(at: Vector3, yaw: float) -> void:
 	_taxi.begin(_hud)
 	_fall = 0.0
 	_lock = 0.0
+	_surge = 0.0
 	_ground_speed = _top_speed
 	_look_yaw = 0.0
 	_look_pitch = 0.0
@@ -1006,7 +1013,7 @@ func _swing_body(delta: float, ahead: float, sideways: float) -> void:
 	_ground_before = ground
 	# A climb or a jolt this fast is a step in the ground, not a slope.
 	ground_speed = ground_speed.clamp(Vector3(-12.0, -2.0, -2.0), Vector3(12.0, 2.0, 2.0))
-	var rest := ground + Vector3(0.0, clampf(ahead, -14.0, 12.0) * SQUAT, BODY_ROLL * tanh(sideways / BODY_ROLL_MPS2))
+	var rest := ground + Vector3(0.0, clampf(ahead, -14.0, 12.0) * SQUAT - LOCK_DIVE * _lock, BODY_ROLL * tanh(sideways / BODY_ROLL_MPS2))
 	var steps := maxi(ceili(delta / DYNAMICS_STEP), 1)
 	var step := delta / steps
 	for i in steps:
@@ -1085,14 +1092,16 @@ func _follow(delta: float) -> void:
 	var pitch := clampf(CAMERA_PITCH + _look_pitch, -1.4, -0.1)
 	var pivot := Vector3(car_position.x, _camera_y + _size.z * AIM_HEIGHT, car_position.z)
 	# Pitched up over ground that would cover the eye.
-	var reach := _distance * cos(pitch)
+	_surge = lerpf(_surge, _lock, 1.0 - exp(-SURGE_RATE * delta))
+	var distance := _distance * (1.0 - LOCK_SURGE * _surge)
+	var reach := distance * cos(pitch)
 	var eye := Vector2(pivot.x + sin(yaw) * reach, pivot.z + cos(yaw) * reach)
 	var need := _ground(eye, pivot.y) + CAMERA_CLEARANCE_M - pivot.y
-	pitch = minf(pitch, -asin(clampf(need / _distance, 0.0, 0.95)))
+	pitch = minf(pitch, -asin(clampf(need / distance, 0.0, 0.95)))
 	var wide := VIEW_DEG + WIDE_DEG * minf(pow(speed / WIDE_AT_MPS, 2.0), 1.0)
 	camera.fov = wide if delta <= 0.0 else lerpf(camera.fov, wide, 1.0 - exp(-WIDE_RATE * delta))
 	camera.terrain_clearance_enabled = false
-	camera.set_view_state(PackedFloat32Array([pivot.x, pivot.y, pivot.z, yaw, pitch, _distance, 0.0]))
+	camera.set_view_state(PackedFloat32Array([pivot.x, pivot.y, pivot.z, yaw, pitch, distance, 0.0]))
 
 
 func _camera() -> CameraNode:
