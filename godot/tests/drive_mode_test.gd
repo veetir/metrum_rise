@@ -518,7 +518,7 @@ func _run() -> void:
 		{"id": "vehicle.civil.one", "model": 0, "paint": true, "palette": paints, "tiers": tiers, "albedo": "one_albedo_plain.png"},
 		{"id": "vehicle.utility.two", "model": 1, "paint": false, "palette": paints, "tiers": tiers, "albedo": "two_albedo_haulier.png"},
 	]
-	mode._menu.chosen.disconnect(mode._show_car)
+	mode._menu.chosen.disconnect(mode._choose)
 	mode._menu.fill(looks, 0, 0)
 	_press(mode, JOY_BUTTON_Y)
 	expect(mode._menu.visible, "the top button opens the menu")

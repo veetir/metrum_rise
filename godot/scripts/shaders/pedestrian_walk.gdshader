@@ -66,6 +66,14 @@ void vertex() {
 	float vat_u = UV2.x;
 
 	vec3 offset = walk_offset(vat_u, phase);
+	// INSTANCE_CUSTOM.w: the walker the player steers (on_foot.gd). The poses drawn out for a jog, to
+	// 0.5, or drawn in for a slow walk, to standing at -1; the mean pose stands.
+	float reach = INSTANCE_CUSTOM.w;
+	if (reach != 0.0) {
+		vec3 mean_pose = 0.5 * (walk_offset(vat_u, 0.26) + walk_offset(vat_u, 0.76));
+		offset = mean_pose + (offset - mean_pose) * (1.0 + reach);
+		offset.y += 0.08 * min(reach, 0.0);
+	}
 	// INSTANCE_CUSTOM.z: standing still with the right arm up, waving. The mean of two opposite
 	// steps has both feet side by side.
 	if (INSTANCE_CUSTOM.z > 0.0) {
@@ -89,6 +97,12 @@ void vertex() {
 		mat2 turn = mat2(vec2(cos(angle), sin(angle)), vec2(-sin(angle), cos(angle)));
 		VERTEX.xy = SHOULDER + turn * (VERTEX.xy - SHOULDER);
 		NORMAL.xy = turn * NORMAL.xy;
+	}
+	if (reach > 0.1) {
+		// A jog leans forward from the feet and springs off them, highest between two steps.
+		float jog = (reach - 0.1) * 2.5;
+		VERTEX.z += VERTEX.y * 0.12 * jog;
+		VERTEX.y += 0.05 * jog * (0.5 + 0.5 * cos(4.0 * PI * (phase - 0.18)));
 	}
 	look = INSTANCE_CUSTOM.y;
 	draw_fade = agent_draw_fade(MODEL_MATRIX, MAIN_CAM_INV_VIEW_MATRIX, draw_fade_m);

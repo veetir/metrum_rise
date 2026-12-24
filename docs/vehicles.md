@@ -1600,6 +1600,30 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
   vehicle added by a pack appears by itself, and the paints of a look that takes paint. The choice
   applies at once to the car on the road.
 
+### On foot
+
+Tools > Walk puts a person where the click falls, seen from behind. The car menu lists a man and a
+woman after the cars, so the player can change to either at any time, and back.
+
+- **Three parts.** `godot/scripts/tools/walker_body.gd` is the person: position, legs, what stops
+  them. It reads no controls: `advance` takes a direction and a pace, so the game itself can steer one.
+  `on_foot.gd` turns the player's stick into that direction and holds the camera. `drive_mode.gd`
+  owns the entry, the keys and the car.
+- **Controls.** The left stick walks as the camera looks (2.6 m/s), the bottom button or Shift jogs
+  (5.2 m/s), the right stick or the mouse turns the view, up and down on the pad or the wheel set its
+  distance. After 1.2 seconds without a turn by hand the view comes round behind a walker who turns.
+- **Out of the car and in.** The right button or F stops the car and lets the player out by the left
+  door, or by another side when that one is blocked. The car stays, solid, with its lamps off; the
+  same button within 1.6 m of it gets in. Jobs wait meanwhile.
+- **Legs.** The model and walk are the city's walkers' (`pedestrian_walk.gdshader`). A stride covers
+  1.62 m (man) or 1.70 m (woman) of ground, measured from the feet, and the cycle follows the metres
+  walked, so no foot slides. Faster, the stride lengthens (`INSTANCE_CUSTOM.w`) and the body leans;
+  standing brings the legs together.
+- **Ground** (`drive_ground.gd`, shared with the car). They step up what the ground does within a
+  step, slide along walls and rock, fall off an edge, wade to 0.75 m and swim back if they fall in.
+- **Solid things** are the car's (`drive_obstacles.gd`): buildings, fences, hedges, rocks, trunks,
+  lamp posts and cars. The view shortens in front of a building or a tunnel's rock.
+
 ### Jobs
 
 `godot/scripts/tools/drive_taxi.gd`, while the player drives. Someone walking to a place at least

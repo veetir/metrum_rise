@@ -17,6 +17,8 @@ var look := 0
 var paint := 0
 
 var _looks: Array = []
+# What else can be chosen, listed after the looks and numbered on from them.
+var _others: Array[String] = []
 var _rows: Array[Button] = []
 var _list := VBoxContainer.new()
 var _swatches := GridContainer.new()
@@ -34,18 +36,19 @@ func _ready() -> void:
 	box.add_child(_swatches)
 
 
-## Lists `looks` (the catalogue's) with `at` and `colour` chosen.
-func fill(looks: Array, at: int, colour: int) -> void:
+## Lists `looks` (the catalogue's) and then `others` by name, with `at` and `colour` chosen.
+func fill(looks: Array, at: int, colour: int, others: Array[String] = []) -> void:
 	_looks = looks
+	_others = others
 	look = at
 	paint = colour
 	for row in _rows:
 		_list.remove_child(row)
 		row.queue_free()
 	_rows.clear()
-	for i in looks.size():
+	for i in looks.size() + others.size():
 		var row := Button.new()
-		row.text = _name_of(looks, i)
+		row.text = _name_of(looks, i) if i < looks.size() else others[i - looks.size()]
 		row.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		row.toggle_mode = true
 		row.focus_mode = Control.FOCUS_NONE
@@ -62,8 +65,8 @@ func fill(looks: Array, at: int, colour: int) -> void:
 
 ## Steps the chosen car by `by` rows, wrapping round.
 func move(by: int) -> void:
-	if not _looks.is_empty():
-		_choose(posmod(look + by, _looks.size()), 0)
+	if not _rows.is_empty():
+		_choose(posmod(look + by, _rows.size()), 0)
 
 
 ## Steps the chosen car's paint, wrapping round; a livery has none.

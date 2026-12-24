@@ -39,6 +39,11 @@ const LOWEST_M := 0.35
 const YARD_PROP_CODE := 16
 # A shape this far above or below the car is on another level.
 const LEVEL_M := 3.0
+# Nothing grows higher; and a tree's height where the renderer's own is not known.
+const TREETOPS_M := 34.0
+const TREE_M := 14.0
+# A roof is looked for this far down.
+const ROOFS_M := 400.0
 # Trees in the nine squares round the car that make it a forest.
 const FOREST_TREES := 150.0
 # With fewer in a square of its own, forest soil is open grass.
@@ -57,6 +62,8 @@ class Shape:
 	var centre := Vector2.ZERO
 	var reach := 0.0
 	var base_y := 0.0
+	# A tree's height; 0 for everything else.
+	var tall := 0.0
 	# A road sign: its chunk, kind and place among the chunk's signs of that kind.
 	var sign_at: Array = []
 	var is_hedge := false
@@ -72,9 +79,14 @@ class Shape:
 class Part:
 	var mesh: ArrayMesh
 	var pose := Transform3D.IDENTITY
+	var into := Transform3D.IDENTITY
 	var base_y := 0.0
 	var placed := false
+	var triangles: TriangleMesh
 
+
+## What the player left standing, solid as the city's cars are.
+var left_behind: Array[Shape] = []
 
 var simulation_node: Node
 var _buildings: Node
@@ -85,7 +97,11 @@ var _part_chunks: Dictionary[Vector2i, bool] = {}
 var _walls: Dictionary[Vector2i, PackedVector3Array] = {}
 # Each mesh's outline at a height, kept between drives.
 var _outlines: Dictionary[Array, PackedVector3Array] = {}
+var _triangles: Dictionary[ArrayMesh, TriangleMesh] = {}
 var _wall_shape := Shape.new()
+# Each tree model's height, by the plant's code.
+var _heights: Dictionary[int, float] = {}
+var _vegetation: Node
 # The trees in each square read.
 var _trees: Dictionary[Vector2i, int] = {}
 # The WALL_CELL_M squares with a home's wall, and whether the building round a centre is a home.
@@ -116,6 +132,8 @@ func begin(simulation: Node, tree: SceneTree, at: Vector2) -> void:
 	_traffic = tree.root.find_child("Agents", true, false)
 	_parked = tree.root.find_child("ParkedCars", true, false)
 	_floor = tree.root.find_child("UnderstoryFloor", true, false)
+	_vegetation = tree.root.find_child("Vegetation", true, false)
+	_heights.clear()
 	_cars.clear()
 	_buildings = tree.root.find_child("Buildings", true, false) if simulation.has_method("get_building_part_rows") else null
 	_parts.clear()
@@ -135,9 +153,10 @@ func begin(simulation: Node, tree: SceneTree, at: Vector2) -> void:
 			_read(_key(at) + Vector2i(x, z))
 
 
-## Reads the nearest square not read yet round `at` and where the car is about to be.
-func follow(at: Vector2, velocity: Vector2) -> void:
-	for centre: Vector2i in [_key(at), _key(at + velocity * 0.7)]:
+## Reads the nearest square not read yet round `at` and where the car is about to be. High over the
+## ground only the buildings matter.
+func follow(at: Vector2, velocity: Vector2, near_ground := true) -> void:
+	for centre: Vector2i in [_key(at), _key(at + velocity * 0.7)] if near_ground else []:
 		for ring in 2:
 			for x in range(-ring, ring + 1):
 				for z in range(-ring, ring + 1):
@@ -184,7 +203,61 @@ func hit(at: Vector2, radius: float, y: float) -> Dictionary:
 		var contact := _touch(car, at, radius, y)
 		if not contact.is_empty():
 			return contact
+	for shape in left_behind:
+		var contact := _touch(shape, at, radius, y)
+		if not contact.is_empty():
+			return contact
 	return {}
+
+
+## The trees whose trunks stand within `reach` of `at`, in the squares read.
+func trees_round(at: Vector2, reach: float) -> Array[Shape]:
+	var found: Array[Shape] = []
+	var low := _key(at - Vector2.ONE * reach)
+	var high := _key(at + Vector2.ONE * reach)
+	for x in range(low.x, high.x + 1):
+		for z in range(low.y, high.y + 1):
+			for shape: Shape in _cells.get(Vector2i(x, z), []):
+				if shape.tall > 0.0 and shape.centre.distance_squared_to(at) < reach * reach and not found.has(shape):
+					found.append(shape)
+	return found
+
+
+## The highest roof, step or canopy under `from`; -INF for none. As `clear_share`.
+func roof_below(from: Vector3) -> float:
+	var y := -INF
+	for part: Part in _parts.get(_key(Vector2(from.x, from.z)), []):
+		var met := _triangles_of(part).intersect_segment(part.into * from, part.into * (from + Vector3.DOWN * ROOFS_M))
+		if not met.is_empty():
+			y = maxf(y, (part.pose * (met["position"] as Vector3)).y)
+	return y
+
+
+## The share of the way from `from` to `to` before the first building: 1 for none. O(building parts
+## over the squares between), each a tree search of its triangles.
+func clear_share(from: Vector3, to: Vector3) -> float:
+	var share := 1.0
+	var low := _key(Vector2(minf(from.x, to.x), minf(from.z, to.z)))
+	var high := _key(Vector2(maxf(from.x, to.x), maxf(from.z, to.z)))
+	var seen := {}
+	for x in range(low.x, high.x + 1):
+		for z in range(low.y, high.y + 1):
+			for part: Part in _parts.get(Vector2i(x, z), []):
+				if seen.has(part):
+					continue
+				seen[part] = true
+				var met := _triangles_of(part).intersect_segment(part.into * from, part.into * to)
+				if not met.is_empty():
+					share = minf(share, from.distance_to(part.pose * (met["position"] as Vector3)) / from.distance_to(to))
+	return share
+
+
+func _triangles_of(part: Part) -> TriangleMesh:
+	if part.triangles == null:
+		if not _triangles.has(part.mesh):
+			_triangles[part.mesh] = part.mesh.generate_triangle_mesh()
+		part.triangles = _triangles[part.mesh]
+	return part.triangles
 
 
 func _touch(shape: Shape, at: Vector2, radius: float, y: float) -> Dictionary:
@@ -343,6 +416,7 @@ func _find_parts(chunk: Vector2i) -> void:
 			Basis(Vector3(rows[i], rows[i + 4], rows[i + 8]), Vector3(rows[i + 1], rows[i + 5], rows[i + 9]),
 				Vector3(rows[i + 2], rows[i + 6], rows[i + 10])),
 			Vector3(rows[i + 3], rows[i + 7], rows[i + 11]))
+		part.into = part.pose.affine_inverse()
 		part.base_y = rows[i + 13]
 		var box := part.pose * mesh.get_aabb()
 		var from := _key(Vector2(box.position.x, box.position.z))
@@ -447,7 +521,10 @@ func _read_plants(key: Vector2i, origin: Vector2) -> void:
 		var radius := (ROCK_RADIUS_M if species == TreeSpecies.ROCK else TRUNK_RADIUS_M) * plants[i + 4]
 		if species == TreeSpecies.ROCK and radius < LOWEST_M:
 			continue
-		_add(_circle(Vector2(plants[i], plants[i + 2]), radius, plants[i + 1]), key)
+		var plant := _circle(Vector2(plants[i], plants[i + 2]), radius, plants[i + 1])
+		if species != TreeSpecies.ROCK:
+			plant.tall = _model_height(int(plants[i + 5])) * plants[i + 4]
+		_add(plant, key)
 		if species != TreeSpecies.ROCK:
 			_trees[key] = _trees.get(key, 0) + 1
 	var hedges: PackedFloat32Array = simulation_node.get_vegetation_hedge_runs(origin, CELL_M)
@@ -457,6 +534,17 @@ func _read_plants(key: Vector2i, origin: Vector2) -> void:
 			along.orthogonal().normalized() * HEDGE_HALF_WIDTH_M, hedges[i + 1])
 		hedge.is_hedge = true
 		_add(hedge, key)
+
+
+# The height of a tree's model, by the plant's packed species and variant.
+func _model_height(code: int) -> float:
+	if not _heights.has(code):
+		var species := code & ((1 << Vegetation.SPECIES_BITS) - 1)
+		var variant := code >> Vegetation.SPECIES_BITS
+		_heights[code] = TREE_M
+		if is_instance_valid(_vegetation) and variant < _vegetation.meshes[species].size():
+			_heights[code] = (_vegetation.meshes[species][variant][0] as Mesh).get_aabb().end.y
+	return _heights[code]
 
 
 # Lamp posts or signs: five floats each, `x, y, z, yaw, kind` from their chunk's origin.

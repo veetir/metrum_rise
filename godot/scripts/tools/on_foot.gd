@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+## The player on foot (docs/vehicles.md "On foot"): a walker of the city's own models, seen from
+## behind. DriveMode owns the entry, the controls and the vehicles, walker_body.gd the person; this
+## steers them and holds the camera. A view only, as the driven car: the simulation does not know of
+## them. The stick walks relative to the camera, and the camera is the player's to turn.
+extends Node3D
+
+const DriveGround := preload("res://scripts/tools/drive_ground.gd")
+const WalkerBody := preload("res://scripts/tools/walker_body.gd")
+
+const EYE_M := 1.45
+const NEAR_M := 1.8
+# The least the view ever comes to the walker, against a wall.
+const CLOSEST_M := 0.6
+const FAR_M := 12.0
+const START_DISTANCE_M := 4.0
+const START_PITCH := -0.22
+const PITCHES := Vector2(-1.25, 0.5)
+const VIEW_DEG := 62.0
+const CAMERA_CLEARANCE_M := 0.35
+const CAMERA_RISE_RATE := 10.0
+# How fast a held right stick turns the view, rad/s.
+const LOOK_RATE := Vector2(2.9, 1.8)
+# Left alone this long, the view comes round behind a walker who turns, at most this fast, rad/s.
+const LOOK_REST_S := 1.2
+const FOLLOW_RATE := 0.9
+
+var simulation_node: Node
+var obstacles: WalkerBody.DriveObstacles
+var body: WalkerBody
+var view_yaw := 0.0
+var view_pitch := START_PITCH
+var distance := START_DISTANCE_M
+
+var _rest_s := 0.0
+var _view_y := 0.0
+var _view_room := START_DISTANCE_M
+
+
+func _init(simulation: Node, walkers: Node, solid: WalkerBody.DriveObstacles) -> void:
+	simulation_node = simulation
+	obstacles = solid
+	body = WalkerBody.new(simulation, walkers, solid)
+	add_child(body)
+
+
+## Stands `who` at `where`, facing `yaw`.
+func begin(where: Vector3, yaw: float, who: int) -> void:
+	body.stand(where, yaw, who)
+	view_yaw = yaw
+	view_pitch = START_PITCH
+	_rest_s = 0.0
+	_view_y = body.at.y
+	_view_room = distance
+	visible = true
+
+
+func end() -> void:
+	visible = false
+
+
+## Turns the view by hand.
+func look_by(yaw: float, pitch: float) -> void:
+	view_yaw = wrapf(view_yaw + yaw, -PI, PI)
+	view_pitch = clampf(view_pitch + pitch, PITCHES.x, PITCHES.y)
+	if yaw != 0.0 or pitch != 0.0:
+		_rest_s = 0.0
+
+
+func zoom(notches: float) -> void:
+	distance = clampf(distance / pow(1.15, notches), NEAR_M, FAR_M)
+
+
+## One step: `stick` is x to the right and y ahead as the camera sees it, up to 1 long; `look` the
+## same for the view. O(1) ground reads and the obstacles in the squares round the walker.
+func advance(delta: float, stick: Vector2, jog: bool, look := Vector2.ZERO) -> void:
+	look_by(-look.x * LOOK_RATE.x * delta, look.y * LOOK_RATE.y * delta)
+	stick = stick.limit_length(1.0)
+	obstacles.see_cars(body.at, delta)
+	obstacles.follow(Vector2(body.at.x, body.at.z), body.velocity)
+	var way := Vector2(-sin(view_yaw), -cos(view_yaw)) * stick.y + Vector2(cos(view_yaw), -sin(view_yaw)) * stick.x
+	body.advance(delta, way, WalkerBody.JOG_MPS if jog else WalkerBody.WALK_MPS)
+	_hold_camera(delta, stick)
+
+
+# Behind the walker, nearer where a wall, the rock or the ground would come between.
+func _hold_camera(delta: float, stick: Vector2) -> void:
+	var at := body.at
+	var camera := get_viewport().get_camera_3d() as CameraNode
+	if camera == null:
+		return
+	_rest_s += delta
+	if _rest_s > LOOK_REST_S and stick != Vector2.ZERO:
+		# Walking towards the camera leaves it be.
+		view_yaw = wrapf(view_yaw + sin(angle_difference(view_yaw, body.heading)) * FOLLOW_RATE * delta, -PI, PI)
+	_view_y = at.y if delta <= 0.0 else lerpf(_view_y, at.y, 1.0 - exp(-CAMERA_RISE_RATE * delta))
+	var pivot := Vector3(at.x, _view_y + EYE_M, at.z)
+	var pitch := view_pitch
+	var back := Vector2(sin(view_yaw), cos(view_yaw))
+	var level := distance * cos(pitch)
+	var need := -INF
+	for share: float in [0.5, 1.0]:
+		need = maxf(need, (_ground(_flat(pivot) + back * level * share, pivot.y) + CAMERA_CLEARANCE_M - pivot.y) / share)
+	pitch = minf(pitch, -asin(clampf(need / distance, -0.95, 0.95)))
+	var away := Vector3(back.x * cos(pitch), -sin(pitch), back.y * cos(pitch))
+	var room := distance * obstacles.clear_share(pivot, pivot + away * distance)
+	for i in range(1, 9):
+		var point := _flat(pivot) + back * cos(pitch) * distance * i / 8.0
+		if is_nan(simulation_node.get_surface_below(point, at.y + DriveGround.STEP_UP_M)):
+			room = minf(room, distance * (i - 1) / 8.0)
+			break
+	room = maxf(room - 0.25, CLOSEST_M) if room < distance else distance
+	# In at once, so no wall shows its back, and out slowly.
+	_view_room = room if room < _view_room or delta <= 0.0 else lerpf(_view_room, room, 1.0 - exp(-4.0 * delta))
+	camera.fov = VIEW_DEG
+	camera.terrain_clearance_enabled = false
+	camera.set_view_state(PackedFloat32Array([pivot.x, pivot.y, pivot.z, view_yaw, pitch, _view_room, 0.0]))
+
+
+func _ground(point: Vector2, from_y: float) -> float:
+	return DriveGround.height(simulation_node, point, from_y)
+
+
+static func _flat(point: Vector3) -> Vector2:
+	return Vector2(point.x, point.z)
