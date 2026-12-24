@@ -89,7 +89,20 @@ func _sample_ramp(uv: float, lod: float) -> float:
 func _clip_coverage(distance_m: float, pixel_span_m: float) -> float:
 	return clampf(0.5 + distance_m / maxf(pixel_span_m, 0.0001), 0.0, 1.0)
 
+# How far a mirror comes up for its lake's share of the view (`RENDER-114`).
+func _test_shown_share() -> void:
+	_expect(Reflection.shown_after(0.0, 0.003, 0.0, 10.0) == 0.0,
+		"two rays between the trees must not bring a mirror up")
+	_expect(Reflection.shown_after(1.0, 0.0, 0.0, 10.0) == 0.0, "a lake out of view must lose its mirror")
+	_expect(Reflection.shown_after(0.0, 0.028, 0.0, 10.0) == 1.0, "a lake in view must have its whole mirror")
+	var step: float = Reflection.shown_after(0.0, 0.028, 0.0, 0.1)
+	_expect(step > 0.0 and step < 0.5, "a mirror must come up over several frames")
+	_expect(Reflection.shown_after(0.0, 0.001, 1.0, 0.0) == 1.0,
+		"from over the trees a small lake must keep its mirror")
+	_expect(Reflection.shown_after(0.0, 0.2, 0.0, 0.0) == 1.0, "a large lake must have its mirror at once")
+
 func _run() -> void:
+	_test_shown_share()
 	_test_vote_cache()
 	_test_fixed_target()
 	_test_proxy_events()

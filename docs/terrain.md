@@ -2754,6 +2754,15 @@ learns that something hides it. Nothing drawn in the open world should write it 
   far than that. It saves 1.5 ms by a tunnel at midday and 2.0 at night, 1.0 and 1.6 on a road along a hill, and
   nothing where no such ground is in view. The picture is the same at nineteen places.
 
+### No mirror for a lake behind the trees (2026-12-24, `RENDER-114`)
+
+The rays that choose the mirrors' lakes stop at the ground but pass through trees, so on a forest road one or two of
+168 came down onto a lake 0.5 to 2.6 km off that nobody could see, and its mirror drew every frame. A mirror now
+comes up as its lake takes 0.4 to 1.2 % of the view below the horizon, over half a second, or at once from 5 %; until
+then the water reflects the sky and what is on the screen. That holds up to 6 m above the ground and is gone by 15 m:
+from there one looks over the trees, and a lake of 0.3 % across a field plainly shows its shore's reflection. Of fourteen places on Kuopio's roads two had such a lake,
+and a third a real one, at 2.8 %.
+
 ### The lake mirror stops with height (2026-12-23, `RENDER-102`)
 
 At 2.5 km over Kuopio a frame took 41.5 ms, the slowest of the whole zoom range: the lake's mirror

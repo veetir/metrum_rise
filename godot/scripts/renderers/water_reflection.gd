@@ -54,6 +54,21 @@ const VOTE_MAX_DISTANCE_M := 3000.0
 ## a few pixels deep.
 const FADE_BEGIN_HEIGHT_M := 700.0
 const FADE_END_HEIGHT_M := 1000.0
+## The share of the view below the horizon a lake must take, seen from among the trees, for its
+## mirror to draw at all, and for its full strength (`RENDER-114`). The rays know the ground but not the trees, so in a forest one
+## or two of them find a lake nobody sees, and its mirror took 2.4 to 2.9 ms of the frame.
+const SHARE_BEGIN := 0.004
+const SHARE_FULL := 0.012
+## Seconds a mirror takes to come up or go, and the share past which it stands at once: a lake that
+## large came with a jump of the camera.
+const SHARE_FADE_S := 0.5
+const SHARE_AT_ONCE := 0.05
+## Camera heights above the ground, metres, up to which that holds, and past which every lake the
+## rays find has its mirror: from there one looks over the trees, and a small lake shows.
+const AMONG_TREES_M := 6.0
+const ABOVE_TREES_M := 15.0
+# Water levels this near a mirror's plane are its lake's, as Rust's vote has it.
+const PLANE_TOLERANCE_M := 0.5
 # Screen share added around the water's rectangle for rays the ripples bend out of it.
 const CROP_MARGIN := 0.03
 # Screen points (in shares) whose rays' ground the screen rectangle looks about when the hull leaves
@@ -74,6 +89,9 @@ var _sun: DirectionalLight3D
 var _main_environment: Environment
 # One per mirror: [SubViewport, Camera3D, plane height, active, strength].
 var _mirrors: Array = []
+# Per mirror, how far it has come up for its lake's share of the view, 0 to 1, and when that was.
+var _shown := PackedFloat32Array([0.0, 0.0])
+var _shown_usec := 0
 # The reflection's own world: only the proxies below, never the scene's agents, grass, props or
 # water. Every mirror draws it.
 var _world: World3D
@@ -294,15 +312,29 @@ func _update_mirrors() -> void:
 	_sync_rect_hull()
 	_rect_us = Time.get_ticks_usec() - hull_start
 	var synced := false
+	var now := Time.get_ticks_usec()
+	var elapsed_s := float(now - _shown_usec) * 1.0e-6
+	_shown_usec = now
+	var above_trees := 0.0
 	for index in MIRROR_COUNT:
 		var mirror: Array = _mirrors[index]
 		var level := levels[index]
 		var height := main_camera.global_position.y - level
 		if is_nan(level) or height <= 0.0 or height >= FADE_END_HEIGHT_M:
+			_shown[index] = 0.0
+			_set_active(mirror, false)
+			continue
+		if above_trees <= 0.0 and _simulation != null:
+			var eye := main_camera.global_position
+			above_trees = smoothstep(AMONG_TREES_M, ABOVE_TREES_M,
+				eye.y - _simulation.get_world_surface_height(Vector2(eye.x, eye.z)))
+		_shown[index] = shown_after(_shown[index], _lake_share(level), above_trees, elapsed_s)
+		if _shown[index] <= 0.0:
 			_set_active(mirror, false)
 			continue
 		mirror[2] = level + WATER_SURFACE_LIFT_M
-		mirror[4] = 1.0 - smoothstep(FADE_BEGIN_HEIGHT_M, FADE_END_HEIGHT_M, height)
+		mirror[4] = _shown[index] * (
+			1.0 - smoothstep(FADE_BEGIN_HEIGHT_M, FADE_END_HEIGHT_M, height))
 		var rect_start := Time.get_ticks_usec()
 		var crop := _water_screen_rect(main_camera, mirror[2], index)
 		_rect_us += Time.get_ticks_usec() - rect_start
@@ -318,6 +350,23 @@ func _update_mirrors() -> void:
 			Rect2(1.0 - crop.end.x, crop.position.y, crop.size.x, crop.size.y))
 		_set_active(mirror, true)
 	_publish_planes()
+
+# The share of the view below the horizon whose rays came down onto the lake at `level`.
+# O(vote rays).
+func _lake_share(level: float) -> float:
+	var share := 0.0
+	for index in _ray_levels.size():
+		if absf(_ray_levels[index] - level) < PLANE_TOLERANCE_M:
+			share += _ray_weights[index]
+	return share
+
+## How far a mirror has come up, 0 to 1, `elapsed_s` after it stood at `shown`, for a lake that
+## takes `share` of the view, the camera standing `above_trees` (0 among them, 1 over them).
+static func shown_after(shown: float, share: float, above_trees: float, elapsed_s: float) -> float:
+	if share >= SHARE_AT_ONCE or above_trees >= 1.0:
+		return 1.0
+	return move_toward(shown, maxf(smoothstep(SHARE_BEGIN, SHARE_FULL, share), above_trees),
+		elapsed_s / SHARE_FADE_S)
 
 func _set_active(mirror: Array, active: bool) -> void:
 	if active == mirror[3]:
@@ -738,7 +787,7 @@ func _vote_planes(camera: Camera3D) -> PackedFloat32Array:
 	_vote_offsets = offsets
 	_vote_valid = true
 	# Rust owns selection and its hysteresis. Row weights are immutable screen shares; a second
-	# lake is ranked against other lakes, without a separate absolute entry/exit threshold.
+	# lake is ranked against other lakes. _update_mirrors fades out a lake too small to see.
 	if _ray_weights.is_empty():
 		_ray_weights.resize(VOTE_COLUMNS * VOTE_ROWS)
 		for index in _ray_weights.size():
