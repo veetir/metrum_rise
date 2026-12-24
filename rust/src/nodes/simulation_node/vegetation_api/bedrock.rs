@@ -177,6 +177,28 @@ impl SimulationNode {
             _ => height(p),
         }
     }
+
+    /// The height of the broad shape of the land within `radius` of `p`: the mean of the middle
+    /// part of the heights there, so a pit or a mound on less than about a third of the area
+    /// does not count (`TERRAIN-102`). Continuous in `p` and `radius`. O(1): 32 height queries.
+    pub(crate) fn camera_broad_ground(&self, p: Vector2, radius: f32) -> f32 {
+        const POINTS: usize = 32;
+        const LEFT_OUT: usize = 11;
+        // The golden angle spreads the points evenly over the disc.
+        const TURN: f32 = 2.399_963_2;
+        let snapshot = self.snapshot.read().unwrap();
+        let Some(surface) = &snapshot.queries.surface else {
+            return 0.0;
+        };
+        let mut heights = [0.0; POINTS];
+        for (k, height) in heights.iter_mut().enumerate() {
+            let away = radius * ((k as f32 + 0.5) / POINTS as f32).sqrt();
+            *height = surface.height_at(p + Vector2::from_angle(k as f32 * TURN) * away);
+        }
+        heights.sort_unstable_by(f32::total_cmp);
+        let middle = &heights[LEFT_OUT..POINTS - LEFT_OUT];
+        middle.iter().sum::<f32>() / middle.len() as f32
+    }
 }
 
 #[derive(Default, Debug, PartialEq)]
