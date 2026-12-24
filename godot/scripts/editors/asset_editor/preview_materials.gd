@@ -28,7 +28,7 @@ func capture(root: Node) -> void:
 					continue
 				_surfaces.append({"instance": instance, "surface": surface,
 					"original": instance.get_surface_override_material(surface), "source": material,
-					"variants": {}, "automatic": WindowMaterials.create(material, true) if material.emission_texture != null else null,
+					"variants": {}, "automatic": WindowMaterials.create_building(material, WindowMaterials.DEFAULT_BRIGHTNESS, true) if material.emission_texture != null else null,
 					"preview": material.duplicate() if material.emission_texture != null else null})
 	for child in root.get_children():
 		capture(child)
@@ -90,7 +90,7 @@ func set_scheme(key: String, overrides: Dictionary) -> void:
 		if not overrides.has(source.resource_name) or entry["variants"].has(key):
 			continue
 		var material := SchemeMaterials.variant(source, overrides[source.resource_name])
-		entry["variants"][key] = {"base": material, "automatic": WindowMaterials.create(material, true) if material.emission_texture != null else null, "preview": material.duplicate() if material.emission_texture != null else null}
+		entry["variants"][key] = {"base": material, "automatic": WindowMaterials.create_building(material, WindowMaterials.DEFAULT_BRIGHTNESS, true) if material.emission_texture != null else null, "preview": material.duplicate() if material.emission_texture != null else null}
 	var previous_mode := _mode
 	_mode = -2
 	apply(previous_mode if previous_mode >= -1 else Mode.AUTHORED, maxf(_strength, 0.0), _clock, _schedule)

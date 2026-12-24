@@ -4632,8 +4632,8 @@ That remains the escape hatch if draw calls are ever measured to be the bottlene
 
 Window emission is cosmetic, whole-building lighting. Existing emission textures identify
 luminous windows; no model re-export, per-window nodes, simulation RNG or saved light state
-is needed. A surface without an emission texture retains its imported material. Individual
-room/window controls remain outside this contract. `RENDER-10` adds screen-space light spill
+is needed. A surface without an emission texture retains its imported material. `RENDER-117`
+gives each window a room of its own behind the glass. `RENDER-10` adds screen-space light spill
 onto surrounding surfaces, described below.
 
 - Rust derives four fixed values from `Building::appearance_key()` with a domain-separated
@@ -4644,7 +4644,8 @@ onto surrounding surfaces, described below.
   wake times span **05:00–07:30**, with six-minute fades. Eight percent of residential
   identities retain an overnight profile. These are deterministic cosmetic schedules,
   not assertions about the household simulation.
-- Non-residential buildings retain lights throughout darkness in this first implementation.
+- Non-residential buildings retain lights throughout darkness. Their profile is a number of its
+  own (3) since `RENDER-117`, so that the shader can tell a shop from a home awake all night.
   Abandoned and unfinished buildings use a dark profile. Daylight switches both residential
   and non-residential windows off. Sleep hours depend on the clock, not time since sunset.
 - `scene_lighting.gd` publishes the displayed hour and true solar elevation together in one
@@ -4830,6 +4831,36 @@ Source baseline is `f22b8177ec1f6fc69bcb6b8e31f858450ead7064` plus the preceding
 working changes captured before implementation. Run the committed `building_window_test.gd`,
 `window_spill_test.gd`, `building_lod_test.gd` and editor tests with isolated `XDG_DATA_HOME`;
 matched scripts preserve the precise baseline comparisons.
+
+### Rooms behind the windows — RENDER-117
+
+Every lit window of a building was the same flat, almost white shape. Behind each there is now a
+room, traced in the fragment shader from the view ray (interior mapping): walls, a floor, a ceiling,
+a door or a picture, a piece of furniture, a lamp and curtains or a blind. No asset is authored for
+it and modded buildings have it too. Cars, fences and plants share the shader and do not change.
+
+- **Which window.** Windows are modelled as faces joined to nothing else. When a building's mesh is
+  loaded, `window_rooms.gd` finds the joined groups and writes each one's middle and size into
+  `CUSTOM0`, only on surfaces with an emission texture (0.7 ms for 1,400 vertices, 1.3 ms for 3,100).
+  Tiers put a window at the same place, so its room stays when the tier changes. A home's
+  window wider than 4.5 m or taller than 4 m is split into rooms of about 3 m. The asset editor's
+  preview shows the imported mesh as it is, without `CUSTOM0`, and gets a grid of 2.4 x 2.8 m.
+- **What is glass.** A grey part of the emission texture is a window. A coloured part is a sign or a
+  lamp and shines as painted, as `RENDER-11` describes. So does a skylight. To keep a plain lit
+  panel, give it a colour: the largest channel at least 12 % above the smallest.
+- **The light.** The building's schedule still decides (`RENDER-09`); a home's rooms come on up to
+  2.5 degrees of sun later and go dark up to 1.6 hours earlier than the building, and 12 % stay
+  dark. In a home awake all night one room in four stays lit. A business is lit as a whole, whiter
+  and more even. `window_brightness` scales it as before, 0 is off. Windows are darker
+  than they were, so the light keeps its colour, and they light the ground less too (`RENDER-10`).
+- **By day** the room is dim, lit by the daylight on the pane, under a smooth reflecting glass that
+  leans a little differently in each window.
+- **From afar** a room goes over into its mean colour while a pixel grows from 5 to 22 cm on the wall.
+
+Measured at 23:00 with rooms on and off in turn in one run (M2 Pro, 1600x1000 at full scale, about the
+player's pixel count): **17.25 against 17.06 ms** a few metres from a house wall, **22.1 against 22.1 ms**
+over a street of houses. `window_rooms_test.gd` covers the baked rectangles and that they agree
+between tiers; it runs headless.
 
 ### Shared LOD policy and automatic inspection — TOOLS-05
 

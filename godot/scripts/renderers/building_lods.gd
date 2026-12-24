@@ -169,7 +169,7 @@ func _converted(mesh: Mesh, window_brightness: float) -> Mesh:
 			var source := mesh.surface_get_material(surface) as BaseMaterial3D
 			originals.append(source)
 			if source != null:
-				mesh.surface_set_material(surface, WindowMaterials.create(source, false, window_brightness))
+				mesh.surface_set_material(surface, WindowMaterials.create_building(source, window_brightness))
 		_source_materials[mesh] = originals
 		_mesh_brightness[mesh] = window_brightness
 		return mesh
@@ -182,7 +182,7 @@ func _converted(mesh: Mesh, window_brightness: float) -> Mesh:
 		for surface in variant.get_surface_count():
 			if originals[surface] != null:
 				variant.surface_set_material(surface,
-					WindowMaterials.create(originals[surface], false, window_brightness))
+					WindowMaterials.create_building(originals[surface], window_brightness))
 		_source_materials[variant] = originals
 		_mesh_brightness[variant] = window_brightness
 		_brightness_variants[key] = variant
@@ -290,8 +290,8 @@ func _scheme_group(part: int, lod: int, scheme: int) -> Dictionary:
 			var source: BaseMaterial3D = originals[surface] if surface < originals.size() else null
 			var replacement: Material = null
 			if source != null and bindings.has(source.resource_name):
-				replacement = WindowMaterials.create(
-					SchemeMaterials.variant(source, bindings[source.resource_name]), false,
+				replacement = WindowMaterials.create_building(
+					SchemeMaterials.variant(source, bindings[source.resource_name]),
 					float(catalog[part]["window_brightness"]))
 			if replacement != null:
 				replaced += 1

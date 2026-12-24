@@ -556,7 +556,7 @@ func _test_thumbnail_capture(editor: Node3D, directory: String) -> void:
 
 func _test_automatic_emission(editor: Node3D) -> void:
 	var panel = editor._view._preview_panel
-	_expect(panel._asset_window_profile == (1.0 if editor._session.params.get("zone_type") == "residential" else 2.0),
+	_expect(panel._asset_window_profile == (1.0 if editor._session.params.get("zone_type") == "residential" else 3.0),
 		"loaded asset metadata selects its automatic window profile")
 	var document: String = JSON.stringify(editor._session.document.snapshot())
 	var imports: int = editor._preview.lod_import_count
@@ -602,7 +602,7 @@ func _test_automatic_emission(editor: Node3D) -> void:
 		panel.set_asset_window_profile(residential)
 		for entry in materials._surfaces:
 			var automatic: ShaderMaterial = entry.instance.get_active_material(entry.surface)
-			_expect(automatic.get_shader_parameter("window_preview_schedule").w == (1.0 if residential else 2.0),
+			_expect(automatic.get_shader_parameter("window_preview_schedule").w == (1.0 if residential else 3.0),
 				"automatic profile follows the current asset type")
 	_expect(JSON.stringify(editor._session.document.snapshot()) == document, "lighting controls never edit the authored document")
 	_expect(editor._preview.lod_import_count == imports, "lighting controls never reimport meshes")
