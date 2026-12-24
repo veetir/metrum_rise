@@ -1679,6 +1679,14 @@ under the deck keeps the grass off it.
   (`walker_body.gd` can be steered and paced by the game; it has no carrying pose, and finds no way
   round obstacles). The model has a sliding door, but it does not open yet, and a stretcher part.
 
+### Hospital
+
+`building.healthcare.sairaala_ela`, in the bundled pack `healthcare`, under Services > Healthcare. A lot
+of 9 × 6 cells by a street: a brick base of two floors, a ward block of four, 26 parking places, a
+covered ambulance bay on the right with its own way in and out, and a helicopter deck of 22 m on the
+roof, 27 m up. The deck is part of the model, and the helicopter lands on it as on any flat roof. The hospital
+costs and does nothing yet.
+
 ### Jobs
 
 `godot/scripts/tools/drive_taxi.gd`, while the player drives. Someone walking to a place at least

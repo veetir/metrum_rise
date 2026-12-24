@@ -18,6 +18,7 @@ extends Node3D
 signal building_requested(world_pos: Vector3, screen_pos: Vector2)
 
 const AgentInspectorPanel := preload("res://scripts/ui/agent_inspector_panel.gd")
+const UIStyle := preload("res://scripts/ui/ui_style.gd")
 const RouteRibbonShader := preload("res://scripts/shaders/route_ribbon.gdshader")
 
 const ROUTE_REFRESH_S := 0.1
@@ -125,6 +126,7 @@ func panel() -> AgentInspectorPanel:
 	return _panel
 
 func _process(delta: float) -> void:
+	_panel.visible = not UIStyle.is_game_covered(get_tree())
 	_refresh(delta)
 
 func _refresh(delta: float) -> void:

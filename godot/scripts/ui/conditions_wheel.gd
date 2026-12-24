@@ -63,11 +63,14 @@ const AMBER := Color("f2a541")
 const AMBER_DIM := Color("8a6a3a")
 const TEAL := Color("3fb6a8")
 const TEAL_DIM := Color("2a7a70")
-const SLICE_FILL := Color(0.110, 0.118, 0.133, 0.82)
-const LIVE_FILL := Color(0.078, 0.149, 0.141, 0.85)
+# Dense enough that white text reads over a white cloud as over a dark forest.
+const SLICE_FILL := Color(0.090, 0.098, 0.112, 0.93)
+const LIVE_FILL := Color(0.060, 0.130, 0.122, 0.93)
 const SLICE_EDGE := Color("2c2f34")
-const TEXT := Color("c9ccd1")
-const TEXT_DIM := Color("7d8187")
+const TEXT := Color("e2e4e7")
+const TEXT_DIM := Color("aeb2b8")
+# How far the slice under the pointer goes from its fill to its accent.
+const HOT_TINT := 0.26
 # Radii at a 1000 px short side; the wheel scales with the viewport.
 const HUB_RADIUS := 46.0
 const RING_RADIUS := 320.0
@@ -310,7 +313,9 @@ func _draw() -> void:
 		var hot := index == _hover
 		var accent := TEAL if live else AMBER
 		var edge := accent if hot else ((TEAL_DIM if live else AMBER_DIM) if _is_current(index) else SLICE_EDGE)
-		var fill := Color(accent, 0.22) if hot else (LIVE_FILL if live else SLICE_FILL)
+		var fill := LIVE_FILL if live else SLICE_FILL
+		if hot:
+			fill = Color(fill.lerp(accent, HOT_TINT), 0.95)
 		var outline := _arc(centre, middle - step * 0.5 + SLICE_GAP, middle + step * 0.5 - SLICE_GAP, inner, outer)
 		draw_colored_polygon(outline, fill)
 		outline.append(outline[0])
@@ -328,7 +333,7 @@ func _draw() -> void:
 			_draw_centred(font, item[1], Vector2(anchor.x, text_y + 17.0 * ui), int(11.0 * ui), TEXT_DIM)
 		var number := centre + _direction(middle) * (inner + 20.0 * ui)
 		_draw_centred(font, str(index + 1), number + Vector2(0.0, 4.0 * ui), int(12.0 * ui),
-			accent if hot else Color("8b8f95"))
+			accent if hot else TEXT_DIM)
 	draw_circle(centre, inner - 6.0 * ui, Color("0e0f12"))
 	draw_arc(centre, inner - 6.0 * ui, 0.0, TAU, 48, SLICE_EDGE, 1.0, true)
 
