@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! A new game lays its world's starting roads (`TERRAIN-99`): the road is there, joined to the
-//! outside, free, with nothing to undo, and it is an ordinary road in the save.
+//! outside, free, with nothing to undo, and it is an ordinary road in the save. After it the world's
+//! starting plants stand, in place of the lone trees the generator dots over a meadow.
 
 use super::*;
+use godot::prelude::Vector2;
+use crate::nodes::simulation_node::vegetation_api::{
+    CANOPY_SALT, lay_starting_plants, scatter_layer,
+};
+use crate::simulation::biome::Biome;
 use crate::simulation::network::types::NodeType;
 use crate::simulation::vegetation::VegetationConfig;
+use crate::simulation::vegetation::edits::AuthoredPlant;
 
 fn bundled_world(name: &str) -> String {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -96,17 +103,110 @@ fn the_world_editor_writes_the_starting_roads_back() {
     )
     .expect("bundled world loads");
     let roads = core.world_starting_roads.clone();
+    let plants = core.world_starting_plants.clone();
     assert_eq!(roads.len(), 1);
     let path = std::env::temp_dir().join(format!("roads_editor_{}.sqlite", std::process::id()));
     core.save_world_definition_internal(path.to_str().unwrap(), "copy")
         .expect("world saves");
     core.load_world_definition_internal(&bundled_world("test.sqlite"), VegetationConfig::default())
         .expect("older world loads");
-    assert!(core.world_starting_roads.is_empty());
+    assert!(core.world_starting_roads.is_empty() && core.world_starting_plants.is_empty());
     assert_eq!(core.lay_starting_roads_internal(), 0);
     assert_eq!(core.region_graph.edge_count(), 0);
     core.load_world_definition_internal(path.to_str().unwrap(), VegetationConfig::default())
         .expect("copy loads");
     std::fs::remove_file(&path).ok();
     assert_eq!(core.world_starting_roads, roads);
+    assert_eq!(core.world_starting_plants, plants);
+}
+
+// Canopy placements (x, z) over the whole world, as the renderer asks for them.
+fn canopy(core: &SimCore) -> Vec<(f32, f32)> {
+    let side = core.heightmap.world_size().0;
+    scatter_layer(
+        core,
+        Vector2::new(-side * 0.5, -side * 0.5),
+        side,
+        core.vegetation.canopy_cell_m,
+        CANOPY_SALT,
+        true,
+    )
+    .chunks_exact(6)
+    .map(|plant| (plant[0], plant[2]))
+    .collect()
+}
+
+fn on_meadow(core: &SimCore, plants: &[(f32, f32)]) -> usize {
+    plants
+        .iter()
+        .filter(|&&(x, z)| core.biome_map.class_at(x, z) == Biome::Meadow)
+        .count()
+}
+
+#[test]
+fn a_new_game_on_the_lakeside_world_stands_its_plants_and_no_strewn_meadow_trees() {
+    for stems in [
+        VegetationConfig::LESS_FOREST_CANOPY_STEMS_PER_HA,
+        VegetationConfig::MORE_FOREST_CANOPY_STEMS_PER_HA,
+    ] {
+        let mut core = test_core();
+        let vegetation = VegetationConfig {
+            canopy_stems_per_ha: stems,
+            ..VegetationConfig::default()
+        };
+        core.load_world_definition_internal(&bundled_world("lakeside.sqlite"), vegetation)
+            .expect("bundled world loads");
+        let plants = core.world_starting_plants.clone();
+        assert!(!plants.is_empty());
+        let land = canopy(&core);
+        assert_eq!(core.lay_starting_roads_internal(), 0);
+        core.finalize_network_render_products();
+        let left_out = lay_starting_plants(&mut core);
+        let game = canopy(&core);
+        let missing: Vec<_> = plants
+            .iter()
+            .filter(|plant| !game.contains(&(plant.x, plant.z)))
+            .map(|plant| (plant.species, plant.variant & 0x7f, plant.x, plant.z))
+            .collect();
+        assert!(missing.is_empty(), "plants without a site: {missing:?}");
+        assert_eq!(left_out, 0);
+        // What the generator still grows on a meadow is the young fringe of the forest's edge.
+        let strewn = on_meadow(&core, &land);
+        let kept = on_meadow(&core, &game) - on_meadow(&core, &plants_at(&plants));
+        assert!(kept * 2 < strewn, "{kept} of {strewn} strewn trees are left");
+        // The forests are the generator's, as they were but for the road.
+        let forest = |all: &[(f32, f32)]| all.len() - on_meadow(&core, all);
+        let grown = forest(&game) - forest(&plants_at(&plants));
+        assert!(grown <= forest(&land) && grown * 100 > forest(&land) * 97);
+        assert!(core.undo_stack.is_empty());
+
+        // The save keeps both.
+        let path = std::env::temp_dir().join(format!(
+            "starting_plants_{}_{stems:.0}.sqlite",
+            std::process::id()
+        ));
+        core.save_game_settled(path.to_str().unwrap(), None)
+            .expect("game saves");
+        let mut loaded = test_core();
+        loaded
+            .load_game_internal(path.to_str().unwrap())
+            .expect("game loads");
+        std::fs::remove_file(&path).ok();
+        assert_eq!(canopy(&loaded), game);
+    }
+
+    // A new game without vegetation has none of them.
+    let mut bare = test_core();
+    let off = VegetationConfig {
+        enabled: false,
+        ..VegetationConfig::default()
+    };
+    bare.load_world_definition_internal(&bundled_world("lakeside.sqlite"), off)
+        .expect("bundled world loads");
+    assert_eq!(lay_starting_plants(&mut bare), 0);
+    assert!(canopy(&bare).is_empty());
+}
+
+fn plants_at(plants: &[AuthoredPlant]) -> Vec<(f32, f32)> {
+    plants.iter().map(|plant| (plant.x, plant.z)).collect()
 }

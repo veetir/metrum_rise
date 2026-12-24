@@ -139,6 +139,7 @@ impl SimCore {
                 resource_deposits: &self.resource_deposits,
                 authored_biomes: &self.authored_biomes,
                 starting_roads: &self.world_starting_roads,
+                starting_plants: &self.world_starting_plants,
             },
         )
         .map_err(|err| err.to_string())
@@ -620,6 +621,7 @@ impl SimCore {
             resource_deposits,
             authored_biomes,
             starting_roads,
+            starting_plants,
         } = loaded;
         self.reset_to_blank_world_runtime(config, terrain, vegetation);
         self.world_lake_fills = lake_fills;
@@ -627,6 +629,7 @@ impl SimCore {
         self.resource_deposits = resource_deposits;
         self.authored_biomes = authored_biomes;
         self.world_starting_roads = starting_roads;
+        self.world_starting_plants = starting_plants;
         self.world_lake_fill_preview = None;
         self.rebuild_authored_water_preview_internal()
             .expect("loaded world definition water preview should rebuild");
@@ -712,6 +715,7 @@ impl SimCore {
         self.world_lake_fills.clear();
         self.world_open_water_fills.clear();
         self.world_starting_roads.clear();
+        self.world_starting_plants.clear();
         self.world_lake_fill_preview = None;
         self.authored_water_patch_fill_debug_cache.clear();
         self.authored_water_book = None;
@@ -1100,6 +1104,7 @@ mod tests {
             resource_deposits: ResourceDepositSystem::from_world_config(&core.config),
             authored_biomes: crate::simulation::biome::AuthoredBiomes::from_world_config(&core.config),
             starting_roads: Vec::new(),
+            starting_plants: Vec::new(),
         };
         core.apply_loaded_world_definition(
             loaded,
@@ -1159,6 +1164,7 @@ mod tests {
             resource_deposits: ResourceDepositSystem::from_world_config(&core.config),
             authored_biomes: crate::simulation::biome::AuthoredBiomes::from_world_config(&core.config),
             starting_roads: Vec::new(),
+            starting_plants: Vec::new(),
         };
         core.apply_loaded_world_definition(
             loaded,
@@ -1208,6 +1214,7 @@ mod tests {
             resource_deposits: ResourceDepositSystem::from_world_config(&core.config),
             authored_biomes: crate::simulation::biome::AuthoredBiomes::from_world_config(&core.config),
             starting_roads: Vec::new(),
+            starting_plants: Vec::new(),
         };
 
         core.apply_loaded_world_definition(
@@ -1254,6 +1261,7 @@ mod tests {
             resource_deposits: ResourceDepositSystem::from_world_config(&core.config),
             authored_biomes: crate::simulation::biome::AuthoredBiomes::from_world_config(&core.config),
             starting_roads: Vec::new(),
+            starting_plants: Vec::new(),
         };
 
         core.apply_loaded_world_definition(loaded, authored);
@@ -1272,6 +1280,7 @@ mod tests {
             resource_deposits: ResourceDepositSystem::from_world_config(&core.config),
             authored_biomes: crate::simulation::biome::AuthoredBiomes::from_world_config(&core.config),
             starting_roads: Vec::new(),
+            starting_plants: Vec::new(),
         };
         core.apply_loaded_world_definition(
             loaded,
@@ -1700,6 +1709,7 @@ mod tests {
             resource_deposits: ResourceDepositSystem::from_world_config(&core.config),
             authored_biomes: crate::simulation::biome::AuthoredBiomes::from_world_config(&core.config),
             starting_roads: Vec::new(),
+            starting_plants: Vec::new(),
         };
         core.apply_loaded_world_definition(
             loaded,

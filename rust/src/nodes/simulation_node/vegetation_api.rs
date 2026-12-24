@@ -1440,6 +1440,74 @@ fn plant_sink(species: u8, variant: u8) -> f32 {
     }
 }
 
+/// Plants the loaded world's starting plants (`TERRAIN-99`) and leaves out the lone trees the
+/// generator would dot over its meadows, which such a world places itself; the young growth of a
+/// forest's edge stays, and a generated plant in a starting plant's way gives way to it. A plant
+/// whose site is built over or not level is left out; returns the number left out. Nothing to
+/// undo. A world without starting plants, or a new game without vegetation, is untouched.
+/// `O(canopy cells + plants)`.
+pub(crate) fn lay_starting_plants(core: &mut SimCore) -> usize {
+    use crate::simulation::biome::Biome;
+    let plants = core.world_starting_plants.clone();
+    if plants.is_empty() || !core.vegetation.config.enabled {
+        return 0;
+    }
+    prepare_edit(core);
+    let layout = PatchLayout::new(core);
+    let (cell_m, salt) = grid(core, VegetationLayer::Canopy);
+    let (w, h) = core.heightmap.world_size();
+    let half = |side: f32| (side * 0.5 / cell_m).ceil() as i32;
+    let (cols, rows) = (half(w), half(h));
+    let open_accept = core.vegetation.canopy_accept(false);
+    let lone: Vec<_> = crate::thread_pools::install(|| {
+        (-rows..rows)
+            .into_par_iter()
+            .flat_map_iter(|z| {
+                (-cols..cols).filter_map(move |x| {
+                    (unit(x, z, salt.wrapping_add(6)) <= open_accept).then_some(VegetationCell {
+                        layer: VegetationLayer::Canopy,
+                        x,
+                        z,
+                    })
+                })
+            })
+            .filter_map(|cell| Some((cell, generated_candidate(&*core, cell, cell_m, salt)?)))
+            .filter(|(_, tree)| core.biome_map.class_at(tree.x, tree.z) == Biome::Meadow)
+            .collect()
+    });
+    core.vegetation_edits.reserve(lone.len() + plants.len(), 0);
+    for (cell, tree) in lone {
+        core.vegetation_edits.set_removed(cell, true);
+        core.vegetation_edits.bump_patch(layout.key(tree.x, tree.z));
+    }
+    let mut left_out = 0;
+    for plant in plants {
+        let clear = placement::authored_clear(core, &plant);
+        if clear {
+            for (cell, other) in placement::generated_in_the_way(core, &plant) {
+                core.vegetation_edits.set_removed(cell, true);
+                core.vegetation_edits.bump_patch(layout.key(other.x, other.z));
+            }
+        }
+        if !clear || placement::occupied(core, &plant) {
+            left_out += 1;
+            debug_log!(
+                "world-editor",
+                "starting plant left out: species {} at {}, {}, {}",
+                plant.species,
+                plant.x,
+                plant.z,
+                if clear { "taken" } else { "no clear ground" }
+            );
+            continue;
+        }
+        let cell = cell_at(Vector2::new(plant.x, plant.z), VegetationLayer::Canopy, cell_m);
+        core.vegetation_edits.add(cell, plant);
+        core.vegetation_edits.bump_patch(layout.key(plant.x, plant.z));
+    }
+    left_out
+}
+
 // The generator decision has one implementation for rendering, picking and painting.
 fn evaluate_cell(
     core: &impl VegetationWorld,

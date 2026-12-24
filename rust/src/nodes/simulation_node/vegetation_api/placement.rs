@@ -170,6 +170,24 @@ fn occupied_at_scale(core: &SimCore, plant: &Plant, footprint_scale: f32) -> boo
     false
 }
 
+/// The generator's plants that stand in this plant's way, for a caller that removes them.
+pub(super) fn generated_in_the_way(core: &SimCore, plant: &Plant) -> Vec<(VegetationCell, Plant)> {
+    let class = PlantClass::of(plant.species, plant.variant);
+    let radius = brush::plant_spacing(plant.species, plant.variant);
+    let pos = Vector2::new(plant.x, plant.z);
+    let conflicts = conflicts_within(plant, class, radius);
+    let layer = class.clearance_layer();
+    let (step, salt) = grid(core, layer);
+    let first = cell_at(pos - Vector2::splat(radius), layer, step);
+    let last = cell_at(pos + Vector2::splat(radius), layer, step);
+    (first.z..=last.z)
+        .flat_map(|z| (first.x..=last.x).map(move |x| VegetationCell { layer, x, z }))
+        .filter(|&cell| !core.vegetation_edits.cell(cell).0)
+        .filter_map(|cell| Some((cell, generated_candidate(core, cell, step, salt)?)))
+        .filter(|(_, other)| conflicts(other))
+        .collect()
+}
+
 /// Point placement refusal codes shared with the vegetation tool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]

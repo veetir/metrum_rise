@@ -179,6 +179,11 @@ impl SimulationNode {
                         return 0;
                     }
                     let left_out = core.lay_starting_roads_internal();
+                    // After the roads, so no tree is planted on one.
+                    let plants_left_out = super::vegetation_api::lay_starting_plants(&mut core);
+                    if plants_left_out > 0 {
+                        debug_log!("world-editor", "{plants_left_out} starting plants had no free site");
+                    }
                     core.finalize_network_render_products();
                     left_out
                 })

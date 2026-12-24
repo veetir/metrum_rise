@@ -29162,12 +29162,13 @@ Deterministic non-goals of this refactor:
 - no automatic hydrology extraction from hydrography vectors or rasters
 - no full river-channel authoring tool yet
 
-### Starting roads and the lakeside map (`TERRAIN-99`)
+### Starting roads, starting plants and the lakeside map (`TERRAIN-99`)
 
 - World format 8 adds `world_starting_roads` (`road`, `point`, `world_x`, `world_z`, `fwd_lanes`,
   `bkw_lanes`; one row a point, at least two points a road, at most the road tool's lanes each
-  way). Formats 1 to 7 still load and have none; a game before format 8 refuses a format-8 world
-  as newer. The city save format is unchanged: a laid road is saved as any road.
+  way). Formats 1 to 7 still load and have none; an older game
+  refuses a newer world's format. The city save format is unchanged: a laid road is saved as any
+  road.
 - `SimulationNode::start_new_game` lays them after the land, water and biomes
   (`SimCore::lay_starting_roads_internal`): each is committed as a road tool stroke that follows
   the ground, and an end within the border threshold of the world's edge becomes a border
@@ -29182,9 +29183,19 @@ Deterministic non-goals of this refactor:
   ground near the centre, a river in from the north and out to the south-east at the lake's level,
   low forested hills with clearings in the north, a pond at its own level, a granite knoll in the
   east, and a two-lane road in from the west edge.
-- A world file holds biome classes, not single plants: the lone trees of the open ground come from
-  the generator's even scatter on `Meadow` and `Lawn`, and reeds and lilies from the shape of the
-  shore. Hand-placed trees exist only as a city's `VegetationEdits`.
+- World format 9 adds `world_starting_plants` (`world_x`, `world_z`, `yaw`, `scale`, `species`,
+  `variant`, as `AuthoredPlant` holds them): the map's hand-placed trees, bushes and boulders. A new
+  game plants them after the roads (`lay_starting_plants`) as ordinary `VegetationEdits`, so the
+  city save format is unchanged and the bulldozer takes them as any plant. In a world that has any,
+  the generator's lone trees on `Meadow` are left out (as removals in the same edits), whatever
+  forest density the player picks; the young growth at a forest's edge stays, and forests are still
+  the generator's, except that a generated tree in a hand-placed one's way gives way to it. A plant
+  without a free site is left out and named in the debug log. The world
+  editor keeps the plants but has no tool for them.
+- The lakeside map's plants are in tables in `tools/lake_world_plants.py`: groves on grass, alder
+  clumps along the river, birches by the road, trees that stand alone, field stones with rowan and
+  juniper, shore boulders, the island, and lupines on the road's verges. The script keeps the game's clearances, so none is left
+  out. Reeds and lilies come from the shape of the shore.
 
 ### 4. Gameplay `New Game` Now Loads A Selected `WorldDefinition`
 
