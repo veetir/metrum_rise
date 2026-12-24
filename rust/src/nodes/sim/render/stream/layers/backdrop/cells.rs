@@ -116,6 +116,9 @@ pub(crate) struct Cells {
     // The whole map draws its cells (`RENDER-101`): the view is so high that a patch's finer
     // ground is below a pixel, and a draw a patch costs far more than a draw a block.
     far: bool,
+    // Per patch of the map: the terrain hides it from the camera (`RENDER-112`), so neither its
+    // cell nor its own draw shows.
+    hidden: Vec<bool>,
     // The holds changed since the last take, in order, and the patches held now.
     hold_news: Vec<(PatchKey, bool)>,
     held: usize,
@@ -159,6 +162,7 @@ impl Cells {
         self.blocks_x = blocks_x;
         self.slots = vec![NOT_DRAWN; cols * map_rows];
         self.states = vec![0; cols * map_rows];
+        self.hidden = vec![false; cols * map_rows];
         self.lists = (0..blocks).map(|_| Vec::with_capacity(CAPACITY)).collect();
         self.objects = vec![None; blocks];
         self.shown = vec![false; blocks];
@@ -325,7 +329,8 @@ impl Cells {
         let (block, local) = self.place(index);
         let can_hold = self.holds_on && state & RESIDENT != 0 && self.ready[block];
         let waits = can_hold && !water_draws;
-        let hold = waits || (can_hold && self.far && state & BUILT == 0);
+        let hidden = self.hidden[index];
+        let hold = waits || (can_hold && (hidden || self.far && state & BUILT == 0));
         if waits != (state & WAITS != 0) {
             self.put(index, WAITS, waits);
             if waits {
@@ -340,7 +345,29 @@ impl Cells {
             self.hold_news.push((key, hold));
         }
         let drawn_as_patch = self.states[index] & (RESIDENT | BLANK | HELD) == RESIDENT;
-        self.set_drawn(index, !drawn_as_patch);
+        self.set_drawn(index, !drawn_as_patch && !hidden);
+    }
+
+    /// Asks `hides` of every patch whether the terrain hides it (`RENDER-112`): its index
+    /// (row-major), its key and whether it is hidden now. A hidden patch lists no cell and its own
+    /// draw is held. `O(patches)`.
+    pub(crate) fn set_hidden(&mut self, hides: impl Fn(usize, PatchKey, bool) -> bool) {
+        let Some(grid) = self.grid else {
+            return;
+        };
+        for index in 0..self.hidden.len() {
+            let key = [index as i32 % grid.cols, index as i32 / grid.cols];
+            let now = hides(index, key, self.hidden[index]);
+            if now != self.hidden[index] {
+                self.hidden[index] = now;
+                self.update(index);
+            }
+        }
+    }
+
+    /// Whether the terrain hides patch `key` (`RENDER-112`). `O(1)`.
+    pub(crate) fn is_hidden(&self, key: PatchKey) -> bool {
+        self.index(key).is_some_and(|index| self.hidden[index])
     }
 
     /// Patch `key` became resident or left: its cell goes when it is resident and not blank,

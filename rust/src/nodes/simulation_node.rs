@@ -142,6 +142,7 @@ mod agent_inspection_api;
 mod taxi_api;
 mod asset_api;
 pub(crate) mod async_backdrop;
+pub(crate) mod async_horizon;
 mod async_jobs;
 mod async_terrain;
 mod biome_api;

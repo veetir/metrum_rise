@@ -734,6 +734,14 @@ impl SlotPool {
         }
     }
 
+    /// How one instance casts, `Off` when not drawn.
+    pub(crate) fn shadow(&self, id: SlotId, role: Role) -> Shadow {
+        self.slots[id as usize]
+            .as_ref()
+            .and_then(|slot| slot.drawn[role as usize].as_ref())
+            .map_or(Shadow::Off, |drawn| drawn.shadow)
+    }
+
     /// Shows or hides one instance, if drawn.
     pub(crate) fn set_visible(
         &mut self,

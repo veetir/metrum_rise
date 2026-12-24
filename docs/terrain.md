@@ -2691,6 +2691,32 @@ from 2 km up (they were from 4 km), and the narrowest ponds break up a little at
 The slowest view left is a tilted one just below the switch (2.2 km away, 1.5 km up): 28 ms by day,
 32 ms at night.
 
+### What a hill hides (2026-12-24, `RENDER-112`)
+
+From a car most of the map lies behind the nearest rises, yet everything in the frustum was drawn. Over 63
+places on Kuopio's roads the terrain alone hides 65 % of the ground between 1 and 2 km and 86 % between 2 and
+4 km, and of the trees 37 % and 71 %. A lake behind a hill still cost the copies of the screen and the depth
+its shader reads.
+
+- **The blockers** (`stream/horizon.rs`, `Occluders`): one height a 32 m cell, the lowest of its samples. The
+  coarsest ground drawn near enough to block a view has the same lattice, so no drawn triangle dips under its
+  cell. Around a road's or a pad's vertex the cells are lowered to it, rising by half the gap to it, for two
+  cells: a cutting and a bore hide nothing, though the source heights still hold the hill. A background job
+  (`simulation_node/async_horizon.rs`) builds them again from the published surface when that moved.
+- **The horizon** (`Horizon`): along 1,024 directions the steepest slope of the ground up to each distance, a
+  metre lower than it is. It is looked again after 2 m of camera travel or half a metre of height.
+- **What it hides**: a patch 450 m or farther away whose box lies wholly below the horizon. Its ground, graded
+  cells and water draw nothing (the hold of `TERRAIN-58`), nor does its backdrop cell; a vegetation patch hides
+  its instances that cast no shadow. Casters stay, because at a low sun a hidden tree's shadow can reach ground
+  in sight, and so do the mirror's instances. A shown patch has to lie a metre deeper before it goes.
+- `StreamNode.set_horizon_culling(false)` draws all of it, for a comparison; `in_view_hidden` counts the patches
+  hidden in the frustum.
+
+M2 Pro, player settings, fullscreen, from the car: 0.85 to 0.92 ms less a frame in a town street (253 draws, 0.32 M
+triangles) and 1.55 to 1.75 ms on a forest road (340 draws, 0.56 M), at midday and at sunset alike. A look takes
+0.55 ms of one frame's CPU. At eleven places along the roads, the hilltops among them, the picture with it differs
+from the one without by no more than two pictures without it do (swaying trees).
+
 ### The lake mirror stops with height (2026-12-23, `RENDER-102`)
 
 At 2.5 km over Kuopio a frame took 41.5 ms, the slowest of the whole zoom range: the lake's mirror

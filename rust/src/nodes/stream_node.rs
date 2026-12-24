@@ -74,6 +74,8 @@ use crate::nodes::sim::render::vegetation_product::godot_math::Aabb;
 use crate::nodes::sim::render::vegetation_product::{Batch, VegetationProduct};
 use crate::nodes::simulation_node::SimulationNode;
 use crate::nodes::simulation_node::async_backdrop::{self, BackdropSpawner};
+use crate::nodes::sim::render::stream::horizon::{Horizon, MOVE_M, Occluders, SETTLE_M};
+use crate::nodes::simulation_node::async_horizon::HorizonSpawner;
 use crate::nodes::simulation_node::vegetation_api::jobs::{self, Spawner};
 use godot::classes::{
     DirectionalLight3D, Engine, INode, Node, RenderingServer, ResourceLoader, Script,
@@ -187,6 +189,13 @@ pub struct StreamNode {
     // and its textures.
     backdrop: Option<BackdropSpawner>,
     backdrop_layer: BackdropLayer,
+    // What the terrain hides from the camera (`RENDER-112`): the blockers' spawner, the horizon and
+    // what it was looked from (none: nothing is hidden).
+    horizon_spawner: Option<HorizonSpawner>,
+    horizon: Horizon,
+    horizon_from: Option<(std::sync::Arc<Occluders>, [f32; 3])>,
+    horizon_on: bool,
+    horizon_us: f64,
     // The whole map draws from the backdrop's cells (`RENDER-101`).
     far_map: bool,
     far_heights: [f32; 2],
@@ -305,6 +314,11 @@ impl INode for StreamNode {
             zoning: None,
             graded: None,
             backdrop: None,
+            horizon_spawner: None,
+            horizon: Horizon::default(),
+            horizon_from: None,
+            horizon_on: true,
+            horizon_us: 0.0,
             backdrop_layer: BackdropLayer::default(),
             far_map: false,
             far_heights: [FAR_MAP_ON_M, FAR_MAP_OFF_M],
@@ -370,6 +384,19 @@ impl StreamNode {
     pub fn attach_simulation(&mut self, simulation: Gd<SimulationNode>) {
         self.spawner = Some(simulation.bind().vegetation_spawner());
         self.backdrop = Some(simulation.bind().backdrop_spawner());
+        self.horizon_spawner = Some(simulation.bind().horizon_spawner());
+    }
+
+    /// Hides what the terrain hides from the camera (on from the start; off for a comparison).
+    #[func]
+    pub fn set_horizon_culling(&mut self, on: bool) {
+        self.horizon_on = on;
+    }
+
+    /// The last look's time, microseconds.
+    #[func]
+    pub fn get_horizon_us(&self) -> f64 {
+        self.horizon_us
     }
 
     /// The scattered juniper's and spruce sapling's and then the hedge's detail distances: past the
@@ -765,7 +792,7 @@ impl StreamNode {
                         for x in 0..grid.cols {
                             let [left, top, width, depth] = grid.rect([x, z]);
                             let flags = if self.backdrop_layer.patch_draws([x, z]) { probe::DRAWN } else { 0 }
-                                | if self.backdrop_layer.cell_shown([x, z]) { probe::COVERED } else { 0 };
+                                | if self.backdrop_layer.cell_shown([x, z]) || self.backdrop_layer.is_hidden([x, z]) { probe::COVERED } else { 0 };
                             probe::push_chunk(&mut out, [x, z, 0], flags, [left, top, left + width, top + depth]);
                         }
                     }
@@ -991,6 +1018,7 @@ impl StreamNode {
         };
         let mut counts = [0i64; 3];
         let mut held = 0i64;
+        let mut hidden = 0i64;
         for z in 0..grid.rows {
             for x in 0..grid.cols {
                 let [left, top, width, depth] = grid.rect([x, z]);
@@ -1000,7 +1028,10 @@ impl StreamNode {
                     continue;
                 }
                 held += i64::from(self.backdrop_layer.is_held([x, z]));
-                let at = if self.backdrop_layer.patch_draws([x, z]) {
+                let at = if self.backdrop_layer.is_hidden([x, z]) {
+                    hidden += 1;
+                    continue;
+                } else if self.backdrop_layer.patch_draws([x, z]) {
                     0
                 } else if self.backdrop_layer.cell_shown([x, z]) {
                     1
@@ -1013,6 +1044,8 @@ impl StreamNode {
         out.set("in_view_patches", counts[0]);
         out.set("in_view_cells", counts[1]);
         out.set("in_view_bare", counts[2]);
+        // In the frustum behind the terrain (`RENDER-112`): nothing drawn, and nothing missing.
+        out.set("in_view_hidden", hidden);
         out.set("in_view_held", held);
     }
 
@@ -2517,6 +2550,10 @@ impl StreamNode {
             book.bind().built_patches(&mut self.built_patches);
             self.backdrop_layer.set_built(&self.built_patches);
         }
+        self.look_behind_hills();
+        let Some(backend) = self.backdrop_backend.as_mut() else {
+            return;
+        };
         self.backdrop_layer
             .flush(backend, [PATCH_LOW_M, PATCH_HIGH_M]);
         // The holds that changed (`TERRAIN-58`): a patch held for its water draws nothing of its
@@ -2542,6 +2579,63 @@ impl StreamNode {
         self.frame_free_pass_us += free_us;
         self.frame_free_us += free_us;
         self.frame_us += start.elapsed().as_secs_f64() * 1e6;
+    }
+
+    // Hides the patches of ground, water and vegetation the terrain hides from the camera
+    // (`RENDER-112`), when the camera moved `MOVE_M` or the blockers were built again. `O(1)`
+    // otherwise. A patch installed in between shows until the next look.
+    fn look_behind_hills(&mut self) {
+        let eye = self.view.map(|view| view.eye);
+        let blockers = self
+            .horizon_spawner
+            .as_ref()
+            .filter(|_| self.horizon_on)
+            .and_then(HorizonSpawner::current);
+        let next = blockers.zip(eye);
+        let stays = match (&self.horizon_from, &next) {
+            (None, None) => true,
+            (Some((old, from)), Some((new, eye))) => {
+                std::sync::Arc::ptr_eq(old, new)
+                    && (0..3)
+                        .map(|axis| (eye[axis] - from[axis]).powi(2))
+                        .sum::<f32>()
+                        < MOVE_M * MOVE_M
+                    && (eye[1] - from[1]).abs() < MOVE_M * 0.25
+            }
+            _ => false,
+        };
+        if stays {
+            return;
+        }
+        let start = std::time::Instant::now();
+        let looks = next.as_ref().is_some_and(|(ground, eye)| {
+            self.horizon
+                .look(ground, *eye, self.camera_far.min(HORIZON_FAR_M))
+        });
+        let horizon = &self.horizon;
+        let hides = |low: [f32; 3], high: [f32; 3], hidden: bool| {
+            let settle = if hidden { 0.0 } else { SETTLE_M };
+            looks && horizon.hides(low, [high[0], high[1] + settle, high[2]])
+        };
+        if let (Some(grid), Some((ground, _))) = (self.terrain.grid(), next.as_ref()) {
+            self.backdrop_layer.set_hidden(|index, key, hidden| {
+                let [x, z, width, depth] = grid.rect(key);
+                ground.tops.get(index).is_some_and(|&top| {
+                    hides(
+                        [x, PATCH_LOW_M, z],
+                        [x + width, top + PATCH_TOP_M, z + depth],
+                        hidden,
+                    )
+                })
+            });
+        } else {
+            self.backdrop_layer.set_hidden(|_, _, _| false);
+        }
+        if let Some(backend) = self.backend.as_mut() {
+            self.vegetation.set_hidden(backend, hides);
+        }
+        self.horizon_from = next;
+        self.horizon_us = start.elapsed().as_secs_f64() * 1e6;
     }
 
     // This pass's account: the frame's ledger as the owners before it left it, with the node's
@@ -3121,6 +3215,10 @@ const POST_LOAD_WINDOW_S: f64 = 30.0;
 // The lowest and highest ground a patch's view test assumes, metres: the box only orders work.
 const PATCH_LOW_M: f32 = -500.0;
 const PATCH_HIGH_M: f32 = 2500.0;
+// How far above its samples a patch's ground may be drawn, metres (a graded fill's shoulder), and
+// how far ground is read for the horizon (`RENDER-112`).
+const PATCH_TOP_M: f32 = 3.0;
+const HORIZON_FAR_M: f32 = 8000.0;
 
 // Runs a patch layer's units on `terrain.gd` / `water.gd`: their `stream_request`,
 // `stream_activate`, `stream_deactivate`, `stream_build` and `stream_set_lod`, one call a unit.

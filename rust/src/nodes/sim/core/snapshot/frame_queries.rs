@@ -156,6 +156,13 @@ impl SurfaceView {
         &self.terrain
     }
 
+    /// Every building site's footprint and pad height, a site near several patches once each.
+    pub(crate) fn for_each_pad(&self, mut pad: impl FnMut(&[Vector2], f32)) {
+        for patch in self.inputs.patches.values() {
+            patch.sites.for_each_pad(&mut pad);
+        }
+    }
+
     /// Runs `query` on the view's graded surface with this thread's reused scratch: the graded
     /// query's own bound over the captured roadbed and sites, from any thread, off the core.
     pub(crate) fn with_graded_surface<T>(

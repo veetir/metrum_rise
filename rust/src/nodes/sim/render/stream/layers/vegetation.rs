@@ -309,6 +309,10 @@ pub(crate) struct Installed {
     /// Whether it holds near garden batches, or scattered or hedge ones with levels of their own.
     pub(crate) garden: bool,
     origin: [f32; 2],
+    // The terrain hides the patch from the camera (`RENDER-112`): its instances that cast no
+    // shadow of their own draw nothing. And the world box of all it draws.
+    hidden: bool,
+    bounds: Option<[[f32; 3]; 2]>,
 }
 
 impl Installed {
@@ -660,6 +664,34 @@ impl VegetationLayer {
         self.apply_visibility(backend, key, &patch);
         self.installed.insert(key, patch);
         self.apply_block(backend, key);
+    }
+
+    /// Asks `hides` of every installed patch whether the terrain hides it from the camera
+    /// (`RENDER-112`): its world box and whether it is hidden now. A hidden patch keeps its shadow
+    /// casters, whose shadows may fall in sight, and its reflections. `O(patches)`, and `O(batches)`
+    /// a patch that changes.
+    pub(crate) fn set_hidden(
+        &mut self,
+        backend: &mut impl RenderBackend,
+        hides: impl Fn([f32; 3], [f32; 3], bool) -> bool,
+    ) {
+        let changed: Vec<PatchKey> = self
+            .installed
+            .iter()
+            .filter(|(_, patch)| {
+                patch
+                    .bounds
+                    .is_some_and(|[low, high]| hides(low, high, patch.hidden) != patch.hidden)
+            })
+            .map(|(key, _)| *key)
+            .collect();
+        for key in changed {
+            if let Some(mut patch) = self.installed.remove(&key) {
+                patch.hidden = !patch.hidden;
+                self.apply_visibility(backend, key, &patch);
+                self.installed.insert(key, patch);
+            }
+        }
     }
 
     /// Frees an installed patch's slots back to the pool. `O(batches)`.
@@ -1078,6 +1110,8 @@ impl VegetationLayer {
                 batch.lod == LOD_NEAR && self.garden.reach(batch.species, batch.variant).is_some()
             }),
             origin: delivery.origin,
+            hidden: false,
+            bounds: None,
         };
         patch.batches.clear();
         // The near canopy's level is chosen before its meshes are set (`vegetation.gd` did too).
@@ -1159,6 +1193,19 @@ impl VegetationLayer {
                 shadow,
                 visible: shown,
             };
+            // A batch without bounds of its own reaches everywhere: its patch is never hidden.
+            let bounds = batch.shared_bounds;
+            let [low, high] = if bounds.is_zero_size() {
+                [[f32::NEG_INFINITY; 3], [f32::INFINITY; 3]]
+            } else {
+                let low = [0, 1, 2].map(|axis| origin[axis] + bounds.position[axis]);
+                [low, [0, 1, 2].map(|axis| low[axis] + bounds.size[axis])]
+            };
+            let [all_low, all_high] = patch.bounds.unwrap_or([low, high]);
+            patch.bounds = Some([
+                [0, 1, 2].map(|axis| all_low[axis].min(low[axis])),
+                [0, 1, 2].map(|axis| all_high[axis].max(high[axis])),
+            ]);
             self.pool.draw(backend, slot, Role::Main, drawn);
             if batch.lod == LOD_IMPOSTOR {
                 self.pool.draw(
@@ -1209,8 +1256,9 @@ impl VegetationLayer {
                 ..PLAIN_BATCH
             };
             let shadow = main_shadow(&rules, &main, self.cast_shadows, patch.branched);
+            let seen = shown && !(patch.hidden && shadow == Shadow::Off);
             self.pool
-                .set_shadow(backend, batch.slot, Role::Main, shadow, shown);
+                .set_shadow(backend, batch.slot, Role::Main, shadow, seen);
             if batch.caster {
                 let shadow = caster_shadow(self.cast_shadows, true);
                 self.pool.set_shadow(
@@ -1228,8 +1276,9 @@ impl VegetationLayer {
     fn apply_visibility(&mut self, backend: &mut impl RenderBackend, key: PatchKey, patch: &Installed) {
         let shown = self.enabled && patch.visible && !self.covered(key);
         for batch in &patch.batches {
+            let seen = shown && !(patch.hidden && self.pool.shadow(batch.slot, Role::Main) == Shadow::Off);
             self.pool
-                .set_visible(backend, batch.slot, Role::Main, shown);
+                .set_visible(backend, batch.slot, Role::Main, seen);
             if batch.caster {
                 let casts = caster_shadow(self.cast_shadows, patch.has_caster) != Shadow::Off;
                 self.pool

@@ -9,7 +9,7 @@ mod agents;
 mod frame_queries;
 
 pub(crate) use agents::AgentPoseScratch;
-pub(crate) use frame_queries::{FrameQueries, FrameQueriesPublisher};
+pub(crate) use frame_queries::{FrameQueries, FrameQueriesPublisher, SurfaceView};
 
 use super::state::{PendingDemandSpawnAction, SimCore};
 use crate::nodes::sim::render::mist::MistMap;
