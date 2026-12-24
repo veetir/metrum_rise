@@ -1591,6 +1591,9 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
   as they come into it. A plant over 30 m from the car costs one distance test.
 - **Lit kerbs** (`taxi_bay.gdshader`). The light at a stop finds its surface in the depth buffer, so it
   lies on road, markings and kerb as they are and follows their slope.
+- **Braking.** Standing on the brake locks the tyres within a sixth of a second: they screech and leave
+  rubber, and the car stops from 100 km/h in about a second. A light brake does neither. The
+  handbrake in a straight line stops it a little later; in a drift it slows the car as little as before.
 - **Car menu** (`godot/scripts/ui/car_menu.gd`). One row per look in the vehicle catalogue, so a
   vehicle added by a pack appears by itself, and the paints of a look that takes paint. The choice
   applies at once to the car on the road.
@@ -1645,7 +1648,7 @@ Only the taxi's tips use the points; the screen does not show them.
 | Steer | left stick | A and D, left and right |
 | Handbrake | right shoulder button | Space |
 | Car menu | top button | C |
-| Look round | right stick | middle-button drag |
+| Look round | right stick: the view stays where it is held, up to 109° aside | middle-button drag |
 | Look back | press the right stick | none |
 | Indicators | pad left and right | Q and E |
 | Camera distance | pad up and down | wheel |

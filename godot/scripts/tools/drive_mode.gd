@@ -53,8 +53,8 @@ const TRUCK_TOP_SPEED_MPS := 25.0
 const REVERSE_SPEED_MPS := 9.0
 const CAR_ACCELERATION := 8.5
 const TRUCK_ACCELERATION := 2.4
-const CAR_BRAKING := 15.0
-const TRUCK_BRAKING := 8.0
+const CAR_BRAKING := 27.0
+const TRUCK_BRAKING := 13.0
 # The sideways acceleration a bend can take with grip, and while sliding.
 const CAR_GRIP := 36.0
 const TRUCK_GRIP := 9.0
@@ -102,6 +102,14 @@ const DRIFT_MIN_SPEED := 6.0
 const SLIDE_RATE := 9.0
 const BITE_RATE := 2.8
 const HANDBRAKE_BRAKING := 6.0
+# The handbrake pulled in a straight line locks the wheels: it stops the car, short of the brake.
+const HANDBRAKE_STOPPING := 19.0
+# The brake stood on locks the tyres: from this much pedal and this speed, m/s, so many times a
+# second, and how hard they then slide. A dab stays below it.
+const LOCK_PEDAL := 0.8
+const LOCK_SPEED := 7.0
+const LOCK_RATE := 7.0
+const LOCK_SKID := 0.8
 const DRIFT_DRAG := 0.2
 # The body on its springs: how fast they swing, rad/s, how much is damped, how far the body squats
 # and leans for each m/s² and how far at most, radians and metres.
@@ -140,6 +148,10 @@ const MARK_WIDTH_M := 0.22
 # A groove in sand with its pushed-up rims.
 const GROOVE_WIDTH_M := 0.42
 const STICK_DEADZONE := 0.15
+# The right stick held all the way looks this far aside, up and down, and the view gets there at
+# this rate, 1/s.
+const STICK_LOOK := Vector2(1.9, 0.5)
+const STICK_LOOK_RATE := 9.0
 # A common USB pad (2563:0575, "PS3/PC Gamepad") that the engine doesn't know on macOS. It is read
 # directly only with SDL_JOYSTICK_MFI=0; Apple's controller layer hides its identity.
 const PS3_PC_PAD := "030033dd632500007505000000020000,PS3/PC Gamepad,a:b1,b:b2,x:b0,y:b3," \
@@ -244,6 +256,7 @@ var _braking := false
 var _drifting := false
 var _drift := DriftMeter.new()
 var _handbrake := false
+var _lock := 0.0 # how far the brake has locked the tyres, 0 to 1
 var _yaw_push := 0.0
 var _yaw_weight := CAR_YAW_RATE
 # The body's height, pitch and lean on its springs, and how fast each moves.
@@ -562,6 +575,7 @@ func start(at: Vector3, yaw: float) -> void:
 	_taxi.obstacles = _obstacles
 	_taxi.begin(_hud)
 	_fall = 0.0
+	_lock = 0.0
 	_ground_speed = _top_speed
 	_look_yaw = 0.0
 	_look_pitch = 0.0
@@ -610,7 +624,7 @@ func _process(delta: float) -> void:
 	advance(minf(delta, 0.1), pedal, turn, handbrake)
 
 
-# The right stick turns the view round the car and lets it swing back when released.
+# The right stick points the view: it stays where the stick is held and swings back when released.
 func _look_with_stick(pads: Array[int], delta: float) -> void:
 	var stick := Vector2.ZERO
 	for pad in pads:
@@ -618,12 +632,13 @@ func _look_with_stick(pads: Array[int], delta: float) -> void:
 		stick.y += _past_deadzone(Input.get_joy_axis(pad, JOY_AXIS_RIGHT_Y))
 	if stick != Vector2.ZERO:
 		_stick_look = true
-		_look_by(-stick.x * 2.6 * delta, -stick.y * 1.4 * delta)
-	elif _stick_look:
-		var back := exp(-4.0 * delta)
-		_look_yaw *= back
-		_look_pitch *= back
-		_stick_look = absf(_look_yaw) + absf(_look_pitch) > 0.01
+	if not _stick_look:
+		return
+	stick = stick.clampf(-1.0, 1.0)
+	var near := 1.0 - exp(-STICK_LOOK_RATE * delta)
+	_look_yaw = lerpf(_look_yaw, -stick.x * STICK_LOOK.x, near)
+	_look_pitch = clampf(lerpf(_look_pitch, -stick.y * STICK_LOOK.y, near), -0.9, 0.1)
+	_stick_look = stick != Vector2.ZERO or absf(_look_yaw) + absf(_look_pitch) > 0.01
 
 
 # An axis from its dead zone's edge (0) to its end (1), signed.
@@ -757,6 +772,8 @@ func _feel_ground(delta: float) -> void:
 
 func _advance_speed(delta: float, pedal: float) -> void:
 	_braking = pedal < 0.0 and speed > 0.1
+	var locked := pedal <= -LOCK_PEDAL and speed > LOCK_SPEED and _fall <= 0.0
+	_lock = move_toward(_lock, 1.0 if locked else 0.0, LOCK_RATE * delta)
 	var pull := _gears.advance(delta, speed, pedal, slide, _handbrake)
 	if pedal > 0.0 and not (_handbrake and not _drifting):
 		if speed < 0.0:
@@ -772,19 +789,19 @@ func _advance_speed(delta: float, pedal: float) -> void:
 	else:
 		speed = move_toward(speed, 0.0, (ROLLING_DRAG + absf(speed) * 0.03) * delta)
 	if _handbrake:
-		speed = move_toward(speed, 0.0, HANDBRAKE_BRAKING * delta)
+		speed = move_toward(speed, 0.0, (HANDBRAKE_BRAKING if _drifting else HANDBRAKE_STOPPING) * delta)
 	speed -= signf(speed) * maxf(absf(speed) - _ground_speed, 0.0) * GROUND_DRAG * delta
 	# Hard bends and tyres dragged sideways cost speed.
 	speed -= speed * BEND_DRAG * minf(absf(yaw_rate) / MAX_TURN_RATE, 1.0) * delta
 	speed -= speed * DRIFT_DRAG * absf(sin(slip_angle())) * delta
 
 
-## How hard the rear tyres slide, 0 to 1: sideways, or locked by the handbrake.
+## How hard the rear tyres slide, 0 to 1: sideways, or locked by either brake.
 func skid() -> float:
 	if _fall > 0.0 or absf(speed) <= 2.0:
 		return 0.0
 	var strength := smoothstep(MARK_SLIP, 0.45, absf(slip_angle())) * slide
-	return maxf(strength, 0.6) if _handbrake else strength
+	return maxf(strength, 0.6 if _handbrake else _lock * _lock * LOCK_SKID)
 
 
 # The rear tyres mark the ground while they slide.

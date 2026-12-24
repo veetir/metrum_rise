@@ -238,6 +238,25 @@ func _run() -> void:
 	var fast: float = mode.speed
 	_drive(mode, 1.0, -1.0)
 	expect(mode.speed < fast - 5.0 and mode.speed >= 0.0, "the brake slows")
+	# A stop from 100 km/h: the brake, then the handbrake alone, and the rubber both leave.
+	for hand in [false, true]:
+		mode.start(Vector3.ZERO, 0.0)
+		mode.set_process(false)
+		mode._marks.clear()
+		mode.speed = 100.0 / 3.6
+		var took := 0.0
+		while mode.speed > 0.5 and took < 5.0:
+			mode.advance(STEP, 0.0 if hand else -1.0, 0.0, hand)
+			took += STEP
+		print("stop from 100 km/h: %.2f s, %.1f m, handbrake %s" % [took, -mode.car_position.z, hand])
+		expect(took > 0.7 and took < (1.6 if hand else 1.2), "it stops hard (%.2f s)" % took)
+		expect(mode._marks.multimesh.visible_instance_count > 10, "locked tyres mark the road")
+	mode.start(Vector3.ZERO, 0.0)
+	mode.set_process(false)
+	mode._marks.clear()
+	mode.speed = 20.0
+	_drive(mode, 0.5, -0.4)
+	expect(mode._marks.multimesh.visible_instance_count == 0, "a light brake leaves no rubber")
 	_drive(mode, 4.0, -1.0)
 	expect(mode.speed < -1.0, "the brake reverses from a stop")
 
@@ -298,6 +317,7 @@ func _run() -> void:
 	# road, the accelerator holds the drift, and letting go of everything ends it.
 	mode.start(Vector3.ZERO, 0.0)
 	mode.set_process(false)
+	mode._marks.clear()
 	_drive(mode, 2.5, 1.0)
 	_drive(mode, 1.0, 1.0, 1.0)
 	expect(absf(mode.slip_angle()) < 0.25 and mode.slide == 0.0, "grip holds (%.2f)" % mode.slip_angle())
@@ -459,6 +479,24 @@ func _run() -> void:
 	expect(mode._handbrake_held([0]), "the right shoulder is the handbrake")
 	_hold(JOY_BUTTON_RIGHT_SHOULDER, false)
 	_hold(JOY_BUTTON_A, false)
+	# The right stick held to the left looks left and stays there; let go, the view comes back.
+	var look := InputEventJoypadMotion.new()
+	look.axis = JOY_AXIS_RIGHT_X
+	look.axis_value = -1.0
+	Input.parse_input_event(look)
+	Input.flush_buffered_events()
+	for i in 60:
+		mode._look_with_stick([0] as Array[int], STEP)
+	var held: float = mode._look_yaw
+	for i in 200:
+		mode._look_with_stick([0] as Array[int], STEP)
+	expect(held > 1.5 and absf(mode._look_yaw - held) < 0.05, "a held stick holds the view (%.2f, %.2f)" % [held, mode._look_yaw])
+	look.axis_value = 0.0
+	Input.parse_input_event(look)
+	Input.flush_buffered_events()
+	for i in 90:
+		mode._look_with_stick([0] as Array[int], STEP)
+	expect(absf(mode._look_yaw) < 0.02, "a released stick looks ahead")
 
 	# A car placed on the map's very edge can drive in, not out.
 	ground.top = func(_at: Vector2) -> float: return 0.0
