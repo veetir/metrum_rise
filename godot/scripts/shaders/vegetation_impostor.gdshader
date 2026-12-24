@@ -4,6 +4,7 @@ render_mode cull_disabled;
 #include "res://scripts/shaders/vegetation_wind.gdshaderinc"
 #include "res://scripts/shaders/vegetation_impostor.gdshaderinc"
 #include "res://scripts/shaders/terrain_stroke_change.gdshaderinc"
+#include "res://scripts/shaders/terrain_brush.gdshaderinc"
 
 uniform sampler2DArray albedo_atlas : source_color, filter_linear_mipmap, repeat_disable;
 uniform sampler2DArray normal_atlas : filter_linear_mipmap, repeat_disable;
@@ -152,6 +153,7 @@ void vertex() {
 	}
 	float far_fade = smoothstep(tree_far_begin_m, tree_far_end_m,
 		distance(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz));
+	far_fade = max(far_fade, 1.0 - terrain_brush_tree_keep(MODEL_MATRIX[3].xz));
 	cell2_layer_fade = vec4(cell2, float(layer), crossfade);
 	tint_far = vec4(INSTANCE_CUSTOM.yzw, far_fade);
 	// A held terrain stroke's live change at the tree's foot, in object space: it stands on the

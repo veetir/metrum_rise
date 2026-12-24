@@ -26733,9 +26733,20 @@ ground around the building flush with the floor
 street's one-sample margins covered a 20 m lot itself, so the levelled ground was around it;
 round TB2 frees the lot, below).
 
-The ramp guide and disc boundary use the road tool's pale cyan (0.55, 0.92, 1.0),
-a 2.5 px stroke and a one-pixel antialiased edge. The disc uses the vegetation brush's
-inset ring construction and light fill; cut/fill uses the road hue's 0.30 opacity.
+**The brush's look (`TERRAIN-103`, 2026-12-24).** A white rim 5 % of the radius wide (never under
+3 px) with a soft dark edge outside it, and a light fill weighted like the stroke itself: amber
+where the ground comes up, blue where it goes down, in Flatten and Ramp by which side of the
+target the ground is on, neutral in Smooth, and red over protected ground. Canopy trees inside the
+circle take no tint. Their crowns and far cards thin to 14 % of their pixels
+(`terrain_brush_tree_keep`, once per tree in the vertex stage), so the ground shows; trunks and
+shadows stay. One number stands over the middle: the diameter, and while held the metres
+the ground there has moved, read from the stroke's own live change. The panel beside the cursor
+appears only for Flatten and Ramp heights, protection, a notice, and for 1.5 s after the mode,
+strength or Roads follow is changed. Timed on Kuopio at 3456 x 2168, uncapped, with a 60 m brush
+moving over forest and meadow from 90 m and 350 m: 0.1 to 0.2 ms a frame over no brush, the same
+as the look it replaced.
+
+The ramp guide uses the road tool's pale cyan (0.55, 0.92, 1.0).
 Endpoints reuse `road_tool_handle.gdshader` and its 14 px placed-end palette entry,
 with screen-space A/B letters. The tooltip uses the road HUD's panel, padding and font;
 heights and grade round to the displayed precision before formatting, including zero.

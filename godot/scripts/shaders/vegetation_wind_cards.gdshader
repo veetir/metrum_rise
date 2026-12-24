@@ -69,6 +69,10 @@ void vertex() {
 			|| vegetation_branched_casts(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz, reduced)
 			? vec2(0.0, 2.0) : vec2(1.0, 1.0))
 		: vegetation_level_keeps(crossfade, reduced);
+	if (!shadow_pass && hands_over > 0.5) {
+		// The highest thresholds stay: the impostor drops the same pixels from its lower share.
+		dither.x = max(dither.x, 1.0 - terrain_brush_tree_keep(MODEL_MATRIX[3].xz));
+	}
 	// A tree this level keeps no pixel of collapses to a point and is never rasterised, and so
 	// does a floor plant past the floor's ring.
 	if (dither.x >= min(dither.y, 1.0) || !floor_fade_keeps(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz)) {
@@ -106,7 +110,7 @@ void fragment() {
 		vegetation_dither_pixel(FRAGCOORD.xy, PROJECTION_MATRIX, VIEWPORT_SIZE));
 	ALPHA = threshold >= dither.x && threshold < dither.y ? leaf.a : 0.0;
 	ALPHA_SCISSOR_THRESHOLD = 0.4;
-	if (terrain_brush_enabled) {
+	if (terrain_brush_enabled && hands_over < 0.5) {
 		apply_terrain_brush((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, ALBEDO, EMISSION);
 	}
 }
