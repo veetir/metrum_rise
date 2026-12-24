@@ -2,7 +2,7 @@
 
 ## Drive mode (docs/vehicles.md "Drive mode"): Tools > Drive, a click on a road puts a car there,
 ## and the player drives it from behind until Esc. Tools > Walk puts a person where the click falls
-## (on_foot.gd). A view only: the car is not in the simulation,
+## (on_foot.gd), Tools > Fly a helicopter (flying.gd). A view only: the car is not in the simulation,
 ## so traffic does not see it and it drives through traffic, and no save holds it. Deep water, the
 ## world's edge and what `drive_obstacles.gd` reads stop it.
 ##
@@ -12,10 +12,13 @@
 ## the camera's distance, the top button opens the car menu, Start leaves. In the menu the pad or
 ## left stick moves and the bottom, right or top button closes it. The right button stops the car and
 ## gets out of it, or in beside it; with a passenger aboard it lets them out first. On foot the left
-## stick walks, the right stick turns the view and the bottom button jogs.
+## stick walks, the right stick turns the view and the bottom button jogs. In the air the left stick
+## flies ahead, back and turns, the bottom button or right trigger climbs, the left button or left
+## trigger descends and the shoulders slide aside; landed, the right button gets out.
 ## Keyboard and mouse: W/S/A/D or the arrows, Space the handbrake, C the car menu, Q/E the
 ## indicators, F gets out and in, the wheel the distance, a middle-button drag looks round, Esc
-## leaves. On foot W/S/A/D walk, the mouse turns the view and Shift jogs. Comma and
+## leaves. On foot W/S/A/D walk, the mouse turns the view and Shift jogs. In the air W/S/A/D fly,
+## Q/E slide aside, Space climbs and Shift descends. Comma and
 ## period keep the simulation's speed controls.
 ##
 ## Handling is an arcade model, not tyre physics. The car has a heading and a direction of travel;
@@ -39,6 +42,9 @@ const CarMenu := preload("res://scripts/ui/car_menu.gd")
 const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
 const DriveGround := preload("res://scripts/tools/drive_ground.gd")
 const GrassTracks := preload("res://scripts/tools/grass_tracks.gd")
+const Flying := preload("res://scripts/tools/flying.gd")
+const HelicopterBody := preload("res://scripts/tools/helicopter_body.gd")
+const HelicopterModel := preload("res://scripts/tools/helicopter_model.gd")
 const OnFoot := preload("res://scripts/tools/on_foot.gd")
 const WalkerBody := preload("res://scripts/tools/walker_body.gd")
 const TyreMarks := preload("res://scripts/tools/tyre_marks.gd")
@@ -50,7 +56,7 @@ const DriftMeter := preload("res://scripts/tools/drift_meter.gd")
 
 enum State { OFF, PLACING, DRIVING }
 ## What the player goes by.
-enum By { CAR, FOOT }
+enum By { CAR, FOOT, AIR }
 
 # After the input manager (-300), before the camera settles (-200).
 const PROCESS_PRIORITY := -250
@@ -307,6 +313,9 @@ var _gears := DriveGears.new()
 var _sounds: DriveSounds
 var _taxi: DriveTaxi
 var _foot: OnFoot
+var _air: Flying
+# The helicopter stands where the player got out of it.
+var _heli_waits := false
 # The car stops to let the player out, or stands where they got out.
 var _getting_out := false
 var _car_waits := false
@@ -353,6 +362,7 @@ func stop() -> void:
 	_hidden.clear()
 	var here := _here()
 	_foot.end()
+	_air.end()
 	_car.visible = false
 	_light.visible = false
 	_hud.visible = false
@@ -371,7 +381,7 @@ func stop() -> void:
 		camera.fov = _fov_before
 	if camera != null and _view_before.size() == 7:
 		camera.set_view_state(PackedFloat32Array([here.x, here.y, here.z,
-			_foot.view_yaw if by == By.FOOT else _camera_yaw, _view_before[4], _view_before[5], _view_before[6]]))
+			_view_yaw(), _view_before[4], _view_before[5], _view_before[6]]))
 
 
 func _input(event: InputEvent) -> void:
@@ -413,8 +423,8 @@ func _driving_input(event: InputEvent) -> void:
 				KEY_ESCAPE: stop()
 				KEY_C: _open_menu(true)
 				KEY_TAB: _open_menu(false)
-				KEY_Q: _indicate(INDICATOR_LEFT)
-				KEY_E: _indicate(INDICATOR_RIGHT)
+				KEY_Q when by == By.CAR: _indicate(INDICATOR_LEFT)
+				KEY_E when by == By.CAR: _indicate(INDICATOR_RIGHT)
 				KEY_F: _step_out_or_in()
 	elif event is InputEventJoypadButton:
 		if event.button_index == JOY_BUTTON_RIGHT_STICK:
@@ -541,6 +551,9 @@ func _zoom(notches: float) -> void:
 	if by == By.FOOT:
 		_foot.zoom(notches)
 		return
+	if by == By.AIR:
+		_air.zoom(notches)
+		return
 	_distance = clampf(_distance / pow(1.15, notches), NEAR_M, FAR_M)
 
 
@@ -556,6 +569,13 @@ func _place(mouse: Vector2) -> void:
 			start_on_foot(hit, camera.get_view_state()[3])
 		elif input_manager.undo_notice:
 			input_manager.undo_notice.show_line("Click the ground to walk from")
+		return
+	if by == By.AIR:
+		var spot := _landing_spot(camera.global_position, hit) if hit != null else Vector3.INF
+		if spot.is_finite():
+			start_flight(spot, camera.get_view_state()[3])
+		else:
+			_say("Click level open ground to fly from")
 		return
 	var edge: int = simulation_node.get_hovered_edge(hit.x, hit.z) if hit != null else -1
 	if edge < 0:
@@ -592,6 +612,7 @@ func start(at: Vector3, yaw: float) -> void:
 		return
 	by = By.CAR
 	_foot.end()
+	_air.end()
 	_getting_out = false
 	_taxi.rest(false)
 	_taxi.end()
@@ -605,9 +626,20 @@ func start_on_foot(at: Vector3, yaw: float) -> void:
 	if not _enter(at):
 		return
 	_taxi.end()
+	_air.end()
 	car_position = at
 	_getting_out = false
 	_go_on_foot(at, yaw)
+
+
+## Starts a flight at `at` on the ground or a roof, nose to `yaw`.
+func start_flight(at: Vector3, yaw: float) -> void:
+	if not _enter(at):
+		return
+	_taxi.end()
+	_foot.end()
+	_getting_out = false
+	_go_flying(at, yaw)
 
 
 func _open_for_jobs() -> void:
@@ -631,7 +663,8 @@ func _enter(at: Vector3) -> bool:
 		_fov_before = camera.fov
 	_view_before = camera.get_view_state()
 	_car_waits = false
-	_obstacles.left_behind.clear()
+	_heli_waits = false
+	_leave_standing()
 	_obstacles.begin(simulation_node, get_tree(), Vector2(at.x, at.z))
 	state = State.DRIVING
 	camera.cancel_motion()
@@ -652,7 +685,7 @@ func _enter(at: Vector3) -> bool:
 # Puts the car at `at` with its engine running.
 func _set_car(at: Vector3, yaw: float) -> void:
 	_car_waits = false
-	_obstacles.left_behind.clear()
+	_leave_standing()
 	speed = 0.0
 	steer = 0.0
 	heading = yaw
@@ -691,42 +724,71 @@ func _set_car(at: Vector3, yaw: float) -> void:
 
 # Where the player is, whatever they go by.
 func _here() -> Vector3:
-	return _foot.body.at if by == By.FOOT else car_position
+	match by:
+		By.FOOT: return _foot.body.at
+		By.AIR: return _air.body.at
+	return car_position
+
+
+func _view_yaw() -> float:
+	match by:
+		By.FOOT: return _foot.view_yaw
+		By.AIR: return _air.view_yaw()
+	return _camera_yaw
+
+
+func _say(line: String) -> void:
+	if input_manager.undo_notice:
+		input_manager.undo_notice.show_line(line)
 
 
 # The button beside the accelerator: a passenger out first, then the player, or back in.
 func _step_out_or_in() -> void:
 	if by == By.FOOT:
-		if _car_waits and _reach_to_car() < GET_IN_M:
+		if _car_waits and _reach_to(car_position, heading, Vector2(_size.y, _size.x)) < GET_IN_M:
 			_get_in()
+		elif _heli_waits and _reach_to(_air.body.at, _air.body.heading, HelicopterModel.CABIN_M) < GET_IN_M:
+			_heli_waits = false
+			_leave_standing()
+			_board()
+	elif by == By.AIR:
+		if _air.body.on_ground:
+			_get_out_of_helicopter()
+		else:
+			_say("Land to get out")
 	elif not _taxi.let_out():
 		_getting_out = true
 
 
-# From the walker to the side of the car they left.
-func _reach_to_car() -> float:
+# From the walker to the side of what stands at `at`, `size` wide and long.
+func _reach_to(at: Vector3, yaw: float, size: Vector2) -> float:
 	var walker := _foot.body.at
-	var from := Vector2(walker.x - car_position.x, walker.z - car_position.z).rotated(heading)
-	var out := (from.abs() - Vector2(_size.y, _size.x) * 0.5).max(Vector2.ZERO)
-	return out.length() if absf(walker.y - car_position.y) < 2.0 else INF
+	var from := Vector2(walker.x - at.x, walker.z - at.z).rotated(yaw)
+	var out := (from.abs() - size * 0.5).max(Vector2.ZERO)
+	return out.length() if absf(walker.y - at.y) < 2.0 else INF
 
 
 # Beside the driver's door, else the other side, behind or ahead; the car stays.
 func _get_out() -> void:
 	_getting_out = false
-	var ahead := Vector2(-sin(heading), -cos(heading))
-	var left := Vector2(ahead.y, -ahead.x)
-	var aside := _size.y * 0.5 + DOOR_M
-	var along := _size.x * 0.5 + DOOR_M
 	_leave_car()
+	if not _stand_beside(car_position, heading, Vector2(_size.y, _size.x)):
+		_get_in()
+		_say("No room to get out here")
+
+
+# The player on foot by the left side of what stands at `at`, else another; false without room.
+func _stand_beside(at: Vector3, yaw: float, size: Vector2) -> bool:
+	var ahead := Vector2(-sin(yaw), -cos(yaw))
+	var left := Vector2(ahead.y, -ahead.x)
+	var aside := size.x * 0.5 + DOOR_M
+	var along := size.y * 0.5 + DOOR_M
 	for step: Vector2 in [left * aside, -left * aside, -ahead * along, ahead * along]:
-		var at := Vector2(car_position.x, car_position.z) + step
-		if _can_stand(at, car_position.y) and _obstacles.hit(at, WalkerBody.RADIUS_M, car_position.y).is_empty():
-			_go_on_foot(Vector3(at.x, car_position.y, at.y), heading)
-			return
-	_get_in()
-	if input_manager.undo_notice:
-		input_manager.undo_notice.show_line("No room to get out here")
+		var beside := Vector2(at.x, at.z) + step
+		if _can_stand(beside, at.y) and _obstacles.hit(beside, WalkerBody.RADIUS_M, at.y).is_empty():
+			_go_on_foot(Vector3(beside.x, at.y, beside.y), yaw)
+			return true
+	return false
 
 
 func _can_stand(at: Vector2, y: float) -> bool:
@@ -745,9 +807,22 @@ func _leave_car() -> void:
 	_marks.lift()
 	_grooves.lift()
 	_draw_car()
-	var ahead := Vector2(-sin(heading), -cos(heading))
-	_obstacles.left_behind.append(_obstacles._box(Vector2(car_position.x, car_position.z), ahead * _size.x * 0.5,
-		ahead.orthogonal() * _size.y * 0.5, car_position.y))
+	_leave_standing()
+
+
+# What the player got out of is solid.
+func _leave_standing() -> void:
+	_obstacles.left_behind.clear()
+	if _car_waits:
+		_add_standing(car_position, heading, Vector2(_size.y, _size.x))
+	if _heli_waits:
+		_add_standing(_air.body.at, _air.body.heading, HelicopterModel.CABIN_M)
+
+
+func _add_standing(at: Vector3, yaw: float, size: Vector2) -> void:
+	var ahead := Vector2(-sin(yaw), -cos(yaw))
+	_obstacles.left_behind.append(_obstacles._box(Vector2(at.x, at.z), ahead * size.y * 0.5,
+		ahead.orthogonal() * size.x * 0.5, at.y))
 
 
 func _go_on_foot(at: Vector3, yaw: float) -> void:
@@ -757,24 +832,130 @@ func _go_on_foot(at: Vector3, yaw: float) -> void:
 	_taxi.rest(true)
 	_foot.begin(at, yaw, _person)
 	_foot.advance(0.0, Vector2.ZERO, false)
+	_show_in_menu()
+
+
+# The menu points at what the player goes by, whoever chose it.
+func _show_in_menu() -> void:
+	var cars: int = _resources.looks.size()
+	match by:
+		By.CAR: _menu.choose_quietly(_look, _paint)
+		By.FOOT: _menu.choose_quietly(cars + _person, 0)
+		By.AIR: _menu.choose_quietly(cars + WalkerBody.PEOPLE.size(), _air.body.paint)
 
 
 func _get_in() -> void:
 	by = By.CAR
 	_car_waits = false
-	_obstacles.left_behind.clear()
+	_leave_standing()
 	_foot.end()
 	_gauge.visible = true
 	_taxi.rest(false)
 	_sounds.begin()
 	_gears.reset()
+	_show_in_menu()
 	advance(0.0, 0.0, 0.0)
 
 
-# The menu's choice: a look of the catalogue's cars, or one of the people after them. It takes the
-# place of what the player goes by now.
+# --- Flying ------------------------------------------------------------------------------------
+
+# Where a click from `eye` that meets the ground at `hit` puts the helicopter: there, or on the roof
+# before it; infinite without room for its rotor.
+func _landing_spot(eye: Vector3, hit: Vector3) -> Vector3:
+	_build()
+	_obstacles.begin(simulation_node, get_tree(), Vector2(hit.x, hit.z))
+	var spot := eye.lerp(hit, _obstacles.clear_share(eye, hit))
+	return spot if _air.body.has_room(spot) else Vector3.INF
+
+
+func _go_flying(at: Vector3, yaw: float) -> void:
+	_heli_waits = false
+	_leave_standing()
+	_air.body.stand(at, yaw)
+	_board()
+
+
+# In the helicopter where it stands.
+func _board() -> void:
+	by = By.AIR
+	_foot.end()
+	_car.visible = _car_waits
+	_gauge.visible = false
+	_taxi.rest(true)
+	_look_yaw = 0.0
+	_look_pitch = 0.0
+	_look_back = false
+	_stick_look = false
+	_air.take_seat()
+	_air.advance(0.0, HelicopterBody.Command.new())
+	_show_in_menu()
+
+
+func _get_out_of_helicopter() -> void:
+	_heli_waits = true
+	_leave_standing()
+	if _stand_beside(_air.body.at, _air.body.heading, HelicopterModel.CABIN_M):
+		_air.body.running = false
+		_air.body.seat_pilot(false)
+		return
+	_heli_waits = false
+	_leave_standing()
+	_say("No room to get out here")
+
+
+# One step of the flight from the controls.
+func _fly(delta: float, pads: Array[int], steering: bool) -> void:
+	var command := HelicopterBody.Command.new()
+	if steering:
+		_look_with_stick(pads, delta)
+		if not _menu.visible:
+			command.ahead = _key(KEY_W, KEY_UP) - _key(KEY_S, KEY_DOWN)
+			command.turn = _key(KEY_A, KEY_LEFT) - _key(KEY_D, KEY_RIGHT)
+			command.aside = float(Input.is_physical_key_pressed(KEY_E)) - float(Input.is_physical_key_pressed(KEY_Q))
+			command.climb = float(Input.is_physical_key_pressed(KEY_SPACE)) - float(Input.is_key_pressed(KEY_SHIFT))
+			for pad in pads:
+				var stick := _stick(pad, JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y)
+				command.ahead += stick.y
+				# Finer near the middle.
+				command.turn -= signf(stick.x) * pow(absf(stick.x), 1.5)
+				command.aside += float(Input.is_joy_button_pressed(pad, JOY_BUTTON_RIGHT_SHOULDER)) \
+					- float(Input.is_joy_button_pressed(pad, JOY_BUTTON_LEFT_SHOULDER))
+			# As the car's pedals.
+			command.climb += _pedal(pads, false)
+	command.ahead = clampf(command.ahead, -1.0, 1.0)
+	command.turn = clampf(command.turn, -1.0, 1.0)
+	command.aside = clampf(command.aside, -1.0, 1.0)
+	command.climb = clampf(command.climb, -1.0, 1.0)
+	_air.look = Vector2(_look_yaw + (PI if _look_back else 0.0), _look_pitch)
+	_air.advance(delta, command)
+
+
+# The menu's choice: a look of the catalogue's cars, then one of the people, then the helicopter. It
+# takes the place of what the player goes by now.
 func _choose(look: int, paint: int) -> void:
 	var cars: int = _resources.looks.size()
+	var flying := look == cars + WalkerBody.PEOPLE.size()
+	if by == By.AIR and not flying and (not _air.body.on_ground or _air.body.on_roof()):
+		_say("Land on the ground first")
+		_show_in_menu()
+		return
+	if flying:
+		_air.body.wear(paint)
+		if by != By.AIR:
+			var from := _here()
+			var yaw := _foot.body.heading if by == By.FOOT else heading
+			_getting_out = false
+			_sounds.end()
+			_go_flying(from, yaw)
+			_air.body.find_room()
+		return
+	if by == By.AIR:
+		_air.end()
+		car_position = _air.body.at
+		heading = _air.body.heading
+		_foot.body.at = car_position
+		_foot.body.heading = heading
+		by = By.FOOT if look < cars else By.CAR
 	if look < cars:
 		_show_car(look, paint)
 		if by == By.FOOT:
@@ -806,6 +987,10 @@ func _process(delta: float) -> void:
 		var pads := Input.get_connected_joypads()
 		if by == By.FOOT:
 			_walk(minf(delta, 0.1), pads)
+			_wind_down(delta)
+			return
+		if by == By.AIR:
+			_fly(minf(delta, 0.1), pads, true)
 			return
 		# The menu and the phone take the pedals and the stick; the car rolls on meanwhile.
 		if not _menu.visible and not _taxi.phone_open():
@@ -816,7 +1001,12 @@ func _process(delta: float) -> void:
 	elif by == By.FOOT:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		_foot.advance(minf(delta, 0.1), Vector2.ZERO, false)
+		_wind_down(delta)
 		return
+	elif by == By.AIR:
+		_fly(minf(delta, 0.1), [], false)
+		return
+	_wind_down(delta)
 	if _getting_out:
 		pedal = 0.0
 		handbrake = true
@@ -824,6 +1014,12 @@ func _process(delta: float) -> void:
 			_get_out()
 			return
 	advance(minf(delta, 0.1), pedal, turn, handbrake)
+
+
+# The rotor of a helicopter left standing runs down.
+func _wind_down(delta: float) -> void:
+	if _heli_waits:
+		_air.body.idle(delta)
 
 
 # One step on foot from the controls. The mouse turns the view, so it is held while the menu is away.
@@ -877,9 +1073,9 @@ static func _past_deadzone(value: float) -> float:
 
 
 # 1 accelerates, -1 brakes; a trigger gives any amount between.
-func _pedal(pads: Array[int]) -> float:
-	var forward := Input.is_physical_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)
-	var back := Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)
+func _pedal(pads: Array[int], keys := true) -> float:
+	var forward := keys and (Input.is_physical_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))
+	var back := keys and (Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN))
 	var gas := 1.0 if forward else 0.0
 	var brake := 1.0 if back else 0.0
 	var held := false
@@ -1334,6 +1530,10 @@ func _build() -> void:
 		_foot = OnFoot.new(simulation_node, input_manager.get("agents_node"), _obstacles)
 		_foot.visible = false
 		add_child(_foot)
+		_air = Flying.new(simulation_node, _obstacles)
+		_air.visible = false
+		_air.body.bumped.connect(_shake)
+		add_child(_air)
 		_light = SpotLight3D.new()
 		_light.shadow_enabled = false
 		_light.light_volumetric_fog_energy = 0.0
@@ -1363,10 +1563,11 @@ func _build() -> void:
 	if _look >= _resources.looks.size():
 		_look = 0
 		_paint = 0
-	var people: Array[String] = []
+	var others: Array[Dictionary] = []
 	for person in WalkerBody.PEOPLE:
-		people.append(person["name"])
-	_menu.fill(_resources.looks, _look, _paint, people)
+		others.append({"name": person["name"], "palette": PackedColorArray()})
+	others.append({"name": "Helicopter", "palette": HelicopterModel.palette()})
+	_menu.fill(_resources.looks, _look, _paint, others)
 	_show_car(_look, _paint)
 
 

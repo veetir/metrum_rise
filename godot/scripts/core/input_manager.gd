@@ -1066,6 +1066,9 @@ func menu_drive() -> void:
 func menu_walk() -> void:
 	_begin_steering(DriveMode.By.FOOT)
 
+func menu_fly() -> void:
+	_begin_steering(DriveMode.By.AIR)
+
 func _begin_steering(by: DriveMode.By) -> void:
 	if _world_ready and drive_mode != null:
 		_cancel_active_tool()

@@ -17,8 +17,8 @@ var look := 0
 var paint := 0
 
 var _looks: Array = []
-# What else can be chosen, listed after the looks and numbered on from them.
-var _others: Array[String] = []
+# What else can be chosen, by `name` and `palette`, listed after the looks and numbered on from them.
+var _others: Array[Dictionary] = []
 var _rows: Array[Button] = []
 var _list := VBoxContainer.new()
 var _swatches := GridContainer.new()
@@ -37,7 +37,7 @@ func _ready() -> void:
 
 
 ## Lists `looks` (the catalogue's) and then `others` by name, with `at` and `colour` chosen.
-func fill(looks: Array, at: int, colour: int, others: Array[String] = []) -> void:
+func fill(looks: Array, at: int, colour: int, others: Array[Dictionary] = []) -> void:
 	_looks = looks
 	_others = others
 	look = at
@@ -48,7 +48,7 @@ func fill(looks: Array, at: int, colour: int, others: Array[String] = []) -> voi
 	_rows.clear()
 	for i in looks.size() + others.size():
 		var row := Button.new()
-		row.text = _name_of(looks, i) if i < looks.size() else others[i - looks.size()]
+		row.text = _name_of(looks, i) if i < looks.size() else str(others[i - looks.size()]["name"])
 		row.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		row.toggle_mode = true
 		row.focus_mode = Control.FOCUS_NONE
@@ -69,6 +69,13 @@ func move(by: int) -> void:
 		_choose(posmod(look + by, _rows.size()), 0)
 
 
+## Shows `at` as chosen without choosing it.
+func choose_quietly(at: int, colour: int) -> void:
+	look = at
+	paint = colour
+	_show_choice()
+
+
 ## Steps the chosen car's paint, wrapping round; a livery has none.
 func recolour(by: int) -> void:
 	var count := _paints(look)
@@ -84,9 +91,13 @@ func _choose(at: int, colour: int) -> void:
 
 
 func _paints(at: int) -> int:
-	if at >= _looks.size() or not bool(_looks[at]["paint"]):
-		return 0
-	return mini((_looks[at]["palette"] as PackedColorArray).size(), 64)
+	return mini(_palette(at).size(), 64)
+
+
+func _palette(at: int) -> PackedColorArray:
+	if at < _looks.size():
+		return _looks[at]["palette"] if bool(_looks[at]["paint"]) else PackedColorArray()
+	return _others[at - _looks.size()]["palette"] if at < _looks.size() + _others.size() else PackedColorArray()
 
 
 func _show_choice() -> void:
@@ -102,7 +113,7 @@ func _show_choice() -> void:
 		swatch.focus_mode = Control.FOCUS_NONE
 		var style := StyleBoxFlat.new()
 		# The palette is linear light; the panel draws in sRGB.
-		style.bg_color = (_looks[look]["palette"][i] as Color).linear_to_srgb()
+		style.bg_color = _palette(look)[i].linear_to_srgb()
 		style.set_corner_radius_all(4)
 		# A thin rim keeps the dark paints visible on the dark panel.
 		style.set_border_width_all(4 if i == paint else 1)

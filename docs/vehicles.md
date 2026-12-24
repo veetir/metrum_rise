@@ -1624,6 +1624,33 @@ woman after the cars, so the player can change to either at any time, and back.
 - **Solid things** are the car's (`drive_obstacles.gd`): buildings, fences, hedges, rocks, trunks,
   lamp posts and cars. The view shortens in front of a building or a tunnel's rock.
 
+### Flying
+
+Tools > Fly puts a helicopter on level open ground where the click falls, and the car menu lists it
+last, with its paints. It holds its height and hovers when the controls are let go.
+
+- **Three parts.** `godot/scripts/tools/helicopter_body.gd` is the machine: position, tilt, rotor, what
+  stops it. It reads no controls: `advance` takes a `Command` (ahead, turn, aside, climb from -1 to
+  1), so the game itself can fly one. `flying.gd` holds the player's view, `helicopter_model.gd` the looks.
+- **Controls.** The left stick flies ahead and back and turns, the shoulder buttons slide sideways,
+  the bottom button climbs and the left one descends, where accelerating and braking are in a car.
+  On the keyboard W, S, A, D, then Q and E sideways, Space up and Shift down. The right stick or the
+  mouse looks round.
+- **Speed.** 151 km/h ahead, half of it within 3 seconds, and 115 m to stop from it. It climbs at
+  9 m/s and stops 320 m above the ground, and turns back softly at the map's edge.
+- **Landing.** It slows by itself near the ground and settles at 0.7 m/s, on any ground up to 16°
+  and on flat roofs, not on water or treetops. On the ground the rotor idles and is ready to lift off
+  at once; it winds down after the player gets out, which only works on the ground.
+- **Solid things** are the car's, with roofs and treetops added. Hitting one is a bump that turns
+  it away; nothing breaks.
+- **The model** is built by `tools/helicopter_model.py` in Blender, with nothing taken from elsewhere:
+  `blender -b --factory-startup -P tools/helicopter_model.py -- godot/assets/models/helicopter/helicopter.glb`.
+  It is a light twin of 5.2 m rotor radius with crew and sliding doors, glass, a cabin and a
+  stretcher. The body has 49,000, 4,900 and 960 triangles; the player's own always shows the first
+  (`full`), others change at 45 and 160 m.
+- **Paints** are `PAINTS`. Only the medical one carries text, MEDIHELI and ELÄ, which is a mesh part
+  of its own (`lettering`, from `LETTERING` in the script).
+
 ### Jobs
 
 `godot/scripts/tools/drive_taxi.gd`, while the player drives. Someone walking to a place at least

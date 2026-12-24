@@ -36,6 +36,8 @@ const SWIM_MPS := 1.2
 const FALL_M := 0.4
 const SETTLE_RATE := 16.0
 const GRAVITY := 9.81
+# Higher over the ground than this they are on a building.
+const ON_ROOF_M := 2.0
 # The clip's poses drawn out for a jog and drawn in for a slow walk (`pedestrian_walk.gdshader`).
 const SLOW_REACH := 0.35
 const WALK_REACH := 1.1
@@ -207,8 +209,12 @@ func _draw() -> void:
 	_figure.multimesh.set_instance_custom_data(0, Color(phase, PEOPLE[person]["look"], 0.0, reach - 1.0))
 
 
+# The ground, or the roof they were put on: near the ground a building's floor is its yard's.
 func _ground(point: Vector2, from_y: float) -> float:
-	return DriveGround.height(simulation_node, point, from_y)
+	var ground := DriveGround.height(simulation_node, point, from_y)
+	if from_y < ground + ON_ROOF_M:
+		return ground
+	return maxf(ground, obstacles.roof_below(Vector3(point.x, from_y + DriveGround.STEP_UP_M, point.y)))
 
 
 func _water_depth(point: Vector2) -> float:
