@@ -18,6 +18,7 @@ mod plot_need;
 pub(crate) mod validation;
 mod vehicle;
 pub(crate) mod walls;
+pub(crate) mod windows;
 mod yard_hedge;
 mod yard_planting;
 pub(crate) mod yard_prop;
@@ -39,6 +40,7 @@ pub use vehicle::{
     Side, VEHICLE_TIERS, VehicleClass, VehicleData, VehicleDoor, VehicleFamily, VehicleLamp,
     VehiclePaint, VehicleVariant, VehicleWheel,
 };
+pub use windows::AssetWindows;
 pub use yard_hedge::{
     FRONT_INSET_M, LotEdge, YardHedge, YardHedgeKind, YardHedgeRow, YardLot, cut_row, cut_row_least, plan_yard_hedge,
     structure_footprint,

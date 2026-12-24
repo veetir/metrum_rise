@@ -181,6 +181,7 @@ pub(crate) fn describe(data: &Value, catalog: Option<&RuntimeEconomyCatalog>) ->
         "lot_depth_cells",
         "frontage_forward",
         "window_brightness",
+        "interior",
     ];
     if zoned {
         fields.extend([
@@ -410,6 +411,13 @@ pub(crate) fn issues(
             "window_brightness",
             "Window brightness must be between 0 and 10.",
         );
+    }
+    let interior = &data["interior"];
+    if !interior.is_null()
+        && let Err(error) =
+            super::asset::windows::check_interior(interior.as_str().unwrap_or("that value"))
+    {
+        issue("model", "interior", &error);
     }
     if data["mesh_parts"].as_array().is_none_or(Vec::is_empty) {
         issue("model", "mesh_parts", "Import at least one mesh part.");

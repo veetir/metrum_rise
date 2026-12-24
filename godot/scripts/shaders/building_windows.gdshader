@@ -32,6 +32,12 @@ uniform vec3 uv2_offset = vec3(0.0);
 uniform bool emission_uv2 = false;
 uniform bool ao_uv2 = false;
 varying vec3 window_radiance;
+#ifdef WINDOW_ROOMS
+#include "res://scripts/shaders/window_rooms.gdshaderinc"
+// Linear light of the mask that is glass all over: the masks paint it unevenly, grey on black.
+const float GLASS_MASK = 0.05;
+const float GLASS_ROUGHNESS = 0.08;
+#endif
 // After the material uniforms: its light() reads `specular`.
 #define STANDARD_LIGHT_DIFFUSE_BURLEY
 #ifdef WINDOW_FLOOR_FADE
@@ -149,6 +155,14 @@ void vertex() {
 	float brightness = mix(0.85, 1.15, fract(schedule.x * 13.37 + schedule.y * 7.13));
 	float warmth = fract(schedule.y * 5.17 + schedule.z * 11.73);
 	vec3 tint = window_tint * mix(vec3(1.0, 0.90, 0.82), vec3(1.0, 1.10, 1.18), warmth);
+#ifdef WINDOW_ROOMS
+	room_at = VERTEX;
+	room_eye = (inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz;
+	room_facing = NORMAL;
+	room_window = CUSTOM0;
+	room_schedule = schedule;
+	room_clock = clock;
+#endif
 	window_radiance = tint * window_strength * brightness * window_activity(schedule, clock.x, clock.y);
 #endif
 }
@@ -214,7 +228,27 @@ void fragment() {
 	ALPHA_HASH_SCALE = 1.0;
 #endif
 #ifdef WINDOW_EMISSION
-	EMISSION = texture(texture_emission, emission_uv2 ? UV2 : UV).rgb * window_radiance;
+	vec3 mask = texture(texture_emission, emission_uv2 ? UV2 : UV).rgb;
+	EMISSION = mask * window_radiance;
+#ifdef WINDOW_ROOMS
+	// Glass is grey in the mask. A sign or a lamp has a colour and shines as it is painted, and so
+	// does a skylight, which has no room behind it.
+	float most = max(mask.r, max(mask.g, mask.b));
+	float glass = clamp(most / GLASS_MASK, 0.0, 1.0)
+		* step(most - min(mask.r, min(mask.g, mask.b)), most * 0.12) * step(abs(room_facing.y), 0.5);
+	if (glass > 0.01) {
+		vec3 day;
+		vec2 tilt;
+		vec3 room = window_room(window_tint, window_strength / 3.0, day, tilt);
+		EMISSION = mix(EMISSION, room, glass);
+		ALBEDO = mix(ALBEDO, day, glass);
+		ROUGHNESS = mix(ROUGHNESS, GLASS_ROUGHNESS, glass);
+		METALLIC *= 1.0 - glass;
+		// Two panes reflect twice what one surface does.
+		SPECULAR = mix(SPECULAR, 0.65, glass);
+		NORMAL = normalize(NORMAL + (TANGENT * tilt.x + BINORMAL * tilt.y) * 0.03 * glass);
+	}
+#endif
 #endif
 	standard_light_cloud_sun = standard_light_cloud(VERTEX, INV_VIEW_MATRIX);
 #ifdef WINDOW_FLOOR_FADE

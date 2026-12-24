@@ -41,6 +41,8 @@ pub(super) fn level_change_rise_progress(elapsed: Duration) -> f32 {
 pub(crate) struct CatalogPart {
     /// Shared asset-wide HDR emission strength, bound once per material variant.
     pub window_brightness: f32,
+    /// What is seen behind the windows (`[windows] interior`), empty where the use decides.
+    pub interior: String,
     /// Qualified pack/asset identifier.
     pub asset: String,
     /// Authored mesh-part ordinal, unaffected by another part failing to import.
@@ -238,6 +240,7 @@ impl SpatialBatches {
         // Slot zero is the existing missing-asset marker, not an authored tier.
         self.catalog.push(CatalogPart {
             window_brightness: 0.0,
+            interior: String::new(),
             asset: "broken:error".into(),
             index: 0,
             paths: vec![String::new()],
@@ -258,6 +261,9 @@ impl SpatialBatches {
         for id in ids {
             let entry = registry.get(id).unwrap();
             let start = self.parts.len();
+            let interior = crate::assets::asset::AssetWindows::of_asset(&entry.asset_dir)
+                .interior
+                .unwrap_or_default();
             for (index, part) in entry.manifest.mesh_parts.iter().enumerate() {
                 let bounds = part.imported_bounds.unwrap_or([[0.0; 3]; 2]);
                 let bounds = bounds.map(Vec3::from_array);
@@ -268,6 +274,7 @@ impl SpatialBatches {
                         crate::assets::asset::BuildingData::default_window_brightness(),
                         |building| building.window_brightness,
                     ),
+                    interior: interior.clone(),
                     asset: id.into(),
                     index,
                     paths: part

@@ -4632,8 +4632,8 @@ That remains the escape hatch if draw calls are ever measured to be the bottlene
 
 Window emission is cosmetic, whole-building lighting. Existing emission textures identify
 luminous windows; no model re-export, per-window nodes, simulation RNG or saved light state
-is needed. A surface without an emission texture retains its imported material. Individual
-room/window controls remain outside this contract. `RENDER-10` adds screen-space light spill
+is needed. A surface without an emission texture retains its imported material. `RENDER-117`
+gives each window a room of its own behind the glass. `RENDER-10` adds screen-space light spill
 onto surrounding surfaces, described below.
 
 - Rust derives four fixed values from `Building::appearance_key()` with a domain-separated
@@ -4644,7 +4644,8 @@ onto surrounding surfaces, described below.
   wake times span **05:00–07:30**, with six-minute fades. Eight percent of residential
   identities retain an overnight profile. These are deterministic cosmetic schedules,
   not assertions about the household simulation.
-- Non-residential buildings retain lights throughout darkness in this first implementation.
+- Non-residential buildings retain lights throughout darkness. Their profile is a number of its
+  own (3) since `RENDER-117`, so that the shader can tell a shop from a home awake all night.
   Abandoned and unfinished buildings use a dark profile. Daylight switches both residential
   and non-residential windows off. Sleep hours depend on the clock, not time since sunset.
 - `scene_lighting.gd` publishes the displayed hour and true solar elevation together in one
@@ -4830,6 +4831,89 @@ Source baseline is `f22b8177ec1f6fc69bcb6b8e31f858450ead7064` plus the preceding
 working changes captured before implementation. Run the committed `building_window_test.gd`,
 `window_spill_test.gd`, `building_lod_test.gd` and editor tests with isolated `XDG_DATA_HOME`;
 matched scripts preserve the precise baseline comparisons.
+
+### Rooms behind the windows — RENDER-117
+
+Every lit window of a building was the same flat, almost white shape. Behind each there is now a
+room, traced in the fragment shader from the view ray (interior mapping): walls, a floor, a ceiling,
+a door or a picture, a piece of furniture, a lamp and curtains or a blind. No asset is authored for
+it and modded buildings have it too. Cars, fences and plants share the shader and do not change.
+
+- **Which window.** Windows are modelled as faces joined to nothing else. When a building's mesh is
+  loaded, `window_rooms.gd` finds the joined groups and writes each one's middle and size into
+  `CUSTOM0`, only on surfaces with an emission texture (0.7 ms for 1,400 vertices, 1.3 ms for 3,100).
+  Tiers put a window at the same place, so its room stays when the tier changes. A home's
+  window wider than 4.5 m or taller than 4 m is split into rooms of about 3 m. The asset editor's
+  preview shows the imported mesh as it is, without `CUSTOM0`, and gets a grid of 2.4 x 2.8 m.
+- **What is glass.** A grey part of the emission texture is a window. A coloured part is a sign or a
+  lamp and shines as painted, as `RENDER-11` describes. So does a skylight. To keep a plain lit
+  panel, give it a colour: the largest channel at least 12 % above the smallest.
+- **The light.** The building's schedule still decides (`RENDER-09`); a home's rooms come on up to
+  2.5 degrees of sun later and go dark up to 1.6 hours earlier than the building, and 12 % stay
+  dark. In a home awake all night one room in four stays lit. A business is lit as a whole, whiter
+  and more even. `window_brightness` scales it as before, 0 is off. Windows are darker
+  than they were, so the light keeps its colour, and they light the ground less too (`RENDER-10`).
+- **By day** the room is dim, lit by the daylight on the pane, under a smooth reflecting glass that
+  leans a little differently in each window.
+- **From afar** a room goes over into its mean colour while a pixel grows from 5 to 22 cm on the wall.
+
+Measured at 23:00 with rooms on and off in turn in one run (M2 Pro, 1600x1000 at full scale, about the
+player's pixel count): **17.25 against 17.06 ms** a few metres from a house wall, **22.1 against 22.1 ms**
+over a street of houses. `window_rooms_test.gd` covers the baked rectangles and that they agree
+between tiers; it runs headless.
+
+### What an asset says about its windows — RENDER-118
+
+By default the game picks the rooms of `RENDER-117` by the building's use: homes behind a residence,
+a shop behind a business. An asset can say otherwise. **Model → Behind the windows** writes a table
+of its own into `asset.toml`; **Automatic** writes nothing, and every asset without it looks as before:
+
+```toml
+[windows]
+interior = "office"
+```
+
+| `interior` | Behind the glass |
+|---|---|
+| absent | the building's use decides |
+| `home` | rooms with a lamp, furniture, curtains or a blind |
+| `shop` | one room a window, shelves and machines, even light |
+| `office` | rooms of about 3 m, desks with screens, cooler even light |
+| `hall` | one high, deep and empty room behind each window |
+| `none` | no room: an even lit pane by night, dark reflecting glass by day; for frosted glass or a stairwell |
+
+- The word decides the look only. When the lights are on stays with the building's use (`RENDER-09`).
+- An unknown word or key, or `[windows]` on anything but a building, is refused with the reason.
+- `rust/src/assets/asset/windows.rs` owns the table. It is checked with the manifest and kept beside
+  it, not in it: the render catalogue and the editor's document read it from the asset's folder.
+  Each word is a uniform of the building's materials; two assets that share a model and differ in
+  the word get a mesh each, as with `window_brightness`.
+
+**A building with an interior of its own.** Model the room and put clear glass in front of it, on a
+surface **without an emission texture**. It gets no traced room and is drawn as authored by day and by
+night, whatever the word says. What glows inside needs an emission texture with a colour in it (the
+largest channel at least 12 % above the smallest); it shines in the building's hours. A grey one would
+be taken for a window, and an emission colour without a texture is not drawn in the game.
+`window_interior_test.gd` checks all but the last two on a model written as `.glb` and loaded as a pack's.
+
+The word costs nothing measurable: in the measurement of `RENDER-117`, repeated, rooms took 0.2 ms at a
+house wall and 0.1 ms over the street of houses.
+
+**Planned, not built.** Two more keys fit beside `interior` without changing files written today:
+
+```toml
+[windows]
+interior = "hall"                  # what is behind every window not named below
+interior_image = "interior.png"    # planned: the asset's own picture of its room
+
+[[windows.window]]                 # planned: one window, or a group of them
+material = "stairwell_glass"
+interior = "none"
+```
+
+The picture would be mapped with depth into the same traced room. `window_rooms.gdshaderinc` is made for
+it: `room_trace` finds where the view ray meets the room and `room_colour` alone says what is there, so
+the picture takes the place of that one step. Until they are built both keys are refused as unknown.
 
 ### Shared LOD policy and automatic inspection — TOOLS-05
 

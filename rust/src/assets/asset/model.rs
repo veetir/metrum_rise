@@ -521,8 +521,21 @@ impl std::str::FromStr for AssetManifest {
     type Err = ManifestError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let manifest: Self = toml::from_str(s)?;
+        // `[windows]` is checked here and read where it is used (`AssetWindows`). Any other
+        // manifest parses straight from its text, so that errors name their line.
+        let mut table = toml::from_str::<toml::Table>(s)?;
+        let windows = super::windows::AssetWindows::take(&mut table)?;
+        let manifest: Self = match windows {
+            Some(_) => table.try_into()?,
+            None => toml::from_str(s)?,
+        };
         manifest.validate()?;
+        if windows.is_some() && manifest.building.is_none() {
+            return Err(ManifestError::Validation(format!(
+                "asset_id '{}': only a building has [windows]",
+                manifest.asset_id
+            )));
+        }
         Ok(manifest)
     }
 }
