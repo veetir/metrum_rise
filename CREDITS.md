@@ -57,6 +57,9 @@ under `GPL-3.0-or-later`. Each asset folder has a `credits.txt` with the exact t
   derived from them. Contains data from the National Land Survey of Finland Cadastral Index Map,
   12/2026, and Topographic Database, 11/2026. Licence: CC BY 4.0.
   packages. Licence: CC0 1.0.
+- [Open Sans](https://github.com/googlefonts/opensans) SemiCondensed (the building inspector's
+  card): copyright 2020 The Open Sans Project Authors. Licence: SIL Open Font License 1.1
+  ([text](godot/assets/ui/fonts/OFL.txt)).
 - [Quaternius](https://quaternius.com/): character models. Licence: CC0 1.0.
 - [ambientCG](https://ambientcg.com/view?id=DaySkyHDRI059B): Day Sky HDRI 059 B. Licence: CC0 1.0.
 - [CGBookcase](https://www.cgbookcase.com/textures/grass-01): Grass 01. Licence: CC0 1.0.
