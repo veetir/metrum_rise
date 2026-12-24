@@ -269,6 +269,8 @@ const FAR_BAND_M := Vector2(15.0, 45.0)
 
 # Four bits per child, four children per float. Bit 3 marks an outgoing child.
 const FADE_STEPS := 4
+# The x of the key _next_chunk and _next_far answer when nothing is wanted.
+const NO_CHUNK := 1 << 30
 
 # Godot's range sphere can overlap a slope when every root in the tile
 # is already beyond the shader cut. Bound the same roots, before sway.
@@ -417,6 +419,10 @@ var _mask_texture: ImageTexture
 var _mask_image: Image
 var _mask_steps: Array[Image] = []
 var _mask_dirty := false
+# Whether terrain strokes stand in the change the draws follow (_stand_on, terrain.gd), and the
+# last stroke seen.
+var _strokes_pending := false
+var _stroke_seen := 0
 ## Per-frame build time; METRUM_UNDERSTORY_BUDGET_US raises it for stills.
 var _budget_us := BUILD_BUDGET_US
 # This frame's budget: _budget_us, or the catch-up budget (_process).
@@ -667,6 +673,9 @@ func _stream() -> void:
 		_biome_revision = revision
 		_check_biome(was)
 	_check_ground()
+	if _terrain != null and _terrain.stroke_number != _stroke_seen:
+		_stroke_seen = _terrain.stroke_number
+		_strokes_pending = true
 	var eye := Vector2(camera.global_position.x, camera.global_position.z)
 	var source := int(_sim.get_floor_height_revision())
 	if source != _height_revision:
@@ -710,7 +719,9 @@ func _stream() -> void:
 	var far_next := _next_far(far_wanted)
 	var near_edit: bool = _chunks.has(next) and _chunks[next].level < 0
 	var far_edit := _far.has(far_next)
-	_frame_budget_us = maxi(_budget_us, CATCH_UP_BUDGET_US) if near_edit or far_edit else _budget_us
+	# After a terrain stroke it still stands right (_stand_on), so its rebuilds take no longer frame.
+	_frame_budget_us = maxi(_budget_us, CATCH_UP_BUDGET_US) \
+		if (near_edit or far_edit) and not _strokes_pending else _budget_us
 	# Publish what is laid out, in the order it began: the far chunk under a near one lands first.
 	while not _jobs.is_empty() and WorkerThreadPool.is_task_completed(_jobs[0].task) \
 			and Time.get_ticks_usec() - started < _frame_budget_us:
@@ -754,6 +765,8 @@ func _stream() -> void:
 			var chunk: Chunk = _chunks[key]
 			for draw: RangedDraw in chunk.ranged:
 				draw.update_range(_range_eye)
+	if _strokes_pending and _jobs.is_empty() and next.x == NO_CHUNK and far_next.x == NO_CHUNK:
+		_strokes_pending = not _terrain.drop_released_strokes()
 	_update_mask(eye)
 
 # Hands a chunk's readings to a worker. O(1).
@@ -1023,16 +1036,24 @@ func _only_trims(key: Vector2i, wanted: Dictionary) -> bool:
 	var chunk: Chunk = _chunks.get(key)
 	return chunk != null and chunk.level >= 0 and chunk.level < wanted[key]
 
+# Whether a held terrain stroke is changing a square's ground: a build would read half of it.
+func _held_under(origin: Vector2, size: float) -> bool:
+	return _strokes_pending and _terrain.held_stroke_rect.intersects(Rect2(origin, Vector2.ONE * size), true)
+
+# Tells a draw which terrain strokes its ground has: it follows the later ones until it is rebuilt.
+static func _stand_on(draw: GeometryInstance3D, build: Dictionary) -> void:
+	draw.set_instance_shader_parameter(&"floor_strokes", build["strokes"])
+
 # The nearest chunk that lacks something, else the nearest that holds more than it needs: moving
 # on leaves finer chunks behind, and rebuilding those first starved the ground ahead.
 func _next_chunk(wanted: Dictionary, eye: Vector2, height: float) -> Vector2i:
-	var best := Vector2i(1 << 30, 0)
+	var best := Vector2i(NO_CHUNK, 0)
 	var best_d := INF
 	for key: Vector2i in wanted:
 		var chunk: Chunk = _chunks.get(key)
 		if chunk != null and (chunk.level == wanted[key] or chunk.progress < FADE_STEPS):
 			continue
-		if _under_way(key, false):
+		if _under_way(key, false) or _held_under(Vector2(key) * CHUNK_M, CHUNK_M):
 			continue
 		var d := _chunk_distance(key, eye, height)
 		if chunk != null and chunk.level < 0:
@@ -1157,7 +1178,8 @@ func _begin(key: Vector2i, level: int) -> Dictionary:
 	var build := {"key": key, "level": level, "origin": origin, "ground": ground, "biome": biome,
 		"field": field, "n": n, "transforms": {}, IMPOSTOR_KEY: [], WATER_IMPOSTOR_KEY: [],
 		"stones": [], "packed": {}, "wet": wet, "ground_revision": _ground_revision(origin, CHUNK_M, wet),
-		"biome_generation": _biome_generation(origin, CHUNK_M)}
+		"biome_generation": _biome_generation(origin, CHUNK_M),
+		"strokes": _terrain.released_strokes() if _terrain != null else 0}
 	if wet and n > 0 and not biome.is_empty():
 		build["plants"] = _plant_grid(origin, CHUNK_M)
 	return build
@@ -1659,6 +1681,7 @@ func _finish(build: Dictionary) -> void:
 		if name == IMPOSTOR_KEY or name == WATER_IMPOSTOR_KEY:
 			var cards := _impostor_draw(packed["count"], packed["buffer"],
 				_water_impostor_material if name == WATER_IMPOSTOR_KEY else null)
+			_stand_on(cards, build)
 			if nearest >= IMPOSTOR_SWITCH_M:
 				cards.set_instance_shader_parameter(&"floor_hold", true)
 			node.add_child(cards)
@@ -1673,6 +1696,7 @@ func _finish(build: Dictionary) -> void:
 		mm.buffer = packed["buffer"]
 		var draw := RangedDraw.new()
 		draw.multimesh = mm
+		_stand_on(draw, build)
 		# A tile's draw of a level that ends hides once every plant in it lies past the end. The
 		# visibility range measures to the draw's bounds centre, so the end reaches out by the
 		# plant farthest from it: the cut then removes only plants the fade has already taken.
@@ -1696,6 +1720,8 @@ func _finish(build: Dictionary) -> void:
 		node.add_child(draw)
 		count += int(packed["count"])
 	var duff := _add_duff(build["duff"], node)
+	if duff != null:
+		_stand_on(duff, build)
 	var chunk: Chunk = _chunks.get(key)
 	if chunk == null:
 		chunk = Chunk.new()
@@ -2208,12 +2234,12 @@ func _far_wanted(eye: Vector2, height: float) -> Dictionary:
 
 # The nearest wanted far chunk not built for the current biome map, or an unwanted key.
 func _next_far(wanted: Dictionary) -> Vector2i:
-	var best := Vector2i(1 << 30, 0)
+	var best := Vector2i(NO_CHUNK, 0)
 	var best_d := INF
 	for key: Vector2i in wanted:
 		if _far.has(key) and (_far[key].revision == _stamp or _far[key].get("progress", FADE_STEPS) < FADE_STEPS):
 			continue
-		if _under_way(key, true):
+		if _under_way(key, true) or _held_under(Vector2(key) * FAR_CHUNK_M, FAR_CHUNK_M):
 			continue
 		var d := float(wanted[key])
 		if _far.has(key):
@@ -2239,7 +2265,8 @@ func _begin_far(key: Vector2i) -> Dictionary:
 		"step": FAR_STEP_M, "transforms": [], "layers": [], "revision": _stamp,
 		"water_transforms": [], "water_layers": [], "wet": wet,
 		"ground_revision": _ground_revision(origin, FAR_CHUNK_M, wet),
-		"biome_generation": _biome_generation(origin, FAR_CHUNK_M)}
+		"biome_generation": _biome_generation(origin, FAR_CHUNK_M),
+		"strokes": _terrain.released_strokes() if _terrain != null else 0}
 	if wet and _far_water_material != null:
 		build["plants"] = _plant_grid(origin, FAR_CHUNK_M)
 	if _group_first >= 0:
@@ -2433,12 +2460,14 @@ func _finish_far(build: Dictionary, distance_m: float) -> void:
 		material.set_shader_parameter("patch_cover_bounds", Vector4(origin.x - 0.5 * FAR_STEP_M,
 			origin.y - 0.5 * FAR_STEP_M, n * FAR_STEP_M, n * FAR_STEP_M))
 		node = _impostor_draw(list.size(), build["buffer"], material, _patch_quad)
+		_stand_on(node, build)
 	var land := node
 	var water_draw: MultiMeshInstance3D
 	var water_list: Array = build["water_transforms"]
 	if not water_list.is_empty():
 		var water := _impostor_draw(water_list.size(), build["water_buffer"], _far_water_material)
 		water_draw = water
+		_stand_on(water, build)
 		if node == null:
 			node = water
 		else:

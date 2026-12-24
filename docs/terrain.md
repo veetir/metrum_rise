@@ -26920,6 +26920,21 @@ The release call itself takes 0.6-1.6 ms (before 9-38). What is left is one fram
 after a 60 m release, while the moved plants' new instance buffers go to the GPU: 5-11 ms longer in
 open ground, and in forest 42 and 66 ms at the first release of two runs, 24-25 ms from the third on.
 
+**The floor stands on the ground a stroke leaves (`TERRAIN-105`, 2026-12-24).** While a Lower was
+held, squares of forest floor beside the brush went bare. The plants' pictures followed the live
+change, but the brown duff sheet and the solid floor models (stones, mats, logs) kept their built
+height, so the sheet hung over the lowered ground and hid what had gone down with it. After the
+release the change stopped when the terrain's patches committed, while the floor is rebuilt chunk
+by chunk for another half second, so chunks went bare again one by one. Every floor draw now
+follows the strokes its ground does not have yet: the change's texture has four layers, one a
+stroke in turn, which outlive the release (`terrain_stroke_change_strokes`), a draw carries the
+number of strokes released when its ground was read (`floor_strokes`), and its shader adds the
+later ones (`terrain_stroke_change_since`). A rebuilt draw thus takes over from the old one at the
+same height, and a press right after a release adds its own layer. No chunk is built over ground a
+stroke is changing. The layers go free once the floor has nothing left to build. A fifth stroke
+before that takes the oldest layer. Lilies stay at the water's level. Undo has no live change: the
+floor over undone ground stands at the stroke's height until its chunks are rebuilt.
+
 The main thread's visits to the simulation core (round TB1, `CODE-26`'s rule): a hover frame
 reads the hit from the published surface and the preview (status, mask, Flatten's target)
 through `try_lock_core`, keeping the last preview while the core is busy, so it never waits;
@@ -27196,7 +27211,7 @@ at 8 m cells. TB3 draws the yard's new shape and what stands in it every frame o
   source sample over the stroke's changed rectangle and one sample of zeros around it (R32F,
   O(the rectangle's samples) into a buffer the stroke keeps). `terrain.gd` installs it as the
   global texture `terrain_stroke_change` with `terrain_stroke_change_grid` (first sample, spacing,
-  `w` 1 while drawn); `terrain_stroke_change.gdshaderinc` reads it bilinearly with exact texel
+  `w` 1 while drawn; since `TERRAIN-105` one more than the texture layer); `terrain_stroke_change.gdshaderinc` reads it bilinearly with exact texel
   reads. It is drawn until the last patch drawing live heights commits its payload, then `w`
   goes to 0. TB2's `held_live` set and the mask's pad-cell query per sample are gone.
 - The pad: the graded texels' material word carries a pad bit (`16 (e + 1) + 8 pad + class`,

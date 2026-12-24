@@ -290,14 +290,28 @@ var _game_brush_keys: Dictionary[Vector2i, bool] = {}
 # patch still draws its live heights: the patches that do, and the change's image and texture.
 var _stroke_change_live: Dictionary[Vector2i, bool] = {}
 var _stroke_change_image: Image
-var _stroke_change_texture: ImageTexture
+var _stroke_change_texture: Texture2DArray
 var _stroke_change_shown := false
+# The last strokes' changes, a texture layer and a column each: first sample XZ, spacing and the
+# stroke's number, 0 for a free layer (`TERRAIN-105`).
+var _stroke_change_strokes := NO_STROKES
+## The last stroke's number, counted from 1.
+var stroke_number := 0
+var _stroke_held := false
+var _stroke_released_ms := 0
+## The world XZ a held stroke has changed; empty while none is held.
+var held_stroke_rect := Rect2()
 const STROKE_CHANGE := &"terrain_stroke_change"
 const STROKE_CHANGE_GRID := &"terrain_stroke_change_grid"
-# Samples a side of the change's texture: 1 km at 2 m cells. It is installed once, with the world:
+const STROKE_CHANGE_STROKES := &"terrain_stroke_change_strokes"
+const STROKE_CHANGE_LAYERS := 4
+const NO_STROKES := Projection(Vector4.ZERO, Vector4.ZERO, Vector4.ZERO, Vector4.ZERO)
+# Samples a side of a layer of the change's texture: 1 km at 2 m cells. It is installed once, with the world:
 # giving a global another texture rebuilds every material that reads one and tells every instance
 # drawn with them (150 ms of a stroke frame in a large forest, `TERRAIN-100`).
 const STROKE_CHANGE_SIDE := 512
+# How long after a release the floor's rebuilds are surely asked for.
+const STROKE_SETTLE_MS := 1000
 var _terrain_debug_patch_creates: int = 0
 var _terrain_debug_patch_removes: int = 0
 var _terrain_debug_patch_uploads: int = 0
@@ -1200,11 +1214,15 @@ func apply_game_terrain_heights(updates: Array) -> void:
 ## Installs a held stroke's live change (`game_terrain_stroke_frame`'s "change": the first
 ## sample's world XZ, the spacing, the size and the R32F rows), which the graded pads, the
 ## vegetation, the parked cars and the bay paint read until the last live patch commits.
-## The rows go into one corner of the installed texture, zeros around them. O(its texels): one
+## The rows go into one corner of the stroke's layer, zeros around them. O(a layer's texels): one
 ## upload.
 func apply_game_terrain_change(change: Dictionary) -> void:
 	var size: Vector2i = change["size"]
 	var side := _stroke_change_image.get_width()
+	if not _stroke_held:
+		_stroke_held = true
+		stroke_number += 1
+	var layer := stroke_number % STROKE_CHANGE_LAYERS
 	if maxi(size.x, size.y) > side:
 		_install_stroke_change(nearest_po2(maxi(size.x, size.y)))
 	else:
@@ -1212,15 +1230,40 @@ func apply_game_terrain_change(change: Dictionary) -> void:
 	_stroke_change_image.blit_rect(
 		Image.create_from_data(size.x, size.y, false, Image.FORMAT_RF, change["bytes"]),
 		Rect2i(Vector2i.ZERO, size), Vector2i.ZERO)
-	_stroke_change_texture.update(_stroke_change_image)
+	_stroke_change_texture.update_layer(_stroke_change_image, layer)
 	var origin: Vector2 = change["origin"]
+	var cell_m := float(change["cell_m"])
 	RenderingServer.global_shader_parameter_set(STROKE_CHANGE_GRID,
-		Vector4(origin.x, origin.y, float(change["cell_m"]), 1.0))
+		Vector4(origin.x, origin.y, cell_m, layer + 1.0))
+	_stroke_change_strokes[layer] = Vector4(origin.x, origin.y, cell_m, stroke_number)
+	RenderingServer.global_shader_parameter_set(STROKE_CHANGE_STROKES, _stroke_change_strokes)
+	held_stroke_rect = Rect2(origin, Vector2(size - Vector2i.ONE) * cell_m)
 	_stroke_change_shown = true
+
+## The strokes released so far: ground read now has them, and none of one still held outside
+## held_stroke_rect.
+func released_strokes() -> int:
+	return stroke_number - int(_stroke_held)
+
+## Lets the released strokes' changes go, once every floor draw stands on ground that has them.
+## False while a stroke is held, or one was released so lately that its rebuilds may not be asked
+## for yet. O(1).
+func drop_released_strokes() -> bool:
+	if _stroke_held or Time.get_ticks_msec() - _stroke_released_ms < STROKE_SETTLE_MS:
+		return false
+	if _stroke_change_strokes != NO_STROKES:
+		_stroke_change_strokes = NO_STROKES
+		RenderingServer.global_shader_parameter_set(STROKE_CHANGE_STROKES, NO_STROKES)
+	return true
 
 func _install_stroke_change(side: int) -> void:
 	_stroke_change_image = Image.create_empty(side, side, false, Image.FORMAT_RF)
-	_stroke_change_texture = ImageTexture.create_from_image(_stroke_change_image)
+	var layers: Array[Image] = []
+	layers.resize(STROKE_CHANGE_LAYERS)
+	layers.fill(_stroke_change_image)
+	_stroke_change_texture = Texture2DArray.new()
+	_stroke_change_texture.create_from_images(layers)
+	_stroke_change_strokes = NO_STROKES
 	RenderingServer.global_shader_parameter_set(STROKE_CHANGE, _stroke_change_texture)
 
 # The live patch `key` committed or left: the change stops once no patch draws live heights.
@@ -1236,6 +1279,9 @@ func finish_game_terrain_heights() -> void:
 		if patches.has(key):
 			patches[key]["live_brush_generation"] = simulation_node.game_terrain_patch_generation(key)
 	_game_brush_keys.clear()
+	_stroke_held = false
+	_stroke_released_ms = Time.get_ticks_msec()
+	held_stroke_rect = Rect2()
 
 ## `land_cover`: the patch's land cover stage when the caller staged it already; else it is
 ## staged here, and is `{}` while the land cover jobs build it (`RENDER-40`).
