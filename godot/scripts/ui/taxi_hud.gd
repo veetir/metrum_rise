@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 ## The taxi's figures (docs/vehicles.md "Jobs"): at the top who rides, where to, the way left and what
-## the ride pays; at the top right the money earned; and each payment and tip as it comes in.
+## the ride pays; at the top left the money earned; and each payment and tip as it comes in.
 extends Control
 
 const UIStyle := preload("res://scripts/ui/ui_style.gd")
 const Coin := preload("res://assets/ui/icons/money.svg")
 
 const EDGE := 26.0
-## Below the frame rate at the top right.
-const TOTAL_TOP := 52.0
+## Dark enough to read over a bright sky.
+const SHELL := Color(0.07, 0.07, 0.07, 0.88)
 const POP_S := 2.6
 const CARD_HEIGHT := 66.0
 const PAD := 26.0
@@ -76,7 +76,7 @@ func _draw() -> void:
 		_card(wide * 0.5)
 	if _total > 0:
 		var width := 24.0 + 8.0 + _width(str(_total), 24)
-		var box := Rect2(wide - EDGE - width - 32.0, TOTAL_TOP, width + 32.0, 38.0)
+		var box := Rect2(EDGE, EDGE, width + 32.0, 38.0)
 		_shell(box, 1.0)
 		_coin(Vector2(box.position.x + 16.0, box.get_center().y), 22.0, 1.0)
 		_text(Vector2(box.position.x + 48.0, box.position.y + 27.0), str(_total), 24, UIStyle.TEXT_PRIMARY)
@@ -110,7 +110,7 @@ func _card(middle: float) -> void:
 	var box := Rect2(middle - width * 0.5, EDGE, width, CARD_HEIGHT)
 	_shell(box, 1.0)
 	var x := box.position.x + PAD
-	_text(Vector2(x, EDGE + 25.0), _name, 18, UIStyle.TEXT_DIM)
+	_text(Vector2(x, EDGE + 25.0), _name, 18, UIStyle.TEXT_PRIMARY)
 	_text(Vector2(x, EDGE + 53.0), _place, 27, UIStyle.TEXT_PRIMARY)
 	if way == "":
 		return
@@ -142,7 +142,7 @@ func _text(at: Vector2, text: String, letters: int, colour: Color) -> void:
 
 func _shell(box: Rect2, alpha: float) -> void:
 	var shell := StyleBoxFlat.new()
-	shell.bg_color = Color(UIStyle.BG_HUD_SHELL, UIStyle.BG_HUD_SHELL.a * alpha)
+	shell.bg_color = Color(SHELL, SHELL.a * alpha)
 	shell.set_corner_radius_all(int(minf(box.size.y * 0.5, 33.0)))
 	draw_style_box(shell, box)
 

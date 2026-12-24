@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 ## Drive mode's jobs (docs/vehicles.md "Jobs"): someone at the kerb waves, the player stops in the
-## ring beside them, drives them where they were walking to and is paid. The phone offers rides,
+## light at the kerb beside them, drives them where they were walking to and is paid. The phone offers rides,
 ## food and goods from further away, and turns all of it off.
 ##
 ## The people are real walkers. From the moment one waves they are drawn here instead of by the
 ## agents' renderer, while in the simulation they walk on as if nothing had happened.
 extends Node3D
 
+const TaxiBay := preload("res://scripts/shaders/taxi_bay.gdshader")
 const TaxiMark := preload("res://scripts/shaders/taxi_mark.gdshader")
 const TaxiHud := preload("res://scripts/ui/taxi_hud.gd")
 const JobPhone := preload("res://scripts/ui/job_phone.gd")
@@ -30,8 +31,9 @@ const AT_MOST := 3
 # Nobody begins to wave this near, where they would be seen to change.
 const NOT_BESIDE_M := 14.0
 const FORGET_M := 200.0
-const RING_M := 3.4
-# Stopped: this near the ring's middle, this slow, for this long.
+# The lit stretch of kerb and lane to stop at: width and length.
+const BAY_M := Vector2(3.0, 12.0)
+# Stopped: this near its middle, this slow, for this long.
 const STOP_M := 5.5
 const STOP_MPS := 1.5
 const STOP_S := 0.2
@@ -96,7 +98,7 @@ class Person:
 	var wave := 0.0
 	var figure: MultiMeshInstance3D
 	var marker: MeshInstance3D
-	var ring: MeshInstance3D
+	var bay: MeshInstance3D
 
 var simulation_node: Node
 var agents: Node
@@ -140,18 +142,21 @@ var _path := PackedVector3Array()
 var _along := PackedFloat32Array()
 var _near := 0
 var _path_mesh: MeshInstance3D
-var _goal_ring: MeshInstance3D
+var _goal_bay: MeshInstance3D
 var _hud: TaxiHud
 
 
 func _ready() -> void:
 	set_process(false)
 	_path_mesh = MeshInstance3D.new()
-	_path_mesh.material_override = _mark(UIStyle.HUD_ACCENT, false)
+	var arrows := ShaderMaterial.new()
+	arrows.shader = TaxiMark
+	arrows.set_shader_parameter("colour", Vector3(UIStyle.HUD_ACCENT.r, UIStyle.HUD_ACCENT.g, UIStyle.HUD_ACCENT.b))
+	_path_mesh.material_override = arrows
 	_path_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_path_mesh)
-	_goal_ring = _make_ring(UIStyle.HUD_ACCENT, RING_M * 1.25)
-	_goal_ring.visible = false
+	_goal_bay = _make_bay(UIStyle.HUD_ACCENT)
+	_goal_bay.visible = false
 
 
 ## Opens for business; `hud` is the layer its figures are shown on.
@@ -399,8 +404,11 @@ func _make_person(fare: Dictionary, row: PackedFloat32Array, at: Vector3) -> Per
 	person.marker.material_override = paint
 	person.marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(person.marker)
-	person.ring = _make_ring(UIStyle.SIGN_YELLOW, RING_M)
-	person.ring.position = person.stop + Vector3.UP * LIFT_M
+	person.bay = _make_bay(UIStyle.SIGN_YELLOW)
+	# Along the kerb, driving on the right.
+	var kerb: Vector3 = fare.get("kerb", person.stop)
+	var aside := Vector3(kerb.x - person.stop.x, 0.0, kerb.z - person.stop.z).normalized()
+	_lay_bay(person.bay, kerb - aside * (BAY_M.x * 0.5 + 0.2), Vector3(aside.z, 0.0, -aside.x))
 	_draw(person)
 	return person
 
@@ -444,7 +452,7 @@ func _draw(person: Person) -> void:
 
 
 func _forget(person: Person) -> void:
-	for node: Node in [person.figure, person.marker, person.ring]:
+	for node: Node in [person.figure, person.marker, person.bay]:
 		if is_instance_valid(node):
 			node.queue_free()
 
@@ -474,7 +482,7 @@ func _accept(person: Person) -> void:
 	_waving.clear()
 	_told = false
 	person.marker.visible = false
-	person.ring.visible = false
+	person.bay.visible = false
 	_fare = _job.get("fare", FARE)
 	_board_s = 0.0
 	state = State.BOARDING
@@ -613,7 +621,7 @@ func _load_up() -> void:
 		_customer = _make_person({"id": to["id"], "type": type, "way": to["way"], "stop": to["stop"],
 			"place": "", "home": ""}, row, at)
 		_customer.marker.visible = false
-		_customer.ring.visible = false
+		_customer.bay.visible = false
 	_set_off(_job["title"], _job["place"], to["way"][0])
 
 
@@ -653,7 +661,7 @@ func _follow(delta: float) -> float:
 		var way: Variant = simulation_node.get_taxi_route(_car, _goal)
 		if way is Dictionary and not way.is_empty():
 			var first := _path.is_empty()
-			_lay_path(way["points"])
+			_lay_path(way["points"], way.get("to_kerb_m", 0.0))
 			if first:
 				_way_m = _along[-1]
 	return left
@@ -760,26 +768,37 @@ func _play(id: String) -> void:
 
 # --- Marks on the road -----------------------------------------------------------------------
 
-func _mark(colour: Color, ring: bool) -> ShaderMaterial:
+# A stretch of lane that lights up. _lay_bay puts it down.
+func _make_bay(colour: Color) -> MeshInstance3D:
+	var bay := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(BAY_M.x + 1.0, 1.0, BAY_M.y + 1.0)
+	bay.mesh = box
 	var material := ShaderMaterial.new()
-	material.shader = TaxiMark
+	material.shader = TaxiBay
 	material.set_shader_parameter("colour", Vector3(colour.r, colour.g, colour.b))
-	material.set_shader_parameter("ring", ring)
-	return material
+	material.set_shader_parameter("half_m", BAY_M * 0.5)
+	bay.material_override = material
+	bay.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(bay)
+	return bay
 
 
-func _make_ring(colour: Color, radius: float) -> MeshInstance3D:
-	var tool := SurfaceTool.new()
-	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, -1), Vector2(1, 1), Vector2(-1, 1)]:
-		tool.set_uv(corner)
-		tool.add_vertex(Vector3(corner.x, 0.0, corner.y) * radius)
-	var ring := MeshInstance3D.new()
-	ring.mesh = tool.commit()
-	ring.material_override = _mark(colour, true)
-	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(ring)
-	return ring
+# Lays `bay` with its middle at `at`, along `ahead`, on the slope of the road there.
+func _lay_bay(bay: MeshInstance3D, at: Vector3, ahead: Vector3) -> void:
+	var way := Vector3(ahead.x, 0.0, ahead.z).normalized()
+	if way == Vector3.ZERO:
+		way = Vector3.FORWARD
+	var reach := BAY_M.y * 0.4
+	way.y = (_road_y(at + way * reach) - _road_y(at - way * reach)) / (2.0 * reach)
+	bay.position = Vector3(at.x, _road_y(at), at.z)
+	bay.basis = Basis.looking_at(way)
+
+
+# The road's height beside `at`, not that of a bridge over it.
+func _road_y(at: Vector3) -> float:
+	var y: float = simulation_node.get_surface_below(Vector2(at.x, at.z), at.y + 1.0)
+	return y if is_finite(y) else at.y
 
 
 func _clear_path() -> void:
@@ -787,7 +806,7 @@ func _clear_path() -> void:
 	_along.clear()
 	_near = 0
 	_path_mesh.visible = false
-	_goal_ring.visible = false
+	_goal_bay.visible = false
 
 
 # How far the car is from the way, having moved on along it.
@@ -802,8 +821,8 @@ func _follow_path() -> float:
 	return best
 
 
-# Lays the arrows along `line`, its corners rounded.
-func _lay_path(line: PackedVector3Array) -> void:
+# Lays the arrows along `line`, its corners rounded, and lights the kerb `to_kerb_m` right of its end.
+func _lay_path(line: PackedVector3Array, to_kerb_m := 0.0) -> void:
 	_clear_path()
 	if line.size() < 2:
 		line = PackedVector3Array([line[0], line[0] + Vector3(0.1, 0.0, 0.0)]) if line.size() == 1 else line
@@ -844,5 +863,7 @@ func _lay_path(line: PackedVector3Array) -> void:
 	_path_mesh.material_override.set_shader_parameter("car_m", 0.0)
 	_path_mesh.material_override.set_shader_parameter("end_m", along)
 	_path_mesh.visible = true
-	_goal_ring.position = points[-1] + Vector3.UP * LIFT_M
-	_goal_ring.visible = true
+	var arrives := points[-1] - points[maxi(points.size() - 4, 0)]
+	var right := Vector3(-arrives.z, 0.0, arrives.x).normalized()
+	_lay_bay(_goal_bay, points[-1] + right * maxf(to_kerb_m - BAY_M.x * 0.5 - 0.2, 0.0), arrives)
+	_goal_bay.visible = true

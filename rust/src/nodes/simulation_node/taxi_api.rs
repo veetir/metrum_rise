@@ -30,7 +30,7 @@ impl SimulationNode {
     /// crow flies: first those walking somewhere, then those at home or work who could go to the
     /// other, placed on the pavement before their door; each nearest first: `id` (the render ID),
     /// `way` (from the kerb at their destination to its door, the way its walkers take), `place` (its
-    /// asset's name), `home` (`own`, `other` or empty: a home, and theirs), `stop` (the lane beside them), and to draw them `type` (the walker bucket)
+    /// asset's name), `home` (`own`, `other` or empty: a home, and theirs), `stop` (the lane beside them), `kerb` (the carriageway's edge there), and to draw them `type` (the walker bucket)
     /// and `row` (its 16 floats).
     /// `O(agents)`, for a few calls a second.
     #[func]
@@ -118,6 +118,7 @@ impl SimulationNode {
                     "place": place_of(&core, building),
                     "home": home,
                     "stop": road.at + aside * (road.edge.width * 0.25),
+                    "kerb": road.at + aside * (road.edge.width * 0.5),
                     "type": i64::from(key),
                     "row": PackedFloat32Array::from(row.as_slice()),
                 })
@@ -182,7 +183,7 @@ impl SimulationNode {
     }
 
     /// The quickest drive from the road beside `from` to the road beside `to`: `points` in the
-    /// right-hand lanes and `length_m`, or empty without one. `O(route search + its points)`.
+    /// right-hand lanes, `length_m`, and `to_kerb_m`, from their end to the kerb, or empty without one. `O(route search + its points)`.
     #[func]
     pub fn get_taxi_route(&self, from: Vector3, to: Vector3) -> Variant {
         let Some(mut core) = self.try_lock_core() else {
@@ -204,8 +205,14 @@ impl SimulationNode {
         }) else {
             return VarDictionary::new().to_variant();
         };
+        // From the lane it ends in to the kerb on the right.
+        let to_kerb_m = nearest_road(&core.region_graph, to, ROAD_REACH_M).map_or(0.0, |road| {
+            let two_way = road.edge.fwd_lanes > 0 && road.edge.bkw_lanes > 0;
+            road.edge.width * if two_way { 0.25 } else { 0.5 }
+        });
         vdict! {
             "length_m": length_of(&points),
+            "to_kerb_m": to_kerb_m,
             "points": PackedVector3Array::from(points.as_slice()),
         }
         .to_variant()

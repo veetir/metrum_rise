@@ -1589,6 +1589,8 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
   flat where its wheels rolled. They rise again after 25 to 45 seconds. A map of 0.25 m squares, 64 m
   across, repeats over the world and holds when and which way a wheel last rolled; squares are cleared
   as they come into it. A plant over 30 m from the car costs one distance test.
+- **Lit kerbs** (`taxi_bay.gdshader`). The light at a stop finds its surface in the depth buffer, so it
+  lies on road, markings and kerb as they are and follows their slope.
 - **Car menu** (`godot/scripts/ui/car_menu.gd`). One row per look in the vehicle catalogue, so a
   vehicle added by a pack appears by itself, and the paints of a look that takes paint. The choice
   applies at once to the car on the road.
@@ -1596,9 +1598,9 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
 ### Jobs
 
 `godot/scripts/tools/drive_taxi.gd`, while the player drives. Someone walking to a place at least
-180 m away stops at the kerb and waves, with a ring on the road beside them; where nobody walks,
-someone at home or at work comes out to be driven to the other. Stopping in the ring takes them in.
-Arrows on the road lead to a ring at their destination, and stopping there pays. The card at the top
+180 m away stops at the kerb and waves, and the kerb beside them lights up; where nobody walks,
+someone at home or at work comes out to be driven to the other. Stopping there takes them in.
+Arrows on the road lead to a lit kerb at their destination, and stopping there pays. The card at the top
 shows who it is and where they are going, from the moment the car is near them.
 
 - **The phone** (`job_phone.gd`) comes up at the bottom left with jobs from up to 1.2 km away: food

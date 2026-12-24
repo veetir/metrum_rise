@@ -24,6 +24,8 @@ class City extends Node:
 	func get_taxi_route(from: Vector3, _to: Vector3) -> Variant:
 		routes += 1
 		return {"length_m": 400.0 - from.x, "points": PackedVector3Array([from, Vector3(400, 0, 2)])}
+	func get_surface_below(_at: Vector2, _from_y: float) -> float:
+		return 0.0
 	func get_delivery_places(_near: Vector3, _radius: float, _most: int) -> Variant:
 		if busy:
 			return false
@@ -128,7 +130,7 @@ func _run() -> void:
 	taxi.advance(1.0, Vector3(40, 0, 2), 12.0)
 	expect(taxi.state == DriveTaxi.State.LOOKING, "driving past takes nobody in")
 	taxi.advance(1.0, Vector3(40, 0, 2), 0.0)
-	expect(taxi.state == DriveTaxi.State.BOARDING and taxi.rider.id == 1, "stopping in the ring does")
+	expect(taxi.state == DriveTaxi.State.BOARDING and taxi.rider.id == 1, "stopping in the lit lane does")
 	expect(taxi._waving.is_empty(), "the others stop waving")
 	for i in 40:
 		taxi.advance(0.1, Vector3(40, 0, 2), 0.0)
