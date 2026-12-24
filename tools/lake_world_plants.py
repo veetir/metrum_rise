@@ -28,37 +28,48 @@ FIXED_LOOK = 0x80
 
 # Groves on grass: (place, line, half-width, stems, [(kind, share, lowest, highest)]).
 GROVES = [
-    ("town grove, north-west", [(-232, -58), (-196, -88), (-176, -122)], 19, 30,
+    ("town grove, north-west", [(-232, -58), (-196, -88), (-176, -122)], 19, 51,
      [("birch", .78, 13, 21), ("aspen", .22, 14, 19)]),
-    ("town grove, north", [(22, -92), (52, -66)], 15, 17, [("birch", 1, 12, 20)]),
-    ("town grove by the road", [(-186, 142), (-160, 132)], 9, 8, [("birch", 1, 14, 20)]),
-    ("town grove, east slope", [(70, 54), (84, 92)], 9, 9, [("birch", .7, 10, 18), ("rowan", .3, 6, 9)]),
-    ("town grove, south slope", [(-112, 226), (-74, 250)], 14, 16, [("aspen", .75, 13, 20), ("birch", .25, 12, 18)]),
-    ("copse between the fields", [(-352, -172), (-300, -206), (-262, -204)], 17, 27,
+    ("town grove, north", [(22, -92), (52, -66)], 15, 29, [("birch", 1, 12, 20)]),
+    ("town grove by the road", [(-186, 142), (-160, 132)], 9, 14, [("birch", 1, 14, 20)]),
+    ("town grove, east slope", [(70, 54), (84, 92)], 9, 15, [("birch", .7, 10, 18), ("rowan", .3, 6, 9)]),
+    ("town grove, south slope", [(-112, 226), (-74, 250)], 14, 27, [("aspen", .75, 13, 20), ("birch", .25, 12, 18)]),
+    ("copse between the fields", [(-352, -172), (-300, -206), (-262, -204)], 17, 46,
      [("birch", .55, 12, 21), ("spruce", .25, 7, 17), ("aspen", .2, 13, 19)]),
-    ("copse by the west field", [(-706, 44), (-664, 6)], 17, 22, [("birch", .8, 11, 20), ("spruce", .2, 6, 15)]),
-    ("copse by the road", [(-428, 204), (-402, 214)], 11, 10, [("birch", .8, 13, 20), ("rowan", .2, 5, 8)]),
-    ("copse on the east bank", [(196, -218), (240, -184)], 18, 24, [("birch", .6, 12, 20), ("spruce", .4, 7, 18)]),
-    ("wood in the west field", [(-532, 14), (-486, 42), (-438, 40)], 19, 34,
+    ("copse by the west field", [(-706, 44), (-664, 6)], 17, 37, [("birch", .8, 11, 20), ("spruce", .2, 6, 15)]),
+    ("copse by the road", [(-428, 204), (-402, 214)], 11, 17, [("birch", .8, 13, 20), ("rowan", .2, 5, 8)]),
+    ("copse on the east bank", [(196, -218), (240, -184)], 18, 41, [("birch", .6, 12, 20), ("spruce", .4, 7, 18)]),
+    ("wood in the west field", [(-532, 14), (-486, 42), (-438, 40)], 19, 58,
      [("birch", .45, 12, 21), ("spruce", .4, 7, 19), ("pine", .15, 15, 21)]),
     # The beach's old pines, two loose groups and a gap between them that shows the lake.
-    ("behind the beach, north", [(44, 246), (28, 276), (20, 296)], 13, 11,
+    ("behind the beach, north", [(44, 246), (28, 276), (20, 296)], 13, 19,
      [("pine", .75, 15, 21), ("birch", .25, 9, 15)]),
-    ("behind the beach, south", [(24, 392), (44, 428), (66, 462)], 14, 14,
+    ("behind the beach, south", [(24, 392), (44, 428), (66, 462)], 14, 24,
      [("pine", .8, 14, 21), ("birch", .2, 10, 16)]),
-    ("beach junipers", [(20, 262), (12, 330), (30, 410)], 14, 11, [("juniper", 1, .7, 1.7)]),
+    ("beach junipers", [(20, 262), (12, 330), (30, 410)], 14, 19, [("juniper", 1, .7, 1.7)]),
     # The far bank and the clearings.
-    ("north bank field", [(-330, -330), (-296, -352)], 14, 13, [("birch", .8, 11, 19), ("rowan", .2, 5, 8)]),
-    ("north clearing", [(246, -574), (270, -596)], 13, 12, [("birch", 1, 12, 20)]),
-    ("knoll meadow", [(600, -78), (628, -92)], 12, 10, [("birch", .7, 10, 18), ("rowan", .3, 6, 9)]),
-    ("south clearing", [(118, 852), (150, 872)], 14, 13, [("birch", .8, 11, 20), ("spruce", .2, 6, 14)]),
-    ("west glen", [(-622, -386), (-640, -352)], 13, 12, [("birch", .8, 11, 19), ("spruce", .2, 6, 14)]),
-    ("birch hill's foot", [(-470, 418), (-436, 398)], 15, 14, [("birch", 1, 12, 20)]),
-    ("south field's edge", [(-330, 640), (-296, 612)], 15, 14, [("birch", .8, 11, 20), ("rowan", .2, 5, 8)]),
+    ("north bank field", [(-330, -330), (-296, -352)], 14, 22, [("birch", .8, 11, 19), ("rowan", .2, 5, 8)]),
+    ("north clearing", [(246, -574), (270, -596)], 13, 20, [("birch", 1, 12, 20)]),
+    ("knoll meadow", [(600, -78), (628, -92)], 12, 17, [("birch", .7, 10, 18), ("rowan", .3, 6, 9)]),
+    ("south clearing", [(118, 852), (150, 872)], 14, 22, [("birch", .8, 11, 20), ("spruce", .2, 6, 14)]),
+    ("west glen", [(-622, -386), (-640, -352)], 13, 20, [("birch", .8, 11, 19), ("spruce", .2, 6, 14)]),
+    ("birch hill's foot", [(-470, 418), (-436, 398)], 15, 24, [("birch", 1, 12, 20)]),
+    ("south field's edge", [(-330, 640), (-296, 612)], 15, 24, [("birch", .8, 11, 20), ("rowan", .2, 5, 8)]),
     # The pond in the northern forest: open on the south side, alder and birch at its ends.
-    ("pond, west end", [(502, -628), (512, -606)], 12, 9, [("alder", .6, 6, 13), ("birch", .4, 9, 17)]),
-    ("pond, east end", [(628, -672), (634, -650)], 12, 8, [("alder", .6, 6, 13), ("birch", .4, 9, 17)]),
-    ("beyond the south field", [(-420, 700), (-380, 716)], 12, 9, [("aspen", 1, 13, 19)]),
+    ("pond, west end", [(502, -628), (512, -606)], 12, 15, [("alder", .6, 6, 13), ("birch", .4, 9, 17)]),
+    ("pond, east end", [(628, -672), (634, -650)], 12, 14, [("alder", .6, 6, 13), ("birch", .4, 9, 17)]),
+    ("beyond the south field", [(-420, 700), (-380, 716)], 12, 15, [("aspen", 1, 13, 19)]),
+    # The town site's own trees, round its edges: what the first look down at the map shows.
+    ("town, above the river", [(-92, -262), (-52, -240)], 15, 24, [("birch", .7, 11, 20), ("aspen", .3, 13, 18)]),
+    ("town, west side", [(-300, -20), (-322, 22), (-316, 52)], 15, 32,
+     [("birch", .6, 12, 21), ("spruce", .25, 7, 17), ("rowan", .15, 5, 8)]),
+    ("town, lake side", [(128, 104), (146, 140)], 12, 18, [("birch", .8, 11, 19), ("rowan", .2, 5, 8)]),
+    ("town, before the beach", [(-36, 330), (-10, 366)], 13, 20, [("birch", .6, 11, 19), ("pine", .4, 14, 20)]),
+    ("river meadow", [(-262, -470), (-230, -432)], 15, 26, [("birch", .6, 11, 20), ("spruce", .4, 7, 18)]),
+    ("far bank, middle", [(96, -470), (142, -452)], 15, 26, [("birch", .65, 11, 20), ("spruce", .35, 7, 18)]),
+    ("far bank, north", [(-20, -600), (20, -626), (64, -622)], 16, 32,
+     [("birch", .55, 12, 21), ("spruce", .3, 7, 18), ("aspen", .15, 13, 19)]),
+    ("west field, north", [(-520, -190), (-482, -160)], 16, 27, [("birch", .7, 11, 20), ("spruce", .3, 7, 17)]),
 ]
 
 # The river's trees: alder in tight clumps at the water, a birch or two behind, open bank between
@@ -80,6 +91,10 @@ LONE = [
     ("aspen", -330, 330, 19), ("aspen", -322, 338, 17), ("aspen", -334, 341, 15), ("birch", -20, 612, 20),
     ("birch", 292, -470, 21), ("pine", 318, -250, 20), ("pine", 330, -258, 21), ("birch", -40, -166, 19),
     ("birch", -420, 520, 20), ("birch", 540, 850, 19), ("rowan", -128, 190, 7), ("rowan", 6, 150, 8),
+    ("birch", -96, -128, 19), ("birch", -88, -134, 17), ("birch", -4, -30, 20), ("pine", 118, 200, 20),
+    ("birch", -212, 190, 19), ("birch", -204, 196, 16.5), ("spruce", -398, -250, 17), ("spruce", -406, -243, 13),
+    ("birch", -440, -100, 20), ("birch", 60, -520, 20), ("birch", 180, -400, 19), ("rowan", 172, -394, 7),
+    ("birch", -470, -330, 20), ("aspen", 78, 4, 18),
 ]
 # Birches beside the road between the forest and the town site: (x along it, side, distance, height).
 ROADSIDE = [
@@ -118,10 +133,10 @@ class Planter:
         """Whether the game has room: a tree's 6 m footprint (4 m beyond a road's edge), level and
         off the bare rock."""
         tree = kind not in ("juniper", "boulder")
-        room = 6.6 if tree else 3.0
+        room = 6.6 if tree else 3.4
         if self.dry(x, z) < (8.7 if tree else 3.7) or np.hypot(*(self.road - (x, z)).T).min() < (12.5 if tree else 10):
             return False
-        if (self.rocky(x, z) and kind != "boulder") or self.rise(x, z, room) > (2.8 if tree else 1.4):
+        if (self.rocky(x, z) and kind != "boulder") or self.rise(x, z, room) > (2.8 if tree else 1.1):
             return False
         others, least = (self.stones, 3.05) if kind == "boulder" else (self.trees, 2.9 if tree else 1.2)
         return not others or np.hypot(*(np.array(others) - (x, z)).T).min() >= least
