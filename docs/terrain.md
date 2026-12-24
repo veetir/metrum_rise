@@ -2778,14 +2778,16 @@ grass). Frame time on the M2 Pro at 3456x2168, half render scale, four alternati
 `sun_shadow_grid_test.gd` checks that the texels keep their place. `scene_shadow_split_distances_m`,
 which only the debug views read, still holds the old fixed distances.
 
-### No mirror for a lake behind the trees (2026-12-24, `RENDER-114`)
+### A lake keeps its mirror (2026-12-24, `RENDER-116`)
 
-The rays that choose the mirrors' lakes stop at the ground but pass through trees, so on a forest road one or two of
-168 came down onto a lake 0.5 to 2.6 km off that nobody could see, and its mirror drew every frame. A mirror now
-comes up as its lake takes 0.4 to 1.2 % of the view below the horizon, over half a second, or at once from 5 %; until
-then the water reflects the sky and what is on the screen. That holds up to 6 m above the ground and is gone by 15 m:
-from there one looks over the trees, and a lake of 0.3 % across a field plainly shows its shore's reflection. Of fourteen places on Kuopio's roads two had such a lake,
-and a third a real one, at 2.8 %.
+A lake seen across a street changed between dark (its shore mirrored) and light as one drove. The rays that choose
+the mirrors' lakes meet such a lake once or twice in 168, and for a few hours a mirror's strength hung on that share
+of the view (`RENDER-114`), to spare the mirrors of lakes behind a forest road's trees. Neither the share nor the
+crown cover around the road tells the two apart: 0.10 on a road with a hidden lake, 0.08 on one with a lake in view.
+
+Every lake a ray finds now has its whole mirror, and keeps it for five seconds after the last ray, then fades over
+one. On the street that showed it, 120 frames of driving moved the strength between 0.15 and 0.95 before, and leave
+it at 1 now. The hidden lakes' mirrors are back: 2.4 to 2.9 ms a frame at two of fourteen places on Kuopio's roads.
 
 ### The lake mirror stops with height (2026-12-23, `RENDER-102`)
 

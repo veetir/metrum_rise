@@ -89,20 +89,27 @@ func _sample_ramp(uv: float, lod: float) -> float:
 func _clip_coverage(distance_m: float, pixel_span_m: float) -> float:
 	return clampf(0.5 + distance_m / maxf(pixel_span_m, 0.0001), 0.0, 1.0)
 
-# How far a mirror comes up for its lake's share of the view (`RENDER-114`).
-func _test_shown_share() -> void:
-	_expect(Reflection.shown_after(0.0, 0.003, 0.0, 10.0) == 0.0,
-		"two rays between the trees must not bring a mirror up")
-	_expect(Reflection.shown_after(1.0, 0.0, 0.0, 10.0) == 0.0, "a lake out of view must lose its mirror")
-	_expect(Reflection.shown_after(0.0, 0.028, 0.0, 10.0) == 1.0, "a lake in view must have its whole mirror")
-	var step: float = Reflection.shown_after(0.0, 0.028, 0.0, 0.1)
-	_expect(step > 0.0 and step < 0.5, "a mirror must come up over several frames")
-	_expect(Reflection.shown_after(0.0, 0.001, 1.0, 0.0) == 1.0,
-		"from over the trees a small lake must keep its mirror")
-	_expect(Reflection.shown_after(0.0, 0.2, 0.0, 0.0) == 1.0, "a large lake must have its mirror at once")
+# A lake's mirror must not come and go with single rays (`RENDER-116`).
+func _test_held_mirror() -> void:
+	var mirrors := Reflection.new()
+	_expect(mirrors._held_level(0, 80.0, NAN, 0.02) == 80.0 and mirrors._shown[0] == 1.0,
+		"a lake just found must have its whole mirror")
+	for i in 40:
+		_expect(mirrors._held_level(0, NAN, NAN, 0.1) == 80.0 and mirrors._shown[0] == 1.0,
+			"a lake missed for moments must keep its mirror")
+	mirrors._held_level(0, 80.0, NAN, 0.1)
+	for i in 49:
+		mirrors._held_level(0, NAN, NAN, 0.1)
+	mirrors._held_level(0, NAN, NAN, 0.5)
+	_expect(mirrors._shown[0] > 0.0 and mirrors._shown[0] < 1.0, "a lost lake's mirror must fade")
+	mirrors._held_level(0, NAN, NAN, 1.0)
+	_expect(is_nan(mirrors._held_level(0, NAN, NAN, 0.1)), "a lost lake's mirror must go")
+	mirrors._held_level(0, 80.0, NAN, 0.02)
+	_expect(is_nan(mirrors._held_level(0, NAN, 80.0, 0.02)), "two mirrors must not share a lake")
+	mirrors.free()
 
 func _run() -> void:
-	_test_shown_share()
+	_test_held_mirror()
 	_test_vote_cache()
 	_test_fixed_target()
 	_test_proxy_events()

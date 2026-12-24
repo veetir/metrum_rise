@@ -54,19 +54,11 @@ const VOTE_MAX_DISTANCE_M := 3000.0
 ## a few pixels deep.
 const FADE_BEGIN_HEIGHT_M := 700.0
 const FADE_END_HEIGHT_M := 1000.0
-## The share of the view below the horizon a lake must take, seen from among the trees, for its
-## mirror to draw at all, and for its full strength (`RENDER-114`). The rays know the ground but not the trees, so in a forest one
-## or two of them find a lake nobody sees, and its mirror took 2.4 to 2.9 ms of the frame.
-const SHARE_BEGIN := 0.004
-const SHARE_FULL := 0.012
-## Seconds a mirror takes to come up or go, and the share past which it stands at once: a lake that
-## large came with a jump of the camera.
-const SHARE_FADE_S := 0.5
-const SHARE_AT_ONCE := 0.05
-## Camera heights above the ground, metres, up to which that holds, and past which every lake the
-## rays find has its mirror: from there one looks over the trees, and a small lake shows.
-const AMONG_TREES_M := 6.0
-const ABOVE_TREES_M := 15.0
+## A mirror whose lake no ray finds stays this long, then goes over FADE_S: rays miss a lake across a
+## street for moments, and mirrored or not by the rays of the frame it changed between dark and light
+## as one drove (`RENDER-116`).
+const HOLD_S := 5.0
+const FADE_S := 1.0
 # Water levels this near a mirror's plane are its lake's, as Rust's vote has it.
 const PLANE_TOLERANCE_M := 0.5
 # Screen share added around the water's rectangle for rays the ripples bend out of it.
@@ -89,8 +81,11 @@ var _sun: DirectionalLight3D
 var _main_environment: Environment
 # One per mirror: [SubViewport, Camera3D, plane height, active, strength].
 var _mirrors: Array = []
-# Per mirror, how far it has come up for its lake's share of the view, 0 to 1, and when that was.
+# Per mirror, its strength for that, 0 to 1, the seconds since a ray found its lake, and its lake's
+# level, which outlives the vote by HOLD_S and FADE_S.
 var _shown := PackedFloat32Array([0.0, 0.0])
+var _missed_s := PackedFloat32Array([0.0, 0.0])
+var _held_levels := PackedFloat32Array([NAN, NAN])
 var _shown_usec := 0
 # The reflection's own world: only the proxies below, never the scene's agents, grass, props or
 # water. Every mirror draws it.
@@ -315,21 +310,12 @@ func _update_mirrors() -> void:
 	var now := Time.get_ticks_usec()
 	var elapsed_s := float(now - _shown_usec) * 1.0e-6
 	_shown_usec = now
-	var above_trees := 0.0
 	for index in MIRROR_COUNT:
 		var mirror: Array = _mirrors[index]
-		var level := levels[index]
+		var level := _held_level(index, levels[index], levels[1 - index], elapsed_s)
 		var height := main_camera.global_position.y - level
 		if is_nan(level) or height <= 0.0 or height >= FADE_END_HEIGHT_M:
 			_shown[index] = 0.0
-			_set_active(mirror, false)
-			continue
-		if above_trees <= 0.0 and _simulation != null:
-			var eye := main_camera.global_position
-			above_trees = smoothstep(AMONG_TREES_M, ABOVE_TREES_M,
-				eye.y - _simulation.get_world_surface_height(Vector2(eye.x, eye.z)))
-		_shown[index] = shown_after(_shown[index], _lake_share(level), above_trees, elapsed_s)
-		if _shown[index] <= 0.0:
 			_set_active(mirror, false)
 			continue
 		mirror[2] = level + WATER_SURFACE_LIFT_M
@@ -351,22 +337,25 @@ func _update_mirrors() -> void:
 		_set_active(mirror, true)
 	_publish_planes()
 
-# The share of the view below the horizon whose rays came down onto the lake at `level`.
-# O(vote rays).
-func _lake_share(level: float) -> float:
-	var share := 0.0
-	for index in _ray_levels.size():
-		if absf(_ray_levels[index] - level) < PLANE_TOLERANCE_M:
-			share += _ray_weights[index]
-	return share
+# The level of mirror `index`: the vote's, or while its mirror lasts without that the last one,
+# unless the other mirror has that lake now. Sets the mirror's strength.
+func _held_level(index: int, voted: float, other: float, elapsed_s: float) -> float:
+	if not is_nan(voted):
+		# Another lake has its whole mirror at once: it must not turn dark while watched.
+		_shown[index] = shown_after(_shown[index], 0.0, elapsed_s) \
+			if absf(voted - _held_levels[index]) < PLANE_TOLERANCE_M else 1.0
+		_missed_s[index] = 0.0
+		_held_levels[index] = voted
+		return voted
+	_missed_s[index] += elapsed_s
+	_shown[index] = shown_after(_shown[index], _missed_s[index], elapsed_s)
+	if _shown[index] <= 0.0 or absf(other - _held_levels[index]) < PLANE_TOLERANCE_M:
+		_held_levels[index] = NAN
+	return _held_levels[index]
 
-## How far a mirror has come up, 0 to 1, `elapsed_s` after it stood at `shown`, for a lake that
-## takes `share` of the view, the camera standing `above_trees` (0 among them, 1 over them).
-static func shown_after(shown: float, share: float, above_trees: float, elapsed_s: float) -> float:
-	if share >= SHARE_AT_ONCE or above_trees >= 1.0:
-		return 1.0
-	return move_toward(shown, maxf(smoothstep(SHARE_BEGIN, SHARE_FULL, share), above_trees),
-		elapsed_s / SHARE_FADE_S)
+## A mirror's strength, 0 to 1, `elapsed_s` after it was `shown`, its lake missed for `missed_s`.
+static func shown_after(shown: float, missed_s: float, elapsed_s: float) -> float:
+	return move_toward(shown, float(missed_s < HOLD_S), elapsed_s / FADE_S)
 
 func _set_active(mirror: Array, active: bool) -> void:
 	if active == mirror[3]:
