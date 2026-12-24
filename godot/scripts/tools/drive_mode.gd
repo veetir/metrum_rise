@@ -340,6 +340,8 @@ func is_driving() -> bool:
 func begin(what := By.CAR) -> void:
 	if state == State.OFF:
 		by = what
+		# Now, so the click does not wait for it.
+		_build()
 		state = State.PLACING
 		set_process_input(true)
 		Input.set_default_cursor_shape(Input.CURSOR_CROSS)
@@ -684,6 +686,8 @@ func _enter(at: Vector3) -> bool:
 
 # Puts the car at `at` with its engine running.
 func _set_car(at: Vector3, yaw: float) -> void:
+	# Built here, not on entering: it takes half a second, which a flight or a walk need not wait.
+	_show_car(_look, _paint)
 	_car_waits = false
 	_leave_standing()
 	speed = 0.0
@@ -1579,7 +1583,6 @@ func _build() -> void:
 		others.append({"name": person["name"], "palette": PackedColorArray()})
 	others.append({"name": "Helicopter", "palette": HelicopterModel.palette()})
 	_menu.fill(_resources.looks, _look, _paint, others)
-	_show_car(_look, _paint)
 
 
 # Draws look `look` in paint `paint` and drives like it.

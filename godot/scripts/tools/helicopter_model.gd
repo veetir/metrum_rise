@@ -26,6 +26,9 @@ const LEVELS_M: Array[float] = [45.0, 160.0]
 const BLUR := Vector2(0.3, 0.62)
 const DISC_ALPHA := 0.13
 
+# One helicopter's materials, kept from the menu on so their shaders stay compiled.
+static var _warm: Array[Material] = []
+
 var full := true:
 	set(value):
 		full = value
@@ -68,6 +71,33 @@ static func palette() -> PackedColorArray:
 	for paint in PAINTS:
 		colours.append((paint["body"] as Color).srgb_to_linear())
 	return colours
+
+
+## The menu's pipeline prewarm templates (`RENDER-43`): every material on its own part, the blades
+## both still and blurred.
+static func pipeline_prewarm_surfaces() -> Array:
+	var pairs := []
+	for share: float in [0.0, 1.0]:
+		var one: Node3D = new()
+		one.show_rotors(share, 0.0, 0.0)
+		for part: MeshInstance3D in one.find_children("*", "MeshInstance3D", true, false):
+			if part.material_override != null:
+				pairs.append([part.mesh, part.material_override])
+				continue
+			for surface in part.mesh.get_surface_count():
+				var alone := ArrayMesh.new()
+				alone.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, part.mesh.surface_get_arrays(surface), [], {},
+					(part.mesh as ArrayMesh).surface_get_format(surface) & Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES)
+				pairs.append([alone, part.get_active_material(surface)])
+		one.free()
+	# A pair for each kind of material on each vertex format is enough.
+	var kinds := {}
+	for pair: Array in pairs:
+		var mesh := pair[0] as Mesh
+		var format: int = (mesh as ArrayMesh).surface_get_format(0) if mesh is ArrayMesh else -1
+		kinds[[format, (pair[1] as Material).get_rid()]] = pair
+	_warm.assign(kinds.values().map(func(pair: Array) -> Material: return pair[1]))
+	return kinds.values()
 
 
 ## Paints it as PAINTS[which].
