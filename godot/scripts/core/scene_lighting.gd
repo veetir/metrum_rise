@@ -42,6 +42,7 @@ const NightSkyBake := preload("res://scripts/renderers/night_sky_bake.gd")
 const WaterReflection := preload("res://scripts/renderers/water_reflection.gd")
 const WeatherGustMap := preload("res://scripts/renderers/weather_gust_map.gd")
 const WeatherCloudShape := preload("res://scripts/renderers/weather_cloud_shape.gd")
+const ContactShadowEffect := preload("res://scripts/renderers/contact_shadow_effect.gd")
 const WeatherCloudEffect := preload("res://scripts/renderers/weather_cloud_effect.gd")
 const WeatherMistEffect := preload("res://scripts/renderers/weather_mist_effect.gd")
 # Weather for scenes with no simulation, such as the asset editor: settled fair cumulus, still.
@@ -107,13 +108,6 @@ const SHADOW_BLUR := 1.0
 # the shadows cost 10.3 ms of a 34.6 ms frame and dropping them moved 0.13 % of the pixels by more
 # than 8/255; the low moon shades nearly every pixel, so the penumbra filter alone was 6.7 ms.
 const MOON_SHADOW_MIN_ENERGY := 0.05
-# Contact shadow where things meet: a wall on its yard, a hedge on its lawn, a rock on the forest
-# floor. Radius in metres of the world. Under 3 intensity it does not read at the game camera;
-# at 6 a pale wall gets a dark halo. The light share is what it takes of direct light as well.
-const SSAO_RADIUS_M := 3.0
-const SSAO_INTENSITY := 4.5
-const SSAO_POWER := 1.5
-const SSAO_LIGHT_AFFECT := 0.30
 const GROUND_SHADOW_AMBIENT := 0.50
 const GROUND_SHADOW_SUN_STRENGTH := 0.50
 const GROUND_SHADOW_MIN_VISIBILITY := 0.02
@@ -164,6 +158,7 @@ var _sun: DirectionalLight3D
 var _sun_penumbra_deg := SUN_ANGULAR_DISTANCE_DEG
 var _moon_penumbra := false
 var _sky_material: Material
+var _contact_effect: ContactShadowEffect
 var _cloud_effect: WeatherCloudEffect
 var _mist_effect: WeatherMistEffect
 var _mist_map_generation := -1
@@ -688,11 +683,6 @@ func _configure_environment(scene_root: Node) -> void:
 	environment.background_mode = Environment.BG_SKY
 	environment.sky = _create_hemisphere_sky()
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ssao_enabled = true
-	environment.ssao_radius = SSAO_RADIUS_M
-	environment.ssao_intensity = SSAO_INTENSITY
-	environment.ssao_power = SSAO_POWER
-	environment.ssao_light_affect = SSAO_LIGHT_AFFECT
 	environment.fog_enabled = false
 	environment.fog_mode = Environment.FOG_MODE_DEPTH
 	environment.fog_density = 1.0
@@ -707,10 +697,11 @@ func _configure_environment(scene_root: Node) -> void:
 		window.hdr_output_requested = true
 		window.output_max_linear_value_changed.connect(_apply_hdr)
 		_apply_hdr.call_deferred(window.get_output_max_linear_value())
+	_contact_effect = ContactShadowEffect.new()
 	_cloud_effect = WeatherCloudEffect.new()
 	_mist_effect = WeatherMistEffect.new()
 	var compositor := Compositor.new()
-	compositor.compositor_effects = [_cloud_effect, _mist_effect]
+	compositor.compositor_effects = [_contact_effect, _cloud_effect, _mist_effect]
 	world_environment.compositor = compositor
 	RenderingServer.global_shader_parameter_set(
 		"weather_cloud_reflection", _cloud_effect.reflection_texture

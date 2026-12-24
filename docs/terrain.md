@@ -173,14 +173,32 @@ The three left are the first frames after the test moves the camera across the m
 
 ## Contact shadow (RENDER-95)
 
-Where things meet, a wall on its yard or a rock on the forest floor, the engine's SSAO darkens the
-ambient and `SSAO_LIGHT_AFFECT` of the direct light (`SSAO_*` in `scene_lighting.gd`, 2026-12-22).
-The terrain, grass and site ground used to emit their ambient floor, which SSAO cannot reach. They
-now hand the same amount to the engine as `IRRADIANCE`: stills with SSAO off match the emitted
-floor. Intensity was chosen from paired stills of a street, a forest floor and a lake: 1.6 was
-invisible, 3 faint, 6 drew a halo round pale walls. The water's mirror keeps SSAO off. It costs
-about 1.8 ms of a 30.5-30.9 ms frame on an M2 Pro, fullscreen at half render scale; its lowest
-quality saved only 0.14 ms of that.
+Where things meet, a wall on its yard or a rock on the forest floor, their surroundings shut off
+part of the sky. `contact_shadow_effect.gd` darkens that in the opaque frame, before the sky and the
+water, in four compute passes (`contact_shadow.glsl`) from the depth buffer alone: distances at half
+the size, 12 taps within `REACH_M`, a depth-aware 4 x 4 softening, and a depth-aware laying over the
+full frame. It fades out over 50 to 300 m. The water's mirror and an orthographic camera draw none.
+
+It stands in for the engine's SSAO, whose picture (radius 3 m, intensity 4.5, power 1.5, 0.30 of the
+direct light) was chosen from paired stills of a street, a forest floor and a lake on 2026-12-22.
+SSAO makes the engine draw a buffer of normals along with the depth, and that alone was 2.2-2.6 ms
+of its cost: its lowest quality saved 0.14 ms, a compositor effect that only asked for the normals
+cost as much. M2 Pro, player settings, fullscreen at half render scale, 2026-12-24:
+
+| Camera | Engine's SSAO | This one |
+|---|---|---|
+| Tunnel street, 14:00 / 20:30 / 0:00 | 2.9 / 3.0 / 2.9 ms | 0.5 / 0.4 / 0.5 ms |
+| Forest road, 14:00 / 20:30 / 0:00 | 2.6 / 2.4 / 2.7 ms | 0.4 / 0.4 / 0.3 ms |
+
+What differs from SSAO: it cannot tell the sun's light from the ambient, so the share a pixel takes
+goes by the brightness about it, softened with the shadow so that a
+pavement's bright grains do not stand out (`DARK_SHARE`, `BRIGHT_SHARE`), and faces that do not look up take
+`STEEP_SHARE` of it. The foot of a wall or a hedge and a car's lower body therefore darken a little
+less, and a lamp's light at night a little more. The shares were fitted to stills of the engine's at three
+places in Kuopio and three hours.
+
+The terrain, grass and site ground hand their ambient floor to the engine as `IRRADIANCE`; they used
+to emit it, which SSAO could not reach.
 
 ## Shadow fill — RENDER-86
 
