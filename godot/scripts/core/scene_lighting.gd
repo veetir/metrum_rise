@@ -37,6 +37,7 @@ const HDR_DAY_SKY := Vector2(0.65, 0.35)
 const HDR_CLOUDS := 0.95
 const DayCycleConfig := preload("res://scripts/core/day_cycle.gd")
 const GameSettings := preload("res://scripts/core/game_settings.gd")
+const SunShadowGrid := preload("res://scripts/core/sun_shadow_grid.gd")
 const SKY_CLOUD_SHADER := preload("res://scripts/shaders/sky_cloud_cover.gdshader")
 const NightSkyBake := preload("res://scripts/renderers/night_sky_bake.gd")
 const WaterReflection := preload("res://scripts/renderers/water_reflection.gd")
@@ -154,6 +155,7 @@ var _distance_fade_terrain: Node
 var _distance_fade_begin_m := -1.0
 var _distance_fade_end_m := -1.0
 var _sun: DirectionalLight3D
+var _shadow_grid := SunShadowGrid.new()
 # The penumbra the shadow quality gives the sun, and whether the moon's plain one replaced it.
 var _sun_penumbra_deg := SUN_ANGULAR_DISTANCE_DEG
 var _moon_penumbra := false
@@ -431,15 +433,20 @@ func _apply_key_light(sample: DayCycleConfig.Sample) -> void:
 	if sample.is_moonlit != _moon_penumbra:
 		_moon_penumbra = sample.is_moonlit
 		_sun.light_angular_distance = 0.0 if _moon_penumbra else _sun_penumbra_deg
-	# looking_at needs an up vector that is not parallel to the target. The authored latitude
-	# keeps the key light well away from the zenith, but the guard costs nothing and stops a
-	# retuned latitude from producing a broken basis instead of a warning.
-	var direction: Vector3 = sample.key_direction
-	var up := Vector3.UP if absf(direction.y) < 0.999 else Vector3.FORWARD
-	_sun.global_transform = Transform3D(
-		Basis.looking_at(-direction, up),
-		_sun.global_position
-	)
+	_sun.global_transform = Transform3D(_key_light_basis(sample.key_direction), _sun.global_position)
+
+# The key light's axes, turned so that the shadows' texels keep their place (sun_shadow_grid.gd).
+func _key_light_basis(direction: Vector3) -> Basis:
+	var camera := get_viewport().get_camera_3d() if is_inside_tree() else null
+	if camera == null:
+		return _shadow_grid.turn(direction, Vector3.ZERO)
+	var at := camera.global_position
+	var height := at.y
+	if _simulation != null and _simulation.has_method("get_world_surface_height"):
+		height -= _simulation.get_world_surface_height(Vector2(at.x, at.z))
+	if _sun.shadow_enabled:
+		_shadow_grid.fit(_sun, camera, height)
+	return _shadow_grid.turn(direction, SunShadowGrid.focus_of(camera, height))
 
 func _request_hdr() -> void:
 	var window := get_window()
@@ -847,6 +854,11 @@ static func apply_shadow_quality(sun: DirectionalLight3D, quality: int) -> void:
 	sun.set("directional_shadow_mode",
 		DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if splits == 4 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS)
 	sun.set("directional_shadow_blend_splits", splits == 4)
+	# Near the car a texel of the usual map is wider than the penumbra, and its edge shows steps.
+	# Twice the texels cost 1.0 ms a frame in a street of houses and 0.8 ms from above (RENDER-115).
+	var atlas := SunShadowGrid.atlas_size(splits)
+	RenderingServer.directional_shadow_atlas_set_size(atlas,
+		ProjectSettings.get_setting_with_override("rendering/lights_and_shadows/directional_shadow/16_bits"))
 	RenderingServer.directional_soft_shadow_filter_set_quality(
 		RenderingServer.SHADOW_QUALITY_HARD if low
 		else soft_shadow_filter_quality(GameSettings.draws_motion_vectors((Engine.get_main_loop() as SceneTree).root)))

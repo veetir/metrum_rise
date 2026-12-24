@@ -2754,6 +2754,30 @@ learns that something hides it. Nothing drawn in the open world should write it 
   far than that. It saves 1.5 ms by a tunnel at midday and 2.0 at night, 1.0 and 1.6 on a road along a hill, and
   nothing where no such ground is in view. The picture is the same at nineteen places.
 
+### Still shadow edges (2026-12-24, `RENDER-115`)
+
+While the clock ran, shadow edges flickered: hedges, chimneys, the car. Godot snaps a shadow cascade
+to texels counted from the world's origin along the light's axes, so a turning sun swings that grid
+about the origin, 4 m a second over the ground 1 km out. `sun_shadow_grid.gd` turns the light in
+steps that move the grid by whole texels where the camera looks. The cascades' texels are whole
+multiples of each other (1, 3, 9 and 27 near the ground; 1, 2, 4 and 8 from above 30-40 m), so one
+step suits all four. The light lags the sun by less than 0.1 degrees.
+
+The same layout puts the first cascade's end at 15 m instead of 42 m near the ground, and High
+shadows use an 8192 map: a texel by the car is 0.9 cm instead of about 6 cm.
+
+Street of houses, 12 frames with the clock running, share of pixels that change by more than 3/255
+from frame to frame: 1.16 % before, 0.29 % after, and 0.29 % with the clock stopped (trees and
+grass). Frame time on the M2 Pro at 3456x2168, half render scale, four alternating rounds:
+
+| View | Before | Steady layout | With the 8192 map |
+|---|---|---|---|
+| Driving in the street | 25.5 ms | 25.9 ms | 27.0 ms |
+| 120 m over the town | 26.2 ms | 25.8 ms | 26.6 ms |
+
+`sun_shadow_grid_test.gd` checks that the texels keep their place. `scene_shadow_split_distances_m`,
+which only the debug views read, still holds the old fixed distances.
+
 ### No mirror for a lake behind the trees (2026-12-24, `RENDER-114`)
 
 The rays that choose the mirrors' lakes stop at the ground but pass through trees, so on a forest road one or two of
