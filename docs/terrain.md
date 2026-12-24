@@ -26129,6 +26129,11 @@ under a closed deck. After a jump in time the reflected clouds keep the old ligh
 for some seconds, because the panorama refreshes a quarter of its texels a frame into a long
 history; a clock that runs shows none of it.
 
+From about 18:00 to 20:30 in June the palette dims the sky up to 2.6 times (`Sample.golden`) while
+the tone curve still draws it bright, so the lake was near black under a blue sky. The top-up runs
+through those hours too, at `WATER_LOW_SUN_SHARE` of its weight, which holds the mirror at its midday
+strength (2026-12-24).
+
 By day the water does not take the clear sky from that map at all. The drawn sky pales as the tone
 curve brightens it, but the few per cent a lake mirrors stay dark and kept the full blue, so lakes
 were ultramarine. `water_day_sky` (`sky_atmosphere.gdshaderinc`) gives the engine a sky that has

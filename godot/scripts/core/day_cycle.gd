@@ -152,6 +152,8 @@ class Sample:
 	var twilight := Vector3.ZERO
 	## Share of the visible sky the radiance cubemap keeps for reflections.
 	var sky_radiance_scale := 1.0
+	## How far the low sun dims `sky_gain`, 0 to 1.
+	var golden := 0.0
 	## Unlit side of the cloud layer.
 	var cloud_shadow := Color.WHITE
 	## Lit side of the cloud layer.
@@ -317,6 +319,7 @@ static func sample_into(day_fraction: float, out: Sample, day: int = 0,
 	# Ease off the AgX blue compensation at grazing angles. The solar
 	# meridian stays warm without tinting the opposite sky orange.
 	var golden := smoothstep(0.0, 9.0, elevation) * (1.0 - smoothstep(12.0, 26.0, elevation))
+	out.golden = golden
 	out.sky_gain = Vector3(0.74 + 0.26 * civil, 1.02 + 0.18 * civil, 2.15).lerp(Vector3(0.39, 0.39, 0.48), golden) * exposure
 	out.twilight = Vector3(0.002, 0.004, 0.010) + Vector3(0.21, 0.38, 0.77) * civil
 	var fill_color := Color(out.twilight.x, out.twilight.y, out.twilight.z)

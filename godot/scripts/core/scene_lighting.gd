@@ -17,6 +17,9 @@ class_name SceneLighting
 # that comes in: dawn and dusk keep theirs.
 const WATER_DAY_SKY_GREY := 0.65
 const WATER_SKY_GREY_DEG := Vector2(4.0, 16.0)
+# Share of the sunset correction under a low sun, whose palette dims the sky 2.6 times while the tone
+# curve still draws it bright: it keeps a lake's mirror at its midday strength instead of near black.
+const WATER_LOW_SUN_SHARE := 0.85
 # The HDR trial, on with METRUM_HDR=1. ACES ends at the screen's white, so an HDR screen takes AgX,
 # whose curve ends at the screen's own peak. Contrast and exposure are fitted to give the ACES
 # picture below white, within 3 % of the display value on a street at noon, at a low sun and at
@@ -525,7 +528,7 @@ func _apply_weather_globals(sample: DayCycleConfig.Sample, air: Vector3, clouds:
 		Vector4(sun.x, sun.y, sun.z, sun_lit if simulated and cloud_shadows_allowed else 0.0)
 	)
 	_apply_cloud_shadow_window(clouds, sun, simulated)
-	_apply_water_sky(sample, sample.afterglow * (1.0 - deck),
+	_apply_water_sky(sample, maxf(sample.afterglow, WATER_LOW_SUN_SHARE * sample.golden) * (1.0 - deck),
 		smoothstep(WATER_SKY_GREY_DEG.x, WATER_SKY_GREY_DEG.y,
 			sample.sun_elevation_deg) * (1.0 - deck))
 	_apply_mist(sample, wind, high_clouds.w)
@@ -543,8 +546,8 @@ func _apply_weather_globals(sample: DayCycleConfig.Sample, air: Vector3, clouds:
 
 # The clear sky the lakes mirror, for water.gdshader. The engine's own reflection of it comes from
 # the radiance map, dimmed to `sky_radiance_scale` for leaves and roofs, while the reflected clouds
-# are not. By day the water keeps that; `share` (the afterglow under a broken deck) brings the
-# clear sky up to the clouds. The drawn sky pales as the tone curve brightens it, but the few per
+# are not. By day the water keeps that; `share` (the low sun and the afterglow, under a broken deck)
+# brings the clear sky up to the clouds. The drawn sky pales as the tone curve brightens it, but the few per
 # cent of it a lake mirrors stay dark and kept its full blue: with `day` the water mirrors a sky
 # that has lost WATER_DAY_SKY_GREY of its colour. Globals, so nothing here dirties the radiance map.
 func _apply_water_sky(sample: DayCycleConfig.Sample, share: float, day: float) -> void:
