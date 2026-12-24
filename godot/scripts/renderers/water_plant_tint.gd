@@ -10,24 +10,20 @@
 ## water by distance. A third, water_sand_map, holds the painted beaches' sand (`VEG-58`), over which
 ## the shallows are clearer and browner. The window moves in RECENTRE_M steps, so it is read again only once the
 ## camera has crossed one, or when the field under it may have changed: the land cover epoch
-## moved and the floor revision over the window and the field's reach, or the land type's (a painted
-## beach keeps its water open), did. At most one read per POLL_FRAMES.
+## moved and get_water_plant_revision over the window did (its water, or a painted beach, which
+## keeps its water open), so shaping dry ground reads nothing. At most one read per POLL_FRAMES.
 ## A read is O(texels) over the field's cached blocks, the missing ones built in parallel.
 extends Node
 
 const WINDOW_M := 4096.0
 const RECENTRE_M := 512.0
-# How far the field reads around a texel (plants.rs FETCH_REACH_M): an edit within it of the
-# window can change the window.
-const FIELD_REACH_M := 512.0
 const POLL_FRAMES := 30
 
 ## The SimulationNode the field is read from.
 var simulation_node: Node
 var _origin := Vector2(INF, INF)
 var _land_epoch := -1
-var _floor_revision := -1
-var _biome_generation := -1
+var _plant_revision := -1
 var _last_read_frame := -POLL_FRAMES
 # The reed, lily and sand textures, by layer name.
 var _textures := {}
@@ -46,13 +42,10 @@ func _process(_delta: float) -> void:
 	if not moved and epoch == _land_epoch:
 		return
 	_land_epoch = epoch
-	var revision := int(simulation_node.get_floor_revision(origin - Vector2.ONE * FIELD_REACH_M,
-		WINDOW_M + 2.0 * FIELD_REACH_M))
-	var biome := int(simulation_node.get_biome_generation(origin, WINDOW_M))
-	if not moved and revision == _floor_revision and biome == _biome_generation:
+	var revision := int(simulation_node.get_water_plant_revision(origin, WINDOW_M))
+	if not moved and revision == _plant_revision:
 		return
-	_floor_revision = revision
-	_biome_generation = biome
+	_plant_revision = revision
 	_origin = origin
 	_last_read_frame = frame
 	_read()

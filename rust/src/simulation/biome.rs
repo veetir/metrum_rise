@@ -387,6 +387,9 @@ pub(crate) struct BiomeMap {
     // a product that reads a few blocks keys on their sum ([`Self::generation_over`]) and is
     // rebuilt only where a stroke reached.
     block_generations: HashMap<(usize, usize), u64>,
+    // The same for the classes alone, which a terrain stroke leaves while it moves the exposure:
+    // the floor textures read only them ([`Self::class_generation_over`]).
+    class_generations: HashMap<(usize, usize), u64>,
     // Exposed bedrock per sample, 0..=255 ([`bedrock`], `VEG-48`): derived from the terrain,
     // water and classes, never saved; a load or an edit rebuilds it.
     exposure: SparseChunkGrid<u8>,
@@ -410,6 +413,7 @@ impl BiomeMap {
             installed_revision: 0,
             edit_generation: 0,
             block_generations: HashMap::new(),
+            class_generations: HashMap::new(),
             exposure: SparseChunkGrid::new(
                 lattice.width,
                 lattice.height,
@@ -465,7 +469,22 @@ impl BiomeMap {
     /// or undo changed one of those samples, and otherwise only for one in a block the
     /// rectangle shares. O(blocks in the rectangle), no allocation.
     pub(crate) fn generation_over(&self, min: (f32, f32), max: (f32, f32)) -> u64 {
-        if self.block_generations.is_empty() {
+        self.sum_over(&self.block_generations, min, max)
+    }
+
+    /// [`Self::generation_over`] for the classes alone: a change of the exposed bedrock, as a
+    /// terrain stroke makes, leaves it.
+    pub(crate) fn class_generation_over(&self, min: (f32, f32), max: (f32, f32)) -> u64 {
+        self.sum_over(&self.class_generations, min, max)
+    }
+
+    fn sum_over(
+        &self,
+        generations: &HashMap<(usize, usize), u64>,
+        min: (f32, f32),
+        max: (f32, f32),
+    ) -> u64 {
+        if generations.is_empty() {
             return 0;
         }
         let (x0, z0) = self.lattice.grid_coords(min.0, min.1);
@@ -474,7 +493,7 @@ impl BiomeMap {
         let mut sum = 0u64;
         for bz in block(z0.floor())..=block(z1.ceil()) {
             for bx in block(x0.floor())..=block(x1.ceil()) {
-                let generation = self.block_generations.get(&(bx, bz)).copied().unwrap_or(0);
+                let generation = generations.get(&(bx, bz)).copied().unwrap_or(0);
                 sum = sum.wrapping_add(generation);
             }
         }
@@ -498,6 +517,7 @@ impl BiomeMap {
             if last != Some(key) {
                 last = Some(key);
                 *self.block_generations.entry(key).or_default() += 1;
+                *self.class_generations.entry(key).or_default() += 1;
             }
         }
         self.edit_generation += 1;

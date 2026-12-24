@@ -370,11 +370,18 @@ fn the_bedrock_after_strokes_and_their_undos_equals_a_fresh_derivation() {
     assert!(core.finish_game_terrain_stroke());
     let raised = bytes(&core.biome_map);
     assert_eq!(raised, fresh(&core), "after the terrain stroke");
+    // The floor textures read the classes alone, which the stroke left (`TERRAIN-104`).
+    let classes = |core: &SimCore| {
+        core.biome_map
+            .class_generation_over((-60.0, -60.0), (60.0, 60.0))
+    };
+    assert_eq!(classes(&core), 0, "a terrain stroke moves no class");
     core.paint_biome_internal(hill, 70.0, Biome::RockyForest as u8, 9)
         .unwrap();
     assert!(core.end_biome_stroke_internal());
     let painted = bytes(&core.biome_map);
     assert_ne!(painted, raised, "rocky forest on a knoll shows rock");
+    assert_ne!(classes(&core), 0, "a biome stroke does");
     assert_eq!(painted, fresh(&core), "after the biome stroke");
     assert!(core.undo_action_internal());
     assert_eq!(bytes(&core.biome_map), raised, "the biome undo");
