@@ -113,6 +113,11 @@ vertices = [[2.5, -4], [13.6, -4], [13.6, 10], [2.5, 10]]
 
 [[site_surfaces]]
 material = "concrete"
+name = "floor"
+vertices = [[-13.5, -7], [1.5, -7], [1.5, 5], [-13.5, 5]]
+
+[[site_surfaces]]
+material = "concrete"
 name = "front"
 vertices = [[-13.5, 5], [2.5, 5], [2.5, 10], [-13.5, 10]]
 
