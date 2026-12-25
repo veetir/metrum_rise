@@ -14,7 +14,7 @@ uniform float specular = 0.6;
 #include "res://scripts/shaders/driven_doors.gdshaderinc"
 
 void vertex() {
-	open_rear(int(CUSTOM0.x + 0.5) & 255, VERTEX, NORMAL);
+	open_rear(int(CUSTOM0.x) & 255, VERTEX, NORMAL);
 	mat3 turn = driven_body_turn();
 	VERTEX = driven_body_place(VERTEX, turn);
 	NORMAL = turn * NORMAL;

@@ -101,8 +101,9 @@ float lamp_share(int surface, int lamps, float night, float blink, bool left) {
 }
 
 void vertex() {
-	// One float, exact below 2^24, read per vertex: no interpolation touches it here.
-	int packed = int(CUSTOM0.x + 0.5);
+	// One float, exact below 2^24, read per vertex: no interpolation touches it here. Over 2^23, as on
+	// painted faces, adding a half would round an odd number up to the next part.
+	int packed = int(CUSTOM0.x);
 	vec3 ids = vec3(float(packed & 255), float((packed >> 8) & 255), float((packed >> 16) & 255));
 	int part = int(ids.r);
 #ifdef DRIVEN_CLOSEUP
