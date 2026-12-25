@@ -854,6 +854,7 @@ fn sqlite_round_trip_preserves_authoritative_state() {
             current_path_index: 1,
             current_path: vec![n0, n1],
             pedestrian_type: 0,
+            cycling: false,
             walk_phase: 0.0,
         },
     );
@@ -906,6 +907,7 @@ fn sqlite_round_trip_preserves_authoritative_state() {
             current_path_index: 1,
             current_path: Vec::new(),
             pedestrian_type: 0,
+            cycling: false,
             walk_phase: 0.0,
         },
     );
@@ -2622,13 +2624,22 @@ fn cycling_round_trips_through_the_edge_table() {
     conn.execute_batch(SCHEMA).unwrap();
     let maps = build_snapshot_maps(&current, &BuildingAllocator::new()).unwrap();
     let tx = conn.transaction().unwrap();
-    tx.execute("INSERT INTO save_meta VALUES (?1, 0, 'test')", [SAVE_VERSION])
-        .unwrap();
+    tx.execute(
+        "INSERT INTO save_meta VALUES (?1, 0, 'test')",
+        [SAVE_VERSION],
+    )
+    .unwrap();
     network::save_network(&tx, &current, &maps, 0).unwrap();
     tx.commit().unwrap();
     let loaded = network::load_graph(&conn).unwrap();
-    assert_eq!(loaded.edge(1).sidewalk_widths, current.edge(1).sidewalk_widths);
-    assert_eq!(loaded.edge(0).sidewalk_widths.cycling(), SidewalkSides::NONE);
+    assert_eq!(
+        loaded.edge(1).sidewalk_widths,
+        current.edge(1).sidewalk_widths
+    );
+    assert_eq!(
+        loaded.edge(0).sidewalk_widths.cycling(),
+        SidewalkSides::NONE
+    );
 
     let set = |column: &str, value: f64| {
         conn.execute(
@@ -2638,7 +2649,10 @@ fn cycling_round_trips_through_the_edge_table() {
         .unwrap();
     };
     set("sidewalk_left_m", 3.0);
-    assert!(network::load_graph(&conn).is_err(), "too narrow for cycling");
+    assert!(
+        network::load_graph(&conn).is_err(),
+        "too narrow for cycling"
+    );
     set("sidewalks", 3.0);
     let old = network::load_graph(&conn).unwrap();
     assert_eq!(old.edge(1).sidewalk_widths.cycling(), SidewalkSides::NONE);
@@ -2782,4 +2796,31 @@ fn footpath_widths_round_trip_in_the_current_format() {
             RoadProfile::for_edge(graph.edge(id))
         );
     }
+}
+
+// `ROAD-150`: a resident's trip by bicycle stays one over a save, and a save from before cycling,
+// whose transit mode is 0 or 1, loads with everyone on foot.
+#[test]
+fn a_cyclist_loads_on_its_bicycle_and_a_walker_on_foot() {
+    let (graph, _) = snapshot_test_graph();
+    let allocator = BuildingAllocator::new();
+    let mut agents = AgentSystem::new();
+    for cycling in [true, false] {
+        let i = agents.spawn_housed_agent(usize::MAX, 0.0, 0.0);
+        agents.transit_mode[i] = MODE_WALK;
+        agents.cycling[i] = cycling;
+    }
+    let maps = build_snapshot_maps(&graph, &allocator).unwrap();
+    let mut conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(schema::SCHEMA).unwrap();
+    let tx = conn.transaction().unwrap();
+    agents::save_agents(&tx, &agents, &graph, &TransitNetwork::new(), &maps).unwrap();
+    tx.commit().unwrap();
+    let loaded = agents::load_agents(&conn, 0.0).unwrap();
+    assert_eq!(loaded.transit_mode[..], [MODE_WALK, MODE_WALK]);
+    assert_eq!(loaded.cycling[..], [true, false]);
+    conn.execute("UPDATE agents SET transit_mode = 0", [])
+        .unwrap();
+    let old = agents::load_agents(&conn, 0.0).unwrap();
+    assert_eq!(old.cycling[..], [false, false]);
 }

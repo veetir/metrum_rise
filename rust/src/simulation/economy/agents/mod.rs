@@ -3,6 +3,7 @@
 //! Agent simulation: data layout, activity states, and lifecycle management.
 
 mod building_refs;
+pub(crate) mod cycling;
 mod daily;
 pub mod data;
 mod determinism;

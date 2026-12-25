@@ -15,6 +15,7 @@ use crate::simulation::zoning::ZoneType;
 use godot::prelude::{Vector2, Vector3};
 
 mod crossing;
+mod cycling;
 mod joining;
 mod departure;
 mod freight_yards;

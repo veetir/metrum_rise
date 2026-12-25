@@ -11,7 +11,7 @@
 //! beside its lane's centre line at its size (a child's at a child's scale, from its age group),
 //! its legs keep its stride, and the simulation never reads them.
 
-use super::determinism::stable_unit_f32;
+use super::determinism::{stable_index, stable_unit_f32};
 use crate::config::AGENT_WALK_SPEED_MS;
 
 // Salts keep the gait independent of the other values drawn from the same seed.
@@ -21,6 +21,7 @@ const SIDE_SALT: u64 = 0x5741_4C4B_5349_4445;
 const LOOK_SALT: u64 = 0x5741_4C4B_4C4F_4F4B;
 const SIZE_SALT: u64 = 0x5741_4C4B_5349_5A45;
 const SIZE_SALT_2: u64 = 0x5741_4C4B_5349_5A46;
+const FIGURE_SALT: u64 = 0x51DE_CAFE;
 const BEAT_SALT: u64 = 0x5741_4C4B_4245_4154;
 
 /// The widest adult body size difference from the model's, as a fraction: adults span
@@ -100,6 +101,12 @@ pub(crate) fn walker_size(schedule_seed: u32, child: bool) -> f32 {
     } else {
         1.0 + SIZE_SPREAD * spread
     }
+}
+
+/// The figure (`pedestrian_type`) of a loaded walker, which saves do not hold: one of the four
+/// by its seed. Presentation only.
+pub(crate) fn loaded_pedestrian_type(schedule_seed: u32) -> u8 {
+    stable_index(u64::from(schedule_seed) ^ FIGURE_SALT, 4) as u8
 }
 
 /// Where in its walk cycle the walker's steps fall, `[0, 1)`: added to its walk phase when drawn,

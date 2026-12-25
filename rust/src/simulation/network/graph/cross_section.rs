@@ -196,8 +196,16 @@ impl SidewalkWidths {
 
     /// Removes dimensions on absent sides, which always carry the default width. O(1).
     pub(crate) fn for_sides(self, sides: SidewalkSides) -> Self {
-        let left = if sides.left() { 7 | 1 << CYCLING_SHIFT } else { 0 };
-        let right = if sides.right() { 7 << 3 | 2 << CYCLING_SHIFT } else { 0 };
+        let left = if sides.left() {
+            7 | 1 << CYCLING_SHIFT
+        } else {
+            0
+        };
+        let right = if sides.right() {
+            7 << 3 | 2 << CYCLING_SHIFT
+        } else {
+            0
+        };
         Self(self.0 & (left | right))
     }
 
@@ -878,7 +886,11 @@ impl Edge {
         if !cycling.on_lateral(positive_lateral) {
             return None;
         }
-        let (side, outwards) = if positive_lateral { (-1, 1.0) } else { (1, -1.0) };
+        let (side, outwards) = if positive_lateral {
+            (-1, 1.0)
+        } else {
+            (1, -1.0)
+        };
         let width_m = cycle_half_width_m(self.sidewalk_widths.on_lateral(positive_lateral));
         // The line is measured outwards from the carriageway, on whichever side it runs.
         let kerb_m = self.frontage_half_width_m(side);
@@ -887,6 +899,23 @@ impl Edge {
             towards: -outwards,
             width_m: width_m - CURB_BAND_WIDTH_M,
         })
+    }
+
+    /// The signed lateral offset of the middle of the cycling part (`cycling`) or the walking part
+    /// beside [`Self::cycle_half`], in metres of the edge's forward frame; `None` without cycling
+    /// there. `O(1)`.
+    pub(crate) fn split_middle_m(&self, positive_lateral: bool, cycling: bool) -> Option<f32> {
+        let half = self.cycle_half(positive_lateral)?;
+        if cycling {
+            return Some(half.line_m + half.towards * half.width_m * 0.5);
+        }
+        let whole_m = if self.primary_type == TransitType::Foot {
+            self.width
+        } else {
+            self.sidewalk_widths.on_lateral(positive_lateral)
+        };
+        let walking_m = whole_m - cycle_half_width_m(whole_m);
+        Some(half.line_m - half.towards * walking_m * 0.5)
     }
 
     /// The sides of this edge with a sidewalk (`ROAD-107`): the stored mask on a walked road,
@@ -1043,7 +1072,10 @@ mod tests {
     fn cycling_follows_its_side() {
         let widths = SidewalkWidths::new(4.0, 3.5).unwrap();
         let split = widths.with_cycling(SidewalkSides::LEFT);
-        assert_eq!((split.on_lateral(false), split.on_lateral(true)), (4.0, 3.5));
+        assert_eq!(
+            (split.on_lateral(false), split.on_lateral(true)),
+            (4.0, 3.5)
+        );
         assert_eq!(split.cycling(), SidewalkSides::LEFT);
         assert_eq!(
             split.reversed(),
@@ -1051,14 +1083,20 @@ mod tests {
                 .unwrap()
                 .with_cycling(SidewalkSides::RIGHT)
         );
-        assert_eq!(split.for_sides(SidewalkSides::RIGHT).cycling(), SidewalkSides::NONE);
+        assert_eq!(
+            split.for_sides(SidewalkSides::RIGHT).cycling(),
+            SidewalkSides::NONE
+        );
         assert_eq!(split.for_walkway().cycling(), SidewalkSides::LEFT);
         assert_eq!(split.for_walkway().widest_m(), SIDEWALK_WIDTH_MIN_M);
         assert_eq!(
             split.validate_cycling(None, SidewalkSides::RIGHT),
             Err("cycling_needs_sidewalk")
         );
-        assert_eq!(split.validate_cycling(Some(3.0), SidewalkSides::NONE), Err(CYCLING_NEEDS_WIDTH));
+        assert_eq!(
+            split.validate_cycling(Some(3.0), SidewalkSides::NONE),
+            Err(CYCLING_NEEDS_WIDTH)
+        );
 
         let road = Edge {
             primary_type: TransitType::Road,

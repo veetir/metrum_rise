@@ -1619,8 +1619,8 @@ impl StreamNode {
         }
     }
 
-    /// Registers an agent bucket's twin: `kind` 0 walkers (by type), 1 moving cars (by bucket
-    /// key), the bucket node's mesh, its material override (an invalid RID: the mesh's own) and
+    /// Registers an agent bucket's twin: `kind` 0 walkers (by bucket), 1 moving cars (by bucket
+    /// key), 2 the bicycles of a walker bucket, the bucket node's mesh, its material override (an invalid RID: the mesh's own) and
     /// its extra cull margin. Returns whether the twin will cast for the bucket; the bucket's
     /// node then casts nothing. A bucket registered again keeps its first registration.
     #[func]
@@ -1678,7 +1678,7 @@ impl StreamNode {
     pub fn get_agent_casters(&self) -> VarArray {
         let mut out = VarArray::new();
         for (kind, key, rows) in self.agents.iter().flat_map(|draw| draw.layer.drawn()) {
-            let stride = if kind == AgentKind::Walkers { 16 } else { 12 };
+            let stride = if kind == AgentKind::Cars { 12 } else { 16 };
             let mut item = VarDictionary::new();
             item.set("kind", kind as i64);
             item.set("key", i64::from(key));
@@ -3401,6 +3401,7 @@ fn agent_kind(kind: i64) -> Option<AgentKind> {
     match kind {
         0 => Some(AgentKind::Walkers),
         1 => Some(AgentKind::Cars),
+        2 => Some(AgentKind::Bicycles),
         _ => None,
     }
 }
