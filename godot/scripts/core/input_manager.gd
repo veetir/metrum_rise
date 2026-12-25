@@ -67,8 +67,8 @@ var undo_notice: CanvasLayer
 ## Drive mode: a car the player drives from behind (docs/vehicles.md "Drive mode").
 const DriveMode := preload("res://scripts/tools/drive_mode.gd")
 var drive_mode: DriveMode
-const MedicalRounds := preload("res://scripts/tools/medical_rounds.gd")
-var medical_rounds: MedicalRounds
+const StandingHelicopter := preload("res://scripts/tools/standing_helicopter.gd")
+var standing_helicopter: StandingHelicopter
 
 enum Tool { NONE, ROAD, WALKWAY, ZONING, SERVICES, INDUSTRY, AGENT, SCULPT, SELECT, BULLDOZE, VEGETATION, FIELD_EDIT, ROUNDABOUT, ZEBRA, BIOME }
 var current_tool: Tool = Tool.NONE:
@@ -195,12 +195,11 @@ func _ready():
 		drive_mode.simulation_node = simulation_node
 		drive_mode.input_manager = self
 		add_child(drive_mode)
-		medical_rounds = MedicalRounds.new()
-		medical_rounds.name = "MedicalRounds"
-		medical_rounds.simulation_node = simulation_node
-		medical_rounds.drive_mode = drive_mode
-		medical_rounds.city_speed = func() -> float: return _simulation_speed if _world_ready else 0.0
-		add_child(medical_rounds)
+		standing_helicopter = StandingHelicopter.new()
+		standing_helicopter.name = "StandingHelicopter"
+		standing_helicopter.simulation_node = simulation_node
+		standing_helicopter.drive_mode = drive_mode
+		add_child(standing_helicopter)
 
 	if has_node("../BuildingInspector"):
 		building_inspector = get_node("../BuildingInspector")
@@ -794,7 +793,8 @@ func _refresh_after_world_load(preload_terrain := false):
 	_load_fraction = 0.0
 	if drive_mode != null:
 		drive_mode.stop()
-		medical_rounds.end()
+		drive_mode.forget_city()
+		standing_helicopter.end()
 	if road_tool and road_tool.is_drawing():
 		road_tool.cancel_road()
 	_cancel_active_tool()
