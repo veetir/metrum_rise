@@ -485,6 +485,10 @@ fn hedge_ends_are_free_where_no_module_takes_over() {
         free(&joined),
         [[1.0, 0.0], [0.0, 0.0], [0.0, 1.0], [0.0, 1.0]]
     );
+    // The last module laid back over the one before it, to end on the line: its end is free and
+    // the covered one's is not.
+    let short = [(10.5, 20.0, 0.0), (11.5, 20.0, 0.0), (11.8, 20.0, 0.0)];
+    assert_eq!(free(&short), [[1.0, 0.0], [0.0, 0.0], [0.0, 1.0]]);
     // Half a module from the patch's border the next patch may go on.
     assert_eq!(free(&[(63.5, 20.0, 0.0)]), [[1.0, 0.0]]);
 }

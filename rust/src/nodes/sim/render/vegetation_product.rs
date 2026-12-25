@@ -58,6 +58,8 @@ const HEDGE_HALF_MODULE_M: f32 = 0.5;
 // this to nothing is a free end, which the hedge shader rounds off.
 const HEDGE_NEXT_M: f32 = 0.35;
 const HEDGE_BODY_M: f32 = 0.2;
+// How far past the end a module along the same line must reach to take over there.
+const HEDGE_PAST_M: f32 = 0.05;
 // How deep a distant run stands in the lawn, metres.
 const HEDGE_RUN_SINK_M: f32 = 0.05;
 // |cos| of the angle under which two modules continue each other (`HEDGE_COLLINEAR_COS`).
@@ -681,18 +683,20 @@ struct HedgeSegment {
 }
 
 impl HedgeSegment {
-    // Whether this module takes over at `end`, the end of a module that runs along `along`.
+    // Whether this module takes over at `end`, the end that a module reaches along `along`.
     fn takes_over(&self, end: [f32; 2], along: [f32; 2]) -> bool {
         let to = [end[0] - self.centre[0], end[1] - self.centre[1]];
         let t = (to[0] * self.along[0] + to[1] * self.along[1])
             .clamp(-HEDGE_HALF_MODULE_M, HEDGE_HALF_MODULE_M);
         let gap = (to[0] - t * self.along[0]).hypot(to[1] - t * self.along[1]);
-        let cos = (along[0] * self.along[0] + along[1] * self.along[1]).abs();
-        gap < if cos >= HEDGE_COLLINEAR_COS {
-            HEDGE_NEXT_M
-        } else {
-            HEDGE_BODY_M
+        let cos = along[0] * self.along[0] + along[1] * self.along[1];
+        if cos.abs() < HEDGE_COLLINEAR_COS {
+            return gap < HEDGE_BODY_M;
         }
+        // A row's last module is laid back over the one before it to end on the line. That one
+        // stops short of this end and takes nothing over.
+        let past = HEDGE_HALF_MODULE_M - (to[0] * along[0] + to[1] * along[1]);
+        gap < HEDGE_NEXT_M && past > HEDGE_PAST_M
     }
 }
 
@@ -740,7 +744,8 @@ fn free_hedge_ends(
             let next = reach(2.0 * HEDGE_HALF_MODULE_M);
             let inside = next.iter().all(|&c| (0.0..inputs.span).contains(&c));
             let end = reach(HEDGE_HALF_MODULE_M);
-            f32::from(inside && !near().any(|s| s.takes_over(end, own.along)))
+            let along = own.along.map(|v| side * v);
+            f32::from(inside && !near().any(|s| s.takes_over(end, along)))
         });
     }
 }
