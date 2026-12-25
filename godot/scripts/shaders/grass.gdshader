@@ -384,9 +384,12 @@ void vertex() {
 		float lean = grass_wind_lean(xz, wave);
 		lean *= mix(1.0, 0.35, forest_cover) * mix(1.0, 1.2, field_cover);
 		lean = min(lean, 1.15);
+		float pressed = 0.0;
 		if (rotor_wind.w > 0.0) {
 			vec2 wash = rotor_wind_at(root_position);
-			vec2 pushed = rotor_wind_lean(downwind * lean, wash, root_position);
+			// Soft blades lie flat where a puff passes, and their backs catch the sky.
+			pressed = length(wash);
+			vec2 pushed = rotor_wind_lean(downwind * lean, wash * 1.3, root_position);
 			lean = length(pushed);
 			downwind = pushed / max(lean, 0.0001);
 		}
@@ -403,7 +406,8 @@ void vertex() {
 		// slope's blades take the light its ground takes and no card reads as a paper fin.
 		NORMAL = normalize(vec3(-surface.y - downwind.x * sin(bend) * 0.65, 1.0,
 			-surface.z - downwind.y * sin(bend) * 0.65));
-		grass_sheen = 1.0 + storminess * (wave - 0.5) * 0.16;
+		grass_sheen = 1.0 + storminess * (wave - 0.5) * 0.16
+			+ pressed * (1.6 * pressed - 0.8);
 	} else {
 		// Degenerate triangles: nothing to rasterize, test or discard.
 		VERTEX = root_position - MODEL_MATRIX[3].xyz;

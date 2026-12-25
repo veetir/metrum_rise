@@ -28,11 +28,11 @@ vec2 rotor_wind_at(vec3 point) {
 	// Above the disc the air it draws in only stirs the crowns beside it.
 	float near = (1.0 - smoothstep(ROTOR_WIND_DEPTH_M.x, ROTOR_WIND_DEPTH_M.y, below)) * smoothstep(-9.0, 1.5, below);
 	float radii = away / ROTOR_WIND_RADIUS_M;
-	// Calm under the hub, a full ring, then thinning as it spreads.
-	float ring = smoothstep(0.0, 1.0, radii) * min(1.4 / max(radii, 0.01), 1.0)
+	// Calm under the hub, full to two rotor radii, then thinning as it spreads.
+	float ring = smoothstep(0.0, 0.8, radii) * min(2.0 / max(radii, 0.01), 1.0)
 		* (1.0 - smoothstep(0.55 * ROTOR_WIND_REACH_M, ROTOR_WIND_REACH_M, away));
-	float puff = 0.76 + 0.24 * sin(away * 0.85 - rotor_wind_clock * 7.0
-		+ 2.0 * sin(from.x * 0.53 - from.y * 0.37 + rotor_wind_clock * 1.9));
+	float puff = 0.62 + 0.38 * sin(away * 1.25 - rotor_wind_clock * 8.0
+		+ 0.7 * sin(from.x * 0.53 - from.y * 0.37 + rotor_wind_clock * 1.9));
 	return from / max(away, 0.01) * (rotor_wind.w * near * ring * puff);
 }
 
@@ -46,7 +46,7 @@ float rotor_wind_flutter(vec3 point) {
 vec2 rotor_wind_lean(vec2 lean, vec2 wash, vec3 root) {
 	vec2 pushed = lean * (1.0 - length(wash)) + wash * 1.15
 		+ vec2(-wash.y, wash.x) * 0.22 * rotor_wind_flutter(root);
-	return pushed * min(1.3 / max(length(pushed), 0.001), 1.0);
+	return pushed * min(1.42 / max(length(pushed), 0.001), 1.0);
 }
 
 // How far the rotor pushes a point of a shrub, a hedge or a tree, by its sway weight: branch tips
@@ -54,8 +54,8 @@ vec2 rotor_wind_lean(vec2 lean, vec2 wash, vec3 root) {
 vec3 rotor_wind_push(vec3 point, float weight) {
 	vec2 wash = rotor_wind_at(point);
 	weight = max(weight, 0.0);
-	float give = 1.35 * weight / (weight + 0.45);
-	vec2 aside = wash + vec2(-wash.y, wash.x) * 0.4 * rotor_wind_flutter(point);
+	float give = 1.8 * weight / (weight + 0.45);
+	vec2 aside = wash + vec2(-wash.y, wash.x) * 0.6 * rotor_wind_flutter(point);
 	return vec3(aside.x, -0.3 * length(wash), aside.y) * give;
 }
 

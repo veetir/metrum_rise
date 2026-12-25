@@ -1649,9 +1649,10 @@ last, with its paints. It holds its height and hovers when the controls are let 
 - **The rotor's wind** is one shader input, the hub and how hard it blows (`rotor_wind.gdshaderinc`,
   set by `helicopter_body.gd`). It runs outward along the ground, strongest at a low hover and gone
   about 34 m up. Grass, reeds, sedge and floor plants lean from it, shrubs, hedges, flowers and the
-  branches of trees shake by their own sway weight, water takes outward ripples, and dry sand gives a
+  branches of trees shake by their own sway weight, water takes outward rings with a
+  little froth on their crests, and dry sand gives a
   little low dust (`rotor_dust.gd`). Measured on an M2 Pro, a low hover
-  costs 0.3 to 0.7 ms a frame; with no helicopter the shaders test one uniform, 0.1 to 0.2 ms.
+  costs 0.3 to 0.8 ms a frame; with no helicopter the shaders test one uniform, 0.1 to 0.2 ms.
 - **Solid things** are the car's, with roofs and treetops added. Hitting one is a bump that turns
   it away; nothing breaks.
 - **The model** is built by `tools/helicopter_model.py` in Blender, with nothing taken from elsewhere:

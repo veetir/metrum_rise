@@ -215,13 +215,15 @@ float water_exposure(vec2 world_xz) {
 
 // Slope of the ripples a helicopter's rotor drives outward (rotor_wind.gdshaderinc), and in `rough`
 // the slope deviation of those too fine for the pixel. The short waves' tile, carried outward from
-// two starts that take turns, so nothing stretches; and faint rings that run ahead of the puffs.
+// two starts that take turns, so nothing stretches; and rings that run outward, whose broken crests
+// carry a little `froth`, which shows pale on dark water from any side.
 // Finer than the wind's own short waves.
 const float ROTOR_TILE_M = 6.0;
-vec2 rotor_ripples(vec3 world, float footprint_m, out float rough) {
+vec2 rotor_ripples(vec3 world, float footprint_m, out float rough, out float froth) {
 	vec2 wash = rotor_wind_at(world);
 	float force = length(wash);
 	rough = 0.0;
+	froth = 0.0;
 	if (force <= 0.0) {
 		return vec2(0.0);
 	}
@@ -236,9 +238,11 @@ vec2 rotor_ripples(vec3 world, float footprint_m, out float rough) {
 	// Waves across the wash stand out; along it they lie down.
 	slope = way * dot(slope, way) * 1.25 + (slope - way * dot(slope, way)) * 0.55;
 	float away = length(world.xz - rotor_wind.xz) + 0.8 * dot(slope, way);
-	slope += way * 0.45 * sin(away * 4.6 - rotor_wind_clock * 9.0);
-	rough = force * mix(0.15, 0.07, keep);
-	return slope * 0.10 * force * keep;
+	float patchy = clamp(0.5 + 0.35 * slope.x + 0.35 * slope.y, 0.0, 1.0);
+	froth = force * (0.02 + 0.085 * smoothstep(-0.4, 1.0, sin(away * 2.5 - rotor_wind_clock * 9.0)) * patchy);
+	slope += way * (0.8 * sin(away * 2.5 - rotor_wind_clock * 9.0) + 0.5 * sin(away * 5.3 - rotor_wind_clock * 14.0));
+	rough = force * mix(0.24, 0.13, keep);
+	return slope * 0.17 * force * keep;
 }
 
 // Slope of the water at a point (dh/dx, dh/dz) for a slope deviation `sigma`; `unresolved` returns
@@ -825,9 +829,10 @@ void fragment() {
 		chop_variance += pocked * pocked * (1.0 - rings_keep);
 		ripple_variance += pocked * pocked;
 	}
+	float rotor_froth = 0.0;
 	if (rotor_wind.w > 0.0) {
 		float rotor_rough;
-		ripple_slope += rotor_ripples(var_world_pos, footprint_m, rotor_rough);
+		ripple_slope += rotor_ripples(var_world_pos, footprint_m, rotor_rough, rotor_froth);
 		chop_variance += rotor_rough * rotor_rough;
 		ripple_variance += rotor_rough * rotor_rough;
 	}
@@ -850,7 +855,7 @@ void fragment() {
 	float shore_foam = smoothstep(0.0, 0.02, edge_m)
 		* (1.0 - smoothstep(0.02, max(shore_foam_band_m, 0.021), edge_m))
 		* smoothstep(0.07, 0.2, sea_sigma);
-	float foam_amount = clamp(shore_foam * 0.30, 0.0, 0.34);
+	float foam_amount = clamp(shore_foam * 0.30 + rotor_froth, 0.0, 0.34);
 	// Light from the bed decays with the water it crosses; the colour ramp alone capped opacity
 	// below one, so tree shadows on the bed showed through even deep water.
 	float absorbed = 1.0 - exp(-thickness / max(mix(water_visibility_m, BEACH_VISIBILITY_M, beach), 0.01));
