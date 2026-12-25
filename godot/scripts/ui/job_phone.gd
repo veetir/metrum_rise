@@ -11,11 +11,13 @@ const ICONS := {
 	"taxi": preload("res://assets/ui/icons/agents.svg"),
 	"food": preload("res://assets/ui/icons/commercial.svg"),
 	"goods": preload("res://assets/ui/icons/industry.svg"),
+	"patient": preload("res://assets/ui/icons/healthcare.svg"),
 }
 const TINTS := {
 	"taxi": Color(0.93, 0.70, 0.13),
 	"food": Color(0.85, 0.35, 0.28),
 	"goods": Color(0.27, 0.52, 0.80),
+	"patient": Color(0.80, 0.18, 0.16),
 }
 
 signal accepted(offer: Dictionary)
@@ -38,6 +40,9 @@ const LIT := Color(1.0, 1.0, 1.0, 0.10)
 var is_open := false
 var is_on := true
 var offers: Array[Dictionary] = []
+## What the switch turns on and off, and what an empty list says.
+var work := "Taxi and deliveries"
+var when_empty := "Nothing nearby right now"
 
 var _at := 0
 var _peek_s := 0.0
@@ -157,9 +162,9 @@ func _draw() -> void:
 	for i in _rows():
 		_offer(_row_box(i), offers[i])
 	if is_on and offers.is_empty():
-		_text(Vector2(BEZEL + 20.0, LIST_TOP + 34.0), "Nothing nearby right now", 18, UIStyle.TEXT_DIM)
+		_text(Vector2(BEZEL + 20.0, LIST_TOP + 34.0), when_empty, 18, UIStyle.TEXT_DIM)
 	var row := _row_box(_rows())
-	_text(Vector2(row.position.x + 12.0, row.get_center().y + 7.0), "Taxi and deliveries", 19, UIStyle.TEXT_PRIMARY)
+	_text(Vector2(row.position.x + 12.0, row.get_center().y + 7.0), work, 19, UIStyle.TEXT_PRIMARY)
 	var knob := Rect2(row.end.x - 64.0, row.get_center().y - 15.0, 52.0, 30.0)
 	_panel(knob, UIStyle.HUD_ACCENT if is_on else Color(1.0, 1.0, 1.0, 0.22), 15)
 	draw_circle(Vector2(knob.end.x - 15.0 if is_on else knob.position.x + 15.0, knob.get_center().y), 11.5, Color.WHITE, true, -1.0, true)

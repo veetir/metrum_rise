@@ -161,25 +161,43 @@ impl SimulationNode {
             let count = found.len().min(per_zone);
             for k in 0..count {
                 let i = found[k * found.len() / count].1;
-                let Some(way) = way_in(&core, i) else {
-                    continue;
-                };
-                let kerb = way[0];
-                let Some(road) = nearest_road(&core.region_graph, kerb, PAVEMENT_REACH_M) else {
-                    continue;
-                };
-                let aside = Vector3::new(kerb.x - road.at.x, 0.0, kerb.z - road.at.z);
-                let aside = aside.try_normalized().unwrap_or(Vector3::ZERO);
-                places.push(&vdict! {
-                    "id": i as i64,
-                    "zone": name,
-                    "place": place_of(&core, &core.allocator.buildings[i]),
-                    "way": way,
-                    "stop": road.at + aside * (road.edge.width * 0.25),
-                });
+                if let Some(place) = place_by_road(&core, i, name) {
+                    places.push(&place);
+                }
             }
         }
         places.to_variant()
+    }
+
+    /// The hospital nearest `near`, as [`Self::get_delivery_places`] gives a place, with `zone`
+    /// `healthcare`; empty in a city without one that can be driven to. `O(buildings log buildings)`,
+    /// for when the player asks.
+    #[func]
+    pub fn get_nearest_hospital(&self, near: Vector3) -> Variant {
+        let Some(mut core) = self.try_lock_core() else {
+            return false.to_variant();
+        };
+        core.prepare_site_queries();
+        let near = Vector2::new(near.x, near.z);
+        let is_hospital = |b: &Building| {
+            let entry = core.allocator.registry.get(&b.asset_id);
+            let data = entry.and_then(|entry| entry.manifest.building.as_ref());
+            data.is_some_and(|data| data.service_class.as_deref() == Some("healthcare"))
+        };
+        let mut found: Vec<(f32, usize)> = core
+            .allocator
+            .buildings
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| !b.is_under_construction() && is_hospital(b))
+            .map(|(i, b)| (near.distance_to(Vector2::new(b.center_x, b.center_y)), i))
+            .collect();
+        found.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        found
+            .into_iter()
+            .find_map(|(_, i)| place_by_road(&core, i, "healthcare"))
+            .unwrap_or_default()
+            .to_variant()
     }
 
     /// The quickest drive from the road beside `from` to the road beside `to`: `points` in the
@@ -258,6 +276,22 @@ fn way_in(core: &SimCore, building: usize) -> Option<PackedVector3Array> {
             .map(|&at| Vector3::new(at.x, core.get_world_surface_height_internal(at), at.y))
             .collect(),
     )
+}
+
+// A place the player drives to: building `i` of `zone` with its way in and the lane beside it.
+fn place_by_road(core: &SimCore, i: usize, zone: &str) -> Option<VarDictionary> {
+    let way = way_in(core, i)?;
+    let kerb = way[0];
+    let road = nearest_road(&core.region_graph, kerb, PAVEMENT_REACH_M)?;
+    let aside = Vector3::new(kerb.x - road.at.x, 0.0, kerb.z - road.at.z);
+    let aside = aside.try_normalized().unwrap_or(Vector3::ZERO);
+    Some(vdict! {
+        "id": i as i64,
+        "zone": zone,
+        "place": place_of(core, &core.allocator.buildings[i]),
+        "way": way,
+        "stop": road.at + aside * (road.edge.width * 0.25),
+    })
 }
 
 fn place_of<'a>(core: &'a SimCore, building: &Building) -> &'a str {

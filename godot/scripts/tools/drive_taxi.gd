@@ -2,7 +2,8 @@
 
 ## Drive mode's jobs (docs/vehicles.md "Jobs"): someone at the kerb waves, the player stops in the
 ## light at the kerb beside them, drives them where they were walking to and is paid. The phone offers rides,
-## food and goods from further away, and turns all of it off.
+## food and goods from further away, and turns all of it off. In an ambulance it offers emergency
+## calls instead: someone ill at a door, to be driven to the nearest hospital.
 ##
 ## The people are real walkers. From the moment one waves they are drawn here instead of by the
 ## agents' renderer, while in the simulation they walk on as if nothing had happened.
@@ -80,12 +81,19 @@ const WOMEN: Array[String] = ["Aila", "Aino", "Anneli", "Eeva", "Elina", "Emilia
 	"Hilkka", "Iida", "Inkeri", "Irma", "Johanna", "Kaisa", "Katri", "Kerttu", "Laura", "Leena", "Lempi",
 	"Maija", "Marjatta", "Minna", "Oona", "Pirkko", "Ritva", "Saara", "Sanni", "Tuula", "Venla", "Vieno"]
 
+# What people call an ambulance for, and how many calls wait at a time.
+const AILMENTS: Array[String] = ["Chest pain", "High fever", "Broken arm", "Bad cut", "Dizzy spell",
+	"Allergic reaction", "Stomach pain", "Sauna burn", "Fell off a ladder", "Trouble breathing"]
+const CALLS := 3
+
 ## Someone who waves, rides or walks off.
 class Person:
 	var id := 0
 	var name := ""
 	var place := ""
 	var likes_drifts := false
+	# Too ill to wave.
+	var ill := false
 	# From the kerb at their destination to its door, and how far along it they are.
 	var way := PackedVector3Array()
 	var on_way := 0
@@ -113,6 +121,12 @@ var obstacles: RefCounted
 var _job := {}
 # Who gets a delivery: waits at their kerb and walks home with it.
 var _customer: Person
+# Who waits with someone ill, and waves for them.
+var _helper: Person
+var _ambulance := false
+# How long the call has waited, and how far the drive to it was.
+var _call_s := 0.0
+var _call_m := 0.0
 var _who := ""
 var _place := ""
 var _fare := FARE
@@ -174,6 +188,7 @@ func begin(hud: CanvasLayer) -> void:
 		_phone.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		_phone.accepted.connect(_take)
 		_phone.switched.connect(_switch)
+		_set_work()
 	_offers_s = INF
 	if _phone.is_on:
 		_start()
@@ -195,6 +210,33 @@ func _switch(on: bool) -> void:
 	else:
 		_stop_work()
 		_hud.show_total(0)
+
+
+## Whether the vehicle is an ambulance, which takes emergency calls and no other work.
+func serve(ambulance: bool) -> void:
+	if ambulance == _ambulance:
+		return
+	_ambulance = ambulance
+	if _phone != null:
+		_set_work()
+	if state == State.OFF:
+		return
+	if state != State.LOOKING:
+		if state == State.BOARDING:
+			state = State.RIDING
+		let_out()
+	for person in _waving:
+		_forget(person)
+		_hidden.erase(person.id)
+	_waving.clear()
+	_told = false
+
+
+func _set_work() -> void:
+	_phone.work = "Emergency calls" if _ambulance else "Taxi and deliveries"
+	_phone.when_empty = "Nothing nearby right now"
+	_phone.show_offers([] as Array[Dictionary])
+	_offers_s = INF
 
 
 func phone_open() -> bool:
@@ -245,13 +287,14 @@ func end() -> void:
 func _stop_work() -> void:
 	if state == State.OFF:
 		return
-	for person: Person in _waving + _leaving + [rider, _customer]:
+	for person: Person in _waving + _leaving + [rider, _customer, _helper]:
 		if person != null:
 			_forget(person)
 	_waving.clear()
 	_leaving.clear()
 	rider = null
 	_customer = null
+	_helper = null
 	_job = {}
 	_hidden.clear()
 	_told = false
@@ -268,6 +311,7 @@ func let_out() -> bool:
 			_forget(person)
 			_hidden.erase(person.id)
 		_waving.clear()
+		_send_helper_in()
 		_finish()
 		return true
 	if state != State.RIDING:
@@ -293,7 +337,7 @@ func advance(delta: float, car: Vector3, speed: float) -> void:
 		_make_offers()
 	var goal := Vector3.INF
 	var nearest: Person
-	if state == State.LOOKING:
+	if state == State.LOOKING and not _ambulance:
 		_look(delta)
 		for person in _waving:
 			if goal == Vector3.INF or car.distance_to(person.stop) < car.distance_to(goal):
@@ -333,10 +377,14 @@ func _process(delta: float) -> void:
 		return
 	for person in _waving:
 		_turn_to(person, _car)
-		person.wave = move_toward(person.wave, 1.0, delta * 3.0)
+		person.wave = 0.0 if person.ill else move_toward(person.wave, 1.0, delta * 3.0)
 		person.marker.position = person.at + Vector3.UP * (2.75 + 0.12 * sin(Time.get_ticks_msec() * 0.004))
 		person.marker.rotation.y += delta * 2.0
 		_draw(person)
+	if _helper != null:
+		_turn_to(_helper, _car)
+		_helper.wave = move_toward(_helper.wave, 1.0, delta * 3.0)
+		_draw(_helper)
 	if _customer != null and state == State.RIDING:
 		_turn_to(_customer, _car)
 		_customer.wave = 1.0 if _customer.at.distance_to(_car) < GREET_M else 0.0
@@ -495,6 +543,7 @@ func _accept(person: Person) -> void:
 	_told = false
 	person.marker.visible = false
 	person.bay.visible = false
+	_send_helper_in()
 	_fare = _job.get("fare", FARE)
 	_board_s = 0.0
 	state = State.BOARDING
@@ -509,6 +558,13 @@ func _board(delta: float) -> void:
 	_set_off(rider.name, rider.place, rider.way[0])
 
 
+# Whoever waited with someone ill goes back in.
+func _send_helper_in() -> void:
+	if _helper != null:
+		_leaving.append(_helper)
+		_helper = null
+
+
 # --- The phone's jobs ------------------------------------------------------------------------
 
 # Makes the phone's list anew when it is old, or was made somewhere else.
@@ -517,6 +573,9 @@ func _make_offers() -> void:
 		return
 	# Not under the player's eyes.
 	if _phone.is_open and _offers_s < INF and not _phone.offers.is_empty():
+		return
+	if _ambulance:
+		_make_calls()
 		return
 	var places: Variant = simulation_node.get_delivery_places(_car, OFFER_M, PLACES)
 	var callers: Variant = simulation_node.get_taxi_fares(_car, OFFER_M, OFFER_TRIP_M, LOOK_AT_MOST)
@@ -544,6 +603,63 @@ func _make_offers() -> void:
 	if _peek_due:
 		_peek_due = false
 		_phone.peek()
+
+
+# The emergency calls: someone ill at a door near here, and the hospital nearest to them.
+func _make_calls() -> void:
+	var places: Variant = simulation_node.get_delivery_places(_car, OFFER_M, PLACES)
+	var hospital: Variant = simulation_node.get_nearest_hospital(_car)
+	if places is bool or hospital is bool:
+		return
+	_offers_s = 0.0
+	_offers_at = _car
+	_phone.when_empty = "The city has no hospital" if hospital.is_empty() else "All is well right now"
+	var list: Array[Dictionary] = []
+	if not hospital.is_empty():
+		var ailments := AILMENTS.duplicate()
+		ailments.shuffle()
+		places.shuffle()
+		for from: Dictionary in places:
+			var ride: float = from["stop"].distance_to(hospital["stop"]) * 1.3
+			var there: float = from["stop"].distance_to(_car) * 1.3
+			if list.size() >= CALLS or ride < TRIP_M or there < TRIP_M:
+				continue
+			var id: int = from["id"]
+			var where := place_name(from["place"], "")
+			if from["zone"] == "residential":
+				where = name_of(id, id % 4) + "'s home"
+			list.append({"kind": "patient", "title": ailments[list.size()], "detail": where,
+				"way": distance_text(there), "fare": _job_fare(there + ride), "from": from["stop"],
+				"door": from, "to": hospital})
+	_phone.show_offers(list)
+	if _peek_due:
+		_peek_due = false
+		_phone.peek()
+
+
+# Someone ill and whoever called wait at the kerb of the offer's door.
+func _put_out_patient(offer: Dictionary) -> void:
+	var door: Dictionary = offer["door"]
+	var to: Dictionary = offer["to"]
+	var kerb: Vector3 = door["way"][0]
+	var aside := (kerb - (door["stop"] as Vector3)) * Vector3(1.0, 0.0, 1.0)
+	var along := Vector3(aside.z, 0.0, -aside.x).normalized()
+	var id: int = door["id"]
+	var patient := _make_person({"id": id, "type": id % 4, "way": to["way"], "stop": door["stop"],
+		"kerb": kerb, "place": to["place"], "home": ""}, _standing_row(id, kerb), kerb)
+	patient.ill = true
+	_waving.append(patient)
+	var beside := kerb - along * 0.9
+	_helper = _make_person({"id": id + 1, "type": (id + 1) % 4, "way": door["way"], "stop": door["stop"],
+		"place": "", "home": ""}, _standing_row(id + 1, beside), beside)
+	_helper.marker.visible = false
+	_helper.bay.visible = false
+
+
+# The drawn row of someone the simulation does not have, by their number.
+static func _standing_row(id: int, at: Vector3) -> PackedFloat32Array:
+	var look := fposmod(absf(hash(id)) / 1000.0, 1.0)
+	return PackedFloat32Array([1, 0, 0, at.x, 0, 1, 0, at.y, 0, 0, 1, at.z, 0, look, 0, 0])
 
 
 # Adds a delivery between two places far enough apart, if there is one not listed yet.
@@ -605,8 +721,13 @@ func _take(offer: Dictionary) -> void:
 		var row: PackedFloat32Array = fare["row"]
 		_waving.append(_make_person(fare, row, Vector3(row[3], row[7], row[11])))
 		_hidden.append(int(fare["id"]))
+	elif offer["kind"] == "patient":
+		_put_out_patient(offer)
 	_told = false
 	_goal = offer["from"]
+	_call_s = 0.0
+	_call_m = 0.0
+	_way_m = _car.distance_to(_goal) * 1.3
 	_ask_wait = 0.0
 	_clear_path()
 	state = State.FETCHING
@@ -615,12 +736,14 @@ func _take(offer: Dictionary) -> void:
 # On the way to where the job starts; the place to stop.
 func _fetch(delta: float) -> Vector3:
 	var left := _follow(delta)
+	if _job["kind"] == "patient":
+		_call_s += delta
 	_hud.show_ride("Pick up", _job["title"], left)
 	return _path[-1] if _path.size() > 1 else _goal
 
 
 func _load_up() -> void:
-	if _job.has("caller"):
+	if _job.has("caller") or _job["kind"] == "patient":
 		_accept(_waving[0])
 		return
 	_fare = _job["fare"]
@@ -628,10 +751,8 @@ func _load_up() -> void:
 	if _job["kind"] == "food":
 		var type: int = to["id"] % 4
 		var at: Vector3 = to["way"][0]
-		var look := fposmod(absf(hash(to["id"])) / 1000.0, 1.0)
-		var row := PackedFloat32Array([1, 0, 0, at.x, 0, 1, 0, at.y, 0, 0, 1, at.z, 0, look, 0, 0])
 		_customer = _make_person({"id": to["id"], "type": type, "way": to["way"], "stop": to["stop"],
-			"place": "", "home": ""}, row, at)
+			"place": "", "home": ""}, _standing_row(to["id"], at), at)
 		_customer.marker.visible = false
 		_customer.bay.visible = false
 	_set_off(_job["title"], _job["place"], to["way"][0])
@@ -643,11 +764,13 @@ func _set_off(who: String, place: String, goal: Vector3) -> void:
 	_place = place
 	_goal = goal
 	_play("pickup")
-	_ride_s = 0.0
+	# With someone ill the drive to them counts too.
+	_ride_s = _call_s
+	_call_m = _way_m if _job.get("kind", "") == "patient" else 0.0
 	_ask_wait = 0.0
 	_drift_points = 0
 	_drift_tip = 0
-	_way_m = _car.distance_to(_goal) * 1.3
+	_way_m = _call_m + _car.distance_to(_goal) * 1.3
 	_clear_path()
 	state = State.RIDING
 
@@ -675,7 +798,7 @@ func _follow(delta: float) -> float:
 			var first := _path.is_empty()
 			_lay_path(way["points"], way.get("to_kerb_m", 0.0))
 			if first:
-				_way_m = _along[-1]
+				_way_m = _call_m + _along[-1]
 	return left
 
 
@@ -763,6 +886,8 @@ func _drop() -> void:
 # Free for the next job.
 func _finish() -> void:
 	_job = {}
+	_call_s = 0.0
+	_call_m = 0.0
 	_clear_path()
 	_hud.show_ride("", "")
 	_look_wait = 2.0
