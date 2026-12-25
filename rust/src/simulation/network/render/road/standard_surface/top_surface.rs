@@ -20,12 +20,12 @@
 use super::super::{
     MeshLayer, NetworkMeshData, NetworkMeshOwner, cosmetic_road_age, curb_color, footpath_color,
     push_triangle, push_triangle_preserving_winding_with_exact_normal, render_point, road_color,
-    road_space_color, shoulder_color, sidewalk_color,
+    road_space_color, shoulder_color, sidewalk_color, split_color,
 };
 use super::coverage::CompiledSurfaceCoverage;
 use super::geometry::{emit_abutment_faces, emit_chain_strips, emit_lining, triangle_is_too_small};
 use super::shoulder::ShoulderSlope;
-use crate::simulation::network::graph::{Edge, MedianStyle, RegionGraph, RoadMedian};
+use crate::simulation::network::graph::{CycleHalf, Edge, MedianStyle, RegionGraph, RoadMedian};
 use crate::simulation::network::roadbed::{BandKind, PieceMesh, RoadbedSystem, StripKind};
 use crate::simulation::network::types::TransitType;
 use godot::prelude::{Color, Vector2};
@@ -66,6 +66,25 @@ enum Uvs {
     // `start_m` shifts the station, so that the damage the shader lays out along it falls in other
     // places on every road; whole metres, exact beside any station.
     RoadSpace { centre_m: f32, start_m: f32 },
+    // The road space of a split path (`ROAD-150`): metres along and into the cycling half from
+    // the line beside it, so the shader draws every split path in one frame, riders keeping
+    // right. Where cycling lies to the left both axes turn round, which keeps the handedness.
+    Split(CycleHalf),
+}
+
+// Emits a car road's sidewalks when one is split between walking and cycling: a split side in
+// its cycling half's road space, the other as every sidewalk. `O(triangles)`.
+fn emit_split_sidewalks(mesh: &mut NetworkMeshData, piece: &PieceMesh, edge: &Edge) {
+    let halves = [false, true].map(|positive| edge.cycle_half(positive));
+    for &triangle in piece.band_triangles(BandKind::Sidewalk) {
+        // A sidewalk lies wholly on one side of the centreline.
+        let positive = piece.road_space()[triangle[0] as usize][1] > 0.0;
+        let (uvs, color) = halves[usize::from(positive)]
+            .map_or((Uvs::World, sidewalk_color()), |half| {
+                (Uvs::Split(half), split_color(sidewalk_color(), half))
+            });
+        emit_triangle(mesh, piece, triangle, MeshLayer::Sidewalk, uvs, color);
+    }
 }
 
 pub(in crate::simulation::network::render::road) fn emit_piece_surfaces(
@@ -87,7 +106,18 @@ pub(in crate::simulation::network::render::road) fn emit_piece_surfaces(
         let gravel = is_gravel(piece, edge.roundabout.is_some());
         emit_kerbs(mesh, piece, slope.as_ref(), gravel);
         for kind in NON_ROAD_KINDS {
-            let (uvs, color) = if kind == BandKind::Footpath {
+            if kind == BandKind::Sidewalk && edge.sidewalk_widths.cycling().any() {
+                emit_split_sidewalks(mesh, piece, edge);
+                continue;
+            }
+            let (uvs, color) = if kind == BandKind::Footpath
+                && let Some(half) = edge.cycle_half(true)
+            {
+                (
+                    Uvs::Split(half),
+                    split_color(footpath_color(Some(edge)), half),
+                )
+            } else if kind == BandKind::Footpath {
                 (
                     Uvs::RoadSpace {
                         centre_m: 0.0,
@@ -194,17 +224,32 @@ fn emit_band(
     uvs: Uvs,
     color: Color,
 ) {
-    for triangle in piece.band_triangles(kind) {
-        let vertices = triangle.map(|vertex| piece.positions()[vertex as usize]);
-        let uvs = match uvs {
-            Uvs::World => vertices.map(|vertex| Vector2::new(vertex.x as f32, vertex.z as f32)),
-            Uvs::RoadSpace { centre_m, start_m } => triangle.map(|vertex| {
-                let [s_m, lateral_m] = piece.road_space()[vertex as usize];
-                Vector2::new(s_m + start_m, lateral_m - centre_m)
-            }),
-        };
-        push_triangle(mesh, layer, vertices, uvs, color);
+    for &triangle in piece.band_triangles(kind) {
+        emit_triangle(mesh, piece, triangle, layer, uvs, color);
     }
+}
+
+fn emit_triangle(
+    mesh: &mut NetworkMeshData,
+    piece: &PieceMesh,
+    triangle: [u32; 3],
+    layer: MeshLayer,
+    uvs: Uvs,
+    color: Color,
+) {
+    let vertices = triangle.map(|vertex| piece.positions()[vertex as usize]);
+    let uvs = match uvs {
+        Uvs::World => vertices.map(|vertex| Vector2::new(vertex.x as f32, vertex.z as f32)),
+        Uvs::RoadSpace { centre_m, start_m } => triangle.map(|vertex| {
+            let [s_m, lateral_m] = piece.road_space()[vertex as usize];
+            Vector2::new(s_m + start_m, lateral_m - centre_m)
+        }),
+        Uvs::Split(half) => triangle.map(|vertex| {
+            let [s_m, lateral_m] = piece.road_space()[vertex as usize];
+            Vector2::new(s_m, lateral_m - half.line_m) * half.towards
+        }),
+    };
+    push_triangle(mesh, layer, vertices, uvs, color);
 }
 
 // The kerbs' tops and faces, and the shoulders in their place on a side without a sidewalk.
@@ -504,6 +549,49 @@ mod tests {
                 .iter()
                 .any(|colour| colour.g == 1.0 && colour.r > 0.0)
         );
+    }
+
+    // `ROAD-150`: a split sidewalk passes metres from the line between its halves, the cycling
+    // half's to 1.85 m at the kerb and the walking half's negative; the other side stays plain.
+    #[test]
+    fn a_split_sidewalk_passes_its_cycling_half() {
+        use crate::simulation::network::graph::{SidewalkSides, SidewalkWidths};
+        let mut graph = crate::simulation::network::roadbed::fixtures::t_junction(false);
+        for id in 0..graph.edge_count() {
+            graph.edge_mut(id).sidewalk_widths = SidewalkWidths::new(2.0, 4.0)
+                .unwrap()
+                .with_cycling(SidewalkSides::RIGHT);
+        }
+        crate::simulation::network::roadbed::fixtures::finalize(&mut graph);
+        let mut roadbed = RoadbedSystem::new_with_chunk_grid(512.0, -256.0, -256.0);
+        roadbed.compile_dirty(&graph);
+        let targets: BTreeSet<SurfaceChunkKey> = roadbed.occupied_chunks().collect();
+        let chunks = RoadRenderer.generate_mesh_chunks_with_surface(
+            &graph,
+            &mut LaneSystem::new(),
+            &TerrainSystem::new(4, 4),
+            &crate::simulation::terrain::graded::NoSites,
+            &roadbed,
+            &targets,
+            None,
+            &Default::default(),
+        );
+        let (mut low, mut high, mut plain) = (f32::MAX, f32::MIN, 0);
+        for mesh in chunks.values() {
+            for (uv, colour) in mesh.sidewalk_uvs.iter().zip(&mesh.sidewalk_colors) {
+                if colour.b > 0.5 {
+                    assert_eq!((colour.b * 255.0).round(), 128.0 + 19.0);
+                    (low, high) = (low.min(uv.y), high.max(uv.y));
+                } else {
+                    plain += 1;
+                }
+            }
+        }
+        assert!(
+            (low + 2.0).abs() < 1e-3 && (high - 1.85).abs() < 1e-3,
+            "{low}..{high}"
+        );
+        assert!(plain > 0);
     }
 
     // `ROAD-95`: the road shader draws `fwd + bkw` lanes centred on road-space lateral 0, so a

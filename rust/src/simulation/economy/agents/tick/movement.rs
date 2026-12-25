@@ -16,6 +16,7 @@ use super::slices::MovementSlices;
 use crate::simulation::buildings::allocator::BuildingAllocator;
 use crate::simulation::core::time::TimeSystem;
 use crate::simulation::economy::agents::LaneEntry;
+use crate::simulation::economy::agents::cycling::METRES_PER_CRANK_TURN;
 use crate::simulation::economy::agents::data::AgentSystem;
 use crate::simulation::economy::agents::walker_gait::{walker_is_child, walker_size};
 use crate::simulation::economy::definitions::{
@@ -184,7 +185,13 @@ impl AgentSystem {
                 // Each walker's stride scales with its drawn size (`walker_gait`).
                 let child = walker_is_child(*slices.age_group.get(i), *slices.household_id.get(i));
                 let stride = walker_size(*slices.schedule_seed.get(i), child);
-                let phase_delta = walk_phase_advance(distance_m, stride);
+                let phase_delta = if *slices.cycling.get(i) {
+                    // The cranks turn with the wheels, sized as the rider is.
+                    (distance_m / METRES_PER_CRANK_TURN).min(WALK_PHASE_MAX_ADVANCE_PER_TICK)
+                        / stride
+                } else {
+                    walk_phase_advance(distance_m, stride)
+                };
                 if phase_delta > 0.0 {
                     let phase = *s_walk_phase.get(i);
                     *s_walk_phase.get_mut(i) = (phase + phase_delta) % 1.0;
