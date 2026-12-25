@@ -1673,7 +1673,12 @@ last, with its paints. It holds its height and hovers when the controls are let 
 
 `building.transit.helipad`, in the bundled pack `aviation`, under Services > Transit. A lot of 3 × 3
 cells by a street, with a round deck of 18 m, its H, 16 green edge lights and a windsock. It is flat
-and clear, so Tools > Fly and landing work on it as on other level ground; nothing else happens there yet.
+and clear, so Tools > Fly and landing work on it as on other level ground. Within 150 m of a hospital
+it takes the patients of [medical flights](#medical-flights).
+
+A building states where a helicopter touches down with an anchor of type `helipad`: `position` is the
+deck's middle at its height, and `forward` with `length_m` leads from there to the door people leave
+it by.
 
 `tools/helipad_models.py` builds its models in Blender. The deck, markings and lights are one part,
 0.1 m thick, so a building can carry the same `helipad_deck.glb` on its roof as a mesh part at the roof's
@@ -1688,10 +1693,6 @@ under the deck keeps the grass off it.
   simulation's transit, not to this mode.
 - *Deliveries by helicopter:* jobs of the phone (`drive_taxi.gd`) whose ends are helipads or level
   ground near industry, and loading while the rotor idles.
-- *Medical flights:* a hospital with the deck on its roof, a patient at a place, a search for level ground
-  near it (`has_room`, `find_room`), and crew who walk to the patient and back with a stretcher
-  (`walker_body.gd` can be steered and paced by the game; it has no carrying pose, and finds no way
-  round obstacles). The model has a sliding door, but it does not open yet, and a stretcher part.
 
 ### Close-up of the driven vehicle
 
@@ -1716,8 +1717,9 @@ and after dark each throws blue light on what is around it. The jobs phone offer
 `building.healthcare.sairaala_ela`, in the bundled pack `healthcare`, under Services > Healthcare. A lot
 of 9 × 6 cells by a street: a brick base of two floors, a ward block of four, 26 parking places, a
 covered ambulance bay on the right with its own way in and out, and a helicopter deck of 22 m on the
-roof, 27 m up. The deck is part of the model, and the helicopter lands on it as on any flat roof. The hospital
-costs and does nothing yet.
+roof, 27 m up. The deck is part of the model, and the helicopter lands on it as on any flat roof; its
+`helipad` anchor makes it the end of [medical flights](#medical-flights). The hospital costs and does
+nothing else yet.
 
 ### Jobs
 
@@ -1766,6 +1768,32 @@ hospital is far from its homes pays its driver less. Without a hospital the phon
 another vehicle ends the call. The ill are made up from the buildings standing; nobody in the
 simulation falls ill.
 
+#### Medical flights
+
+The helicopter's phone lists emergency calls too, in any paint. The pilot stays aboard: whoever is ill
+and whoever called walk to the machine, and it takes them to the hospital's helipad.
+
+- **From the roof.** Tools > Fly lights the pad of the nearest hospital, and a click on that hospital
+  starts there, in the medical paint. A click elsewhere starts there as before.
+- **Which calls.** `medical_flight.gd` weighs up to 12 places within 3 km: the farther from the hospital,
+  and the longer the road against the straight line, the sooner it is asked. A place is offered only
+  when the helicopter has room to stand (`has_room`) off the road within 36 m of its kerb, and
+  someone can walk from the kerb to there. It reads the city a little each frame, so calls come in one by one
+  over a few seconds. The phone says why there are none: no hospital, no helipad, or no open ground.
+- **The mark** (`sky_mark.gd`): a circle of light on the ground, a column of light that shows over the
+  roofs, and a turning stone that keeps its size from far off; yellow over whoever is ill, and in the
+  colour of the finish line, with its checks, on the pad. The card at the top has an arrow beside the distance.
+- **Boarding.** Once the machine has stood within 40 m of them for half a second, they look for a
+  way (`foot_way.gd`: a search over squares of 0.7 m that tests the car's obstacles, water and
+  steps), walk round to the nearer side door and climb in. Nobody passes through a hedge, fence or
+  wall, or under the tail. If there is no way, one line says so and they stay. If the machine lifts
+  off, they wait where they are.
+- **The end.** Standing on a pad of that hospital pays, as the ambulance does. They climb out and
+  walk to the roof's door.
+- **The time** for three times the pay is 30 s and one more for every 28 m of the straight way there
+  and back; twice the pay lasts 1.6 times as long. It runs from the moment the call is taken, the walk
+  included, so landing close is worth it. A clean flight of 1.7 km takes 67 of its 91 s.
+
 #### Drifts
 
 `drift_meter.gd` counts points while the car slides at more than 6 m/s: more for speed and angle.
@@ -1783,7 +1811,7 @@ Only the taxi's tips use the points; the screen does not show them.
 | Look back | press the right stick | none |
 | Indicators | pad left and right | Q and E |
 | Camera distance | pad up and down | wheel |
-| Jobs phone | left shoulder button | Tab |
+| Jobs phone | left shoulder button; in the helicopter a tap, as holding it slides | Tab |
 | Give the job up, let the passenger out | right button | F |
 | Leave | Start | Esc |
 

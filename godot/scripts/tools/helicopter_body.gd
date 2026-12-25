@@ -169,14 +169,19 @@ func seat_pilot(seated: bool) -> void:
 
 ## Whether it can be put at `where` with room round it.
 func has_room(where: Vector3) -> bool:
-	var was := at
+	var was := [at, _floor, _roof, _slope, _can_land, _why_not]
 	at = where
 	_feel()
 	var ground := _floor
 	var fits := _can_land and absf(ground - where.y) < 1.5
 	at.y = ground + 0.1
 	fits = fits and _contacts(at).is_empty()
-	at = was
+	at = was[0]
+	_floor = was[1]
+	_roof = was[2]
+	_slope = was[3]
+	_can_land = was[4]
+	_why_not = was[5]
 	return fits
 
 

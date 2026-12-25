@@ -180,6 +180,18 @@ func follow(at: Vector2, velocity: Vector2, near_ground := true) -> void:
 					return
 
 
+## Reads one more square within `reach` of `at`; true once none is left.
+func read_round(at: Vector2, reach: float) -> bool:
+	var low := _key(at - Vector2.ONE * reach)
+	var high := _key(at + Vector2.ONE * reach)
+	for x in range(low.x, high.x + 1):
+		for z in range(low.y, high.y + 1):
+			if not _cells.has(Vector2i(x, z)):
+				_read(Vector2i(x, z))
+				return false
+	return true
+
+
 ## The first shape a circle at `at` (height `y`) overlaps: `{shape, normal, depth}`, or empty.
 func hit(at: Vector2, radius: float, y: float) -> Dictionary:
 	var walls: PackedVector3Array = _walls.get(Vector2i((at / WALL_CELL_M).floor()), PackedVector3Array())

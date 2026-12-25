@@ -3,7 +3,9 @@
 ## Drive mode's jobs (docs/vehicles.md "Jobs"): someone at the kerb waves, the player stops in the
 ## light at the kerb beside them, drives them where they were walking to and is paid. The phone offers rides,
 ## food and goods from further away, and turns all of it off. In an ambulance it offers emergency
-## calls instead: someone ill at a door, to be driven to the nearest hospital.
+## calls instead: someone ill at a door, to be driven to the nearest hospital. The helicopter takes
+## those calls too (docs/vehicles.md "Medical flights"): it lands near the door, they walk to it, and
+## it flies them to the hospital's helipad.
 ##
 ## The people are real walkers. From the moment one waves they are drawn here instead of by the
 ## agents' renderer, while in the simulation they walk on as if nothing had happened.
@@ -13,13 +15,19 @@ const TaxiBay := preload("res://scripts/shaders/taxi_bay.gdshader")
 const TaxiMark := preload("res://scripts/shaders/taxi_mark.gdshader")
 const TaxiHud := preload("res://scripts/ui/taxi_hud.gd")
 const JobPhone := preload("res://scripts/ui/job_phone.gd")
+const MedicalFlight := preload("res://scripts/tools/medical_flight.gd")
+const FootWay := preload("res://scripts/tools/foot_way.gd")
 const GameSettings := preload("res://scripts/core/game_settings.gd")
 const UIStyle := preload("res://scripts/ui/ui_style.gd")
 
 ## A job was done and paid.
 signal paid
+## One plain line for the player.
+signal told(line: String)
 
 enum State { OFF, LOOKING, FETCHING, BOARDING, RIDING }
+## What the vehicle takes: fares and deliveries, or emergency calls by road or by air.
+enum Work { TAXI, AMBULANCE, HELICOPTER }
 
 # People are looked for this often and this near, with a trip at least this long.
 const LOOK_S := 0.5
@@ -85,6 +93,20 @@ const WOMEN: Array[String] = ["Aila", "Aino", "Anneli", "Eeva", "Elina", "Emilia
 const AILMENTS: Array[String] = ["Chest pain", "High fever", "Broken arm", "Bad cut", "Dizzy spell",
 	"Allergic reaction", "Stomach pain", "Sauna burn", "Fell off a ladder", "Trouble breathing"]
 const CALLS := 3
+# The helicopter's calls: from this far, made anew after so far.
+const AIR_OFFER_M := 3000.0
+const AIR_OFFER_MOVED_M := 1500.0
+# Landed and settled for this long; and this near the middle of a helipad.
+const LANDED_S := 0.5
+const PAD_M := 8.0
+const AIR_WALK_MPS := 2.6
+const BESIDE_M := 0.9
+# A call by air pays three times within a good flight's time, and twice within so many times it: two
+# starts and landings with the walk between them, and the way at this pace.
+const AIR_START_S := 30.0
+const AIR_PACE_MPS := 28.0
+const AIR_TIMES: Array[float] = [1.0, 1.6]
+const PATIENT_RING_M := 2.6
 
 ## Someone who waves, rides or walks off.
 class Person:
@@ -123,7 +145,7 @@ var _job := {}
 var _customer: Person
 # Who waits with someone ill, and waves for them.
 var _helper: Person
-var _ambulance := false
+var _work := Work.TAXI
 # How long the call has waited, and how far the drive to it was.
 var _call_s := 0.0
 var _call_m := 0.0
@@ -132,6 +154,7 @@ var _place := ""
 var _fare := FARE
 var _goal := Vector3.ZERO
 var _phone: JobPhone
+var _ailments: Array[String] = []
 var _offers_at := Vector3.INF
 var _offers_s := INF
 var _peek_due := false
@@ -155,6 +178,15 @@ var _heading := Vector3.FORWARD
 var _path := PackedVector3Array()
 var _along := PackedFloat32Array()
 var _near := 0
+# The helicopter's side of a call; the way someone looks for on foot, and those who wait for it.
+var _flight: MedicalFlight
+var _foot_way: FootWay
+var _walkers: Array[Person] = []
+var _no_way := false
+var _hospital := {}
+# The helipads that serve the hospital: each its middle and its door; and the door landed at.
+var _pads := PackedVector3Array()
+var _pad_door := Vector3.INF
 var _path_mesh: MeshInstance3D
 var _goal_bay: MeshInstance3D
 var _hud: TaxiHud
@@ -172,6 +204,8 @@ func _ready() -> void:
 	_goal_bay = _make_bay(UIStyle.HUD_ACCENT)
 	_goal_bay.material_override.set_shader_parameter("finish", true)
 	_goal_bay.visible = false
+	_flight = MedicalFlight.new()
+	add_child(_flight)
 
 
 ## Opens for business; `hud` is the layer its figures are shown on.
@@ -212,19 +246,21 @@ func _switch(on: bool) -> void:
 		_hud.show_total(0)
 
 
-## Whether the vehicle is an ambulance, which takes emergency calls and no other work.
-func serve(ambulance: bool) -> void:
-	if ambulance == _ambulance:
+## What the vehicle takes from here on. A job of the other kind ends.
+func serve(work: Work) -> void:
+	if work == _work:
 		return
-	_ambulance = ambulance
+	var was := _work
+	if state not in [State.OFF, State.LOOKING]:
+		if state == State.BOARDING and was != Work.HELICOPTER:
+			state = State.RIDING
+		let_out()
+	_work = work
+	_flight.stop_looking()
 	if _phone != null:
 		_set_work()
 	if state == State.OFF:
 		return
-	if state != State.LOOKING:
-		if state == State.BOARDING:
-			state = State.RIDING
-		let_out()
 	for person in _waving:
 		_forget(person)
 		_hidden.erase(person.id)
@@ -233,7 +269,7 @@ func serve(ambulance: bool) -> void:
 
 
 func _set_work() -> void:
-	_phone.work = "Emergency calls" if _ambulance else "Taxi and deliveries"
+	_phone.work = "Taxi and deliveries" if _work == Work.TAXI else "Emergency calls"
 	_phone.when_empty = "Nothing nearby right now"
 	_phone.show_offers([] as Array[Dictionary])
 	_offers_s = INF
@@ -287,11 +323,15 @@ func end() -> void:
 func _stop_work() -> void:
 	if state == State.OFF:
 		return
-	for person: Person in _waving + _leaving + [rider, _customer, _helper]:
+	for person: Person in _waving + _leaving + _walkers + [rider, _customer, _helper]:
 		if person != null:
 			_forget(person)
 	_waving.clear()
 	_leaving.clear()
+	_walkers.clear()
+	_foot_way = null
+	_flight.stop_looking()
+	_flight.mark.visible = false
 	rider = null
 	_customer = null
 	_helper = null
@@ -306,6 +346,8 @@ func _stop_work() -> void:
 
 ## The job ends here, unpaid, and a passenger gets out. Whether there was one.
 func let_out() -> bool:
+	if state == State.BOARDING and _work == Work.HELICOPTER:
+		_wait_again()
 	if state == State.FETCHING:
 		for person in _waving:
 			_forget(person)
@@ -316,6 +358,10 @@ func let_out() -> bool:
 		return true
 	if state != State.RIDING:
 		return false
+	if _work == Work.HELICOPTER:
+		_get_down(Vector3.INF)
+		_finish()
+		return true
 	if rider != null:
 		rider.way = PackedVector3Array()
 	if _customer != null:
@@ -337,7 +383,7 @@ func advance(delta: float, car: Vector3, speed: float) -> void:
 		_make_offers()
 	var goal := Vector3.INF
 	var nearest: Person
-	if state == State.LOOKING and not _ambulance:
+	if state == State.LOOKING and _work == Work.TAXI:
 		_look(delta)
 		for person in _waving:
 			if goal == Vector3.INF or car.distance_to(person.stop) < car.distance_to(goal):
@@ -381,7 +427,8 @@ func _process(delta: float) -> void:
 		person.marker.position = person.at + Vector3.UP * (2.75 + 0.12 * sin(Time.get_ticks_msec() * 0.004))
 		person.marker.rotation.y += delta * 2.0
 		_draw(person)
-	if _helper != null:
+	_find_way_in()
+	if _helper != null and state == State.FETCHING:
 		_turn_to(_helper, _car)
 		_helper.wave = move_toward(_helper.wave, 1.0, delta * 3.0)
 		_draw(_helper)
@@ -569,12 +616,13 @@ func _send_helper_in() -> void:
 
 # Makes the phone's list anew when it is old, or was made somewhere else.
 func _make_offers() -> void:
-	if _offers_s < OFFER_AGE_S and _car.distance_to(_offers_at) < OFFER_MOVED_M:
+	var moved_m := AIR_OFFER_MOVED_M if _work == Work.HELICOPTER else OFFER_MOVED_M
+	if _offers_s < OFFER_AGE_S and _car.distance_to(_offers_at) < moved_m:
 		return
 	# Not under the player's eyes.
 	if _phone.is_open and _offers_s < INF and not _phone.offers.is_empty():
 		return
-	if _ambulance:
+	if _work != Work.TAXI:
 		_make_calls()
 		return
 	var places: Variant = simulation_node.get_delivery_places(_car, OFFER_M, PLACES)
@@ -607,7 +655,8 @@ func _make_offers() -> void:
 
 # The emergency calls: someone ill at a door near here, and the hospital nearest to them.
 func _make_calls() -> void:
-	var places: Variant = simulation_node.get_delivery_places(_car, OFFER_M, PLACES)
+	var by_air := _work == Work.HELICOPTER
+	var places: Variant = simulation_node.get_delivery_places(_car, AIR_OFFER_M if by_air else OFFER_M, PLACES)
 	var hospital: Variant = simulation_node.get_nearest_hospital(_car)
 	if places is bool or hospital is bool:
 		return
@@ -616,25 +665,34 @@ func _make_calls() -> void:
 	_phone.when_empty = "The city has no hospital" if hospital.is_empty() else "All is well right now"
 	var list: Array[Dictionary] = []
 	if not hospital.is_empty():
-		var ailments := AILMENTS.duplicate()
-		ailments.shuffle()
+		_ailments = AILMENTS.duplicate()
+		_ailments.shuffle()
 		places.shuffle()
-		for from: Dictionary in places:
-			var ride: float = from["stop"].distance_to(hospital["stop"]) * 1.3
-			var there: float = from["stop"].distance_to(_car) * 1.3
-			if list.size() >= CALLS or ride < TRIP_M or there < TRIP_M:
-				continue
-			var id: int = from["id"]
-			var where := place_name(from["place"], "")
-			if from["zone"] == "residential":
-				where = name_of(id, id % 4) + "'s home"
-			list.append({"kind": "patient", "title": ailments[list.size()], "detail": where,
-				"way": distance_text(there), "fare": _job_fare(there + ride), "from": from["stop"],
-				"door": from, "to": hospital})
+		places = places.filter(func(from: Dictionary) -> bool:
+			return minf(from["stop"].distance_to(hospital["stop"]), from["stop"].distance_to(_car)) * 1.3 >= TRIP_M)
+		if by_air:
+			_phone.show_offers(list)
+			_look_from_above(places, hospital)
+			return
+		for from: Dictionary in places.slice(0, CALLS):
+			list.append(_call_from(from, hospital, 1.3))
 	_phone.show_offers(list)
 	if _peek_due:
 		_peek_due = false
 		_phone.peek()
+
+
+# The offer of a call from `from`, its way `detour` times the straight one.
+func _call_from(from: Dictionary, hospital: Dictionary, detour: float) -> Dictionary:
+	var ride: float = from["stop"].distance_to(hospital["stop"]) * detour
+	var there: float = from["stop"].distance_to(_car) * detour
+	var id: int = from["id"]
+	var where := place_name(from["place"], "")
+	if from["zone"] == "residential":
+		where = name_of(id, id % 4) + "'s home"
+	return {"kind": "patient", "title": _ailments.pop_back(), "detail": where,
+		"way": distance_text(there), "fare": _job_fare(there + ride), "from": from["stop"],
+		"door": from, "to": hospital}
 
 
 # Someone ill and whoever called wait at the kerb of the offer's door.
@@ -723,6 +781,9 @@ func _take(offer: Dictionary) -> void:
 		_hidden.append(int(fare["id"]))
 	elif offer["kind"] == "patient":
 		_put_out_patient(offer)
+		if _work == Work.HELICOPTER:
+			_call_out(offer)
+			return
 	_told = false
 	_goal = offer["from"]
 	_call_s = 0.0
@@ -804,6 +865,8 @@ func _follow(delta: float) -> float:
 
 # The second of the ride at which the multiplier drops for the `step`th time.
 func _drop_s(step: int) -> float:
+	if _work == Work.HELICOPTER:
+		return (AIR_START_S + _way_m / AIR_PACE_MPS) * AIR_TIMES[step]
 	return START_S + _way_m / (top_speed_mps * PACE_SHARES[step])
 
 
@@ -865,6 +928,10 @@ static func place_name(place: String, home: String) -> String:
 
 
 func _drop() -> void:
+	if _work == Work.HELICOPTER:
+		_get_down(_pad_door)
+		_finish()
+		return
 	if rider != null:
 		var out := Vector3.ZERO
 		if rider.way.is_empty():
@@ -894,7 +961,210 @@ func _finish() -> void:
 	_peek_due = true
 	_offers_s = INF
 	_told = false
+	_flight.mark.visible = false
 	state = State.LOOKING
+
+
+# --- By air ----------------------------------------------------------------------------------
+
+## One step of the jobs from the helicopter, a HelicopterBody.
+func advance_flight(delta: float, machine: Node3D) -> void:
+	if state == State.OFF:
+		return
+	_flight.machine = machine
+	_flight.simulation_node = simulation_node
+	_flight.obstacles = obstacles
+	_car = machine.at
+	_offers_s += delta
+	match state:
+		State.LOOKING:
+			_make_offers()
+			_add_call()
+		State.FETCHING:
+			_fly_there(delta, machine)
+		State.BOARDING:
+			_walk_aboard(delta, machine)
+		State.RIDING:
+			_fly_back(delta, machine)
+
+
+# Starts to look for calls that can be flown to; each is added to the phone as it is found.
+func _look_from_above(places: Array, hospital: Dictionary) -> void:
+	if (hospital["pads"] as PackedVector3Array).is_empty():
+		_phone.when_empty = "The hospital has no helipad"
+		return
+	_phone.when_empty = "Listening for calls"
+	_hospital = hospital
+	_flight.look_for_calls(places, hospital)
+
+
+func _add_call() -> void:
+	if not _flight.is_looking():
+		return
+	var found := _flight.look()
+	if not found.is_empty():
+		_phone.show_offers(_phone.offers + ([_call_from(found, _hospital, 1.0)] as Array[Dictionary]))
+		if _phone.offers.size() >= CALLS:
+			_flight.stop_looking()
+		if _peek_due:
+			_peek_due = false
+			_phone.peek()
+	if not _flight.is_looking() and _phone.offers.is_empty():
+		_phone.when_empty = "No open ground near anyone ill"
+		_phone.queue_redraw()
+
+
+# The call is taken: the mark goes up over whoever is ill, and the time runs for the whole way.
+func _call_out(offer: Dictionary) -> void:
+	_flight.stop_looking()
+	_told = false
+	var patient := _waving[0]
+	patient.marker.visible = false
+	patient.bay.visible = false
+	_fare = offer["fare"]
+	_pads = offer["to"]["pads"]
+	_goal = patient.at
+	_ride_s = 0.0
+	_stopped_s = 0.0
+	_no_way = false
+	_way_m = _car.distance_to(_goal) + _goal.distance_to(_pads[0])
+	_drift_tip = 0
+	_clear_path()
+	_flight.mark.show_at(_goal, PATIENT_RING_M, 2.75, UIStyle.SIGN_YELLOW)
+	state = State.FETCHING
+
+
+func _show_flight(who: String, place: String) -> void:
+	var to := Vector2(_goal.x - _car.x, _goal.z - _car.z)
+	var bearing := 0.0
+	var camera := get_viewport().get_camera_3d()
+	if camera != null:
+		var ahead := -camera.global_basis.z
+		bearing = Vector2(ahead.x, ahead.z).angle_to(to)
+	_hud.show_ride(who, place, to.length(), _pay_now(), _times(), _hold(), bearing)
+
+
+# Whether the machine has stood within `reach` of `at` long enough.
+func _has_landed(delta: float, machine: Node3D, at: Vector3, reach: float) -> bool:
+	var near := Vector2(at.x - _car.x, at.z - _car.z).length() < reach
+	_stopped_s = _stopped_s + delta if near and machine.on_ground else 0.0
+	return _stopped_s >= LANDED_S
+
+
+func _fly_there(delta: float, machine: Node3D) -> void:
+	_ride_s += delta
+	_show_flight("Pick up", _job["title"])
+	if not machine.on_ground:
+		_no_way = false
+	if _no_way or not _has_landed(delta, machine, _goal, MedicalFlight.WALK_M):
+		return
+	_stopped_s = 0.0
+	rider = _waving.pop_back()
+	_foot_way = _flight.way_aboard(rider.at)
+	state = State.BOARDING
+
+
+# They look for a way to the machine, walk to its door one behind the other and climb in.
+func _walk_aboard(delta: float, machine: Node3D) -> void:
+	_ride_s += delta
+	_show_flight("Pick up", _job["title"])
+	if not machine.on_ground:
+		_wait_again()
+		return
+	if _foot_way != null:
+		if not _foot_way.search(MedicalFlight.SEARCH_US):
+			return
+		var way := _foot_way.points
+		_foot_way = null
+		if way.is_empty():
+			_wait_again()
+			_no_way = true
+			told.emit("No way through to the helicopter")
+			return
+		way.append(way[-1].lerp(machine.at, 0.5))
+		for person: Person in [rider, _helper]:
+			person.on_way = 0
+			person.way = way
+		_flight.mark.visible = false
+	var step := AIR_WALK_MPS * delta
+	if rider.figure.visible and _walk_in(rider, step):
+		rider.figure.visible = false
+	if rider.at.distance_to(_helper.at) > BESIDE_M or not rider.figure.visible:
+		if _helper.figure.visible and _walk_in(_helper, step):
+			_helper.figure.visible = false
+	if rider.figure.visible or _helper.figure.visible:
+		return
+	_who = _job["title"]
+	_place = rider.place
+	_goal = _pads[0]
+	_stopped_s = 0.0
+	_play("pickup")
+	_flight.mark.show_at(_goal, PAD_M, 7.0, UIStyle.HUD_ACCENT, true)
+	state = State.RIDING
+
+
+# The machine left without them: they wait where they are.
+func _wait_again() -> void:
+	_foot_way = null
+	for person: Person in [rider, _helper]:
+		person.way = PackedVector3Array()
+		person.phase = STAND_PHASE
+		person.figure.visible = true
+		_draw(person)
+	_waving.append(rider)
+	_goal = rider.at
+	rider = null
+	_stopped_s = 0.0
+	_flight.mark.show_at(_goal, PATIENT_RING_M, 2.75, UIStyle.SIGN_YELLOW)
+	state = State.FETCHING
+
+
+func _fly_back(delta: float, machine: Node3D) -> void:
+	_ride_s += delta
+	_show_flight(_who, _place)
+	for i in range(0, _pads.size(), 2):
+		var over := _car.y - _pads[i].y
+		if absf(over) < 2.0 and Vector2(_pads[i].x - _car.x, _pads[i].z - _car.z).length() < PAD_M:
+			_pad_door = _pads[i + 1]
+			if _has_landed(delta, machine, _pads[i], PAD_M):
+				_stopped_s = 0.0
+				_pay()
+			return
+	_stopped_s = 0.0
+
+
+# Both climb out on the side of `door` and go in by it; infinite where they are only let out.
+func _get_down(door: Vector3) -> void:
+	var beside := _flight.doors()
+	var from := beside[0]
+	if door.is_finite() and beside[1].distance_to(door) < from.distance_to(door):
+		from = beside[1]
+	_foot_way = _flight.way_out(from, door) if door.is_finite() else null
+	var aft := (_flight.from_machine(Vector2(0.0, 1.0)) - _car) * BESIDE_M
+	for person: Person in [rider, _helper]:
+		person.at = from
+		from -= aft
+		person.way = PackedVector3Array()
+		person.on_way = 0
+		person.stop = Vector3.INF
+		person.phase = STAND_PHASE
+		person.figure.visible = true
+		_draw(person)
+		(_walkers if _foot_way != null else _leaving).append(person)
+	rider = null
+	_helper = null
+
+
+# Those who climbed out go in once their way is found, or stay where they are.
+func _find_way_in() -> void:
+	if _walkers.is_empty() or (_foot_way != null and not _foot_way.search(MedicalFlight.SEARCH_US)):
+		return
+	for person in _walkers:
+		if _foot_way != null:
+			person.way = _foot_way.points
+		_leaving.append(person)
+	_walkers.clear()
+	_foot_way = null
 
 
 func _play(id: String) -> void:

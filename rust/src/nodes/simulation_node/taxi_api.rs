@@ -7,7 +7,8 @@
 //! Every call answers `false` while the simulation thread holds the core, so a frame never waits.
 
 use super::*;
-use crate::simulation::buildings::allocator::Building;
+use crate::assets::{AnchorType, AssetManifest};
+use crate::simulation::buildings::allocator::{Building, building_local_xz_pos};
 use crate::simulation::economy::agents::{
     MODE_WALK, TRANSIT_IN_BUILDING, TRANSIT_NETWORK, transit_is_visible,
 };
@@ -21,6 +22,8 @@ const ROAD_REACH_M: f32 = 80.0;
 const PAVEMENT_REACH_M: f32 = 14.0;
 /// How far from the carriageway someone waits.
 const FROM_KERB_M: f32 = 1.1;
+/// A helipad this near a hospital's middle serves it.
+const PAD_REACH_M: f32 = 150.0;
 /// Prices the way to and from the junctions against the route's seconds.
 const TOWN_SPEED_MPS: f32 = 13.0;
 
@@ -170,8 +173,10 @@ impl SimulationNode {
     }
 
     /// The hospital nearest `near`, as [`Self::get_delivery_places`] gives a place, with `zone`
-    /// `healthcare`; empty in a city without one that can be driven to. `O(buildings log buildings)`,
-    /// for when the player asks.
+    /// `healthcare` and `pads`; empty in a city without one that can be driven to. The pads are
+    /// where a helicopter can bring someone: its own decks, then those of buildings within
+    /// `PAD_REACH_M`, nearest first, each its middle and the door people leave it by. `O(buildings
+    /// log buildings)`, for when the player asks.
     #[func]
     pub fn get_nearest_hospital(&self, near: Vector3) -> Variant {
         let Some(mut core) = self.try_lock_core() else {
@@ -195,7 +200,11 @@ impl SimulationNode {
         found.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         found
             .into_iter()
-            .find_map(|(_, i)| place_by_road(&core, i, "healthcare"))
+            .find_map(|(_, i)| {
+                let mut place = place_by_road(&core, i, "healthcare")?;
+                place.set("pads", pads_of(&core, i));
+                Some(place)
+            })
             .unwrap_or_default()
             .to_variant()
     }
@@ -292,6 +301,50 @@ fn place_by_road(core: &SimCore, i: usize, zone: &str) -> Option<VarDictionary> 
         "way": way,
         "stop": road.at + aside * (road.edge.width * 0.25),
     })
+}
+
+// The landing decks that serve hospital `i`: pairs of the deck's middle and its door.
+fn pads_of(core: &SimCore, i: usize) -> PackedVector3Array {
+    let buildings = &core.allocator.buildings;
+    let middle = |b: &Building| Vector2::new(b.center_x, b.center_y);
+    let here = middle(&buildings[i]);
+    let mut near: Vec<(f32, usize)> = (buildings.iter().enumerate())
+        .filter(|(_, b)| !b.is_under_construction())
+        .map(|(k, b)| (here.distance_to(middle(b)), k))
+        .filter(|(far, k)| *k == i || *far <= PAD_REACH_M)
+        .collect();
+    near.sort_unstable_by(|a, b| (a.1 != i).cmp(&(b.1 != i)).then(a.0.total_cmp(&b.0)));
+    let mut pads = PackedVector3Array::new();
+    for (_, k) in near {
+        let Some(entry) = core.allocator.registry.get(&buildings[k].asset_id) else {
+            continue;
+        };
+        for (deck, door) in landing_decks(&buildings[k], &entry.manifest) {
+            pads.push(deck);
+            pads.push(door);
+        }
+    }
+    pads
+}
+
+// Each helipad of `building` in the world: its middle and the door its anchor points to.
+fn landing_decks<'a>(
+    building: &'a Building,
+    manifest: &'a AssetManifest,
+) -> impl Iterator<Item = (Vector3, Vector3)> + 'a {
+    let front = manifest.building_frontage_forward();
+    (manifest.anchors.iter())
+        .filter(|anchor| anchor.anchor_type == AnchorType::Helipad)
+        .map(move |anchor| {
+            let y = building.support_height_m + anchor.position[1];
+            let world = |local: [f32; 3]| {
+                let at = building_local_xz_pos(building, local, front);
+                Vector3::new(at.x, y, at.y)
+            };
+            let way = anchor.length_m.unwrap_or(0.0);
+            let door = [0, 1, 2].map(|axis| anchor.position[axis] + anchor.forward[axis] * way);
+            (world(anchor.position), world(door))
+        })
 }
 
 fn place_of<'a>(core: &'a SimCore, building: &Building) -> &'a str {
@@ -530,5 +583,48 @@ mod tests {
         assert!((drive(to, from)[0].x - 98.25).abs() < 0.01);
         assert!((length_of(&drive(from, Vector3::new(70.0, 0.0, -6.0))) - 50.0).abs() < 0.01);
         assert!(drive_route(&graph, Vector3::new(0.0, 0.0, 900.0), to, |_, _| None).is_none());
+    }
+
+    // The hospital's roof deck turns and rises with the building; its door is the way's end.
+    #[test]
+    fn a_landing_deck_stands_where_the_building_does() {
+        let manifest = AssetManifest::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../godot/bootstrap/mods/healthcare/assets/building.healthcare.sairaala_ela/asset.toml"
+        )))
+        .unwrap();
+        manifest.validate().unwrap();
+        let mut hospital = crate::simulation::buildings::allocator::indexed_test_building(
+            manifest.asset_id.clone(),
+            ZoneType::None,
+            0,
+        );
+        (
+            hospital.center_x,
+            hospital.center_y,
+            hospital.support_height_m,
+        ) = (500.0, 300.0, 12.0);
+        let decks = |b: &Building| landing_decks(b, &manifest).collect::<Vec<_>>();
+        let near = |a: Vector3, b: Vector3| a.distance_to(b) < 0.01;
+        let ahead = decks(&hospital);
+        assert_eq!(ahead.len(), 1);
+        assert!(
+            near(ahead[0].0, Vector3::new(475.0, 39.0, 289.0)),
+            "{ahead:?}"
+        );
+        assert!(
+            near(ahead[0].1, Vector3::new(493.0, 39.0, 289.0)),
+            "{ahead:?}"
+        );
+        hospital.facing_dir = Vector2::new(0.0, -1.0);
+        let back = decks(&hospital);
+        assert!(
+            near(back[0].0, Vector3::new(525.0, 39.0, 311.0)),
+            "{back:?}"
+        );
+        assert!(
+            near(back[0].1, Vector3::new(507.0, 39.0, 311.0)),
+            "{back:?}"
+        );
     }
 }

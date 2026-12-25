@@ -53,6 +53,7 @@ const DriveGears := preload("res://scripts/tools/drive_gears.gd")
 const DriveGauge := preload("res://scripts/ui/drive_gauge.gd")
 const DriveSounds := preload("res://scripts/audio/drive_sounds.gd")
 const DriveTaxi := preload("res://scripts/tools/drive_taxi.gd")
+const SkyMark := preload("res://scripts/tools/sky_mark.gd")
 const DriftMeter := preload("res://scripts/tools/drift_meter.gd")
 
 enum State { OFF, PLACING, DRIVING }
@@ -173,6 +174,10 @@ const STICK_DEADZONE := 0.15
 const STICK_LOOK := Vector2(1.9, 0.5)
 # Held down this long over a place that takes no landing, the player is told why.
 const HELD_DOWN_S := 0.4
+# The helicopter's paint for flights from the hospital, among HelicopterModel.PAINTS.
+const MEDICAL := 3
+# The left shoulder button let go this soon was a tap, for the phone.
+const TAP_MS := 200
 # A common USB pad (2563:0575, "PS3/PC Gamepad") that the engine doesn't know on macOS. It is read
 # directly only with SDL_JOYSTICK_MFI=0; Apple's controller layer hides its identity.
 const PS3_PC_PAD := "030033dd632500007505000000020000,PS3/PC Gamepad,a:b1,b:b2,x:b0,y:b3," \
@@ -285,6 +290,9 @@ var _look_back := false
 var _stick_look := false
 var _look_ease := StickLook.new()
 var _held_down := 0.0
+var _shoulder_ms := 0
+# Shows the hospital's pad while the player chooses where to fly from.
+var _pad_mark: SkyMark
 var _landing_line: Label
 var _wait_for_release := false
 # The controller last driven with, or -1 on the keyboard.
@@ -360,6 +368,9 @@ func begin(what := By.CAR) -> void:
 		state = State.PLACING
 		set_process_input(true)
 		Input.set_default_cursor_shape(Input.CURSOR_CROSS)
+		var pad := _hospital_pad(_camera().global_position) if by == By.AIR and _camera() != null else Vector3.INF
+		if pad.is_finite():
+			_pad_mark.show_at(pad, DriveTaxi.PAD_M, 5.0, UIStyle.HUD_ACCENT, true)
 
 
 ## Ends placing or driving; the camera goes back to its earlier height over where the car is.
@@ -368,6 +379,7 @@ func stop() -> void:
 		return
 	var was_driving := state == State.DRIVING
 	state = State.OFF
+	_pad_mark.visible = false
 	set_process(false)
 	set_process_input(false)
 	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
@@ -428,6 +440,10 @@ func _driving_input(event: InputEvent) -> void:
 	elif event is InputEventJoypadButton or (event is InputEventJoypadMotion and absf(event.axis_value) > 0.5):
 		_pad = event.device
 	if event is InputEventKey and not event.pressed:
+		return
+	if event is InputEventJoypadButton and event.button_index == JOY_BUTTON_LEFT_SHOULDER and by == By.AIR \
+			and _tap_or_slide(event.pressed):
+		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and (event.meta_pressed or event.keycode in [KEY_COMMA, KEY_PERIOD]):
 		return
@@ -530,9 +546,22 @@ func _menu_input(event: InputEvent) -> bool:
 	return false
 
 
+# In the air the phone's button also slides the machine: held it slides, tapped it is the phone's.
+# Whether the event was that; with the phone up it is the phone's as ever.
+func _tap_or_slide(pressed: bool) -> bool:
+	if pressed:
+		if _taxi.phone_open():
+			return false
+		_shoulder_ms = Time.get_ticks_msec()
+	elif Time.get_ticks_msec() - _shoulder_ms < TAP_MS:
+		_shoulder_ms = -TAP_MS
+		_open_menu(false)
+	return true
+
+
 # Opens the car menu or the phone; only one is up at a time.
 func _open_menu(cars: bool) -> void:
-	if not cars and by != By.CAR:
+	if not cars and by == By.FOOT:
 		return
 	_menu.visible = cars
 	if _taxi.phone_open() == cars:
@@ -661,7 +690,23 @@ func start_flight(at: Vector3, yaw: float) -> void:
 
 func _open_for_jobs() -> void:
 	_taxi.obstacles = _obstacles
+	_serve()
 	_taxi.begin(_hud)
+
+
+# The jobs are those of what the player goes by.
+func _serve() -> void:
+	_taxi.serve(DriveTaxi.Work.HELICOPTER if by == By.AIR
+		else DriveTaxi.Work.AMBULANCE if _has_beacon else DriveTaxi.Work.TAXI)
+
+
+# Takes the jobs up again, from the car or the helicopter.
+func _work_again() -> void:
+	_taxi.rest(false)
+	if _taxi.state == DriveTaxi.State.OFF:
+		_open_for_jobs()
+	else:
+		_serve()
 
 
 # Takes the camera and the screen from the city; false without a camera.
@@ -684,6 +729,7 @@ func _enter(at: Vector3) -> bool:
 	_leave_standing()
 	_obstacles.begin(simulation_node, get_tree(), Vector2(at.x, at.z))
 	state = State.DRIVING
+	_pad_mark.visible = false
 	camera.cancel_motion()
 	camera.set_distance_bounds(OnFoot.CLOSEST_M, input_manager.WORLD_CAMERA_MAX_DISTANCE_M)
 	# The city's windows and warnings.
@@ -774,8 +820,9 @@ func _step_out_or_in() -> void:
 			_board()
 	elif by == By.AIR:
 		if _air.body.on_ground:
-			_get_out_of_helicopter()
-		else:
+			if not _taxi.let_out():
+				_get_out_of_helicopter()
+		elif _taxi.state != DriveTaxi.State.FETCHING or not _taxi.let_out():
 			_say("Land to get out")
 	elif not _taxi.let_out():
 		_getting_out = true
@@ -871,7 +918,7 @@ func _get_in() -> void:
 	_leave_standing()
 	_foot.end()
 	_gauge.visible = true
-	_taxi.rest(false)
+	_work_again()
 	_sounds.begin()
 	_gears.reset()
 	_show_in_menu()
@@ -881,12 +928,39 @@ func _get_in() -> void:
 # --- Flying ------------------------------------------------------------------------------------
 
 # Where a click from `eye` that meets the ground at `hit` puts the helicopter: there, or on the roof
-# before it; infinite without room for its rotor.
+# before it, or on its own pad in its own paint for a hospital; infinite without room for its rotor.
 func _landing_spot(eye: Vector3, hit: Vector3) -> Vector3:
 	_build()
 	_obstacles.begin(simulation_node, get_tree(), Vector2(hit.x, hit.z))
 	var spot := eye.lerp(hit, _obstacles.clear_share(eye, hit))
+	var pad := _pad_at(spot)
+	if pad.is_finite():
+		_air.body.wear(MEDICAL)
+		return pad
 	return spot if _air.body.has_room(spot) else Vector3.INF
+
+
+# The nearest hospital's own helipad; infinite without one.
+func _hospital_pad(near: Vector3) -> Vector3:
+	if not simulation_node.has_method("get_nearest_hospital"):
+		return Vector3.INF
+	var hospital: Variant = simulation_node.get_nearest_hospital(near)
+	if not hospital is Dictionary or hospital.is_empty() or hospital["pads"].is_empty():
+		return Vector3.INF
+	return hospital["pads"][0]
+
+
+# The pad of the hospital that stands at `spot`, where the helicopter has room on it.
+func _pad_at(spot: Vector3) -> Vector3:
+	var pad := _hospital_pad(spot)
+	if not pad.is_finite():
+		return pad
+	var clicked: Variant = simulation_node.pick_building_at(spot.x, spot.z)
+	if clicked == null or clicked != simulation_node.pick_building_at(pad.x, pad.z):
+		return Vector3.INF
+	while not _obstacles.read_round(Vector2(pad.x, pad.z), HelicopterBody.ROTOR_REACH_M):
+		pass
+	return pad if _air.body.has_room(pad) else Vector3.INF
 
 
 func _go_flying(at: Vector3, yaw: float) -> void:
@@ -902,7 +976,7 @@ func _board() -> void:
 	_foot.end()
 	_car.visible = _car_waits
 	_gauge.visible = false
-	_taxi.rest(true)
+	_work_again()
 	_look_yaw = 0.0
 	_look_pitch = 0.0
 	_look_back = false
@@ -931,7 +1005,8 @@ func _fly(delta: float, pads: Array[int], steering: bool) -> void:
 	var command := HelicopterBody.Command.new()
 	if steering:
 		_look_with_stick(pads, delta)
-		if not _menu.visible:
+		# With the menu or the phone up it hovers.
+		if not _menu.visible and not _taxi.phone_open():
 			command.ahead = _key(KEY_W, KEY_UP) - _key(KEY_S, KEY_DOWN)
 			command.turn = _key(KEY_A, KEY_LEFT) - _key(KEY_D, KEY_RIGHT)
 			command.aside = float(Input.is_physical_key_pressed(KEY_E)) - float(Input.is_physical_key_pressed(KEY_Q))
@@ -953,6 +1028,7 @@ func _fly(delta: float, pads: Array[int], steering: bool) -> void:
 	_air.advance(delta, command)
 	_hear_helicopter(delta)
 	_tell_landing(delta, command.climb)
+	_taxi.advance_flight(delta, _air.body)
 
 
 # Why it does not land here, while the player holds it down.
@@ -997,9 +1073,7 @@ func _choose(look: int, paint: int) -> void:
 		if by == By.FOOT:
 			by = By.CAR
 			_foot.end()
-			_taxi.rest(false)
-			if _taxi.state == DriveTaxi.State.OFF:
-				_open_for_jobs()
+			_work_again()
 			_set_car(_foot.body.at, _foot.body.heading)
 			advance(0.0, 0.0, 0.0)
 		return
@@ -1590,6 +1664,8 @@ func _build() -> void:
 		_air.body.bumped.connect(_shake)
 		_air.body.bumped.connect(_sounds.hit)
 		add_child(_air)
+		_pad_mark = SkyMark.new()
+		add_child(_pad_mark)
 		_light = SpotLight3D.new()
 		_light.shadow_enabled = false
 		_light.light_volumetric_fog_energy = 0.0
@@ -1679,7 +1755,7 @@ func _fit_tail_lights(mesh: Mesh) -> void:
 func _measure(entry: Dictionary) -> void:
 	_size = entry["size"]
 	_has_beacon = entry["beacon"]
-	_taxi.serve(_has_beacon)
+	_serve()
 	for side in _beacons.size():
 		_beacons[side].position = Vector3((side - 0.5) * (_size.y + 0.6), _size.z + 0.3, -_size.x * 0.25)
 	var truck := _is_truck()
@@ -1711,6 +1787,7 @@ func _measure(entry: Dictionary) -> void:
 
 func _build_hud() -> void:
 	_hud = CanvasLayer.new()
+	_hud.visible = false
 	add_child(_hud)
 	_gauge = DriveGauge.new()
 	_hud.add_child(_gauge)
@@ -1725,6 +1802,7 @@ func _build_hud() -> void:
 	_landing_line.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_drift.landed.connect(_taxi.drifted)
 	_taxi.paid.connect(_shake_paid)
+	_taxi.told.connect(_say)
 	_gauge.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 20)
 	_menu = CarMenu.new()
 	_menu.visible = false

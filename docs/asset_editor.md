@@ -717,6 +717,8 @@ Runtime use in v1:
   `parking` anchor is public supply ([anchor lots](traffic.md#anchor-lots-park-01)); a proven
   `loading_bay` is a saved dock, shown in the building inspector (with its exit when it is a
   drive-through), where trucks deliver and load.
+- A `helipad` anchor, stated in the manifest, says where a helicopter touches down
+  ([medical flights](vehicles.md#medical-flights)); the editor keeps it but has no tool for it.
 - `driveway`, `parking`, and `loading_bay` anchors do not create asphalt, concrete, paths, pads, yards, parking markings, loading markings, or other
   visuals by themselves.
 - Building yard polygons are authored explicitly through `[[site_surfaces]]`. Live gameplay treats

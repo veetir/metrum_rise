@@ -14,6 +14,7 @@ const POP_S := 2.6
 const CARD_HEIGHT := 66.0
 const PAD := 26.0
 const GAP := 34.0
+const ARROW := 26.0
 
 var _name := ""
 var _place := ""
@@ -21,6 +22,7 @@ var _left_m := -1.0
 var _pay := 0
 var _times := 1
 var _hold := 0.0
+var _bearing := INF
 var _total := 0
 var _pop := ""
 var _pop_note := ""
@@ -33,12 +35,16 @@ func _init() -> void:
 
 
 ## Who rides or waves and where to, the metres left (negative: not riding yet), the pay now (0:
-## none yet), its multiplier and the share left of the time that holds. An empty name hides the card.
-func show_ride(person: String, place: String, left_m := -1.0, pay := 0, times := 1, hold := 0.0) -> void:
+## none yet), its multiplier and the share left of the time that holds, and in the air which way it
+## is, clockwise from straight ahead. An empty name hides the card.
+func show_ride(person: String, place: String, left_m := -1.0, pay := 0, times := 1, hold := 0.0,
+		bearing := INF) -> void:
 	var shown := -1.0 if left_m < 0.0 else snappedf(left_m, 10.0)
 	var held := snappedf(hold, 0.005)
-	if [person, place, shown, pay, times, held] == [_name, _place, _left_m, _pay, _times, _hold]:
+	var turned := snappedf(bearing, 0.03) if is_finite(bearing) else INF
+	if [person, place, shown, pay, times, held, turned] == [_name, _place, _left_m, _pay, _times, _hold, _bearing]:
 		return
+	_bearing = turned
 	_name = person
 	_place = place
 	_left_m = shown
@@ -103,8 +109,9 @@ func _card(middle: float) -> void:
 		way = "%d m" % int(_left_m) if _left_m < 1000.0 else "%.1f km" % (_left_m / 1000.0)
 	var who := maxf(_width(_name, 18), _width(_place, 27))
 	var width := who + PAD * 2.0
+	var arrow := ARROW + 14.0 if is_finite(_bearing) else 0.0
 	if way != "":
-		width += GAP + _width("000 m", 27)
+		width += GAP + arrow + _width("000 m", 27)
 	if _pay > 0:
 		width += GAP + 34.0 + _width(str(_pay), 27) + 14.0 + _width("×0", 27)
 	var box := Rect2(middle - width * 0.5, EDGE, width, CARD_HEIGHT)
@@ -115,6 +122,9 @@ func _card(middle: float) -> void:
 	if way == "":
 		return
 	x += who + GAP
+	if arrow > 0.0:
+		_arrow(Vector2(x + ARROW * 0.5, EDGE + CARD_HEIGHT * 0.5))
+		x += arrow
 	_text(Vector2(x, EDGE + 43.0), way, 27, UIStyle.TEXT_PRIMARY)
 	if _pay == 0:
 		return
@@ -130,6 +140,13 @@ func _card(middle: float) -> void:
 		var bar := Rect2(pay_x, EDGE + 52.0, x + _width("×0", 27) - pay_x, 4.0)
 		draw_rect(bar, Color(UIStyle.TEXT_DIM, 0.25))
 		draw_rect(Rect2(bar.position, Vector2(bar.size.x * _hold, bar.size.y)), UIStyle.SIGN_YELLOW)
+
+
+func _arrow(middle: Vector2) -> void:
+	var points := PackedVector2Array()
+	for point: Vector2 in [Vector2(0.0, -0.5), Vector2(0.4, 0.45), Vector2(0.0, 0.25), Vector2(-0.4, 0.45)]:
+		points.append(middle + (point * ARROW).rotated(_bearing))
+	draw_colored_polygon(points, UIStyle.SIGN_YELLOW)
 
 
 func _width(text: String, letters: int) -> float:

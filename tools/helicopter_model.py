@@ -734,7 +734,7 @@ def lettering():
                 hit, normal, _, _ = tree.ray_cast(at, Vector((-side, 0, 0)))
                 if hit is None:
                     raise ValueError("%s does not fit on the hull" % words)
-                v.co = hit + normal * 0.004
+                v.co = hit + normal * 0.009
             parts.append(smooth(to_object(bm, "words", "lettering"), 60.0))
     return parts
 
