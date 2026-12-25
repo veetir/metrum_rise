@@ -70,6 +70,10 @@ const BOUNCE := 0.3
 const RAYS := 8
 # Lamps, cars, hedges and fences reach no higher than this.
 const LOW_M := 4.0
+# Over the tallest trees, so only the ground straight below is asked for.
+const HIGH_M := 45.0
+# Standing, it looks at what is under it this often: the city may be built on.
+const STANDING_FEEL_S := 0.5
 const MOVE_M := 1.5
 const GRAVITY := 9.81
 # No plant or water feels the rotor from higher than this, and no sand flies from the second. The
@@ -120,6 +124,7 @@ var _floor := 0.0
 var _can_land := true
 var _why_not := ""
 var _slope := Vector2.ZERO
+var _felt_s := 0.0
 var _time := 0.0
 var _spin := 0.0
 var _tail_spin := 0.0
@@ -161,6 +166,11 @@ func stand(where: Vector3, yaw: float, turning := false) -> void:
 func wear(which: int) -> void:
 	paint = which
 	_model.wear(which)
+
+
+## Draws it with fewer triangles from afar, as one that nobody flies.
+func draw_far_levels() -> void:
+	_model.full = false
 
 
 func seat_pilot(seated: bool) -> void:
@@ -219,7 +229,10 @@ func advance(delta: float, command: Command) -> void:
 	_time += delta
 	_run_rotor(delta, command)
 	obstacles.follow(Vector2(at.x, at.z), Vector2(velocity.x, velocity.z), at.y - _floor < DriveObstacles.TREETOPS_M)
-	_feel()
+	_felt_s += delta
+	if not on_ground or command.climb > 0.05 or _felt_s > STANDING_FEEL_S:
+		_felt_s = 0.0
+		_feel()
 	if on_ground and command.climb > 0.05 and rotor >= LIFT_OFF:
 		on_ground = false
 		velocity.y = 0.6
@@ -385,6 +398,14 @@ func _feel() -> void:
 	var right := Vector2(-nose.y, nose.x)
 	var here := Vector2(at.x, at.z)
 	_roof = _under_deck(here)
+	if at.y - _floor > HIGH_M:
+		# No tree, water or slope matters up here: one look down, and all of it again lower down.
+		_slope = Vector2.ZERO
+		_can_land = false
+		_why_not = ""
+		_floor = _solid_y(here)
+		if at.y - _floor > HIGH_M:
+			return
 	var ends := PackedFloat32Array()
 	for corner: Vector2 in [Vector2(-1, 1), Vector2(1, 1), Vector2(-1, -1), Vector2(1, -1)]:
 		ends.append(_solid_y(here + right * corner.x * SKID.x + nose * corner.y * SKID.y))

@@ -2,7 +2,7 @@
 
 ## The dust a low helicopter blows off dry sand (docs/vehicles.md "Flying"): one small mesh the
 ## shader moves (rotor_dust.gdshader), drawn only where sand lies near. It looks at the ground
-## round the machine a few times a second: O(1), 24 points.
+## round the machine about twice a second, two of the 24 points a step.
 extends MeshInstance3D
 
 const DUST := preload("res://scripts/shaders/rotor_dust.gdshader")
@@ -11,12 +11,16 @@ const PUFFS := 200
 const WAYS := 12
 const NEAR_M := 5.5
 const FAR_M := 15.0
-const LOOK_S := 0.2
+const LOOK_S := 0.1
+const ASKED_A_STEP := 2
 # Sand less than this over the water beside it is damp.
 const DRY_M := 0.25
 
 var simulation_node: Node
 var _wait := 0.0
+# The points asked about in this round, and whether one was sand.
+var _asked := 0
+var _sand := false
 var _near := PackedVector2Array()
 var _far := PackedVector2Array()
 
@@ -71,12 +75,27 @@ func follow(at: Vector3, blows: bool, delta: float) -> void:
 	if not blows:
 		visible = false
 		_wait = 0.0
+		_asked = 0
+		_sand = false
 		return
 	global_position = at
 	_wait -= delta
 	if _wait > 0.0:
 		return
+	# Between houses each question costs a third of a millisecond, so a few a frame.
+	for i in ASKED_A_STEP:
+		var point := _ring_point(at, _asked)
+		_sand = _sand or simulation_node.get_drive_ground(Vector3(point.x, at.y, point.y)) == "beach"
+		_asked += 1
+	if _asked < 2 * WAYS:
+		return
 	_wait = LOOK_S
+	_asked = 0
+	var sand := _sand
+	_sand = false
+	if not sand:
+		visible = false
+		return
 	_near = _look(at, NEAR_M)
 	_far = _look(at, FAR_M)
 	visible = _sandy(_near) or _sandy(_far)
@@ -91,6 +110,12 @@ static func _sandy(ring: PackedVector2Array) -> bool:
 		if point.x > 0.0:
 			return true
 	return false
+
+
+# The points of both rings by number, the near one's first.
+static func _ring_point(at: Vector3, number: int) -> Vector2:
+	var reach := NEAR_M if number < WAYS else FAR_M
+	return Vector2(at.x, at.z) + Vector2.from_angle(TAU * (number % WAYS) / WAYS) * reach
 
 
 # Dry sand (x, 0 or 1) and the ground's height (y) round `at`, `reach` away.
