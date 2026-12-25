@@ -1001,6 +1001,7 @@ func _show_in_menu() -> void:
 func _get_in() -> void:
 	by = By.CAR
 	_car_waits = false
+	_draw_car()
 	_leave_standing()
 	_foot.end()
 	_gauge.visible = true
@@ -1724,6 +1725,9 @@ func _draw_car() -> void:
 	_car.global_transform = Transform3D(frame, car_position)
 	if _has_beacon:
 		VehicleResources.open_rear(_car.multimesh.mesh, _taxi.rear_open, _taxi.bay_is_empty)
+	VehicleResources.leave_seat(_car.multimesh.mesh, _car_waits)
+	if _taxi.has_shutter:
+		VehicleResources.open_shutter(_car.multimesh.mesh, _taxi.shutter_open)
 	var body := _body - Vector3(car_position.y, _pitch, _lean)
 	RenderingServer.global_shader_parameter_set("driven_body", body)
 	if _taxi.seat.has_doors():
@@ -1882,6 +1886,7 @@ func _show_car(look: int, paint: int) -> void:
 	multimesh.instance_count = 1
 	multimesh.set_instance_transform(0, Transform3D.IDENTITY)
 	_car.multimesh = multimesh
+	_taxi.has_shutter = mesh.get_meta(VehicleResources.HAS_SHUTTER, false)
 	_taxi.change_car(mesh.get_meta(VehicleResources.BACK_HINGES, Vector4.ZERO))
 	if mesh.has_meta(VehicleLamps.HEAD_LAMP_META):
 		var lamp: Vector3 = mesh.get_meta(VehicleLamps.HEAD_LAMP_META)

@@ -22,6 +22,7 @@ const MedicalFlight := preload("res://scripts/tools/medical_flight.gd")
 const MedicCrew := preload("res://scripts/tools/medic_crew.gd")
 const FootWay := preload("res://scripts/tools/foot_way.gd")
 const LoadingBay := preload("res://scripts/tools/loading_bay.gd")
+const CargoCrew := preload("res://scripts/tools/cargo_crew.gd")
 const GameSettings := preload("res://scripts/core/game_settings.gd")
 const UIStyle := preload("res://scripts/ui/ui_style.gd")
 
@@ -281,6 +282,11 @@ var _crews: Array[MedicCrew] = []
 var van := Transform3D.IDENTITY
 var rear_open := 0.0
 var bay_is_empty := false
+## Whether the vehicle driven has a shutter at the back to load goods through, and how far it is up.
+var has_shutter := false
+var shutter_open := 0.0
+# Who loads the goods, from the kerb where they wait until they are home and the shutter is down.
+var _loader: CargoCrew
 ## The passenger's place in the car, once they are at its door.
 var seat := TaxiSeat.new()
 var _stood := Vector3.INF
@@ -356,6 +362,7 @@ func serve(work: Work) -> void:
 		return
 	var was := _work
 	if state not in [State.OFF, State.LOOKING]:
+		_send_loader_home()
 		if state == State.BOARDING and was != Work.HELICOPTER:
 			state = State.RIDING
 		let_out()
@@ -421,6 +428,8 @@ func phone_covers(at: Vector2) -> bool:
 func rest(on: bool) -> void:
 	_resting = on
 	set_process(not on)
+	if on:
+		_drop_loader()
 	_show()
 
 
@@ -449,6 +458,7 @@ func _stop_work() -> void:
 	_waving.clear()
 	_leaving.clear()
 	_dismiss_crew()
+	_drop_loader()
 	for crew in _crews:
 		_forget(crew.patient)
 		crew.queue_free()
@@ -475,6 +485,7 @@ func _stop_work() -> void:
 ## The job ends here, unpaid, and a passenger gets out. Whether there was one.
 func let_out() -> bool:
 	if state == State.BOARDING and rider == null:
+		_send_loader_home()
 		_dismiss_crew()
 		_finish()
 		return true
@@ -487,6 +498,7 @@ func let_out() -> bool:
 		_waving.clear()
 		_dismiss_crew()
 		_send_helper_in()
+		_send_loader_home()
 		_finish()
 		return true
 	if state != State.RIDING:
@@ -574,6 +586,7 @@ func _process(delta: float) -> void:
 		person.marker.rotation.y += delta * 2.0
 		_draw(person)
 	_move_crews(delta)
+	_move_loader(delta)
 	if _helper != null:
 		_stand_by(delta)
 	if _customer != null and state == State.RIDING:
@@ -757,6 +770,9 @@ func _accept(person: Person) -> void:
 
 
 func _board(delta: float) -> void:
+	if rider == null and _job.get("kind", "") == "goods":
+		_watch_loader()
+		return
 	if rider == null:
 		_take_back()
 		return
@@ -1077,7 +1093,7 @@ func _offer_delivery(list: Array[Dictionary], kind: String, froms: Array, tos: A
 			place = name_of(to["id"], to["id"] % 4) + "'s home"
 		list.append({"kind": kind, "title": place_name(from["place"], ""), "detail": "to " + place,
 			"way": distance_text(metres), "fare": _job_fare(metres), "from": from["stop"], "to": to,
-			"place": place})
+			"home": from["way"], "place": place})
 		return
 
 
@@ -1125,6 +1141,8 @@ func _take(offer: Dictionary) -> void:
 		if _work == Work.HELICOPTER:
 			_call_out(offer)
 			return
+	elif offer["kind"] == "goods" and has_shutter:
+		_put_out_loader()
 	_told = false
 	_goal = offer["from"]
 	_call_s = 0.0
@@ -1166,6 +1184,15 @@ func _load_up() -> void:
 		_accept(_waving[0])
 		return
 	_fare = _job["fare"]
+	if _job["kind"] == "goods" and has_shutter:
+		if _loader == null:
+			_put_out_loader()
+		if not _loader.no_way or _car.distance_to(_stood) > ROLLED_M:
+			_stood = _car
+			_loader.lorry = _van_here()
+			_loader.load_up()
+			state = State.BOARDING
+		return
 	var to: Dictionary = _job["to"]
 	if _job["kind"] == "food":
 		var type: int = to["id"] % 4
@@ -1175,6 +1202,57 @@ func _load_up() -> void:
 		_customer.marker.visible = false
 		_customer.bay.visible = false
 	_set_off(_job["title"], _job["place"], to["way"][0])
+
+
+# They wait with the goods at the kerb, from the moment the job is taken.
+func _put_out_loader() -> void:
+	_drop_loader()
+	_loader = CargoCrew.new(simulation_node, obstacles, _job["home"])
+	add_child(_loader)
+
+
+func _send_loader_home() -> void:
+	if _loader != null and _loader.holds_lorry():
+		_drop_loader()
+	elif _loader != null and _loader.step != CargoCrew.Step.HOME:
+		_loader.go_home()
+
+
+func _drop_loader() -> void:
+	shutter_open = 0.0
+	if _loader != null:
+		_loader.queue_free()
+		_loader = null
+
+
+func _move_loader(delta: float) -> void:
+	if _loader == null:
+		shutter_open = 0.0
+		return
+	_loader.lorry = _van_here()
+	_loader.advance(delta)
+	shutter_open = _loader.shutter
+	if _loader.is_done() or (state in [State.LOOKING, State.RIDING] and _loader.position_now().distance_to(_car) > LEFT_BEHIND_M):
+		_drop_loader()
+
+
+# The goods come in by the back, unless the lorry drives off or stands where nobody can.
+func _watch_loader() -> void:
+	_hud.show_ride("Pick up", _job["title"])
+	if _loader.is_loaded():
+		_set_off(_job["title"], _job["place"], _job["to"]["way"][0])
+		return
+	if _loader.no_way:
+		told.emit("No room behind the truck to load it" if _loader.no_room else "No way through to the back of the truck")
+	elif not has_shutter or (_car.distance_to(_stood) > ROLLED_M and not _loader.holds_lorry()):
+		_loader.wait_here()
+		_stood = Vector3.INF
+	else:
+		return
+	_stopped_s = 0.0
+	_ask_wait = 0.0
+	_clear_path()
+	state = State.FETCHING
 
 
 # The passenger or the goods are in: from here on the time counts.
@@ -1678,7 +1756,7 @@ func _all_crews() -> Array[MedicCrew]:
 
 ## Whether the machine waits: somebody is in its doorway, or getting in or out.
 func holds_still() -> bool:
-	return seat.phase in [TaxiSeat.Phase.ENTERING, TaxiSeat.Phase.LEAVING] or _all_crews().any(func(crew: MedicCrew) -> bool: return crew.in_doorway())
+	return seat.phase in [TaxiSeat.Phase.ENTERING, TaxiSeat.Phase.LEAVING] or (_loader != null and _loader.holds_lorry()) or _all_crews().any(func(crew: MedicCrew) -> bool: return crew.in_doorway())
 
 
 func _van_here() -> Transform3D:

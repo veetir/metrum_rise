@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## The back seat of the driven car (docs/vehicles.md "Getting in"): one passenger walks to a back door
+## The back seat of the driven car, or the one beside the driver in a lorry's cab (docs/vehicles.md
+## "Getting in"): one passenger walks to its door
 ## that opens for them, gets in, sits there on the ride and gets out again. It says where they
 ## walk and owns the doors; drive_taxi.gd moves them and drive_mode.gd draws the car. The figure's
 ## clip is made in the seat's own frame, so it follows the car on its springs.
@@ -16,6 +17,13 @@ const DOOR_S := 0.55
 const SEAT := Vector2(0.38, 0.627)
 # Where the clip begins, from the seat: out to the side and back, clear of the door's edge.
 const START := Vector2(0.80, 0.12)
+# The same for a lorry, whose passenger climbs up into the cab, always from the right.
+const CAB_ENTER_S := 2.6
+const CAB_SEAT := Vector2(0.56, 0.76)
+const CAB_START := Vector2(1.15, 0.0)
+# How far ahead of and behind their middle those who walk round a car or a lorry pass it.
+const ROUND_M := 2.7
+const CAB_ROUND_M := 4.6
 # On foot round the car: this far off its side, and behind the start while the door swings open.
 const ROOM_M := 1.05
 const BACK_M := 0.45
@@ -24,6 +32,7 @@ const OPENS_AT_M := 1.7
 const SHUTS_FROM := 0.86
 
 ## The back doors' hinges, x and z, the left one first (vehicle_resources.gd); zero without such doors.
+## Only a right one is a lorry's.
 var hinges := Vector4.ZERO
 ## The car's body as it was last drawn, its nose along -z.
 var frame := Transform3D.IDENTITY
@@ -44,6 +53,14 @@ func has_doors() -> bool:
 	return hinges != Vector4.ZERO
 
 
+func _is_cab() -> bool:
+	return hinges.x == 0.0 and hinges.z != 0.0
+
+
+func _seat() -> Vector2:
+	return CAB_SEAT if _is_cab() else SEAT
+
+
 ## Whether they are in the car, or half in.
 func is_inside() -> bool:
 	return phase in [Phase.ENTERING, Phase.SEATED, Phase.LEAVING]
@@ -54,12 +71,15 @@ func take(person: RefCounted) -> void:
 	who = person
 	phase = Phase.COMING
 	var at := frame.affine_inverse() * (person.at as Vector3)
-	_side = 1 if at.x >= 0.0 or absf(at.x) < 1.0 else -1
+	_side = 1 if _is_cab() or at.x >= 0.0 or absf(at.x) < 1.0 else -1
 	var start := _start()
-	var wide := absf(hinges.x)
+	var wide := hinges.z
+	var end := (CAB_ROUND_M if _is_cab() else ROUND_M) * (1.0 if at.z > 0.0 else -1.0)
 	_points.clear()
+	if _is_cab() and at.x < 0.0 and absf(at.z) < absf(end):
+		_points.append(Vector2(-(wide + ROOM_M), end))
 	if at.x * _side < wide + 0.3:
-		_points.append(Vector2(_side * (wide + ROOM_M), 2.7 * signf(at.z)))
+		_points.append(Vector2(_side * (wide + ROOM_M), end))
 	if at.z < start.y + 0.3:
 		_points.append(Vector2(_side * (wide + ROOM_M), start.y + BACK_M))
 	_points.append(Vector2(_side * (wide + 0.5), start.y + BACK_M))
@@ -108,6 +128,7 @@ func hurry() -> void:
 func advance(delta: float, is_moving: bool) -> bool:
 	var wide_open := false
 	var out := false
+	var enter_s := CAB_ENTER_S if _is_cab() else ENTER_S
 	match phase:
 		Phase.COMING:
 			var start := frame * Vector3(_start().x, 0.0, _start().y)
@@ -117,7 +138,7 @@ func advance(delta: float, is_moving: bool) -> bool:
 				_share = 0.0
 				_raised = who.at.y - (frame * Vector3.ZERO).y
 		Phase.ENTERING:
-			_share = minf(_share + delta / ENTER_S, 1.0)
+			_share = minf(_share + delta / enter_s, 1.0)
 			wide_open = _share < SHUTS_FROM
 			if _share >= 1.0:
 				phase = Phase.SEATED
@@ -126,9 +147,9 @@ func advance(delta: float, is_moving: bool) -> bool:
 			var stays := is_moving and _share > 0.4
 			wide_open = not stays
 			if stays:
-				_share = minf(_share + delta / ENTER_S, 1.0)
+				_share = minf(_share + delta / enter_s, 1.0)
 			elif _open() >= 0.95:
-				_share = maxf(_share - delta / ENTER_S, 0.0)
+				_share = maxf(_share - delta / enter_s, 0.0)
 				out = _share <= 0.0
 	if _side < 0:
 		open = Vector2(move_toward(open.x, float(wide_open), delta / DOOR_S), move_toward(open.y, 0.0, delta / DOOR_S))
@@ -144,7 +165,7 @@ func advance(delta: float, is_moving: bool) -> bool:
 
 ## The way from the door out to the open, for `person` who has just got out.
 func way_off(person: RefCounted) -> PackedVector3Array:
-	var wide := absf(hinges.x)
+	var wide := hinges.z
 	var out := PackedVector3Array()
 	for point: Vector2 in [Vector2(wide + 0.55, _start().y + BACK_M), Vector2(wide + ROOM_M, _start().y + BACK_M)]:
 		var at := frame * Vector3(_side * point.x, 0.0, point.y)
@@ -159,10 +180,10 @@ func draw(car: Transform3D) -> void:
 		return
 	var figure: WalkerFigure = who.figure
 	var lift := _raised * (1.0 - smoothstep(0.3, 0.7, _share))
-	var at := Vector3(_side * SEAT.x, lift, hinges.w + SEAT.y)
+	var at := Vector3(_side * _seat().x, lift, hinges.w + _seat().y)
 	figure.global_transform = car * Transform3D(Basis(Vector3.UP, PI), at)
 	figure.visible = true
-	figure.act("board" if _side > 0 else "board_left", _share)
+	figure.act("climb" if _is_cab() else "board" if _side > 0 else "board_left", _share)
 
 
 func _open() -> float:
@@ -170,4 +191,5 @@ func _open() -> float:
 
 
 func _start() -> Vector2:
-	return Vector2(_side * (SEAT.x + START.x), hinges.w + SEAT.y + START.y)
+	var start := _seat() + (CAB_START if _is_cab() else START)
+	return Vector2(_side * start.x, hinges.w + start.y)

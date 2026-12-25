@@ -7,6 +7,8 @@ extends SceneTree
 const DriveTaxi := preload("res://scripts/tools/drive_taxi.gd")
 const TaxiSeat := preload("res://scripts/tools/taxi_seat.gd")
 const HINGES := Vector4(-0.873, 0.173, 0.873, 0.173)
+# A lorry's cab has only its right door for a passenger.
+const CAB := Vector4(0.0, 0.0, 1.14, -3.6)
 const STEP := 1.0 / 60.0
 
 var failures := 0
@@ -30,19 +32,20 @@ func expect(value: bool, message: String) -> void:
 func _run() -> void:
 	var car := Transform3D(Basis(Vector3.UP, 0.7), Vector3(40.0, 0.0, -20.0))
 	for from: Vector3 in [Vector3(3.0, 0.0, -2.0), Vector3(-3.0, 0.0, 1.0), Vector3(0.2, 0.0, -4.5), Vector3(-0.3, 0.0, 5.0)]:
-		_test_ride(car, from)
+		_test_ride(car, from, HINGES, Vector2(0.95, 2.25))
+		_test_ride(car, from * Vector3(1.0, 1.0, 1.2), CAB, Vector2(1.17, 3.95))
 	_test_driven_off(car)
 	print("taxi_seat_test: %s" % ("PASS" if failures == 0 else "FAIL"))
 	quit(mini(failures, 1))
 
 
-func _taxi(car: Transform3D, from: Vector3) -> DriveTaxi:
+func _taxi(car: Transform3D, from: Vector3, hinges := HINGES) -> DriveTaxi:
 	var taxi := DriveTaxi.new()
 	taxi.simulation_node = City.new()
 	taxi.add_child(taxi.simulation_node)
 	root.add_child(taxi)
 	taxi.set_process(false)
-	taxi.change_car(HINGES)
+	taxi.change_car(hinges)
 	taxi.seat.frame = car
 	taxi._car = car.origin
 	var row := PackedFloat32Array()
@@ -52,24 +55,26 @@ func _taxi(car: Transform3D, from: Vector3) -> DriveTaxi:
 	return taxi
 
 
-func _test_ride(car: Transform3D, from: Vector3) -> void:
-	var taxi := _taxi(car, from)
+func _test_ride(car: Transform3D, from: Vector3, hinges: Vector4, half: Vector2) -> void:
+	var taxi := _taxi(car, from, hinges)
 	var person: DriveTaxi.Person = taxi.rider
 	var seat: TaxiSeat = taxi.seat
 	seat.take(person)
 	var clear := true
 	var took := 0.0
-	while seat.phase != TaxiSeat.Phase.SEATED and took < 12.0:
+	while seat.phase != TaxiSeat.Phase.SEATED and took < 16.0:
 		var to := seat.next_point()
 		if seat.phase == TaxiSeat.Phase.COMING and to != Vector3.INF:
 			taxi._walk(person, to, DriveTaxi.BOARD_MPS * STEP)
 			var at := car.affine_inverse() * person.at
-			clear = clear and not (absf(at.x) < 0.95 and absf(at.z) < 2.25)
+			clear = clear and not (absf(at.x) < half.x and absf(at.z) < half.y)
 		seat.advance(STEP, false)
 		took += STEP
 	expect(clear, "nobody walks through the car from %s" % from)
-	expect(took > 2.0 and took < 7.5, "they are in within reason from %s (%.1f s)" % [from, took])
-	if absf(from.x) > 1.0:
+	expect(took > 2.0 and took < (7.5 if hinges == HINGES else 13.0), "they are in within reason from %s (%.1f s)" % [from, took])
+	if hinges == CAB:
+		expect(seat._side == 1, "a lorry's passenger gets in on the right")
+	elif absf(from.x) > 1.0:
 		expect((seat._side > 0) == (from.x > 0.0), "by the door on their side")
 	for i in 60:
 		seat.advance(STEP, true)
@@ -89,7 +94,7 @@ func _test_ride(car: Transform3D, from: Vector3) -> void:
 	expect(out, "they get out once it stands")
 	expect(seat.open == Vector2.ZERO, "and the door shuts behind them")
 	var away := car.affine_inverse() * person.at
-	expect(absf(away.x) > 1.0 and absf(away.x) < 1.5, "beside the car (%s)" % away)
+	expect(absf(away.x) > 1.0 and absf(away.x) < half.x + 0.6, "beside the car (%s)" % away)
 	taxi.rider = null
 	taxi.queue_free()
 

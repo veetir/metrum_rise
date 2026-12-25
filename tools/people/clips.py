@@ -93,7 +93,7 @@ def staged(b, K, n, pose):
     out = []; z = b.size; base = joints(b)["hips"]; mid = b.HIP*A([0, 1, 1])
     for i in range(n+1):
         t = i/n; at = lambda k, e=0.: through(t, K[k]) if k in K else e; F = rot(Z, at("yaw"))@rot(X, -at("pole")); Rh = rot(Z, at("yaw"))@rot(X, at("lean")); R = {"hips": Rh, **pose(t)}
-        hips = np.minimum(at("hips")/z, [9, 9, b.HIP[2]])+Rh@(base-mid)
+        hips = np.minimum(at("hips")/z, [9, 9, K.get("top", b.HIP[2])])+Rh@(base-mid)
         for sd, s, k in ((1, ".L", "left"), (-1, ".R", "right")):
             h = hips+Rh@(b.HIP*A([sd, 1, 1])-base); T, S_, Q = (F@q for q in leg(b, None, F.T@h, F.T@(at(k)/z), at("toe"), sd)); R["thigh"+s] = Rh.T@T; R["shin"+s] = T.T@S_; R["foot"+s] = S_.T@Q
         out.append((R, hips-base))
@@ -119,6 +119,13 @@ def board(b, n=57):
         left=[(0, (-.71, .12, .088)), (.06, (-.71, .12, .088)), (.17, (-.52, -.08, .52)), (.30, (-.18, -.30, .395)), (.74, (-.18, -.30, .395)), (.84, (.0, -.34, .43)), (.92, (.10, -.36, .39)), (1, (.10, -.36, .39))],
         right=[(0, (-.89, .12, .088)), (.60, (-.84, .06, .088)), (.68, (-.80, .0, .20)), (.78, (-.52, -.14, .50)), (.88, (-.20, -.32, .46)), (.95, (-.10, -.36, .39)), (1, (-.10, -.36, .39))], toe=[(0, 0), (1, 0)])
     return staged(b, K, n, upper(b, [(0, 0, 0, 0, "stand"), (.20, 10, 6, 4, "reach"), (.40, 22, 16, 10, "reach"), (.58, 22, 14, 8, "reach"), (.78, 8, 8, 0, "sit"), (1, 5, 15, 0, "sit")]))
+# Into a lorry's cab, in the same frame: the steps are .46 and .74 m up, the floor 1.18 and the seat 1.56; they climb facing the cab.
+def climb(b, n=78):
+    F = 1.271; K = dict(top=9, hips=[(0, (-1.15, .0, .925)), (.10, (-1.08, -.12, .90)), (.20, (-.92, -.28, 1.02)), (.32, (-.76, -.38, 1.33)), (.44, (-.60, -.38, 1.56)), (.56, (-.34, -.34, 1.80)), (.68, (-.12, -.20, 1.80)), (.82, (0, .0, 1.66)), (1, (0, .02, 1.635))],
+        lean=[(0, 0), (.14, 14), (.34, 20), (.52, 34), (.66, 38), (.82, 8), (1, -9)], yaw=[(0, 0), (.13, 70), (.24, 84), (.52, 78), (.80, 0), (1, 0)],
+        right=[(0, (-1.24, .0, .088)), (.04, (-1.24, .0, .088)), (.11, (-.86, -.42, .52)), (.17, (-.50, -.62, .556)), (.31, (-.50, -.62, .556)), (.38, (-.42, -.62, 1.16)), (.45, (-.20, -.58, F)), (.68, (-.20, -.58, F)), (.76, (-.12, -.54, F+.05)), (.84, (-.10, -.54, F)), (1, (-.10, -.54, F))],
+        left=[(0, (-1.06, .0, .088)), (.17, (-1.02, -.08, .088)), (.25, (-.74, -.40, .70)), (.31, (-.50, -.48, .836)), (.44, (-.50, -.48, .836)), (.51, (-.36, -.40, 1.32)), (.58, (.02, -.38, F)), (.72, (.02, -.38, F)), (.80, (.10, -.50, F+.05)), (.88, (.10, -.54, F)), (1, (.10, -.54, F))], toe=[(0, 0), (1, 0)])
+    return staged(b, K, n, upper(b, [(0, 0, 0, 0, "stand"), (.14, 8, -10, 0, "reach"), (.36, 8, -12, 0, "reach"), (.54, 20, 0, 0, "reach"), (.70, 16, 4, 0, "reach"), (.86, 2, 0, 0, "sit"), (1, 5, 4, 0, "sit")]))
 # At a lowered stretcher: its head is +y, the ground 0, its top .39 m; who lies down stands on its right (-x) with their back to it.
 def lie(b, n=84):
     K = dict(hips=[(0, (-.60, .05, .925)), (.10, (-.58, .05, .90)), (.30, (-.24, .05, .50)), (.40, (-.22, .05, .49)), (.62, (-.06, .02, .50)), (.76, (0, .0, .52)), (1, (0, .0, .535))],
@@ -140,6 +147,6 @@ def clips(b, stride, run):
         r = dict(st)
         for s, g in ((".L", 1), (".R", -1)): r["clav"+s] = rot(Y, 5*g); r["arm"+s] = rot(X, -deg)@rot(Y, 21*g); r["fore"+s] = rot(X, -8 if deg > 0 else 0); r["hand"+s] = rot(X, 10 if deg > 0 else 0); r["fing"+s] = rot(Y, 40*g)
         C[nm] = ([(r, A([0, 0, 0]))], None)
-    B, D = board(b), lie(b); C |= {"board": (B, 1.9, True), "board_left": (mirrored(B), 1.9, True), "lie": (D, 2.8, True), "lie_left": (mirrored(D), 2.8, True)}
+    B, D = board(b), lie(b); C |= {"board": (B, 1.9, True), "board_left": (mirrored(B), 1.9, True), "climb": (climb(b), 2.6, True), "lie": (D, 2.8, True), "lie_left": (mirrored(D), 2.8, True)}
     a = full(P["ache"][0]); a = dict(st) | {k: v for k, v in a.items() if k.split(".")[0] in ("clav", "arm", "fore", "hand", "fing")}; C["ache"] = ([(a, A([0, 0, 0]))], None)
     return C

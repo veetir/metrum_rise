@@ -119,7 +119,7 @@ as a **normalised `UNSIGNED_BYTE` `VEC4`**. There is no float form and no second
 
 | Channel | Meaning | Byte value |
 | --- | --- | --- |
-| R | part | `0` body; `1` front left wheel, `2` front right, `3` rear left, `4` rear right (up to `8`, in sidecar order); in a close-up also `9` and `10` rear doors, `11` the stretcher |
+| R | part | `0` body; `1` front left wheel, `2` front right, `3` rear left, `4` rear right (up to `8`, in sidecar order); in a close-up also `9` and `10` rear doors, `11` the stretcher, `12` to `17` [disc brushes](#street-sweeper), `18` and `19` [back doors or a lorry's right one](#getting-in), `20` the driver, `21` a [shutter](#loading-goods) |
 | G | surface | `0` plain; `1..15` a lamp; `32..47` glass; other values unused |
 | B | paint | `255` on painted body panels, `0` elsewhere (glass, tyres, trim, lamps, plates) |
 | A | unused | `255` |
@@ -1673,16 +1673,33 @@ their models (`agents.gd`).
 
 A taxi's passenger is a figure as above in clothes picked by chance, and `taxi_seat.gd` owns their place.
 They walk round the car to the back door on their side, which opens for them, get in, sit there on
-the ride and get out the same way. The clips `board` and `lie` are made in the seat's and the stretcher's own
+the ride and get out the same way. The clips `board`, `climb` and `lie` are made in the seat's and the stretcher's own
 frame, metres, so the figure is placed once and the clip does the rest; `_left` is the same to the other side.
 
 - The estate's close-up has its back doors as parts of their own (18 and 19, with glass and trim), and
   `_back_hinges` in `vehicle_resources.gd` finds where they hang. A vehicle without them takes a passenger
   as before: they walk up to it and are in.
+- The big lorry has only the right door of its cab (19). Its passenger walks round to that side, climbs the
+  two steps (`climb`), and sits down beside the driver.
+- The driver in a close-up is a part too (20) and leaves the seat with the player: `leave_seat` in
+  `vehicle_resources.gd` folds it away while the vehicle stands without them.
 - A car that drives off before they are in leaves them behind; one that moves before they are out
   takes them along until it stops. The next passenger waits until the last is out.
 - For a patient the medics lower the stretcher; the patient sits down on its edge, swings the legs up and
   lies back, and it is raised with the blanket drawn up (`_draw_patient` in `medic_crew.gd`).
+
+### Loading goods
+
+A lorry with a roller shutter (part 21 of its close-up) is loaded from the back when it fetches goods
+(`cargo_crew.gd`). A worker waits at the kerb with a roll cage from the moment the job is taken.
+When the lorry stops they push the cage to its rear, the shutter goes up and a tail lift slides out and
+comes down; they ride up, roll the cage in, come down and go home. It takes about ten seconds, and
+the lorry stands still from when the lift rises until they are off it. The drive counts from then on.
+
+- One that drives off before that is waited for. Without room behind it, or a way on foot to there, the
+  player is told, and it is tried again once the lorry has moved.
+- The cage, the lift and its arms come from `tools/cargo_models.py`.
+- Vehicles without a shutter, and food, are loaded at once as before. Unloading is not shown.
 
 ### Flying
 

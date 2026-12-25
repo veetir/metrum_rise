@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The rear doors of a driven close-up and the stretcher in its bay (docs/vehicles.md "The medics"), and
-// a car's back doors for its passengers.
+// What moves in a driven close-up beside its wheels: the rear doors and the stretcher in its bay
+// (docs/vehicles.md "The medics"), a car's back doors or a lorry's right one for the passenger, a lorry's
+// shutter, and the driver, who can leave the seat.
 // Parts as tools/driven_closeup.py numbers them.
 const int DOOR_LEFT = 9;
 const int DOOR_RIGHT = 10;
 const int STRETCHER_INSIDE = 11;
 const int BACK_DOOR_LEFT = 18;
 const int BACK_DOOR_RIGHT = 19;
+const int DRIVER = 20;
+const int SHUTTER = 21;
 // Radians a door swings when it is wide open.
 const float DOOR_SWING = 1.75;
 const float BACK_DOOR_SWING = 1.1;
@@ -21,6 +24,12 @@ uniform bool bay_is_empty = false;
 uniform vec4 back_hinges = vec4(0.0);
 uniform vec2 back_open = vec2(0.0);
 
+uniform bool seat_is_empty = false;
+
+// The shutter's lower and upper edge, and how far it is rolled up.
+uniform vec2 shutter_edges = vec2(0.0);
+uniform float shutter_open = 0.0;
+
 void swing_door(vec2 hinge, float angle, inout vec3 vertex, inout vec3 normal) {
 	mat2 swing = mat2(vec2(cos(angle), sin(angle)), vec2(-sin(angle), cos(angle)));
 	vertex.xz = hinge + swing * (vertex.xz - hinge);
@@ -28,8 +37,11 @@ void swing_door(vec2 hinge, float angle, inout vec3 vertex, inout vec3 normal) {
 }
 
 void open_rear(int part, inout vec3 vertex, inout vec3 normal) {
-	if (part == STRETCHER_INSIDE && bay_is_empty) {
+	if ((part == STRETCHER_INSIDE && bay_is_empty) || (part == DRIVER && seat_is_empty)) {
 		vertex = vec3(0.0);
+	} else if (part == SHUTTER) {
+		// What has gone up is on its roll, behind the lintel.
+		vertex.y = min(vertex.y + shutter_open * (shutter_edges.y - shutter_edges.x), max(shutter_edges.y, vertex.y));
 	} else if (part == DOOR_LEFT || part == DOOR_RIGHT) {
 		bool left = part == DOOR_LEFT;
 		vec2 hinge = left ? rear_hinges.xy : rear_hinges.zw;

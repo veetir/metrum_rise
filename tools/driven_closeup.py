@@ -10,7 +10,9 @@ A material's colour, roughness and metal become one square of three small maps, 
 the number its name ends in (`lamp_red_3`). Parts named `wheel_*` get the wheel ids 1 to 4,
 the rear doors 9 and 10, and a stretcher that the medics can take out 11. A sweeper's disc brushes
 get 12 and 13, the arms that carry them 14 and 15 and the arms' hoses 16 and 17, left first. A car's
-back doors, with their glass and trim, get 18 and 19.
+back doors, with their glass and trim, get 18 and 19, and the passenger's door of a lorry gets 19 too.
+A lorry's roller shutter gets 21. The driver gets 20: whatever is of the WORN materials and near the
+skin, so that they can leave the seat.
 A material named `paint_car` takes the colour the player picks, multiplied by its own, which is near
 white.
 
@@ -32,7 +34,13 @@ PARTS = {"wheel_front_left": 1, "wheel_front_right": 2, "wheel_rear_left": 3, "w
          "brush_left": 12, "brush_bristles_left": 12, "brush_right": 13, "brush_bristles_right": 13,
          "door_back_left": 18, "door_back_glass_left": 18, "door_back_trim_left": 18,
          "door_back_right": 19, "door_back_glass_right": 19, "door_back_trim_right": 19,
+         "door_cab_right": 19, "door_cab_glass_right": 19, "door_cab_trim_right": 19, "door_cab_lining_right": 19,
+         "shutter": 21,
          "brush_arm_left": 14, "brush_arm_right": 15, "brush_hoses_left": 16, "brush_hoses_right": 17}
+DRIVER = 20
+# What a driver is made of, but no cloth of the cabin's; and how far to the side of their middle they reach.
+WORN = re.compile(r"cloth_(?!head|carpet|strap)|skin_tone|trim_black_boot")
+DRIVER_REACH_M = 0.55
 CELL, SIDE = 16, 8
 LIT = {"white": (255, 250, 238), "amber": (255, 150, 24), "red": (255, 28, 20), "blue": (20, 70, 255)}
 # What a material is made of, by the first name its own begins with: driven_stuff.gdshaderinc gives
@@ -115,6 +123,34 @@ def inside_out(chunks):
     return np.split(flip, np.cumsum([len(f) for _, f in chunks])[:-1])
 
 
+def seat_driver(surfaces):
+    """Gives the driver's faces their part. Their hair marks where black is what they wear on their ears."""
+    skin = [s[0][s[2].reshape(-1)] for s in surfaces[False] if s[-1] == "skin_tone"]
+    if not skin:
+        return
+    middle = np.median(np.vstack(skin)[:, 0])
+    hair = np.vstack([s[0][s[2].reshape(-1)] for s in surfaces[False] if s[-1] == "cloth_hair"])
+    low, high = hair.min(0) - 0.03, hair.max(0) + 0.03
+    count = 0
+    for i, (points, normals, faces, cell, part, lamp, stuff, own_uv, base) in enumerate(list(surfaces[False])):
+        centres = points[faces].mean(1)
+        if WORN.match(base):
+            theirs = np.abs(centres[:, 0] - middle) < DRIVER_REACH_M
+        elif base == "trim_black":
+            theirs = ((centres > low) & (centres < high)).all(1)
+        else:
+            continue
+        if part == 0 and theirs.any():
+            count += int(theirs.sum())
+            for own, chosen in ((part, ~theirs), (DRIVER, theirs)):
+                used, turned = np.unique(faces[chosen], return_inverse=True)
+                surfaces[False].append((points[used], normals[used], turned.reshape(-1, 3).astype(np.uint32), cell, own,
+                                        lamp, stuff, None if own_uv is None else own_uv[used], base))
+            surfaces[False][i] = None
+    surfaces[False] = [s for s in surfaces[False] if s is not None and len(s[2])]
+    print("driver", count, "triangles")
+
+
 def main():
     source, folder, name = sys.argv[1:4]
     doc, data = read(source)
@@ -160,13 +196,14 @@ def main():
             stuff = next((v for k, v in STUFF.items() if base.startswith(k)), 0)
             if base.startswith(PAINTED):
                 stuff += PAINTED_FACE
-            surfaces[glass].append((points, normals, faces, cell, part, lamp, stuff, own_uv))
+            surfaces[glass].append((points, normals, faces, cell, part, lamp, stuff, own_uv, base))
         for child in node.get("children", []):
             walk(child, here, part)
 
     for root in doc["scenes"][doc.get("scene", 0)]["nodes"]:
         walk(root, np.eye(4), 0)
     print("turned right side out:", turned or "nothing")
+    seat_driver(surfaces)
     assert len(kinds) <= SIDE * SIDE, "too many materials"
 
     size = len(pictures["albedo"]) if pictures else SIDE * CELL
@@ -205,7 +242,7 @@ def main():
 
     for glass in (False, True):
         rows, faces, count = [], [], 0
-        for points, normals, triangles, cell, part, lamp, stuff, own_uv in surfaces[glass]:
+        for points, normals, triangles, cell, part, lamp, stuff, own_uv, _ in surfaces[glass]:
             uv = own_uv
             if uv is None:
                 uv = np.full((len(points), 2), ((corner + (cell % SIDE + 0.5) * CELL) / size,
