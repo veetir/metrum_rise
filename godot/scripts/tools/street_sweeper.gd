@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## The work of the driven street sweeper (docs/vehicles.md "Street sweeper"): remembers where its
-## brushes have been, for the road's sand and water (`street_sweep.gdshaderinc`) and for the litter
+## The dirty streets round the player and the work of the driven street sweeper (docs/vehicles.md
+## "Street sweeper"): remembers where its brushes have been, for the road's sand and water (`street_sweep.gdshaderinc`) and for the litter
 ## lying about (`street_litter.gd`). The ground is kept in tiles for as long as the city is open; the
 ## square of tiles round the machine is on the graphics card, and only the tiles under the brushes are
 ## sent again. O(texels under the brushes) a step. Nothing saves it.
@@ -89,6 +89,18 @@ func is_sweeping() -> bool:
 	return is_down and lift_m < 0.03
 
 
+## The streets round a player who sweeps nothing.
+func follow(delta: float, at: Vector3) -> void:
+	_clock += delta
+	_show_round(at)
+
+
+func _show_round(at: Vector3) -> void:
+	_centre_on(at)
+	litter.follow(at)
+	RenderingServer.global_shader_parameter_set("street_sweep", Vector4(at.x, _clock, at.z, REACH_M))
+
+
 ## Moves the machine to `at`.
 func advance(delta: float, at: Transform3D) -> void:
 	_clock += delta
@@ -96,8 +108,7 @@ func advance(delta: float, at: Transform3D) -> void:
 	brush_angle = fposmod(brush_angle + TURN_RATE * turning * delta, TAU)
 	lift_m = lerpf(lift_m, 0.0 if is_down else SweeperFacts.BRUSH_LIFT_M, 1.0 - exp(-LOWER_RATE * 2.0 * delta))
 	var sweeping := is_sweeping()
-	_centre_on(at.origin)
-	litter.follow(at.origin)
+	_show_round(at.origin)
 	var here := Vector2(at.origin.x, at.origin.z)
 	var had := swept_m2
 	var gone := 0.0
@@ -123,14 +134,18 @@ func advance(delta: float, at: Transform3D) -> void:
 	_at = at.origin
 	var to := at * (SweeperFacts.MOUTH + Vector3.UP * 0.11)
 	RenderingServer.global_shader_parameter_set("street_sweeper_mouth", Vector4(to.x, to.y, to.z, 1.0))
-	RenderingServer.global_shader_parameter_set("street_sweep", Vector4(at.origin.x, _clock, at.origin.z, REACH_M))
 
 
 ## Forgets the city.
 func clear() -> void:
 	_tiles.clear()
 	_middle = Vector2i.MAX
+	_in_layer.fill(Vector2i.MAX)
+	if _map != null:
+		for layer in SIDE * SIDE:
+			_map.update_layer(_blank, layer)
 	_was = Vector2.INF
+	litter.clear()
 	RenderingServer.global_shader_parameter_set("street_sweep", Vector4.ZERO)
 
 

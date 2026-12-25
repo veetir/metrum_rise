@@ -34,6 +34,7 @@ var _done := -1.0
 var _total := 0
 var _pop := ""
 var _pop_note := ""
+var _pop_failed := false
 var _pop_s := POP_S
 
 
@@ -75,7 +76,17 @@ func show_total(total: int) -> void:
 
 ## Money coming in, with a short note under it.
 func show_money(amount: int, note: String) -> void:
-	_pop = "+%d" % amount
+	_show_pop("+%d" % amount, note, false)
+
+
+## A job that failed, and in a few words why.
+func show_failed(why: String) -> void:
+	_show_pop("Mission failed", why, true)
+
+
+func _show_pop(line: String, note: String, failed: bool) -> void:
+	_pop = line
+	_pop_failed = failed
 	_pop_note = note
 	_pop_s = 0.0
 	set_process(true)
@@ -107,12 +118,15 @@ func _draw() -> void:
 		var middle := Vector2(wide * 0.5, size.y / unit * 0.3 - 30.0 * (1.0 - alpha))
 		var letters := int(lerpf(30.0, 56.0, grown))
 		var note := _width(_pop_note, 22)
-		var inner := letters * 1.05 + _width(_pop, letters)
+		var coin := 0.0 if _pop_failed else letters * 1.05
+		var inner := coin + _width(_pop, letters)
 		var box := Rect2(0.0, middle.y, maxf(inner, note) + 60.0, letters * 1.4 + (36.0 if note > 0.0 else 6.0))
 		box.position.x = middle.x - box.size.x * 0.5
 		_shell(box, alpha)
-		_coin(Vector2(middle.x - inner * 0.5, box.position.y + letters * 0.76), letters * 0.8, alpha)
-		_text(Vector2(middle.x - inner * 0.5 + letters * 1.05, box.position.y + letters * 1.12), _pop, letters, Color(UIStyle.SIGN_YELLOW, alpha))
+		if not _pop_failed:
+			_coin(Vector2(middle.x - inner * 0.5, box.position.y + letters * 0.76), letters * 0.8, alpha)
+		_text(Vector2(middle.x - inner * 0.5 + coin, box.position.y + letters * 1.12), _pop, letters,
+			Color(UIStyle.TEXT_PRIMARY if _pop_failed else UIStyle.SIGN_YELLOW, alpha))
 		_text(Vector2(middle.x - note * 0.5, box.end.y - 14.0), _pop_note, 22, Color(UIStyle.TEXT_PRIMARY, alpha))
 
 

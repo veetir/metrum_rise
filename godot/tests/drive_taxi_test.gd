@@ -239,9 +239,13 @@ func _test_on_foot(taxi: DriveTaxi, call: Dictionary) -> void:
 	taxi._speed = 14.0
 	taxi.shaken(2.0, true)
 	expect(taxi.health < after, "and so do the woods")
+	expect(taxi._pay_now() < full, "for less pay")
+	var had := taxi.earned
 	for i in 20:
 		taxi.knocked(30.0)
-	expect(taxi.health == 0.0 and taxi._pay_now() * 2 >= full, "at worst half the pay")
+	expect(taxi.health == 0.0 and taxi.state == DriveTaxi.State.LOOKING and taxi.rider == null and taxi.earned == had,
+		"at nothing the job has failed, unpaid")
+	expect(taxi._hud._pop_failed and taxi._hud._pop_note == DriveTaxi.PATIENT_WHY, "and the player reads so")
 	taxi._stop_work()
 	taxi._start()
 
@@ -322,7 +326,20 @@ func _test_passenger(city: City) -> void:
 	for i in 5:
 		taxi.advance(0.1, Vector3(60, 0, 2), 10.0)
 	expect(lines.size() == 2 and lines[-1] == DriveTaxi.UNWELL_LINE, "after the second they ask for the hospital, once")
-	expect(taxi._goal == Vector3(700, 0, 6) and taxi._place == "Hospital" and taxi._pay_now() >= 10, "and the way leads there")
+	expect(taxi._goal == Vector3(700, 0, 6) and taxi._place == "Hospital", "and the way leads there")
+	var had_earned := taxi.earned
+	expect(taxi._pay_now() == 0, "for nothing: the job has failed")
+	taxi._pay()
+	expect(taxi.earned == had_earned and taxi.state == DriveTaxi.State.LOOKING and taxi._hud._pop_failed, "so the hospital pays nothing")
+	taxi.rider = taxi._make_person(city.fare(1, 40.0), city.fare(1, 40.0)["row"], Vector3(40, 0, 5))
+	taxi._set_off("Aino", "Barber", taxi.rider.way[0])
+	expect(taxi._pay_now() > 0, "the next one pays again")
+	city.hospital = {}
+	taxi.knocked(40.0)
+	taxi.knocked(40.0)
+	taxi.advance(0.1, Vector3(60, 0, 2), 0.0)
+	expect(taxi.rider == null and taxi.state == DriveTaxi.State.LOOKING and lines[-1] == DriveTaxi.ENOUGH_LINE,
+		"without a hospital they get out")
 	taxi.end()
 	city.hospital = had
 	taxi.queue_free()

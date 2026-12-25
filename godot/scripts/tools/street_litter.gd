@@ -70,6 +70,21 @@ func follow(at: Vector3) -> void:
 		_fill_yard(_yards_waiting.pop_front())
 
 
+## Forgets the streets, which may have changed; they are read again on the next follow().
+func clear() -> void:
+	for pieces: MultiMeshInstance3D in _shown.values() + _yards.values():
+		if pieces != null:
+			pieces.queue_free()
+	_shown.clear()
+	_yards.clear()
+	_waiting.clear()
+	_yards_waiting.clear()
+	_boxes.clear()
+	_read = 0
+	_all_read = false
+	_at = Vector3.INF
+
+
 ## The menu's pipeline prewarm templates (`RENDER-43`).
 static func pipeline_prewarm_surfaces() -> Array:
 	var paint := ShaderMaterial.new()

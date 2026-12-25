@@ -1618,7 +1618,7 @@ woman and a police officer after the cars, so the player can change to either at
   them. It reads no controls: `advance` takes a direction and a pace, so the game itself can steer one.
   `on_foot.gd` turns the player's stick into that direction and holds the camera. `drive_mode.gd`
   owns the entry, the keys and the car.
-- **Controls.** The left stick walks as the camera looks (2.6 m/s), the bottom button or Shift jogs
+- **Controls.** The left stick walks as the camera looks (1.8 m/s), the bottom button or Shift jogs
   (5.2 m/s), the right stick or the mouse turns the view, up and down on the pad or the wheel set its
   distance. After 1.2 seconds without a turn by hand the view comes round behind a walker who turns.
 - **The police officer** calls out with the horn's button (`world.police_shout`), an arm up
@@ -1627,8 +1627,10 @@ woman and a police officer after the cars, so the player can change to either at
   door, or by another side when that one is blocked. The car stays, solid, with its lamps off; the
   same button within 1.6 m of it gets in. Jobs wait meanwhile.
 - **Legs.** A stride covers the ground its legs do (`stride_m`), so no foot slides; a slow walk has
-  shorter strides, and standing brings the legs together. From 3.0 to 4.2 m/s a run takes over:
-  3.1 m a cycle for a man and 2.9 m for a woman.
+  shorter strides, and standing brings the legs together. A walking
+  cycle is 1.5 m for a man and 1.41 m for a woman, and its hips, knees and ankles bend as in a normal
+  gait (`walk` in `tools/people/clips.py`). From 2.0 to 3.6 m/s a run takes over: 3.1 m a cycle for a
+  man and 2.9 m for a woman.
 - **Ground** (`drive_ground.gd`, shared with the car). They step up what the ground does within a
   step, slide along walls and rock, fall off an edge, wade to 0.75 m and swim back if they fall in.
 - **Solid things** are the car's (`drive_obstacles.gd`): buildings, fences, hedges, rocks, trunks,
@@ -1743,8 +1745,7 @@ draws, 2048 pixels near and 512 far.
 **Later, not built.** What each would need:
 
 - *Helicopter transport between helipads:* which pads are linked, and helicopters flown by the game
-  along those links (`helicopter_pilot.gd` flies one from place to place; keeping two machines apart is
-  missing). Passengers and fares belong to the
+  along those links (nothing flies a helicopter by itself yet, nor keeps two apart). Passengers and fares belong to the
   simulation's transit, not to this mode.
 - *Deliveries by helicopter:* jobs of the phone (`drive_taxi.gd`) whose ends are helipads or level
   ground near industry, and loading while the rotor idles.
@@ -1850,7 +1851,8 @@ in its place. What does not fit between the gantry's legs is refused with a line
 
 ### Street cleaning
 
-`godot/scripts/tools/street_sweeper.gd`, while the player drives the street sweeper. The right shoulder
+`godot/scripts/tools/street_sweeper.gd`. The streets round the player are dusty and strewn with leaves
+from the first drive, walk or flight on; the player's street sweeper cleans them. The right shoulder
 button or Space lets the brushes down and lifts them; the machine has no handbrake. With them down it
 goes at most 4 m/s. It takes no passengers, so nobody waves at it; its phone offers yards to clean.
 
@@ -1894,7 +1896,10 @@ shows who it is and where they are going, from the moment the car is near them.
   less, down to 60 % in a filthy one. A wash on the way makes up for it.
 - **Too many crashes.** Knocks over 4 m/s add up, each at most 12; at 21 the passenger asks for the
   hospital instead and the way leads to the nearest one. At least two crashes, no bar and no sound. The
-  fare is never lower for it. A city without a hospital hears nothing.
+  job has failed by then and pays nothing. In a city without a hospital they get out where they are.
+- **A failed job** says "Mission failed" and in a few words why, where the pay would show (`show_failed` in
+  `taxi_hud.gd`).
+- **Getting out.** The car is held while a passenger gets in or out, so nobody is driven off from their goal.
 - **Names.** The simulation has none; each person keeps one by their render ID. The destination is
   its asset's name without size, side and number, "Home", or "A friend's home".
 
@@ -1934,7 +1939,8 @@ Not everyone goes on the stretcher (`MedicCrew.Care`), and the phone does not te
 
 **The patient's health** shows beside the way left during the ride (`health` in `drive_taxi.gd`). A knock
 over 2 m/s costs 2.8 % for each m/s more, at most 40 %; so does landing hard. At full tilt the woods
-cost 7 % a second and other open ground 1.8 %. The pay falls with it, to half at worst; nobody dies.
+cost 7 % a second and other open ground 1.8 %. The pay falls with it, almost to half. At nothing the job has
+failed: another ambulance takes the patient over, unseen, and this one is free. Nobody dies.
 
 The ill are made up from the buildings standing; nobody in the
 simulation falls ill.
@@ -1984,15 +1990,11 @@ fetch whoever is ill on a stretcher, and the machine takes them to the hospital'
 of the [close-up](#close-up-of-the-driven-vehicle), and the stretcher standing in it part 11; the vertex shader turns the doors about
 hinges read from the mesh (`driven_doors.gdshaderinc`). The helicopter's are nodes of its model.
 
-#### Flights of their own
+#### On the hospital's roof
 
-`godot/scripts/tools/medical_rounds.gd`. While the player does not fly, the medical helicopter stands on
-the hospital's pad. Every two to four minutes of the city's time it flies to a home with open ground beside it,
-drawn by lot from all over the city and away from its last four, waits there with its rotor idling and flies back. `helicopter_pilot.gd` steers it: it writes the
-`Command` a player would give, so it flies as the player's machine does. It pauses with the city and
-keeps up with a faster one to three times the speed. It is a view only: nobody falls ill, no money
-moves, and nothing of it is saved. It goes when the player takes a helicopter and is back on the pad
-after. Nobody is seen boarding yet.
+`godot/scripts/tools/standing_helicopter.gd`. While the player does not fly, the medical helicopter stands
+on the hospital's pad with its rotor still. It goes when the player takes a helicopter and is back after.
+It never flies by itself.
 
 #### Drifts
 

@@ -57,7 +57,7 @@ const WALK_MPS := 1.7
 const BOARD_S := 0.9
 # To the car's door, how long that may take before they are there anyway, and how far a car that drives
 # on leaves them.
-const BOARD_MPS := 2.3
+const BOARD_MPS := 1.9
 const BOARD_AT_MOST_S := 9.0
 const LEAVES_THEM_M := 18.0
 const KERB_MPS := 0.9
@@ -121,7 +121,8 @@ const CAN_BE_WELL: Array[String] = ["Chest pain", "Dizzy spell", "Bee sting", "S
 const WALK_SHARE := 0.5
 const WELL_SHARE := 0.25
 # What a patient's health loses: for each m/s of a knock over the first few, at most at once, and each
-# second at full tilt between trees and over other open ground. An empty bar halves the pay.
+# second at full tilt between trees and over other open ground. The pay falls with it, almost to half,
+# and an empty bar fails the job.
 const KNOCK_FROM_MPS := 2.0
 const KNOCK_HARM := 0.028
 const KNOCK_MOST := 0.4
@@ -144,6 +145,10 @@ const BUMP_FROM_MPS := 4.0
 const BUMP_MOST_MPS := 12.0
 const UNWELL_MPS := 21.0
 const UNWELL_LINE := "After this journey, I'm not feeling so good.\nCould you take me to the hospital instead?"
+const ENOUGH_LINE := "After this journey, I'm not feeling so good.\nI'd rather walk from here."
+const UNWELL_WHY := "Your passenger ended up in the hospital"
+const ENOUGH_WHY := "Your passenger had enough"
+const PATIENT_WHY := "Another ambulance takes the patient from here"
 # From this much dirt on the car, more than roads leave, a passenger pays less, down to this share.
 const DIRTY_FROM := 0.5
 const DIRTY_PAY := 0.6
@@ -254,6 +259,8 @@ var _swept := 0
 var _to_sweep := 1
 var _next_spot := 0
 var _has_asked := false
+# The job pays nothing any more.
+var _has_failed := false
 var _has_remarked := false
 var _drift_points := 0
 var _tip := 0
@@ -1185,6 +1192,7 @@ func _set_off(who: String, place: String, goal: Vector3) -> void:
 	health = 1.0
 	_bumps = 0.0
 	_has_asked = false
+	_has_failed = false
 	_has_remarked = false
 	_way_m = _call_m + _car.distance_to(_goal) * 1.3
 	_clear_path()
@@ -1200,27 +1208,30 @@ func _ride(delta: float) -> Vector3:
 			_has_remarked = true
 			said.emit(DIRTY_LINES[absi(hash(rider.id)) % DIRTY_LINES.size()])
 		if _bumps >= UNWELL_MPS and not _has_asked:
-			_ask_for_hospital(left)
+			_ask_for_hospital()
+			if state != State.RIDING:
+				return Vector3.INF
 	_hud.show_ride(_who, _place, left, _pay_now(), _times(), _hold(), INF, health if _has_patient() else -1.0)
 	return _path[-1] if _path.size() > 1 else _goal
 
 
-# The passenger has had enough: the ride goes on to the hospital nearest to here, if there is one. Its
-# time and pay are those of the whole way, so the detour costs the player nothing.
-func _ask_for_hospital(left: float) -> void:
+# The passenger has had enough, and the job has failed: the ride goes on to the hospital nearest to here,
+# unpaid. Without one they get out where the car is.
+func _ask_for_hospital() -> void:
 	var hospital: Variant = simulation_node.get_nearest_hospital(_car)
 	if hospital is bool:
 		return
 	_has_asked = true
-	if hospital.is_empty() or _goal.distance_to(hospital["way"][0]) < STOP_M:
+	_has_failed = true
+	if hospital.is_empty():
+		said.emit(ENOUGH_LINE)
+		_hud.show_failed(ENOUGH_WHY)
+		let_out()
 		return
 	rider.way = hospital["way"]
 	rider.place = place_name(hospital["place"], "")
 	_place = rider.place
 	_goal = rider.way[0]
-	_call_m = maxf(_way_m - left, 0.0)
-	_way_m = _call_m + _car.distance_to(_goal) * 1.3
-	_fare = maxi(_fare, _job_fare(_way_m))
 	_stopped_s = 0.0
 	_ask_wait = 0.0
 	_clear_path()
@@ -1275,6 +1286,8 @@ func _hold() -> float:
 
 
 func _pay_now() -> int:
+	if _has_failed:
+		return 0
 	var pay := _fare * _times() + _tip
 	if _has_patient():
 		return maxi(roundi(pay * lerpf(HURT_PAY, 1.0, health)), 1)
@@ -1298,7 +1311,7 @@ func _has_patient() -> bool:
 ## The vehicle was knocked at `mps`, or came down so fast.
 func knocked(mps: float) -> void:
 	if _has_patient():
-		health = maxf(health - minf(maxf(mps - KNOCK_FROM_MPS, 0.0) * KNOCK_HARM, KNOCK_MOST), 0.0)
+		_worsen(minf(maxf(mps - KNOCK_FROM_MPS, 0.0) * KNOCK_HARM, KNOCK_MOST))
 	elif _has_fare():
 		_bumps += clampf(mps - BUMP_FROM_MPS, 0.0, BUMP_MOST_MPS)
 
@@ -1306,7 +1319,18 @@ func knocked(mps: float) -> void:
 ## It goes off the road for `delta` s, between trees or in the open.
 func shaken(delta: float, in_woods: bool) -> void:
 	if _has_patient():
-		health = maxf(health - (WOODS_HARM if in_woods else ROUGH_HARM) * minf(_speed / ROUGH_FULL_MPS, 1.0) * delta, 0.0)
+		_worsen((WOODS_HARM if in_woods else ROUGH_HARM) * minf(_speed / ROUGH_FULL_MPS, 1.0) * delta)
+
+
+# At nothing the job has failed: others take the patient over, and this ambulance is free.
+func _worsen(by: float) -> void:
+	health = maxf(health - by, 0.0)
+	if health > 0.0:
+		return
+	_hud.show_failed(PATIENT_WHY)
+	_forget(rider)
+	rider = null
+	_finish()
 
 
 ## A drift of `points` was driven: a passenger who likes that tips for it. Nobody pays less for one.
@@ -1318,6 +1342,10 @@ func drifted(points: int) -> void:
 
 
 func _pay() -> void:
+	if _has_failed:
+		_hud.show_failed(UNWELL_WHY)
+		_drop()
+		return
 	var pay := _pay_now()
 	earned += pay
 	_play("paid")
@@ -1648,9 +1676,9 @@ func _all_crews() -> Array[MedicCrew]:
 	return all
 
 
-## Whether the machine waits: somebody is in its doorway.
+## Whether the machine waits: somebody is in its doorway, or getting in or out.
 func holds_still() -> bool:
-	return _all_crews().any(func(crew: MedicCrew) -> bool: return crew.in_doorway())
+	return seat.phase in [TaxiSeat.Phase.ENTERING, TaxiSeat.Phase.LEAVING] or _all_crews().any(func(crew: MedicCrew) -> bool: return crew.in_doorway())
 
 
 func _van_here() -> Transform3D:

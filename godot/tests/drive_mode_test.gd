@@ -12,6 +12,14 @@ var failures := 0
 
 
 class Ground extends Node:
+	# A city without streets.
+	func get_edge_geometry_3d(_edge: int) -> PackedVector3Array: return PackedVector3Array()
+	func get_edge_nodes(_edge: int) -> Vector2i: return Vector2i(-1, -1)
+	func get_paved_lot(points: PackedVector2Array, _beside: float) -> PackedVector2Array:
+		var none := PackedVector2Array()
+		none.resize(points.size())
+		none.fill(Vector2(NAN, 0.0))
+		return none
 	var top := func(_at: Vector2) -> float: return 0.0
 	var below := 0.0
 	var water := func(_at: Vector2) -> float: return NAN

@@ -411,6 +411,12 @@ func begin(what := By.CAR) -> void:
 			_pad_mark.show_at(pad, DriveTaxi.PAD_M, 5.0, UIStyle.HUD_ACCENT, true)
 
 
+## Another city is loaded, with streets of its own.
+func forget_city() -> void:
+	if _sweeper != null:
+		_sweeper.clear()
+
+
 ## Ends placing or driving; the camera goes back to its earlier height over where the car is.
 func stop() -> void:
 	if state == State.OFF:
@@ -772,6 +778,8 @@ func _enter(at: Vector3) -> bool:
 	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
 	_build()
 	if state != State.DRIVING:
+		# Streets may have been built since the last drive.
+		_sweeper.litter.clear()
 		_fov_before = camera.fov
 	_view_before = camera.get_view_state()
 	_car_waits = false
@@ -890,7 +898,7 @@ func _step_out_or_in() -> void:
 				_get_out_of_helicopter()
 		elif _taxi.state != DriveTaxi.State.FETCHING or not _taxi.let_out():
 			_say("Land to get out")
-	elif not _taxi.let_out():
+	elif not _taxi.holds_still() and not _taxi.let_out():
 		_getting_out = true
 
 
@@ -933,8 +941,6 @@ func _can_stand(at: Vector2, y: float) -> bool:
 
 # Whatever the sweeper was doing ends: the player got out, took another car or left.
 func _rest_sweeper() -> void:
-	if _sweeper == null:
-		return
 	_sweeper.rest()
 	if _has_brushes and _car.multimesh != null:
 		VehicleResources.spin_brushes(_car.multimesh.mesh, _sweeper.brush_angle, _sweeper.lift_m)
@@ -1214,6 +1220,8 @@ func _process(delta: float) -> void:
 
 # The rotor of a helicopter left standing runs down.
 func _wind_down(delta: float) -> void:
+	if by == By.FOOT:
+		_sweeper.follow(delta, _foot.body.at)
 	if _heli_waits:
 		_air.body.idle(delta)
 		if by == By.FOOT:
@@ -1375,6 +1383,8 @@ func advance(delta: float, pedal: float, turn: float, handbrake := false) -> voi
 		_sweeper.advance(delta, _car.global_transform)
 		_sounds.sweep(absf(speed), _sweeper.turning, _sweeper.is_sweeping())
 		VehicleResources.spin_brushes(_car.multimesh.mesh, _sweeper.brush_angle, _sweeper.lift_m)
+	else:
+		_sweeper.follow(delta, car_position)
 	_sounds.warn(delta, "air_horn" if _has_beacon else "truck_horn" if _is_truck() else "car_horn", _horn_held(),
 		_has_beacon and _siren_on and _taxi.on_the_way())
 	_gauge.show_state(roundi(absf(speed) * 3.6), _gears.gear, _gears.rpm)
@@ -1814,6 +1824,9 @@ func _build() -> void:
 		_air.body.bumped.connect(_shake)
 		_air.body.bumped.connect(_sounds.hit)
 		add_child(_air)
+		_sweeper = StreetSweeper.new(simulation_node)
+		add_child(_sweeper)
+		_taxi.is_swept = func(at: Vector2) -> bool: return _sweeper.dirt_at(at) <= 0.0
 		_pad_mark = SkyMark.new()
 		add_child(_pad_mark)
 		_light = VehicleHeadlights.make_lamp(true)
@@ -1901,7 +1914,7 @@ func _soil(delta: float) -> void:
 		return
 	var id: String = _resources.looks[_look]["id"]
 	if _fall <= 0.0:
-		var street := _sweeper.dirt_at(Vector2(car_position.x, car_position.z)) if _sweeper != null else 0.5
+		var street := _sweeper.dirt_at(Vector2(car_position.x, car_position.z))
 		_dirt.roll(id, _ground_kind, speed * delta, street)
 	var washed := _wash.working
 	var line := _wash.advance(delta, Transform3D(Basis(Vector3.UP, heading), car_position), _size, speed, _dirt.level(id))
@@ -1920,10 +1933,6 @@ func _measure(entry: Dictionary) -> void:
 	_size = entry["size"]
 	_has_brushes = entry["id"] == StreetSweeper.SweeperFacts.LOOK_ID
 	_has_beacon = entry["beacon"] and not _has_brushes
-	if _has_brushes and _sweeper == null:
-		_sweeper = StreetSweeper.new(simulation_node)
-		add_child(_sweeper)
-		_taxi.is_swept = func(at: Vector2) -> bool: return _sweeper.dirt_at(at) <= 0.0
 	_serve()
 	for side in _beacons.size():
 		_beacons[side].position = Vector3((side - 0.5) * (_size.y + 0.6), _size.z + 0.3, -_size.x * 0.25)

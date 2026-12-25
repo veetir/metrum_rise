@@ -77,6 +77,7 @@ func _test_ride(car: Transform3D, from: Vector3) -> void:
 	seat.draw(car)
 	expect(car.affine_inverse() * person.figure.global_position != from and person.figure.visible, "they are seen in the seat")
 	seat.leave()
+	expect(taxi.holds_still(), "the car waits for them to get out")
 	for i in 60:
 		seat.advance(STEP, true)
 	expect(seat.is_inside() and seat.open == Vector2.ZERO, "nobody gets out of a moving car")
