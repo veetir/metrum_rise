@@ -304,6 +304,11 @@ func on_job() -> bool:
 	return state >= State.FETCHING
 
 
+## Whether a job has them driving somewhere now.
+func on_the_way() -> bool:
+	return state == State.FETCHING or state == State.RIDING
+
+
 func phone_open() -> bool:
 	return _phone != null and _phone.is_open
 

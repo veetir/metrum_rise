@@ -1851,6 +1851,8 @@ Only the taxi's tips use the points; the screen does not show them.
 | Look round | right stick: the view sets off gently, stays where it is held, up to 109° aside (`stick_look.gd`, the same in the air and on foot) | middle-button drag |
 | Look back | press the right stick | none |
 | Indicators | pad left and right | Q and E |
+| Horn; in the ambulance its air horn | press the left stick | H |
+| The ambulance's siren on or off, remembered | Select | G |
 | Camera distance | pad up and down | wheel |
 | Jobs phone | left shoulder button; in the helicopter a tap, as holding it slides | Tab |
 | Give the job up, let the passenger out | right button | F |

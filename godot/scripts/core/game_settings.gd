@@ -16,6 +16,7 @@ const SECTION_LAYOUT_PREFIX := "layout/"
 ## The sound workshop folder (`SOUND-01`), a native path; see scripts/audio/sound.gd.
 const SECTION_SOUND := "sound"
 const KEY_SOUND_WORKSHOP := "workshop_dir"
+const KEY_SIREN := "siren"
 ## Audio bus -> the `sound` key holding its volume in percent (SOUND-01).
 const SOUND_VOLUME_KEYS := {
 	"Master": "volume_master",

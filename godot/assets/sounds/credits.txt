@@ -28,8 +28,10 @@ world.building_complete
 world.building_place
 world.bulldoze
 world.car
+world.drive.air_horn
 world.drive.blow_off
 world.drive.bump
+world.drive.car_horn
 world.drive.car_off.2000
 world.drive.car_off.3300
 world.drive.car_off.4900
@@ -52,6 +54,8 @@ world.drive.screech
 world.drive.scrub
 world.drive.shift
 world.drive.sign
+world.drive.siren
+world.drive.truck_horn
 world.drive.truck_off.1050
 world.drive.truck_off.1600
 world.drive.truck_off.2300

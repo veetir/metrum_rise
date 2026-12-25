@@ -17,7 +17,12 @@ const HelicopterBody := preload("res://scripts/tools/helicopter_body.gd")
 
 const PREFIX := "world.drive."
 const BEDS: Array[String] = ["screech", "scrub", "dirt", "grass", "forest", "roll", "wind", "scrape",
-	"turbo", "heli_rotor", "heli_slap", "heli_turbine"]
+	"turbo", "heli_rotor", "heli_slap", "heli_turbine", "siren", "air_horn", "car_horn", "truck_horn"]
+# These answer the button at once.
+const HORNS: Array[String] = ["air_horn", "car_horn", "truck_horn"]
+const HORN_RATE := 45.0
+# The siren under the driver's own blast.
+const SIREN_UNDER_HORN := 0.45
 const BUS := "Drive"
 const ECHO_BUS := "DriveEcho"
 # How fast a level follows its target, 1/s, and the level that counts as silence.
@@ -74,6 +79,7 @@ class Loop:
 	var echo: AudioStreamPlayer
 	# Heard where the camera is or all round it, so it does not fall with the distance as the car.
 	var fall_db := CAR_FALL_DB
+	var rate := LEVEL_RATE
 	var base_db := 0.0
 	var gain := 0.0
 	var target := 0.0
@@ -234,6 +240,13 @@ func follow(delta: float, car: Node3D, gears: DriveGears, obstacles: DriveObstac
 	_scrape = 0.0
 
 
+## One frame of the horn `name`, held or not, and of the siren.
+func warn(name: String, held: bool, siren: bool) -> void:
+	for horn in HORNS:
+		_bed(horn, 1.0 if held and horn == name else 0.0, 1.0)
+	_bed("siren", (SIREN_UNDER_HORN if held else 1.0) if siren else 0.0, 1.0)
+
+
 ## One frame of a helicopter, flown or running down where it stands. `reach` is the camera's distance
 ## as a share of the usual one.
 func fly(delta: float, machine: HelicopterBody, reach: float, obstacles: DriveObstacles) -> void:
@@ -255,8 +268,8 @@ func fly(delta: float, machine: HelicopterBody, reach: float, obstacles: DriveOb
 func _process(delta: float) -> void:
 	if _sound == null:
 		return
-	var blend := 1.0 - exp(-LEVEL_RATE * delta)
 	for loop in _loops():
+		var blend := 1.0 - exp(-loop.rate * delta)
 		loop.gain = lerpf(loop.gain, loop.target if _running else 0.0, blend)
 		if loop.gain < SILENT and loop.target < SILENT or loop.gain < SILENT and not _running:
 			if loop.player.playing:
@@ -453,6 +466,8 @@ func _load() -> void:
 		loop.echo = _player(ECHO_BUS)
 		loop.echo.stream = loop.player.stream
 		loop.fall_db = FALLS_DB.get(parts[0], CAR_FALL_DB)
+		if parts[0] in HORNS:
+			loop.rate = HORN_RATE
 		loop.base_db = _sound.bank.events[id].settings.volume_db
 		if parts.size() == 2 and parts[1].is_valid_int():
 			loop.rpm = float(parts[1])

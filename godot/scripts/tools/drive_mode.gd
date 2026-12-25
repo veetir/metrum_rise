@@ -51,6 +51,7 @@ const WalkerBody := preload("res://scripts/tools/walker_body.gd")
 const TyreMarks := preload("res://scripts/tools/tyre_marks.gd")
 const DriveGears := preload("res://scripts/tools/drive_gears.gd")
 const DriveGauge := preload("res://scripts/ui/drive_gauge.gd")
+const GameSettings := preload("res://scripts/core/game_settings.gd")
 const DriveSounds := preload("res://scripts/audio/drive_sounds.gd")
 const DriveTaxi := preload("res://scripts/tools/drive_taxi.gd")
 const SkyMark := preload("res://scripts/tools/sky_mark.gd")
@@ -265,6 +266,7 @@ var _tails: Array[SpotLight3D] = []
 var _glow: ShaderMaterial
 var _beacons: Array[OmniLight3D] = []
 var _has_beacon := false
+var _siren_on := true
 var _tail_level := 1.0
 # Length, width and height, and the axles' distances ahead of and behind the car's origin.
 var _size := Vector3(4.5, 1.8, 1.45)
@@ -351,6 +353,7 @@ var _hedge_time := 0.0
 func _ready() -> void:
 	process_priority = PROCESS_PRIORITY
 	Input.add_joy_mapping(PS3_PC_PAD, true)
+	_siren_on = GameSettings.get_value(GameSettings.SECTION_SOUND, GameSettings.KEY_SIREN, true)
 	set_process(false)
 	set_process_input(false)
 
@@ -464,6 +467,7 @@ func _driving_input(event: InputEvent) -> void:
 				KEY_Q when by == By.CAR: _indicate(INDICATOR_LEFT)
 				KEY_E when by == By.CAR: _indicate(INDICATOR_RIGHT)
 				KEY_F: _step_out_or_in()
+				KEY_G when by == By.CAR and _has_beacon: _toggle_siren()
 	elif event is InputEventJoypadButton:
 		if event.button_index == JOY_BUTTON_RIGHT_STICK:
 			_look_back = event.pressed
@@ -472,6 +476,7 @@ func _driving_input(event: InputEvent) -> void:
 				JOY_BUTTON_Y: _open_menu(true)
 				JOY_BUTTON_LEFT_SHOULDER: _open_menu(false)
 				JOY_BUTTON_START: stop()
+				JOY_BUTTON_BACK when by == By.CAR and _has_beacon: _toggle_siren()
 				JOY_BUTTON_B: _step_out_or_in()
 				JOY_BUTTON_DPAD_LEFT: _indicate(INDICATOR_LEFT)
 				JOY_BUTTON_DPAD_RIGHT: _indicate(INDICATOR_RIGHT)
@@ -807,6 +812,13 @@ func _view_yaw() -> float:
 		By.FOOT: return _foot.view_yaw
 		By.AIR: return _air.view_yaw()
 	return _camera_yaw
+
+
+# For good: the next drive starts the same way.
+func _toggle_siren() -> void:
+	_siren_on = not _siren_on
+	GameSettings.set_value(GameSettings.SECTION_SOUND, GameSettings.KEY_SIREN, _siren_on)
+	_say("Siren on" if _siren_on else "Siren off")
 
 
 func _say(line: String) -> void:
@@ -1224,6 +1236,12 @@ func _handbrake_held(pads: Array[int]) -> bool:
 		or pads.any(func(pad: int) -> bool: return Input.is_joy_button_pressed(pad, JOY_BUTTON_RIGHT_SHOULDER))
 
 
+# The left stick pressed in.
+func _horn_held() -> bool:
+	return is_processing() and (Input.is_physical_key_pressed(KEY_H)
+		or Input.get_connected_joypads().any(func(pad: int) -> bool: return Input.is_joy_button_pressed(pad, JOY_BUTTON_LEFT_STICK)))
+
+
 # 1 is full left.
 func _turn(pads: Array[int]) -> float:
 	var turn := 0.0
@@ -1281,6 +1299,8 @@ func advance(delta: float, pedal: float, turn: float, handbrake := false) -> voi
 	_taxi.van = _car.global_transform
 	_taxi.advance(delta, car_position, speed)
 	_sounds.follow(delta, self, _gears, _obstacles, _is_truck())
+	_sounds.warn("air_horn" if _has_beacon else "truck_horn" if _is_truck() else "car_horn", _horn_held(),
+		_has_beacon and _siren_on and _taxi.on_the_way())
 	_gauge.show_state(roundi(absf(speed) * 3.6), _gears.gear, _gears.rpm)
 
 

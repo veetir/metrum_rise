@@ -62,7 +62,8 @@ sounds; `render.py` there, run from `godot/assets/sounds/`, renders them. `tools
 godot/assets/sounds/world/drive` renders the driven vehicle's, `tools/sounds/ground_sounds.py
 godot/assets/sounds` its fence, meadow and forest floor, `tools/sounds/hover_sounds.py
 godot/assets/sounds` the hover sounds, and `tools/sounds/taxi_sounds.py
-godot/assets/sounds/world/taxi` the taxi's. A new event needs a line in
+godot/assets/sounds/world/taxi` the taxi's. `tools/sounds/horn_sounds.py
+godot/assets/sounds/world/drive` renders the horns and the siren. A new event needs a line in
 `credits.txt`. `tools/sounds/drive_preview.py` mixes a short drive without the
 game.
 
@@ -157,6 +158,9 @@ Drive mode ([`vehicles.md`](vehicles.md#drive-mode)) has its own sounds under `w
   a forest floor, `dirt` elsewhere and under a slide.
 - **Turbo.** `turbo` rises with the boost, which builds up under power. `blow_off` lets it out:
   loudest when the driver lifts, quietly at a change up.
+- **Horns and siren.** `car_horn`, `truck_horn` and the ambulance's `air_horn` sound while the button
+  is held. `siren` runs while the ambulance is on its way to a call or to the hospital, unless the
+  player has switched it off, and steps back under the air horn.
 - **Knocks.** `shift`, `crash`, `bump`, `fence`, `sign` and `hedge`.
 - **Echo.** All of it plays on the `Drive` bus, made under World when the mode starts. Four rays a
   frame look for building walls up to 96 m away: a wall answers from its own side with a delay,
