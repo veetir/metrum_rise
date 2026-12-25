@@ -124,9 +124,9 @@ void stuff_surface(int kind, vec3 p, vec3 n, vec3 w, vec3 view, inout vec3 albed
 		albedo *= mix(0.72, 0.50 + 0.30 * smoothstep(-0.9, 0.2, flutes) * smoothstep(-0.95, 0.0, rows) + 0.14 * flutes, seen);
 		roughness = 0.12;
 	} else if (kind == STUFF_REFLECTOR) {
-		// Facets of a pressed reflector, a shade each.
-		float facet = stuff_hash(vec3(floor(p.x / 0.016), floor(p.y / 0.016), 5.0));
-		albedo *= mix(0.88, 0.70 + 0.36 * facet, stuff_seen(0.016, pixel));
+		// The soft ribs of a pressed reflector.
+		height = 0.0006 * stuff_seen(0.018, pixel) * cos(p.x * TAU / 0.018);
+		albedo *= 0.92;
 		roughness = 0.22;
 	} else if (kind == STUFF_SKIN) {
 		albedo *= 0.92 + 0.14 * mid;
