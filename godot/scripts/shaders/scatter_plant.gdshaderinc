@@ -48,6 +48,9 @@ void vertex() {
 		(1.0 - cloud_sun) * (1.0 - smoothstep(OPEN_COVER, FOREST_COVER, INSTANCE_CUSTOM.x)));
 	float gust;
 	VERTEX += vegetation_wind_offset(origin.xz, COLOR.a, weather_wind.x, distance_m, VIEWPORT_SIZE, gust);
+	if (rotor_wind.w > 0.0) {
+		VERTEX += rotor_wind_push(VERTEX, COLOR.a);
+	}
 	canopy_light = vegetation_canopy_shade(origin.xz, distance_m, CANOPY_BASE_TOP_M);
 #ifdef SCATTER_CUTOUT
 	canopy_light *= vegetation_gust_sheen(gust);

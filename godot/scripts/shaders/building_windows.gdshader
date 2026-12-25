@@ -122,7 +122,7 @@ void vertex() {
 		// scale `s`, whose inverse is its transpose over s squared. The gate measures to the main
 		// camera, so a shadow pass bends the plant as the view does.
 		float scale = length(MODEL_MATRIX[1].xyz);
-		vec3 bend = floor_wind_bend(MODEL_MATRIX[3].xz, VERTEX.y * scale, floor_sway_height_m * scale,
+		vec3 bend = floor_wind_bend(MODEL_MATRIX[3].xyz, VERTEX.y * scale, floor_sway_height_m * scale,
 			distance(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz), VIEWPORT_SIZE);
 		VERTEX += transpose(mat3(MODEL_MATRIX)) * bend / (scale * scale);
 	}

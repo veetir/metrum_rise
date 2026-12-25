@@ -291,7 +291,7 @@ void vertex() {
 		// bends its quad as its reduced model bends, by each corner's height, so the hand-over
 		// keeps the motion.
 		float scale = length(MODEL_MATRIX[1].xyz);
-		vec3 bend = floor_wind_bend(MODEL_MATRIX[3].xz, VERTEX.y * scale, INSTANCE_CUSTOM.z * scale,
+		vec3 bend = floor_wind_bend(MODEL_MATRIX[3].xyz, VERTEX.y * scale, INSTANCE_CUSTOM.z * scale,
 			distance(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz), VIEWPORT_SIZE);
 		VERTEX += transpose(mat3(MODEL_MATRIX)) * bend / (scale * scale);
 	}

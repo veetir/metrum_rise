@@ -384,6 +384,12 @@ void vertex() {
 		float lean = grass_wind_lean(xz, wave);
 		lean *= mix(1.0, 0.35, forest_cover) * mix(1.0, 1.2, field_cover);
 		lean = min(lean, 1.15);
+		if (rotor_wind.w > 0.0) {
+			vec2 wash = rotor_wind_at(root_position);
+			vec2 pushed = rotor_wind_lean(downwind * lean, wash, root_position);
+			lean = length(pushed);
+			downwind = pushed / max(lean, 0.0001);
+		}
 		float bend = lean * UV.y;
 		// Each clump arches in its own plane even in still air. The two halves
 		// splay apart towards the tip without moving the roots.

@@ -9,6 +9,7 @@ render_mode depth_prepass_alpha, shadows_disabled, cull_disabled;
 #include "res://scripts/shaders/water_reflection.gdshaderinc"
 #include "res://scripts/shaders/water_waves.gdshaderinc"
 #include "res://scripts/shaders/weather_rain.gdshaderinc"
+#include "res://scripts/shaders/rotor_wind.gdshaderinc"
 
 uniform sampler2D heightmap : repeat_disable, filter_linear; // Heights in metres.
 // Debug view 3 shades terrain height in grey over a ramp of this many metres.
@@ -210,6 +211,34 @@ float water_exposure(vec2 world_xz) {
 	}
 	return texture(water_exposure_map,
 		(world_xz - water_exposure_bounds.xy) / water_exposure_bounds.zw).r;
+}
+
+// Slope of the ripples a helicopter's rotor drives outward (rotor_wind.gdshaderinc), and in `rough`
+// the slope deviation of those too fine for the pixel. The short waves' tile, carried outward from
+// two starts that take turns, so nothing stretches; and faint rings that run ahead of the puffs.
+// Finer than the wind's own short waves.
+const float ROTOR_TILE_M = 6.0;
+vec2 rotor_ripples(vec3 world, float footprint_m, out float rough) {
+	vec2 wash = rotor_wind_at(world);
+	float force = length(wash);
+	rough = 0.0;
+	if (force <= 0.0) {
+		return vec2(0.0);
+	}
+	vec2 way = wash / force;
+	float keep = 1.0 - smoothstep(0.10, 0.35, footprint_m);
+	float first = fract(rotor_wind_clock * 0.7);
+	float second = fract(first + 0.5);
+	const float RUN_M = 3.6;
+	vec2 slope = textureLod(water_wave_map, (world.xz - way * RUN_M * first) / ROTOR_TILE_M, 0.0).ba * (1.0 - abs(2.0 * first - 1.0))
+		+ textureLod(water_wave_map, (world.xz - way * RUN_M * second) / ROTOR_TILE_M + vec2(0.37, 0.71), 0.0).ba
+			* (1.0 - abs(2.0 * second - 1.0));
+	// Waves across the wash stand out; along it they lie down.
+	slope = way * dot(slope, way) * 1.25 + (slope - way * dot(slope, way)) * 0.55;
+	float away = length(world.xz - rotor_wind.xz) + 0.8 * dot(slope, way);
+	slope += way * 0.45 * sin(away * 4.6 - rotor_wind_clock * 9.0);
+	rough = force * mix(0.15, 0.07, keep);
+	return slope * 0.10 * force * keep;
 }
 
 // Slope of the water at a point (dh/dx, dh/dz) for a slope deviation `sigma`; `unresolved` returns
@@ -795,6 +824,12 @@ void fragment() {
 		float pocked = 0.055 * weather_rain.x;
 		chop_variance += pocked * pocked * (1.0 - rings_keep);
 		ripple_variance += pocked * pocked;
+	}
+	if (rotor_wind.w > 0.0) {
+		float rotor_rough;
+		ripple_slope += rotor_ripples(var_world_pos, footprint_m, rotor_rough);
+		chop_variance += rotor_rough * rotor_rough;
+		ripple_variance += rotor_rough * rotor_rough;
 	}
 	float chop_sigma = sqrt(chop_variance);
 	// A ripple a pixel still resolves for shading bends the reflection ray, but once the pixel

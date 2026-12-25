@@ -11,6 +11,7 @@ extends Node3D
 
 const DriveGround := preload("res://scripts/tools/drive_ground.gd")
 const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
+const RotorDust := preload("res://scripts/tools/rotor_dust.gd")
 const HelicopterModel := preload("res://scripts/tools/helicopter_model.gd")
 
 const AHEAD_MPS := 42.0
@@ -71,6 +72,11 @@ const RAYS := 8
 const LOW_M := 4.0
 const MOVE_M := 1.5
 const GRAVITY := 9.81
+# No plant or water feels the rotor from higher than this, and no sand flies from the second. The
+# clock of rotor_wind.gdshaderinc wraps after a hundred turns.
+const WIND_M := 34.0
+const DUST_M := 11.0
+const ROTOR_WIND_PERIOD := 100.0 * TAU
 const EDGE_BAND_M := 60.0
 
 
@@ -117,7 +123,9 @@ var _slope := Vector2.ZERO
 var _time := 0.0
 var _spin := 0.0
 var _tail_spin := 0.0
+var _wind_clock := 0.0
 var _model: HelicopterModel
+var _dust: RotorDust
 
 
 func _init(simulation: Node, solid: DriveObstacles) -> void:
@@ -125,6 +133,9 @@ func _init(simulation: Node, solid: DriveObstacles) -> void:
 	obstacles = solid
 	_model = HelicopterModel.new()
 	add_child(_model)
+	_dust = RotorDust.new(simulation)
+	add_child(_dust)
+	visibility_changed.connect(_still_air)
 
 
 ## Stands it at `where`, nose to `yaw`, its rotor still or turning.
@@ -442,3 +453,29 @@ func _draw(delta: float) -> void:
 	var frame := Basis(Vector3.UP, heading) * Basis(Vector3.RIGHT, pitch) * Basis(Vector3.BACK, -bank)
 	global_transform = Transform3D(frame, at)
 	_model.show_rotors(rotor, _spin, _tail_spin)
+	_blow(delta)
+
+
+# The wind under the rotor (rotor_wind.gdshaderinc): little of it at flat pitch on the ground.
+func _blow(delta: float) -> void:
+	if not is_inside_tree() or not is_visible_in_tree():
+		return
+	_wind_clock = fposmod(_wind_clock + delta, ROTOR_WIND_PERIOD)
+	var over := maxf(at.y - _floor, 0.0)
+	var blows := clampf((rotor - 0.2) / 0.8, 0.0, 1.0)
+	blows *= blows * lerpf(0.25, 1.0, minf(load * 2.0, 1.0))
+	if over > WIND_M:
+		blows = 0.0
+	var hub := global_transform * Vector3(0.0, ROTOR_UP_M, 0.0)
+	RenderingServer.global_shader_parameter_set("rotor_wind", Vector4(hub.x, hub.y, hub.z, blows))
+	RenderingServer.global_shader_parameter_set("rotor_wind_clock", _wind_clock)
+	_dust.follow(at, blows > 0.05 and over < DUST_M, delta)
+
+
+func _exit_tree() -> void:
+	RenderingServer.global_shader_parameter_set("rotor_wind", Vector4.ZERO)
+
+
+func _still_air() -> void:
+	if not is_inside_tree() or not is_visible_in_tree():
+		RenderingServer.global_shader_parameter_set("rotor_wind", Vector4.ZERO)

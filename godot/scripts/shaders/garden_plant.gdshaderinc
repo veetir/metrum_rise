@@ -81,6 +81,9 @@ void vertex() {
 		vec3 across = vec3(-direction.y, 0.0, direction.x);
 		VERTEX += (across * GARDEN_BRANCH_SWAY_M * COLOR.a * sin(phase)
 			+ NORMAL * GARDEN_FLUTTER_M * UV2.y * sin(phase * 4.0)) * gate;
+		if (rotor_wind.w > 0.0) {
+			VERTEX += rotor_wind_push(VERTEX, COLOR.a);
+		}
 	}
 	VERTEX.y += terrain_stroke_change_at(origin.xz);
 }
