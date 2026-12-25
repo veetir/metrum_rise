@@ -1,5 +1,6 @@
 asset_id = "building.parking.medium_lot"
 display_name = "Parking lot (20 bays)"
+thumbnail = "thumbnail.webp"
 icon = "parking_lot"
 
 [building]

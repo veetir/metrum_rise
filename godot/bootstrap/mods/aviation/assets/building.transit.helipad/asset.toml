@@ -1,5 +1,6 @@
 asset_id = "building.transit.helipad"
 display_name = "Helipad"
+thumbnail = "thumbnail.webp"
 icon = "helipad"
 
 [building]
