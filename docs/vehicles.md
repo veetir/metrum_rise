@@ -1710,7 +1710,9 @@ springs together (`driven_body.gdshaderinc`). A vehicle without one is driven as
 The body's third id byte says what a face is made of, from the first word of its material's name
 (`STUFF` in the tool): rubber, metal, paint, plastic, cloth, lamp lens, reflector or skin.
 `driven_stuff.gdshaderinc` gives each its grain, dust and shine from the position on the model, with
-no picture to load. Detail finer than a pixel fades out. Only this one vehicle pays for it.
+no picture to load. Detail finer than a pixel fades out. Only this one vehicle pays for it. A material
+with a picture of its own keeps it: the tool puts it in the vehicle's one albedo map with its
+roughness, and the palette in that map's corner.
 
 ### Ambulance
 
@@ -1719,6 +1721,27 @@ livery, a close-up of 109,000 triangles with a driver in the cab. Its `spawn_wei
 in the traffic. Its blue lenses flash alternately by day and night while it is on a call, from taking it
 until it is paid (lamp bit 6), and after dark each throws blue light on what is around it. The jobs phone offers it
 [emergency calls](#emergency-calls).
+
+### Street sweeper
+
+`vehicle.utility.katuharja`, in the bundled pack `upkeep`: 4.62 × 1.86 × 2.10 m, body class `van`, one
+livery, a close-up of 142,000 triangles with a driver in the cab. Its `spawn_weight` is 0, so it is in
+the car menu but not in the traffic. It has an amber beacon (lamp 13).
+
+Its two disc brushes are parts of the close-up of their own, moved by `driven_brushes.gdshaderinc`:
+
+| Part | What it is |
+| --- | --- |
+| 12, 13 | left and right disc with its bristles |
+| 14, 15 | the arm that carries it |
+| 16, 17 | its hoses |
+
+`VehicleResources.spin_brushes(mesh, angle, lift_m)` turns both, in opposite senses, so that a growing
+angle carries dirt to the middle, and lifts them. The arms and hoses swing up about their
+roots. The bristles are modelled pressed on the ground: lifted, they hang straighter, and one that
+would reach through the ground bends out along it. Where the discs turn is read from the mesh, and a vehicle
+without these parts is drawn as before. `godot/scripts/tools/sweeper_facts.gd` says where the
+brushes, the water nozzles and the suction mouth are. Nothing turns the brushes while driving yet.
 
 ### Hospital
 

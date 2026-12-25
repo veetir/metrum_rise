@@ -23,6 +23,9 @@ const PALETTE_SIZE := 64
 # Compatibility renderer reads only the first component of a byte or half CUSTOM format.
 const IDS_CUSTOM := Mesh.ARRAY_CUSTOM_R_FLOAT
 const WHEEL_SLOTS := 8
+# The left disc brush among the parts, and what bristles are among the stuffs (tools/driven_closeup.py).
+const BRUSH_PART := 12
+const BRISTLE_STUFF := 11
 
 var lamps_enabled := true
 ## Whether each tier draws through a material of its own that keeps only the cars whose camera
@@ -97,6 +100,9 @@ func driven_mesh(look_index: int) -> ArrayMesh:
 	var hinges := _rear_hinges(surfaces[0])
 	for material: ShaderMaterial in [body, glass]:
 		material.set_shader_parameter("rear_hinges", hinges)
+	var brushes := _brush_frames(surfaces[0])
+	for key: StringName in brushes:
+		body.set_shader_parameter(key, brushes[key])
 	var mesh := ArrayMesh.new()
 	for arrays: Array in surfaces.slice(0, 2):
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
@@ -131,6 +137,48 @@ static func open_rear(mesh: Mesh, share: float, is_empty: bool) -> void:
 		if material != null:
 			material.set_shader_parameter("rear_open", share)
 			material.set_shader_parameter("bay_is_empty", is_empty)
+
+
+# The disc brushes' middles and axes and the roots of their arms and hoses, as the uniforms of
+# driven_brushes.gdshaderinc; empty without brushes. The discs are even all round, so the mean of a
+# disc's points lies on its axis, and so does the sum of its upward normals.
+static func _brush_frames(arrays: Array) -> Dictionary:
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var ids: PackedFloat32Array = arrays[Mesh.ARRAY_CUSTOM0]
+	var middles: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+	var axes: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
+	var counts: Array[int] = [0, 0]
+	var roots := Vector2(-INF, -INF)
+	for i in points.size():
+		var packed := int(ids[i] + 0.5)
+		var part := packed & 255
+		if part < BRUSH_PART or part > BRUSH_PART + 5:
+			continue
+		var side := part - BRUSH_PART
+		if side > 1:
+			roots[side / 2 - 1] = maxf(roots[side / 2 - 1], points[i].z)
+		elif packed >> 16 != BRISTLE_STUFF:
+			middles[side] += points[i]
+			counts[side] += 1
+			if normals[i].y > 0.5:
+				axes[side] += normals[i]
+	if counts[0] == 0 or counts[1] == 0:
+		return {}
+	return {
+		&"brush_centre_left": middles[0] / counts[0], &"brush_centre_right": middles[1] / counts[1],
+		&"brush_axis_left": axes[0].normalized(), &"brush_axis_right": axes[1].normalized(),
+		&"brush_roots": roots}
+
+
+## Turns the disc brushes of `mesh`, from driven_mesh(), to `angle` radians, growing while they sweep the
+## dirt to the middle, and lifts them with their arms by `lift_m` metres (0 sweeps, about 0.2 drives).
+## Does nothing to a vehicle without brushes.
+static func spin_brushes(mesh: Mesh, angle: float, lift_m: float) -> void:
+	var material := mesh.surface_get_material(0) as ShaderMaterial
+	if material != null:
+		material.set_shader_parameter("brush_angle", fposmod(angle, TAU))
+		material.set_shader_parameter("brush_lift_m", lift_m)
 
 
 ## A tier's surface arrays in the drawn frame, read once a revision. Empty when it cannot be read.

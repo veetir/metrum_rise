@@ -11,6 +11,11 @@ const int STUFF_CLOTH = 5;
 const int STUFF_LENS = 6;
 const int STUFF_REFLECTOR = 7;
 const int STUFF_SKIN = 8;
+// A working machine's: paint whose dirt is in its picture, black painted steel, brush bristles, hoses.
+const int STUFF_WORK_PAINT = 9;
+const int STUFF_BLACK_STEEL = 10;
+const int STUFF_BRISTLE = 11;
+const int STUFF_HOSE = 12;
 
 float stuff_hash(vec3 p) {
 	p = fract(p * 0.1031);
@@ -131,6 +136,33 @@ void stuff_surface(int kind, vec3 p, vec3 n, vec3 w, vec3 view, inout vec3 albed
 	} else if (kind == STUFF_SKIN) {
 		albedo *= 0.92 + 0.14 * mid;
 		roughness = 0.62;
+	} else if (kind == STUFF_WORK_PAINT) {
+		// Scoured dull, with fine lines where water ran down the upright sheets.
+		float upright = 1.0 - smoothstep(0.3, 0.7, abs(n.y));
+		float line = stuff_noise(vec3(p.x * 150.0, p.y * 5.0, p.z * 150.0));
+		float drip = upright * smoothstep(0.66, 0.92, line) * smoothstep(0.35, 0.75, stuff_noise(p * vec3(7.0, 2.0, 7.0)))
+			* stuff_seen(0.007, pixel);
+		float speck = smoothstep(0.76, 0.90, stuff_noise(p * 95.0)) * smoothstep(1.6, 0.9, p.y) * stuff_seen(0.010, pixel);
+		float film = clamp(0.30 * drip + 0.45 * speck + 0.07 * mid + 0.55 * dirt * smoothstep(1.0, 0.45, p.y), 0.0, 0.7);
+		albedo = mix(albedo * (0.95 + 0.08 * broad), DUST * 0.8, film);
+		roughness = clamp(roughness + 0.08 * mid + 0.4 * film, 0.0, 1.0);
+		height = 0.0009 * stuff_noise(p * 2.3) + 0.00005 * stuff_noise(p * 260.0) * stuff_seen(0.0038, pixel);
+	} else if (kind == STUFF_BLACK_STEEL) {
+		// Dust lies on what faces up, and stones have chipped the paint.
+		float dust = (0.05 + 0.30 * smoothstep(0.5, 1.0, n.y) * (0.4 + 0.8 * broad)) * (0.6 + 0.6 * mid);
+		float chip = smoothstep(0.80, 0.84, stuff_noise(p * 130.0)) * smoothstep(0.45, 0.62, broad) * stuff_seen(0.006, pixel);
+		albedo = mix(albedo, DUST * 1.15, dust);
+		albedo = mix(albedo, vec3(0.20, 0.16, 0.13), 0.8 * chip);
+		roughness = clamp(0.48 + 0.10 * mid + 1.2 * dust, 0.0, 1.0);
+		height = 0.00010 * stuff_noise(p * 190.0) * stuff_seen(0.0050, pixel);
+	} else if (kind == STUFF_BRISTLE) {
+		// Dark in the thick of the brush, dusty at the tips.
+		albedo *= 0.62 + 0.45 * smoothstep(0.27, 0.12, p.y);
+		albedo = mix(albedo, DUST * 1.3, 0.45 * smoothstep(0.10, 0.0, p.y));
+		roughness = 0.75;
+	} else if (kind == STUFF_HOSE) {
+		albedo = mix(albedo * (0.8 + 0.4 * broad), DUST, 0.05 + 0.13 * mid * smoothstep(0.2, 0.9, n.y));
+		roughness = 0.55 + 0.2 * mid;
 	}
 	normal = stuff_bend(normal, view, height);
 }
