@@ -10,6 +10,8 @@ A material's colour, roughness and metal become one square of three small maps, 
 the number its name ends in (`lamp_red_3`). Parts named `wheel_*` get the wheel ids 1 to 4,
 the rear doors 9 and 10, and a stretcher that the medics can take out 11. A sweeper's disc brushes
 get 12 and 13, the arms that carry them 14 and 15 and the arms' hoses 16 and 17, left first.
+A material named `paint_car` takes the colour the player picks, multiplied by its own, which is near
+white.
 
 A material whose colour is a picture keeps its own texture coordinates. All such materials share one
 square picture, with its roughness and metal beside it, and the squares of the plain ones take its
@@ -35,6 +37,8 @@ LIT = {"white": (255, 250, 238), "amber": (255, 150, 24), "red": (255, 28, 20), 
 STUFF = {"tyre": 1, "rim": 2, "alu": 2, "paint_": 3, "trim_black": 4, "seal": 4, "floor": 4, "lining": 4,
          "seat": 5, "blanket": 5, "cloth": 5, "lamp_bowl": 7, "lamp_": 6, "beacon": 6, "skin": 8,
          "work_": 9, "steel_": 10, "bristle": 11, "hose": 12}
+# The car's own paint: the third id byte is then over 127, and its low bits are still the class.
+PAINTED, PAINTED_FACE = "paint_car", 128
 TYPES = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 
@@ -151,6 +155,8 @@ def main():
                 pictures["orm"] = picture(doc, data, pbr["metallicRoughnessTexture"])
             glass = material.get("alphaMode") == "BLEND"
             stuff = next((v for k, v in STUFF.items() if base.startswith(k)), 0)
+            if base.startswith(PAINTED):
+                stuff += PAINTED_FACE
             surfaces[glass].append((points, normals, faces, cell, part, lamp, stuff, own_uv))
         for child in node.get("children", []):
             walk(child, here, part)

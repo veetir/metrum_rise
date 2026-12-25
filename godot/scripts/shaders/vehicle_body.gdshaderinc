@@ -46,6 +46,7 @@ varying flat int stuff;
 varying vec3 rest_point;
 varying vec3 rest_normal;
 varying vec3 wheel_point; // from the wheel's middle
+const float STUFF_TYRE_M = 0.35;
 #include "res://scripts/shaders/driven_stuff.gdshaderinc"
 #include "res://scripts/shaders/driven_doors.gdshaderinc"
 #include "res://scripts/shaders/driven_brushes.gdshaderinc"
@@ -105,10 +106,11 @@ void vertex() {
 	vec3 ids = vec3(float(packed & 255), float((packed >> 8) & 255), float((packed >> 16) & 255));
 	int part = int(ids.r);
 #ifdef DRIVEN_CLOSEUP
-	stuff = int(ids.b);
+	stuff = int(ids.b) & 127; // the top bit says that the face takes the car's paint
 	rest_point = VERTEX;
 	rest_normal = NORMAL;
-	wheel_point = part >= 1 && part <= 8 ? VERTEX - wheels[part - 1].xyz : vec3(0.0);
+	// Scaled to the tyre that stuff_surface draws, whose radius is the wheel's height over the ground.
+	wheel_point = part >= 1 && part <= 8 ? (VERTEX - wheels[part - 1].xyz) * STUFF_TYRE_M / wheels[part - 1].y : vec3(0.0);
 	open_rear(part, VERTEX, NORMAL);
 	sweep(part, stuff == STUFF_BRISTLE, VERTEX, NORMAL, TANGENT, BINORMAL);
 #endif
