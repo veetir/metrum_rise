@@ -28,6 +28,8 @@ const WALL_CELL_M := 4.0
 const WALL_REACH_M := 1.6
 # Building walls are read this far round the car, for the echo of a drive.
 const WALLS_AHEAD_M := 96.0
+# Out there a square may take several steps of this long each.
+const AHEAD_US := 1500
 const TRUNK_RADIUS_M := 0.22
 const ROCK_RADIUS_M := 0.5
 const STUMP_RADIUS_M := 0.24
@@ -176,7 +178,7 @@ func follow(at: Vector2, velocity: Vector2, near_ground := true) -> void:
 		for x in range(-ring, ring + 1):
 			for z in range(-ring, ring + 1):
 				if maxi(absi(x), absi(z)) == ring and not _walled.has(home + Vector2i(x, z)):
-					_read_buildings(home + Vector2i(x, z), Vector2(home + Vector2i(x, z)) * CELL_M)
+					_read_buildings(home + Vector2i(x, z), Vector2(home + Vector2i(x, z)) * CELL_M, AHEAD_US)
 					return
 
 
@@ -449,10 +451,11 @@ func _part_mesh(id: int) -> ArrayMesh:
 	return tiers[1] if tiers.size() > 1 and tiers[1] != null else tiers[0]
 
 
-func _read_buildings(key: Vector2i, origin: Vector2) -> void:
+# With `most_us` it stops after that long, between two parts, and goes on when asked again.
+func _read_buildings(key: Vector2i, origin: Vector2, most_us := 0) -> void:
 	if _walled.has(key):
 		return
-	_walled[key] = true
+	var began := Time.get_ticks_usec()
 	for corner: Vector2 in [Vector2(-1.0, -1.0), Vector2(1.0, -1.0), Vector2(-1.0, 1.0), Vector2(1.0, 1.0)]:
 		_find_parts(Vector2i(((origin + Vector2.ONE * CELL_M * 0.5 + corner * PART_REACH_M) / BUILDING_CHUNK_M).floor()))
 	for part: Part in _parts.get(key, []):
@@ -463,6 +466,9 @@ func _read_buildings(key: Vector2i, origin: Vector2) -> void:
 		var home := _is_home(part.pose * part.mesh.get_aabb().get_center())
 		for i in range(0, lines.size(), 2):
 			_add_wall(part.pose * lines[i], part.pose * lines[i + 1], part.base_y, home)
+		if most_us > 0 and Time.get_ticks_usec() - began > most_us:
+			return
+	_walled[key] = true
 
 
 func _is_home(at: Vector3) -> bool:
