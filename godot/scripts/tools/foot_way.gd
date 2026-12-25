@@ -60,6 +60,9 @@ var _raw := PackedVector3Array()
 var _tested := 1
 var _next := 1
 var _step := 0
+# How many squares further the line is tried, twice as many each time until it is blocked.
+var _jump := 1
+var _is_blocked := false
 var _here := Vector3.ZERO
 
 
@@ -188,15 +191,16 @@ func _test_again() -> void:
 	_push(Vector2i.ZERO, _guess(_start))
 
 
-# One step along the straight line from the last corner to the square after the next: the next is
-# left out when one can walk that line.
+# One step along a straight line from the last corner to a square further on. The squares between are
+# left out when one can walk that line; else a nearer one is tried, down to the next.
 func _straighten() -> void:
 	if _next >= _raw.size() - 1:
 		points.append(_raw[-1])
 		done = true
 		return
 	var from := points[-1]
-	var to := _raw[_next + 1]
+	var further := mini(_next + _jump, _raw.size() - 1)
+	var to := _raw[further]
 	if _step == 0:
 		_here = from
 	_step += 1
@@ -204,12 +208,22 @@ func _straighten() -> void:
 	var next := from.lerp(to, minf(float(_step) / steps, 1.0))
 	next.y = floor_at(Vector3(next.x, _here.y, next.z))
 	if not _can_stand(next) or not _can_climb(_here, next):
-		points.append(_raw[_next])
+		_is_blocked = true
+		if further > _next + 1:
+			_jump = maxi((further - _next) >> 1, 1)
+		else:
+			points.append(_raw[_next])
+			_next += 1
+			_jump = 1
+			_is_blocked = false
 	elif _step < steps:
 		_here = next
 		return
+	else:
+		_next = further
+		if not _is_blocked:
+			_jump *= 2
 	_step = 0
-	_next += 1
 
 
 ## The ground, step or roof under someone about as high as `at`.
