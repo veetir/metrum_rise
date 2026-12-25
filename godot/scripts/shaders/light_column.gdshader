@@ -9,9 +9,9 @@ uniform vec3 colour : source_color = vec3(1.0);
 uniform float strength = 0.5;
 
 void fragment() {
-	// Soft at its sides, and dying away upwards.
+	// Soft at its sides, and dying away at its top. The bright sky shows through whatever is thin.
 	float side = pow(abs(dot(NORMAL, VIEW)), 1.6);
-	float up = pow(UV.y * 2.0, 0.8);
+	float up = smoothstep(0.0, 0.7, UV.y * 2.0);
 	ALBEDO = colour;
 	ALPHA = clamp(side * up * strength, 0.0, 1.0);
 }

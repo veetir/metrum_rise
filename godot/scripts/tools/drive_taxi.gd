@@ -90,8 +90,9 @@ const WOMEN: Array[String] = ["Aila", "Aino", "Anneli", "Eeva", "Elina", "Emilia
 	"Maija", "Marjatta", "Minna", "Oona", "Pirkko", "Ritva", "Saara", "Sanni", "Tuula", "Venla", "Vieno"]
 
 # What people call an ambulance for, and how many calls wait at a time.
+# Short enough for a row of the phone.
 const AILMENTS: Array[String] = ["Chest pain", "High fever", "Broken arm", "Bad cut", "Dizzy spell",
-	"Allergic reaction", "Stomach pain", "Sauna burn", "Fell off a ladder", "Trouble breathing"]
+	"Bee sting", "Stomach pain", "Sauna burn", "Ladder fall", "Short of breath"]
 const CALLS := 3
 # The helicopter's calls: from this far, made anew after so far.
 const AIR_OFFER_M := 3000.0
@@ -1010,7 +1011,7 @@ func _add_call() -> void:
 			_peek_due = false
 			_phone.peek()
 	if not _flight.is_looking() and _phone.offers.is_empty():
-		_phone.when_empty = "No open ground near anyone ill"
+		_phone.when_empty = "No open ground near a call"
 		_phone.queue_redraw()
 
 
@@ -1054,6 +1055,7 @@ func _has_landed(delta: float, machine: Node3D, at: Vector3, reach: float) -> bo
 func _fly_there(delta: float, machine: Node3D) -> void:
 	_ride_s += delta
 	_show_flight("Pick up", _job["title"])
+	_flight.survey(_goal)
 	if not machine.on_ground:
 		_no_way = false
 	if _no_way or not _has_landed(delta, machine, _goal, MedicalFlight.WALK_M):
@@ -1072,7 +1074,7 @@ func _walk_aboard(delta: float, machine: Node3D) -> void:
 		_wait_again()
 		return
 	if _foot_way != null:
-		if not _foot_way.search(MedicalFlight.SEARCH_US):
+		if not _foot_way.search(MedicalFlight.LANDED_SEARCH_US):
 			return
 		var way := _foot_way.points
 		_foot_way = null

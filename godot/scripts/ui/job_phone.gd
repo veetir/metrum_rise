@@ -179,11 +179,16 @@ func _offer(row: Rect2, offer: Dictionary) -> void:
 	var pay_at := row.end.x - 12.0 - _width(pay, 22)
 	_text(Vector2(pay_at, middle + 8.0), pay, 22, UIStyle.TEXT_PRIMARY)
 	draw_texture_rect(Coin, Rect2(pay_at - 26.0, middle - 10.0, 20.0, 20.0), false)
-	var room := pay_at - 34.0 - (row.position.x + 68.0)
+	var room := title_room(pay)
 	var left := row.position.x + 68.0
 	_text(Vector2(left, middle - 12.0), offer["title"], 19, UIStyle.TEXT_PRIMARY, room)
 	_text(Vector2(left, middle + 9.0), offer["detail"], 15, UIStyle.TEXT_DIM, room)
 	_text(Vector2(left, middle + 29.0), offer["way"], 15, UIStyle.TEXT_DIM, room)
+
+
+## How wide a job's lines may be beside `pay`.
+func title_room(pay: String) -> float:
+	return _row_box(0).size.x - 12.0 - _width(pay, 22) - 34.0 - 68.0
 
 
 func _width(text: String, letters: int) -> float:

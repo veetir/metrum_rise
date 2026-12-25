@@ -125,8 +125,14 @@ func _test_phone(taxi: DriveTaxi) -> void:
 
 
 func _test_ambulance(taxi: DriveTaxi, city: City) -> void:
-	taxi.serve(DriveTaxi.Work.AMBULANCE)
 	var phone: Control = taxi._phone
+	# No call is cut in the phone, nor what it says with none.
+	for title in DriveTaxi.AILMENTS:
+		expect(phone._width(title, 19) <= phone.title_room("88"), "'%s' is cut in the phone" % title)
+	for line: String in ["The city has no hospital", "The hospital has no helipad", "Listening for calls",
+			"No open ground near a call"]:
+		expect(phone._width(line, 18) <= phone._row_box(0).size.x - 24.0, "'%s' is wider than the phone" % line)
+	taxi.serve(DriveTaxi.Work.AMBULANCE)
 	taxi.advance(1.0, Vector3(40, 0, 60), 10.0)
 	expect(taxi._waving.is_empty(), "nobody waves for an ambulance")
 	expect(phone.offers.is_empty() and phone.when_empty.contains("hospital"), "no hospital, no calls, and why")
@@ -178,6 +184,24 @@ func _test_way_on_foot(city: City) -> void:
 		for k in 40:
 			var at := way.points[i].lerp(way.points[i + 1], k / 40.0)
 			expect(obstacles.hit(Vector2(at.x, at.z), 0.25, 0.0).is_empty(), "never through it")
+	# With the ground known beforehand it is found sooner, and still not through what came since.
+	var ground := FootWay.survey(city, obstacles, Vector3.ZERO, 20.0)
+	while not ground.search(1000):
+		pass
+	expect(ground.points.is_empty() and ground._floors.size() > 1500, "the ground round someone is tested")
+	for blocked in [false, true]:
+		if blocked:
+			obstacles._add(obstacles._circle(Vector2(way.points[1].x, way.points[1].z), 0.5, 0.0),
+				obstacles._key(Vector2(way.points[1].x, way.points[1].z)))
+		var again := FootWay.new(city, obstacles, Vector3.ZERO, PackedVector3Array([Vector3(0, 0, 10)]))
+		again.know(ground)
+		while not again.search(1000):
+			pass
+		expect(again.points.size() > 2, "a way over known ground")
+		for i in again.points.size() - 1:
+			for k in 40:
+				var at := again.points[i].lerp(again.points[i + 1], k / 40.0)
+				expect(obstacles.hit(Vector2(at.x, at.z), 0.25, 0.0).is_empty(), "never through a thing on known ground")
 	for wall: Array in [[Vector2(-12, 5), Vector2(-12, 20)], [Vector2(6, 5), Vector2(6, 20)], [Vector2(-12, 20), Vector2(6, 20)]]:
 		_hedge(obstacles, wall[0], wall[1])
 	way = FootWay.new(city, obstacles, Vector3.ZERO, PackedVector3Array([Vector3(0, 0, 10)]))
