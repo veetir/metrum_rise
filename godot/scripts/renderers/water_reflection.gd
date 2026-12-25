@@ -42,7 +42,8 @@ const MIRROR_COUNT := 2
 const ALL_LAYERS := (1 << 20) - 1
 # Must match WATER_SURFACE_LIFT_M in water.gdshader: the mirror is the surface as drawn.
 const WATER_SURFACE_LIFT_M := 0.05
-## Share of the main viewport's width and height the reflection is rendered at.
+## Share of the width and height the main viewport renders its scene at (its 3D scale, not its
+## window) that the reflection is rendered at.
 const RESOLUTION_SCALE := 0.5
 # Screen points whose rays vote for the plane: columns x rows between the horizon and the
 # bottom of the screen, where any water in view lies.
@@ -389,9 +390,10 @@ func _place_camera(
 	var viewport: SubViewport = slot[0]
 	var camera: Camera3D = slot[1]
 	var screen := Vector2(main_viewport.get_visible_rect().size)
-	var target := Vector2i((screen * (1.0 + 2.0 * CROP_MARGIN) * RESOLUTION_SCALE).round()).max(
+	var share := RESOLUTION_SCALE * minf(main_viewport.scaling_3d_scale, 1.0)
+	var target := Vector2i((screen * (1.0 + 2.0 * CROP_MARGIN) * share).round()).max(
 		Vector2i.ONE)
-	var size := Vector2i((screen * crop.size * RESOLUTION_SCALE).round()).clamp(Vector2i.ONE, target)
+	var size := Vector2i((screen * crop.size * share).round()).clamp(Vector2i.ONE, target)
 	if viewport.size != target:
 		viewport.size = target
 	var source := main_camera.global_transform

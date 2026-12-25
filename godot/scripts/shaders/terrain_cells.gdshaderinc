@@ -368,14 +368,23 @@ CellMask cell_mask(CellFrame frame, vec2 p) {
 	vec2 sx = cell_axis_stop(frame, p.x, 0);
 	vec2 sz = cell_axis_stop(frame, p.y, 1);
 	ivec2 i0 = ivec2(int(sx.x), int(sz.x));
-	vec4 t[4];
-	for (int c = 0; c < 4; c++) {
-		t[c] = cell_texel(i0 + ivec2(c & 1, c >> 1), frame.slot);
-	}
+	vec4 t00 = cell_texel(i0, frame.slot);
+	vec4 t10 = cell_texel(i0 + ivec2(1, 0), frame.slot);
+	vec4 t01 = cell_texel(i0 + ivec2(0, 1), frame.slot);
+	vec4 t11 = cell_texel(i0 + ivec2(1, 1), frame.slot);
 	CellMask mask;
-	mask.sdf = mix(mix(t[0].g, t[1].g, sx.y), mix(t[2].g, t[3].g, sx.y), sz.y);
+	mask.sdf = mix(mix(t00.g, t10.g, sx.y), mix(t01.g, t11.g, sx.y), sz.y);
 	mask.road_top = -1e30;
 	float spacing_m = float(min(frame.spacing.x, frame.spacing.y)) * 0.5;
+	// Most ground is near no seam and no material edge (a word of 16 or more names one): it is done
+	// before the arrays and loops below, which are dear on a GPU (`RENDER-122`).
+	int words = cell_material_word(t00.a) | cell_material_word(t10.a)
+		| cell_material_word(t01.a) | cell_material_word(t11.a);
+	if (abs(mask.sdf) >= 2.0 * spacing_m && words < 16) {
+		mask.class_id = int(sz.y < 0.5 ? (sx.y < 0.5 ? t00.a : t10.a) : (sx.y < 0.5 ? t01.a : t11.a)) & 7;
+		return mask;
+	}
+	vec4 t[4] = { t00, t10, t01, t11 };
 	// The rows are read through the slot's header, fetched once, where a fragment needs them.
 	ivec4 header = ivec4(0);
 	bool headed = false;

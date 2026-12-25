@@ -400,9 +400,11 @@ vec3 apply_grass_detail(vec3 color, vec3 grass_position, float grass_mask) {
 		+ vec2(31.7, 11.3);
 	vec3 macro_grass = sample_grass_albedo_stochastic(grass_position.xz * terrain_grass_macro_scale, 11.0);
 	vec3 mid_grass = sample_grass_albedo_stochastic(grass_position.xz * terrain_grass_mid_scale, 29.0);
-	vec3 micro_grass = sample_grass_albedo_cross(grass_position.xz, terrain_grass_detail_scale);
-	float height_detail = sample_grass_height_cross(grass_position.xz, terrain_grass_detail_scale);
 	float footprint = grass_texture_footprint(micro_uv, micro_cross_uv);
+	vec2 micro_dx = dFdx(micro_uv);
+	vec2 micro_dy = dFdy(micro_uv);
+	vec2 cross_dx = dFdx(micro_cross_uv);
+	vec2 cross_dy = dFdy(micro_cross_uv);
 	// Keep the implicit gradients above in uniform flow across a biome edge.
 	// Skip colour and noise work hidden under solid duff.
 	if (grass_mask <= 0.0) return color;
@@ -421,6 +423,17 @@ vec3 apply_grass_detail(vec3 color, vec3 grass_position, float grass_mask) {
 	if (micro_visibility <= 0.0) {
 		return mix(color, summer_grass(color, summer_stand(grass_position.xz)), grass_mask);
 	}
+	// Read only where they show, near the camera (`RENDER-122`), so with their own gradients.
+	vec3 micro_grass = mix(
+		textureGrad(terrain_grass_albedo, micro_uv, micro_dx, micro_dy).rgb,
+		textureGrad(terrain_grass_albedo, micro_cross_uv, cross_dx, cross_dy).rgb,
+		0.35
+	);
+	float height_detail = mix(
+		textureGrad(terrain_grass_height, micro_uv, micro_dx, micro_dy).r,
+		textureGrad(terrain_grass_height, micro_cross_uv, cross_dx, cross_dy).r,
+		0.35
+	);
 	color = mix(
 		color,
 		grass_material_layer(color, micro_grass, grass_position.xz, 1.35, 0.42),

@@ -484,6 +484,11 @@ func _test_fixed_target() -> void:
 	var target := Vector2i((screen * (1.0 + 2.0 * Reflection.CROP_MARGIN) * Reflection.RESOLUTION_SCALE).round())
 	var height := 2.0 * main_camera.near * tan(deg_to_rad(main_camera.fov) * 0.5)
 	var width := height * screen.x / screen.y
+	# The mirror follows the size the scene renders at, not the window's (`RENDER-122`).
+	main.scaling_3d_scale = 0.5
+	renderer._place_camera([mirror, camera, 1.0, true], 0, main_camera, main, Rect2(0.1, 0.4, 0.5, 0.35))
+	_expect(absi(mirror.size.x * 2 - target.x) <= 1 and absi(mirror.size.y * 2 - target.y) <= 1, "the mirror must follow the 3D scale")
+	main.scaling_3d_scale = 1.0
 	for crop: Rect2 in [Rect2(0.1, 0.4, 0.5, 0.35), Rect2(0.62, 0.55, 0.31, 0.21),
 			Rect2(-0.03, -0.03, 1.06, 1.06), Rect2(0.3, 0.97, 0.001, 0.002)]:
 		renderer._place_camera([mirror, camera, 1.0, true], 0, main_camera, main, crop)

@@ -2848,6 +2848,33 @@ M2 Pro, player settings (3456x2168 at half scale), a town of a few houses, clock
 
 Left: among trees the ten minutes before 21:32 still take 36.5 ms.
 
+### Same picture, less GPU (2026-12-26, `RENDER-122`)
+
+A Metal System Trace from above at 14:00 put the GPU at 99 % of a 31 ms frame: 17 ms the main pass (12 of
+them the ground's shading), 5 ms the upscaler, 3.5 ms the water mirrors. Three savings:
+
+- The mirrors take half the size the scene renders at (the 3D scale), not half the window's
+  (`water_reflection.gd`). At half scale they had been as large as the main picture. Reflections are a
+  little softer at full size on screen.
+- `cell_mask` returns after its four texels where no seam or material edge is near. Same result.
+- `apply_grass_detail` reads its micro layer, 4 of 12 reads, only where that layer shows (nearer than
+  about 2.6 m of ground per pixel). Same result.
+
+M2 Pro, player settings (3456x2168 at half scale), clock stopped, median frame of the second of two rounds:
+
+| View | Before | Ground savings | And the mirrors |
+|---|---|---|---|
+| From above | 32.4 ms | 31.9 ms | 30.2 ms |
+| By a building | 32.9 ms | 32.1 ms | 30.6 ms |
+| Over the grass | 31.2 ms | 30.4 ms | 28.8 ms |
+| Towards the shore | 29.3 ms | 29.1 ms | 27.4 ms |
+| Street | 26.9 ms | 26.6 ms | 24.9 ms |
+| By a road | 28.1 ms | 27.7 ms | 26.2 ms |
+
+Tried and dropped: the ground in two passes, one without `discard` away from road seams (on an Apple GPU a
+shader that holds a `discard` costs more even where it is never taken). From above it saved about 1 ms
+more; near the ground its 0.55 million extra triangles cost 0.5 to 0.8 ms more than the ground savings gave.
+
 ### A lake keeps its mirror (2026-12-24, `RENDER-116`)
 
 A lake seen across a street changed between dark (its shore mirrored) and light as one drove. The rays that choose
@@ -25597,8 +25624,8 @@ Current deterministic rules:
   - Written by GPT-6.1 Sol through Codex; `water_reflection_math_test` and `weather_menu_test`
     pass. Not yet timed.
 - `RENDER-27` the mirror's target and proxies (2026-11-18, round WR1): the mirror's
-  `SubViewport` keeps one size, the largest crop's (the screen and its margins at half resolution),
-  and changes only with the screen; the crop's own texels are its top left block, the frustum
+  `SubViewport` keeps one size, the largest crop's (the screen and its margins at half the scene's
+  render size, `RENDER-122`), and changes only with the screen or the 3D scale; the crop's own texels are its top left block, the frustum
   widened right and down over the rest, and the water fades and clamps to that block
   (`water_reflection_rect`). A terrain patch change refreshes its proxy material in place (the
   parameters that differ from the source's) and gives its proxy instance the new mesh by
