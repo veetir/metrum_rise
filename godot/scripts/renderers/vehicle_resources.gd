@@ -14,6 +14,7 @@ const WindowMaterials := preload("res://scripts/renderers/window_materials.gd")
 const VehicleLamps := preload("res://scripts/renderers/vehicle_lamps.gd")
 const PipelineTemplate := preload("res://scripts/renderers/pipeline_template.gd")
 const BODY_SHADER := preload("res://scripts/shaders/vehicle_body.gdshader")
+const GLASS_SHADER := preload("res://scripts/shaders/driven_glass.gdshader")
 const TIERS := 4
 const PALETTE_SIZE := 64
 # The ids' vertex format: CUSTOM0 as one float holding the three id bytes as a whole number
@@ -75,16 +76,48 @@ func mesh_for_bucket(bucket: int) -> ArrayMesh:
 	return mesh
 
 
+## The mesh of look `look_index` for the one the player drives: its close-up, body and then glass,
+## or the first tier when it has none.
+func driven_mesh(look_index: int) -> ArrayMesh:
+	var look: Dictionary = looks[look_index] if look_index < looks.size() else {}
+	if not look.has("closeup"):
+		return mesh_for_bucket(look_index * TIERS)
+	var closeup: Dictionary = look["closeup"]
+	var surfaces := _import_surfaces(closeup["mesh"])
+	if surfaces.size() < 2:
+		push_error("A close-up needs a body and its glass: " + str(closeup["mesh"]))
+		return mesh_for_bucket(look_index * TIERS)
+	var body := _body_material(look, closeup, "", false)
+	var glass := ShaderMaterial.new()
+	glass.shader = GLASS_SHADER
+	glass.set_shader_parameter("albedo_texture", _texture(closeup["albedo"]))
+	glass.set_shader_parameter("orm_texture", _texture(closeup["orm"]))
+	var mesh := ArrayMesh.new()
+	for arrays: Array in surfaces.slice(0, 2):
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
+			IDS_CUSTOM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	mesh.surface_set_material(0, body)
+	mesh.surface_set_material(1, glass)
+	if lamps_enabled:
+		VehicleLamps.add_surfaces(mesh, "closeup%d" % look["model"], look["head_lamp"], look["tail_lamp"],
+			_lamp_materials, draw_fade_m)
+	return mesh
+
+
 ## A tier's surface arrays in the drawn frame, read once a revision. Empty when it cannot be read.
 func _tier(path: String) -> Array:
 	if _tier_arrays.has(path):
 		return _tier_arrays[path]
-	var arrays := _import_tier(path)
+	var surfaces := _import_surfaces(path)
+	if surfaces.size() > 1:
+		push_warning("Vehicle tier has more than one surface; drawing the first: " + path)
+	var arrays: Array = surfaces[0] if not surfaces.is_empty() else []
 	_tier_arrays[path] = arrays
 	return arrays
 
 
-func _import_tier(path: String) -> Array:
+# The surface arrays of the first mesh in the GLB at `path`, in the drawn frame.
+func _import_surfaces(path: String) -> Array:
 	var document := GLTFDocument.new()
 	var state := GLTFState.new()
 	var glb := _without_textures(FileAccess.get_file_as_bytes(path)) if FileAccess.file_exists(path) else PackedByteArray()
@@ -95,14 +128,13 @@ func _import_tier(path: String) -> Array:
 	if scene == null:
 		push_error("Vehicle tier has no scene: " + path)
 		return []
-	var arrays := []
+	var surfaces := []
 	var instance := _first_mesh_instance(scene)
-	if instance != null and instance.mesh != null and instance.mesh.get_surface_count() > 0:
-		arrays = _drawn_arrays(instance.mesh.surface_get_arrays(0), _scene_transform(instance, scene))
-		if instance.mesh.get_surface_count() > 1:
-			push_warning("Vehicle tier has more than one surface; drawing the first: " + path)
+	if instance != null and instance.mesh != null:
+		for surface in instance.mesh.get_surface_count():
+			surfaces.append(_drawn_arrays(instance.mesh.surface_get_arrays(surface), _scene_transform(instance, scene)))
 	scene.free()
-	return arrays
+	return surfaces
 
 
 # The tier in the frame cars are drawn in: the node transform, then half a turn about Y (x and z
@@ -202,16 +234,21 @@ func _material(look_index: int) -> ShaderMaterial:
 	if _materials.has(look_index):
 		return _materials[look_index]
 	var look: Dictionary = looks[look_index]
+	_materials[look_index] = _body_material(look, look, look["normal"], look["paint"])
+	return _materials[look_index]
+
+
+# The body shader with `look`'s palette and wheels and the maps in `maps`.
+func _body_material(look: Dictionary, maps: Dictionary, normal: String, painted: bool) -> ShaderMaterial:
 	var material := ShaderMaterial.new()
 	material.shader = BODY_SHADER
-	material.set_shader_parameter("albedo_texture", _texture(look["albedo"]))
-	material.set_shader_parameter("orm_texture", _texture(look["orm"]))
-	material.set_shader_parameter("emission_texture", _texture(look["emission"]))
-	var normal: String = look["normal"]
+	material.set_shader_parameter("albedo_texture", _texture(maps["albedo"]))
+	material.set_shader_parameter("orm_texture", _texture(maps["orm"]))
+	material.set_shader_parameter("emission_texture", _texture(maps["emission"]))
 	material.set_shader_parameter("has_normal", normal != "")
 	if normal != "":
 		material.set_shader_parameter("normal_texture", _texture(normal))
-	material.set_shader_parameter("paint_enabled", look["paint"])
+	material.set_shader_parameter("paint_enabled", painted)
 	var palette := PackedVector3Array()
 	palette.resize(PALETTE_SIZE)
 	var colours: PackedColorArray = look["palette"]
@@ -226,7 +263,6 @@ func _material(look_index: int) -> ShaderMaterial:
 	material.set_shader_parameter("wheels", wheels)
 	if draw_fade_m != Vector2.ZERO:
 		material.set_shader_parameter("draw_fade_m", draw_fade_m)
-	_materials[look_index] = material
 	return material
 
 
@@ -312,4 +348,5 @@ static func pipeline_prewarm_surfaces() -> Array:
 		| Mesh.ARRAY_FORMAT_TEX_UV)
 	var body := PipelineTemplate.bare(BODY_SHADER)
 	body.set_shader_parameter("draw_fade_m", Vector2.ONE)
-	return [[PipelineTemplate.format_mesh(format, false, IDS_CUSTOM), body]]
+	return [[PipelineTemplate.format_mesh(format, false, IDS_CUSTOM), body],
+		[PipelineTemplate.format_mesh(format, false, IDS_CUSTOM), PipelineTemplate.bare(GLASS_SHADER)]]

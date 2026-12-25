@@ -142,6 +142,8 @@ const SHADOW_DEBUG_OVERLAY := "debug_overlay"
 
 ## Sun elevation in degrees as last applied, for scripts that switch on at dusk (street lights).
 static var current_sun_elevation_deg := 90.0
+## The clock the shaders' wind and lamps run on, seconds.
+static var current_wind_clock_s := 0.0
 ## Whether lit windows spill light around them (SSIL). Drive mode clears it: from a car the spill
 ## does not show, and it takes about 3 ms of each frame from sunset to sunrise.
 static var window_spill := true
@@ -519,6 +521,7 @@ func _apply_weather_globals(sample: DayCycleConfig.Sample, air: Vector3, clouds:
 	if simulated:
 		wind = _simulation.get_weather_wind()
 	RenderingServer.global_shader_parameter_set("weather_wind", wind)
+	current_wind_clock_s = wind.x
 	var wind_direction := FALLBACK_WIND_DIRECTION
 	var high_clouds := Vector4.ZERO
 	var rain := air.x

@@ -15,6 +15,7 @@ class City extends Node:
 	var riders := PackedInt64Array()
 	var walking := PackedInt64Array([1, 2, 3])
 	var routes := 0
+	var hospital := {}
 	func fare(id: int, x: float) -> Dictionary:
 		var row := PackedFloat32Array([1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 5, 0.2, 0.4, 0, 0])
 		return {"id": id, "way": PackedVector3Array([Vector3(400, 0, 6), Vector3(404, 0, 6), Vector3(404, 0, 20)]), "stop": Vector3(x, 0, 2), "type": 0, "row": row,
@@ -34,6 +35,8 @@ class City extends Node:
 				"way": PackedVector3Array([Vector3(x, 0, 6), Vector3(x, 0, 12)])}
 		return [at.call(10, "residential", "House 2", 900.0), at.call(11, "commercial", "Kiosk 1", 300.0),
 			at.call(12, "commercial", "Small Barber 1", 320.0), at.call(13, "industrial", "Steel Mill", -500.0)]
+	func get_nearest_hospital(_near: Vector3) -> Variant:
+		return false if busy else hospital
 	func set_taxi_riders(ids: PackedInt64Array) -> Variant:
 		if busy:
 			return false
@@ -107,6 +110,40 @@ func _test_phone(taxi: DriveTaxi) -> void:
 	taxi.phone_press()
 	expect(taxi.state == DriveTaxi.State.LOOKING, "and on again")
 	taxi.toggle_phone()
+
+
+func _test_ambulance(taxi: DriveTaxi, city: City) -> void:
+	taxi.serve(true)
+	var phone: Control = taxi._phone
+	taxi.advance(1.0, Vector3(40, 0, 60), 10.0)
+	expect(taxi._waving.is_empty(), "nobody waves for an ambulance")
+	expect(phone.offers.is_empty() and phone.when_empty.contains("hospital"), "no hospital, no calls, and why")
+	city.hospital = {"id": 20, "zone": "healthcare", "place": "Hospital", "stop": Vector3(400, 0, 2),
+		"way": PackedVector3Array([Vector3(400, 0, 6), Vector3(400, 0, 20)])}
+	taxi._offers_s = INF
+	taxi.advance(1.0, Vector3(40, 0, 60), 10.0)
+	expect(not phone.offers.is_empty() and phone.offers.all(func(offer: Dictionary) -> bool:
+		return offer["kind"] == "patient"), "only emergency calls")
+	var before := taxi.earned
+	var call: Dictionary = phone.offers[0]
+	taxi._take(call)
+	expect(taxi._waving.size() == 1 and taxi._waving[0].ill and taxi._helper != null, "the patient waits with someone")
+	taxi.advance(1.0, call["from"], 0.0)
+	taxi._path = PackedVector3Array([call["from"], call["from"] + Vector3.RIGHT * 0.1])
+	taxi._along = PackedFloat32Array([0.0, 0.1])
+	taxi.advance(1.0, call["from"], 0.0)
+	expect(taxi.state == DriveTaxi.State.BOARDING and taxi._helper == null, "the patient gets in, the other goes home")
+	for i in 60:
+		taxi.advance(0.1, call["from"], 0.0)
+	expect(taxi.state == DriveTaxi.State.RIDING and taxi._ride_s >= 1.0, "the drive there counted")
+	taxi._path = PackedVector3Array([Vector3(399, 0, 2), Vector3(400, 0, 2)])
+	taxi._along = PackedFloat32Array([0.0, 1.0])
+	taxi.advance(1.0, Vector3(400, 0, 2), 0.0)
+	expect(taxi.earned > before and taxi.state == DriveTaxi.State.LOOKING, "the hospital pays")
+	taxi._take(call)
+	taxi.serve(false)
+	expect(taxi.state == DriveTaxi.State.LOOKING and taxi._waving.is_empty() and taxi._helper == null,
+		"another vehicle ends the call")
 
 
 func _run() -> void:
@@ -196,6 +233,7 @@ func _run() -> void:
 	taxi.state = DriveTaxi.State.LOOKING
 	_test_drift()
 	_test_phone(taxi)
+	_test_ambulance(taxi, city)
 	expect(not taxi.let_out(), "there is nobody to let out")
 	taxi.end()
 	taxi._process(0.1)
