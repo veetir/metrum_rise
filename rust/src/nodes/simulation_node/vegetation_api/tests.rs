@@ -2353,9 +2353,13 @@ fn surveyed_forest_grows_a_lower_storey_and_undergrowth() {
     let low = canopy.iter().filter(|&&h| h < 11.0).count() as f32 / canopy.len() as f32;
     assert!((0.2..0.45).contains(&low), "share of the canopy under 11 m: {low}");
     let undergrowth = trees(&core, VegetationLayer::Understory);
-    assert!(undergrowth.iter().all(|h| (2.1..6.6).contains(h)));
+    // The groves' slender stems stand over the undergrowth.
+    assert!(undergrowth.iter().all(|h| (2.1..14.1).contains(h)));
+    let slender = undergrowth.iter().filter(|&&h| h > 6.6).count() as f32;
+    let share = slender / canopy.len() as f32;
+    assert!((0.3..1.8).contains(&share), "slender stems a canopy stem: {share}");
     let share = undergrowth.len() as f32 / canopy.len() as f32;
-    assert!((0.1..1.2).contains(&share), "undergrowth trees a canopy stem: {share}");
+    assert!((0.1..2.2).contains(&share), "undergrowth trees a canopy stem: {share}");
 }
 
 // `VEG-53`: a patch's biome texture lies on its land cover's texels, and each byte is the primary

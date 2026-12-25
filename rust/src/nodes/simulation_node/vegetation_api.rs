@@ -9,8 +9,9 @@ use crate::simulation::network::roadbed::PieceId;
 use crate::simulation::terrain::graded::{GradedSurface, GroundClass, QueryScratch};
 use crate::simulation::vegetation::edits::{
     ALDER_FIRST_VARIANT, AuthoredPlant as Plant, CanopyKind, FIXED_LOOK, ROWAN_FIRST_VARIANT,
-    SEED_VARIANT_COUNTS, VARIANT_FROM_SEED, VegetationCell, VegetationLayer, canopy_model,
-    canopy_model_height_m, pack_patch_key,
+    SEED_VARIANT_COUNTS, SNAG_FIRST_VARIANT, STUMP_FIRST_VARIANT, TRUNK_FIRST_VARIANT,
+    VARIANT_FROM_SEED, VegetationCell, VegetationLayer, canopy_model, canopy_model_height_m,
+    is_dead_wood, is_fallen_trunk, pack_patch_key,
 };
 use crate::simulation::vegetation::site::{self, CanopyMix};
 use crate::simulation::vegetation::{ROCK_REFERENCE_CELL_M, hash, unit, value_noise};
@@ -599,7 +600,11 @@ impl SimulationNode {
             root_height(&surface, &plant),
             plant.z,
             plant.yaw,
-            plant.scale,
+            if is_fallen_trunk(plant.species, plant.variant) {
+                trunk_rise(&surface, plant.x, plant.z, plant.yaw)
+            } else {
+                plant.scale
+            },
             pack_species_variant(plant.species, plant.variant),
             0.0,
         ];
@@ -1395,6 +1400,8 @@ pub(crate) fn scatter_layer(
             let lane_four = if brush::is_hedge(species, variant) {
                 let (dx, dz) = (yaw.cos() * 0.5, -yaw.sin() * 0.5);
                 height(x + dx, z + dz) - height(x - dx, z - dz)
+            } else if is_fallen_trunk(species, variant) {
+                trunk_rise(&height, x, z, yaw)
             } else {
                 scale
             };
@@ -1434,12 +1441,25 @@ fn root_height(height: &impl Fn(f32, f32) -> f32, plant: &Plant) -> f32 {
         species,
         variant,
     } = plant;
-    let y = if brush::PlantClass::of(species, variant) == brush::PlantClass::Rock {
+    let y = if is_fallen_trunk(species, variant) {
+        height(x, z)
+    } else if is_dead_wood(species, variant) {
+        rock_seat(height, x, z, yaw, scale * 0.5)
+    } else if brush::PlantClass::of(species, variant) == brush::PlantClass::Rock {
         rock_seat(height, x, z, yaw, scale)
     } else {
         height(x, z)
     };
     y - plant_sink(species, variant)
+}
+
+// Half the length a fallen trunk is laid by, metres: most of it, less its thin top.
+const TRUNK_REST_M: f32 = 3.0;
+
+// The ground's rise a metre along a fallen trunk. O(1), two height reads.
+fn trunk_rise(height: &impl Fn(f32, f32) -> f32, x: f32, z: f32, yaw: f32) -> f32 {
+    let (dx, dz) = (yaw.cos() * TRUNK_REST_M, -yaw.sin() * TRUNK_REST_M);
+    (height(x + dx, z + dz) - height(x - dx, z - dz)) / (2.0 * TRUNK_REST_M)
 }
 
 // The half-width of a typical rock model at scale 1, metres: the pack's six run from 0.29 to 1.36
@@ -1464,6 +1484,10 @@ fn rock_seat(height: &impl Fn(f32, f32) -> f32, x: f32, z: f32, yaw: f32, scale:
 // seated on a slope; the ground layer's dwarf shrubs are 6-15 cm tall, so they sit only deep
 // enough to hide their base (a 0.25 m sink buried them whole).
 fn plant_sink(species: u8, variant: u8) -> f32 {
+    // Stumps and trunks are modelled with their underside in the ground.
+    if is_dead_wood(species, variant) {
+        return 0.02;
+    }
     match brush::PlantClass::of(species, variant) {
         brush::PlantClass::Landscape | brush::PlantClass::Garden => 0.05,
         brush::PlantClass::Ground => 0.03,
@@ -1552,8 +1576,10 @@ fn evaluate_cell(
         .filter(|plant| {
             // An undergrowth tree needs a small tree's room: more than a shrub, less than a stem
             // of the canopy, so a roadside's young trees stand near the verge.
+            // A fallen trunk keeps its ends off the verge too.
             cell.layer != VegetationLayer::Understory
-                || f32::from(plant.species) >= SPECIES_BUSH
+                || (f32::from(plant.species) >= SPECIES_BUSH
+                    && !is_fallen_trunk(plant.species, plant.variant))
                 || (clear_site(
                     core,
                     plant.x,
@@ -1671,10 +1697,29 @@ fn generated_candidate(
                 }
                 if !forest
                     || land_cover != LandCover::Surveyed
-                    || profile.height < STOREY_MIN_HEIGHT
                     || bedrock::reserved(core, Vector2::new(x, z))
                 {
                     return None;
+                }
+                let slots = profile.understory * EMPTY_SLOT_SHARE * 10_000.0 / (cell_m * cell_m);
+                if let Some(dead) = dead_wood(core, biome, slots, cell, salt, [x, z, scale]) {
+                    return Some(dead);
+                }
+                if profile.height < STOREY_MIN_HEIGHT {
+                    return None;
+                }
+                if biome == Biome::MesicForest
+                    && let Some((species, pin, scale)) =
+                        grove_stem(profile.mix, lead(), slots, cx, cz, salt)
+                {
+                    return Some(Plant {
+                        x,
+                        z,
+                        yaw,
+                        scale,
+                        species,
+                        variant: pin,
+                    });
                 }
                 let edge =
                     || tree_clearance::road_edge(core, x, z, tree_clearance::ROAD_EDGE_REACH_M);
@@ -1702,6 +1747,16 @@ fn generated_candidate(
     let mut variant = variant;
     if forest && land_cover == LandCover::Surveyed && profile.height >= STOREY_MIN_HEIGHT {
         if canopy {
+            if let Some((pin, size)) = dead_tree(biome, species, variant, cx, cz, salt) {
+                return Some(Plant {
+                    x,
+                    z,
+                    yaw,
+                    scale: size,
+                    species: SPECIES_BROADLEAF as u8,
+                    variant: pin,
+                });
+            }
             (scale, variant) = storey_tree(species, variant, scale, cx, cz, salt);
         } else if species == SPECIES_BUSH {
             scale = wild_shrub_scale(variant, cx, cz, salt);
@@ -1768,6 +1823,141 @@ fn storey_tree(species: f32, pin: u8, scale: f32, cx: i32, cz: i32, salt: u32) -
     (scale * UPPER_STOREY_SCALE, pin)
 }
 
+// The share of the understory's slots that neither a rock nor a scattered shrub takes.
+const EMPTY_SLOT_SHARE: f32 = 7.0 / 8.0 * 4.0 / 6.0;
+
+// Stumps and fallen trunks a hectare, and the share of the canopy's stems that died standing. A
+// thinned Finnish stand has several hundred stumps a hectare, nearly all sunk into the moss; these
+// are the ones that still show.
+fn dead_wood_rates(biome: crate::simulation::biome::Biome) -> (f32, f32, f32) {
+    use crate::simulation::biome::Biome;
+    match biome {
+        Biome::MesicForest => (45.0, 14.0, 0.020),
+        Biome::HerbRichForest => (25.0, 16.0, 0.025),
+        Biome::DryHeathForest => (35.0, 6.0, 0.015),
+        Biome::RockyForest => (8.0, 5.0, 0.030),
+        Biome::SpruceMire => (8.0, 16.0, 0.050),
+        Biome::PineMire => (0.0, 5.0, 0.040),
+        Biome::Lakeshore => (0.0, 8.0, 0.030),
+        Biome::Esker => (25.0, 4.0, 0.010),
+        Biome::Clearcut => (90.0, 4.0, 0.0),
+        _ => (0.0, 0.0, 0.0),
+    }
+}
+
+// A canopy stem that died standing, as (pin, scale): a spruce keeps its fine twigs for years, a
+// pine stands bare and silver, and either may have snapped.
+fn dead_tree(
+    biome: crate::simulation::biome::Biome,
+    species: f32,
+    pin: u8,
+    cx: i32,
+    cz: i32,
+    salt: u32,
+) -> Option<(u8, f32)> {
+    if unit(cx, cz, salt.wrapping_add(28)) >= dead_wood_rates(biome).2 {
+        return None;
+    }
+    let snapped = unit(cx, cz, salt.wrapping_add(29)) < 0.3;
+    let model = match canopy_model(species as usize, usize::from(pin).wrapping_sub(1))?.0 {
+        _ if snapped => 1,
+        CanopyKind::Spruce => 0,
+        CanopyKind::Pine => 2,
+        _ => 1,
+    };
+    let scale = 0.80 + 0.45 * unit(cx, cz, salt.wrapping_add(30));
+    Some((SNAG_FIRST_VARIANT + model + 1, scale))
+}
+
+// How far a fallen trunk's ground may bend from a straight line under it, metres.
+const TRUNK_BEND_M: f32 = 0.14;
+// The room between a fallen trunk's axis and a standing stem, metres.
+const TRUNK_STEM_ROOM_M: f32 = 0.7;
+
+// A stump or a fallen trunk in one of the understory's empty slots, `slots` of them a hectare. A
+// trunk lies roughly along the contour, where the ground carries it and no stem stands in its way.
+fn dead_wood(
+    core: &impl VegetationWorld,
+    biome: crate::simulation::biome::Biome,
+    slots: f32,
+    cell: VegetationCell,
+    salt: u32,
+    [x, z, scale]: [f32; 3],
+) -> Option<Plant> {
+    use crate::simulation::biome::Biome;
+    let (stumps, trunks, _) = dead_wood_rates(biome);
+    let roll = |k: u32| unit(cell.x, cell.z, salt.wrapping_add(k));
+    let slot = roll(31) * slots;
+    if slot >= stumps + trunks {
+        return None;
+    }
+    let plant = |variant: u8, yaw: f32, scale: f32| Plant {
+        x,
+        z,
+        yaw,
+        scale,
+        species: SPECIES_ROCK as u8,
+        variant: variant + 1,
+    };
+    let kind = roll(32);
+    if slot < stumps {
+        let fresh = if biome == Biome::Clearcut { 0.75 } else { 0.18 };
+        let model = if kind < fresh {
+            0
+        } else if kind < fresh + (1.0 - fresh) * 0.45 {
+            1
+        } else {
+            2
+        };
+        return Some(plant(STUMP_FIRST_VARIANT + model, roll(33) * std::f32::consts::TAU, scale));
+    }
+    let height = |x: f32, z: f32| core.terrain().sample_height_world(x, z);
+    let slope = Vector2::new(
+        height(x + 2.0, z) - height(x - 2.0, z),
+        height(x, z + 2.0) - height(x, z - 2.0),
+    );
+    // Yaw turns +X towards -Z. On near-level ground a trunk lies any way it fell.
+    let contour = if slope.length() > 0.12 {
+        slope.x.atan2(slope.y) + (roll(34) - 0.5) * 1.2
+    } else {
+        roll(34) * std::f32::consts::TAU
+    };
+    let yaw = contour + if roll(35) < 0.5 { std::f32::consts::PI } else { 0.0 };
+    let along = Vector2::new(yaw.cos(), -yaw.sin());
+    let model = if kind < 0.32 {
+        0
+    } else if kind < 0.75 {
+        1
+    } else {
+        2
+    };
+    let half = [4.8, 3.5, 2.5][usize::from(model)];
+    let middle = height(x, z);
+    let rise = trunk_rise(&height, x, z, yaw);
+    for t in [-1.0, -0.5, 0.5, 1.0f32] {
+        let p = Vector2::new(x, z) + along * (t * half);
+        if (height(p.x, p.y) - middle - rise * t * half).abs() > TRUNK_BEND_M
+            || bedrock::reserved(core, p)
+        {
+            return None;
+        }
+    }
+    // The canopy's own candidates stand where their cells put them, whether or not one grew.
+    let (stem_cell_m, stem_salt) = grid(core, VegetationLayer::Canopy);
+    let (sx, sz) = ((x / stem_cell_m).floor() as i32, (z / stem_cell_m).floor() as i32);
+    for i in sx - 1..=sx + 1 {
+        for j in sz - 1..=sz + 1 {
+            let [px, pz, ..] = candidate(i, j, stem_cell_m, stem_salt);
+            let to = Vector2::new(px - x, pz - z);
+            let t = to.dot(along).clamp(-half, half);
+            if (to - along * t).length() < TRUNK_STEM_ROOM_M {
+                return None;
+            }
+        }
+    }
+    Some(plant(TRUNK_FIRST_VARIANT + model, yaw, 1.0))
+}
+
 // How undergrowth gathers: 0 between the groves to 1 inside them, a few tens of metres across.
 fn undergrowth_grove(cx: i32, cz: i32, salt: u32) -> f32 {
     let field = value_noise(cx as f32 / 9.0, cz as f32 / 9.0, salt.wrapping_add(24));
@@ -1798,6 +1988,45 @@ fn stand_lead(x: f32, z: f32, seed: u32) -> f32 {
 fn roadside_clump(x: f32, z: f32, seed: u32) -> f32 {
     let field = value_noise(x / 32.0, z / 32.0, seed.wrapping_add(0x3c61_b2a7));
     ((field - 0.52) / 0.16).clamp(0.0, 1.0)
+}
+
+// Slender stems of the middle storey a hectare in a mesic forest, on average, and their heights in
+// metres. They stand in the undergrowth's groves, close together, and leave the ground between the
+// groves open.
+const GROVE_STEMS: f32 = 60.0;
+const GROVE_STEM_M: (f32, f32) = (6.5, 14.0);
+// The mean of `undergrowth_grove` over the ground.
+const GROVE_MEAN: f32 = 0.5;
+
+// A stem of the middle storey in one of the understory's empty slots, `slots` of them a hectare,
+// as (species, pin, scale): spruce under every stand, birch or pine where they lead.
+fn grove_stem(
+    mix: CanopyMix,
+    lead: f32,
+    slots: f32,
+    cx: i32,
+    cz: i32,
+    salt: u32,
+) -> Option<(u8, u8, f32)> {
+    let share = GROVE_STEMS * undergrowth_grove(cx, cz, salt) / (GROVE_MEAN * slots);
+    if unit(cx, cz, salt.wrapping_add(36)) >= share {
+        return None;
+    }
+    let CanopyMix::Named { spruce, .. } = mix else {
+        return None;
+    };
+    let draw = unit(cx, cz, salt.wrapping_add(37));
+    let (species, pin) = if spruce < 0.3 && draw < 0.5 {
+        (SPECIES_CONIFER, 4)
+    } else if draw < 0.80 - 0.40 * lead {
+        (SPECIES_CONIFER, 9)
+    } else {
+        (SPECIES_BROADLEAF, 4)
+    };
+    let model = canopy_model_height_m(species as usize, usize::from(pin) - 1)?;
+    let (low, high) = GROVE_STEM_M;
+    let height = low + (high - low) * unit(cx, cz, salt.wrapping_add(38));
+    Some((species as u8, pin, height / model))
 }
 
 // An undergrowth tree in one of the understory's empty slots, as (species, pin, scale): mostly

@@ -88,12 +88,13 @@ pub(crate) fn records(plants: &[Plant]) -> Vec<f32> {
     let mut packed = Vec::with_capacity(plants.len() * 6);
     for plant in plants {
         let hedge = brush::is_hedge(plant.species, plant.variant);
+        let trunk = is_fallen_trunk(plant.species, plant.variant);
         packed.extend_from_slice(&[
             plant.x,
             0.0,
             plant.z,
             plant.yaw,
-            if hedge { 0.0 } else { plant.scale },
+            if hedge || trunk { 0.0 } else { plant.scale },
             pack_species_variant(plant.species, plant.variant),
         ]);
     }

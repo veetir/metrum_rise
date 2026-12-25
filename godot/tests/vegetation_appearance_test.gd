@@ -443,9 +443,10 @@ func _check_geometry_budget(counts: Array) -> void:
 				# 1076 triangles at most, where a single stem stays under 1000.
 				assert(levels[0][1] <= 4000)
 				assert(levels[1][1] <= (1100 if Species.canopy_model(species, variant).begins_with("alder") else 1000))
-				assert(levels[1][1] * 3 < levels[0][1])
+				# A dead tree is a bare stem with little to leave out.
+				assert(levels[1][1] * 3 < levels[0][1] or Species.canopy_model(species, variant).begins_with("snag"))
 			elif species == Species.ROCK:
-				assert(levels[0][1] <= 600)
+				assert(levels[0][1] <= (1200 if variant >= Species.STUMP_FIRST_VARIANT else 600))
 			elif variant >= Species.GARDEN_FIRST_VARIANT:
 				# A garden member's tiers keep the models' contract's ceilings, which the converter
 				# (tools/prepare_garden_models.py) refuses past; garden_plant_test.gd draws them.
@@ -551,6 +552,9 @@ func _check_meshes(meshes: Array) -> void:
 						# Ground plants bend from their own base: anchored at zero and never
 						# past the cap a bush is allowed, on every surface.
 						_check_sway_range(mesh, surface, 0.8)
+				elif variant >= Species.STUMP_FIRST_VARIANT:
+					# A stump or a fallen trunk has the forest floor's bark in place of stone.
+					assert(surfaces == 1 and mesh.surface_get_material(0) is ShaderMaterial)
 				else:
 					assert(surfaces == 1 and mesh.surface_get_material(0) == shared)
 					_check_sway_weights(mesh, 0, 1.0, 1.0)

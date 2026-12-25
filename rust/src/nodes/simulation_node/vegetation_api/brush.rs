@@ -29,6 +29,11 @@ const SPRUCE_OR_ASPEN: &[u8] = &[2, 5, 8, 11];
 const GREY_ALDER: &[u8] = &[12, 13, 14];
 // The rowan's, `edits::ROWAN_FIRST_VARIANT` on.
 const ROWAN: &[u8] = &[15, 16, 17];
+// The standing dead tree's, `edits::SNAG_FIRST_VARIANT` on.
+const DEAD_TREE: &[u8] = &[18, 19, 20];
+// Stumps and fallen trunks, `edits::STUMP_FIRST_VARIANT` and `TRUNK_FIRST_VARIANT` on.
+const STUMP: &[u8] = &[6, 7, 8];
+const FALLEN_TRUNK: &[u8] = &[9, 10, 11];
 // The wild juniper and the spruce sapling (`vegetation_product::SCATTER_VARIANTS`).
 const SCATTERED: &[u8] = &[4, 5];
 // Landscape plants are the bush variants past those; tree_species.gd lists them in
@@ -464,6 +469,36 @@ pub(super) const PRESETS: &[BrushPreset] = &[
             weight: 1,
             species: 1,
             variants: ROWAN,
+        }],
+    },
+    // 33 Dead tree.
+    BrushPreset {
+        accept: 0.36,
+        scale: DEFAULT_SCALE,
+        mix: &[MixEntry {
+            weight: 1,
+            species: 1,
+            variants: DEAD_TREE,
+        }],
+    },
+    // 34 Stump.
+    BrushPreset {
+        accept: 0.36,
+        scale: DEFAULT_SCALE,
+        mix: &[MixEntry {
+            weight: 1,
+            species: 3,
+            variants: STUMP,
+        }],
+    },
+    // 35 Fallen trunk, one size a model.
+    BrushPreset {
+        accept: 0.36,
+        scale: DEFAULT_SCALE,
+        mix: &[MixEntry {
+            weight: 1,
+            species: 3,
+            variants: FALLEN_TRUNK,
         }],
     },
 ];

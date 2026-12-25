@@ -51,6 +51,7 @@ const BRUSH_OPTIONS := [
 	{"label": "Aspen", "preset": 7, "group": "trees"},
 	{"label": "Grey alder", "preset": 31, "group": "trees"},
 	{"label": "Rowan", "preset": 32, "group": "trees"},
+	{"label": "Dead tree", "preset": 33, "group": "trees"},
 	{"label": "Mixed forest", "preset": 8, "group": "trees", "detail": "Pine-led, with spruce, birch and some aspen"},
 	{"label": "Scattered trees", "preset": 9, "group": "trees", "detail": "Broadleaf-led trees standing apart"},
 	{"label": "Young forest", "preset": 10, "group": "trees", "detail": "Small birch and pine"},
@@ -67,6 +68,8 @@ const BRUSH_OPTIONS := [
 	{"label": "Summer flowers", "preset": 25, "group": "flowers", "ground": true},
 	{"label": "Hedge", "preset": 17, "group": "hedges", "line": true},
 	{"label": "Rock", "preset": 3, "group": "rocks"},
+	{"label": "Stump", "preset": 34, "group": "rocks"},
+	{"label": "Fallen trunk", "preset": 35, "group": "rocks"},
 ]
 const LABEL_HOLD_SECONDS := 1.0
 const LABEL_FADE_SECONDS := 0.25

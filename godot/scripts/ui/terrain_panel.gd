@@ -47,7 +47,7 @@ const HOVER_SOUNDS: Dictionary[String, String] = {
 ## Categories in menu order: id, title, and the option whose picture is the category's tile.
 ## Each lists the options whose "group" is its id.
 const GROUPS := [["trees", "Trees", "Scattered trees"], ["shrubs", "Shrubs", "Lilac"],
-	["flowers", "Flowers", "Lupine"], ["hedges", "Hedges", "Hedge"], ["rocks", "Rocks", "Rock"]]
+	["flowers", "Flowers", "Lupine"], ["hedges", "Hedges", "Hedge"], ["rocks", "Rocks and dead wood", "Rock"]]
 const CATEGORY_TILE := 64.0
 
 var _input_manager: Node

@@ -1489,6 +1489,7 @@ worlds without surveyed land cover are unchanged.
 | --- | --- | ---: |
 | Upper | canopy stems, placement scale × `UPPER_STOREY_SCALE` 0.88 | 10–25 |
 | Lower | `LOWER_STOREY_SHARE` 25 % of the canopy stems, the smallest model of the kind or rowan | 4–11 |
+| Middle | mesic only: slender spruce, birch and pine in the undergrowth's groves, `GROVE_STEMS` 60 a hectare on average | 6.5–14 |
 | Undergrowth | in groves, up to `UNDERGROWTH_SHARE` 8 % (mesic 18 %) of the understory slots left by the retired ground forms | 2.2–6.5 |
 | Road edge | within 13 m of a carriageway, `ROAD_EDGE_SHARE` 70 % of the same slots | 2.4–9.0 |
 | Saplings and junipers | the wild bushes, most of them low, higher in groves | 0.5–2.6 |
@@ -1512,11 +1513,35 @@ times the grown trees' distance, by scale (`vegetation_small_tree_reach`), and s
 The far trees' baked views are 128 px in BC3 (`VEG-62`); `tree_frame_px` carries the size a pack
 states in `metadata.frame_px`, 64 in older ones.
 
-The heights are before the renderer's jitter. Only the undergrowth and the road edge add trees. They keep
+**Dead wood (`VEG-63`, 2026-12-25).** Stumps, fallen trunks and standing dead trees come up by
+themselves, by `dead_wood_rates`:
+
+| Biome | Stumps a hectare | Fallen trunks a hectare | Canopy stems standing dead |
+| --- | ---: | ---: | ---: |
+| Mesic forest | 45 | 14 | 2 % |
+| Herb-rich forest | 25 | 16 | 2.5 % |
+| Dry heath forest | 35 | 6 | 1.5 % |
+| Rocky forest | 8 | 5 | 3 % |
+| Spruce mire | 8 | 16 | 5 % |
+| Pine mire | 0 | 5 | 4 % |
+| Lakeshore | 0 | 8 | 3 % |
+| Esker | 25 | 4 | 1 % |
+| Clearcut | 90 | 4 | none |
+
+A trunk lies roughly along the contour, only where the ground under it bends less than
+`TRUNK_BEND_M` 0.14 m and no stem stands within `TRUNK_STEM_ROOM_M` 0.7 m of it. A dead spruce keeps
+its fine twigs, a dead pine stands bare, and three in ten have snapped. All three are solid to the
+driven car, and the vegetation brush places each by hand. With a pack from
+before them no stump or trunk is drawn, and a birch stands in for a dead tree.
+
+The heights are before the renderer's jitter. The middle storey, the undergrowth and the road edge add
+trees. They keep
 4 m of open ground around them, against 6 m for the canopy. The upper storey follows field data: 474 plots at
 Varkaus, 70 km south of Kuopio, have a mean height of 17.0 m (standard deviation 5.1 m) with 1505
 stems a hectare ([Silva Fennica 42(4), 237](https://silvafennica.fi/pdf/237)). The game draws
-about 64 canopy stems a hectare, so a stand stays far more open than a real one.
+about 64 canopy stems a hectare and 60 of the middle storey in mesic forest, so a stand stays more
+open than a real one. Inside a mesic forest the middle storey costs about 3 ms a frame on an M2 Pro at
+3456 × 2168 with render scale 0.5; 150 stems a hectare cost 6 to 7 ms and fell below 30 frames a second.
 
 ### Canopy height calibration
 

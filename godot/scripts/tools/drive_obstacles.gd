@@ -30,6 +30,11 @@ const WALL_REACH_M := 1.6
 const WALLS_AHEAD_M := 96.0
 const TRUNK_RADIUS_M := 0.22
 const ROCK_RADIUS_M := 0.5
+const STUMP_RADIUS_M := 0.24
+# Half the length and thickness of each fallen trunk.
+const TRUNK_HALVES_M: Array[Vector2] = [Vector2(4.7, 0.14), Vector2(3.5, 0.15), Vector2(2.5, 0.11)]
+# A plant's pin in its code, less the fixed-look flag; 0 is a plant that names no model.
+const PIN_MASK := 0x7F
 const LAMP_RADIUS_M := 0.12
 const SIGN_RADIUS_M := 0.1
 const HEDGE_HALF_WIDTH_M := 0.45
@@ -518,6 +523,10 @@ func _read_plants(key: Vector2i, origin: Vector2) -> void:
 		var species := int(plants[i + 5]) & ((1 << Vegetation.SPECIES_BITS) - 1)
 		if species == TreeSpecies.BUSH:
 			continue
+		var variant := ((int(plants[i + 5]) >> Vegetation.SPECIES_BITS) & PIN_MASK) - 1
+		if species == TreeSpecies.ROCK and variant >= TreeSpecies.STUMP_FIRST_VARIANT:
+			_read_dead_wood(Vector2(plants[i], plants[i + 2]), plants[i + 1], plants[i + 3], variant, key)
+			continue
 		var radius := (ROCK_RADIUS_M if species == TreeSpecies.ROCK else TRUNK_RADIUS_M) * plants[i + 4]
 		if species == TreeSpecies.ROCK and radius < LOWEST_M:
 			continue
@@ -536,11 +545,21 @@ func _read_plants(key: Vector2i, origin: Vector2) -> void:
 		_add(hedge, key)
 
 
+# A stump stops a car as a small rock does; a fallen trunk along its whole length.
+func _read_dead_wood(at: Vector2, base_y: float, yaw: float, variant: int, key: Vector2i) -> void:
+	if variant < TreeSpecies.TRUNK_FIRST_VARIANT:
+		_add(_circle(at, STUMP_RADIUS_M, base_y), key)
+		return
+	var trunk: Vector2 = TRUNK_HALVES_M[variant - TreeSpecies.TRUNK_FIRST_VARIANT]
+	var along := Vector2(cos(yaw), -sin(yaw))
+	_add(_box(at, along * trunk.x, along.orthogonal() * trunk.y, base_y), key)
+
+
 # The height of a tree's model, by the plant's packed species and variant.
 func _model_height(code: int) -> float:
 	if not _heights.has(code):
 		var species := code & ((1 << Vegetation.SPECIES_BITS) - 1)
-		var variant := code >> Vegetation.SPECIES_BITS
+		var variant := maxi((code >> Vegetation.SPECIES_BITS & PIN_MASK) - 1, 0)
 		_heights[code] = TREE_M
 		if is_instance_valid(_vegetation) and variant < _vegetation.meshes[species].size():
 			_heights[code] = (_vegetation.meshes[species][variant][0] as Mesh).get_aabb().end.y

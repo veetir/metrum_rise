@@ -243,6 +243,7 @@ fn height_band(kind: CanopyKind) -> (f64, f64) {
         CanopyKind::Spruce => (28.0, 35.0),
         CanopyKind::Alder => (16.0, 20.0),
         CanopyKind::Rowan => (12.0, 15.0),
+        CanopyKind::Snag => (20.0, 24.0),
     }
 }
 

@@ -16,8 +16,8 @@ render_mode cull_disabled, unshaded;
 // dark halo past its edge that no crown above could account for.
 
 uniform sampler2DArray albedo_atlas : source_color, filter_linear_mipmap, repeat_disable;
-uniform vec3 bounds_centre[18];
-uniform float bounds_size[18];
+uniform vec3 bounds_centre[21];
+uniform float bounds_size[21];
 uniform sampler2D frame_bounds : filter_nearest, repeat_disable;
 // How far the quad stands behind its crown centre along the light, as a share of the form's
 // bounds diagonal. Sliding a caster along the light leaves its shadow on the ground where it

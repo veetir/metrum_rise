@@ -294,6 +294,7 @@ pub(super) fn plan_add_pick(
             CanopyKind::Birch | CanopyKind::Aspen => 5,
             CanopyKind::Alder => 3,
             CanopyKind::Rowan => 2,
+            CanopyKind::Snag => 3,
         };
         let height = (4 + step * increment) as f32;
         if kind == CanopyKind::Pine {

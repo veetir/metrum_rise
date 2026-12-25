@@ -19,7 +19,7 @@ const ROCK := 3
 const SPECIES_COUNT := 4
 # The bushes end with the garden members from GARDEN_FIRST_VARIANT (garden_plant_test.gd checks
 # them).
-const VARIANT_COUNTS := [12, 18, 26, 6]
+const VARIANT_COUNTS := [12, 21, 26, 12]
 # Variants the appearance seed may pick when no brush named one. Bush variants past these are
 # named yard plants, which the generator must never scatter through a forest, and the broadleaves
 # past these are the NAMED_TREES, which a mix or a brush names.
@@ -105,16 +105,20 @@ const CANOPY_FORMS := [["pine", "spruce"], ["birch", "aspen"]]
 # The grey alder and the rowan keep the aspen's share.
 const LEAF_ALBEDO_SCALE := {"pine": 0.874, "birch": 0.585, "aspen": 0.529, "alder": 0.529,
 	"rowan": 0.529}
+# The rock variants past the boulders: three stumps, then three fallen trunks (edits.rs).
+const STUMP_FIRST_VARIANT := 6
+const TRUNK_FIRST_VARIANT := 9
 const FORM_MODELS := 3
 # The trees only a mix or a brush names: FORM_MODELS models each, one broadleaf variant a model
 # from NAMED_FIRST_VARIANT on, and their heights (edits.rs mirrors them). A pack draws the leading
 # ones it models; for the others it draws the birch of NAMED_STAND_INS, scaled to the named tree's
 # height, at every distance.
-const NAMED_TREES: Array[String] = ["alder", "rowan"]
-const NAMED_TREE_LABELS: Array[String] = ["Grey alder", "Rowan"]
+const NAMED_TREES: Array[String] = ["alder", "rowan", "snag"]
+const NAMED_TREE_LABELS: Array[String] = ["Grey alder", "Rowan", "Dead tree"]
 const NAMED_FIRST_VARIANT := 12
-const NAMED_HEIGHTS_M: Array[float] = [11.170, 9.645, 13.767, 7.922, 10.617, 7.029]
-const NAMED_STAND_INS: Array[int] = [0, 1, 3, 0, 1, 3]
+const NAMED_HEIGHTS_M: Array[float] = [11.170, 9.645, 13.767, 7.922, 10.617, 7.029,
+	16.500, 7.624, 13.502]
+const NAMED_STAND_INS: Array[int] = [0, 1, 3, 0, 1, 3, 0, 1, 3]
 # Sway weight of the trunk top, as the procedural trunks carried it. Everything farther from the
 # trunk takes the rest in proportion to its reach, so branch tips and their cards sway fully.
 const TRUNK_TOP_WEIGHT := 0.16
@@ -155,7 +159,8 @@ const FOLIAGE_CHROMA := 0.78
 # The leaf chroma share per tree form where it is not FOLIAGE_CHROMA: birch and aspen are a
 # lighter yellow-green than the conifers in the Kuopio references (foliage_colour.gdshaderinc).
 # At their full chroma, 1.0, they drew lime crowns through every stand (VEG-51).
-const LEAF_CHROMA := {"birch": 0.8, "aspen": 0.8, "alder": 0.8, "rowan": 0.8}
+const LEAF_CHROMA := {"birch": 0.8, "aspen": 0.8, "alder": 0.8, "rowan": 0.8,
+	"snag": 1.0}
 # modelled_named_trees(), once counted: the drawn pack is fixed for the run.
 static var _named_tree_count := -1
 static var _hedge_run_mesh: ArrayMesh
@@ -1116,6 +1121,13 @@ static func _mipmapped(path: String, normal: bool) -> Texture2D:
 static func _rock(variant: int) -> ArrayMesh:
 	if not VegetationPack.available():
 		return _no_pack_mesh()
+	if variant >= STUMP_FIRST_VARIANT:
+		# A pack from before the dead wood draws none.
+		var model := "stump_%d" % (variant - STUMP_FIRST_VARIANT) if variant < TRUNK_FIRST_VARIANT \
+			else "trunk_%d" % (variant - TRUNK_FIRST_VARIANT)
+		if not FileAccess.file_exists(VegetationPack.path(UNDERSTORY_MODEL_DIR + model + ".glb")):
+			return _no_pack_mesh()
+		return _understory_opaque(model, "deadwood")
 	if _rock_material == null:
 		var source := StandardMaterial3D.new()
 		source.vertex_color_use_as_albedo = true
@@ -1152,7 +1164,9 @@ static func _understory_opaque(model: String, kind := "fade") -> ArrayMesh:
 		_understory_source.normal_texture = _mipmapped(UNDERSTORY_MODEL_DIR + "understory_normal.png", true)
 		_understory_source.roughness = 0.92
 	if not _understory_materials.has(material_key):
-		_understory_materials[material_key] = WindowMaterials.create(_understory_source, false,
+		# Dead wood stands and falls past the carpet's ring, as the boulders do.
+		_understory_materials[material_key] = WindowMaterials.create(_understory_source) \
+			if kind == "deadwood" else WindowMaterials.create(_understory_source, false,
 			WindowMaterials.DEFAULT_BRIGHTNESS, Vector2.ZERO, false, true)
 	var source_mesh := VegetationPack.mesh(UNDERSTORY_MODEL_DIR + model + ".glb")
 	var surface := SurfaceTool.new()

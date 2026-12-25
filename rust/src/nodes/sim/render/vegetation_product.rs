@@ -30,6 +30,7 @@ mod tests;
 
 use crate::simulation::vegetation::edits::{AuthoredPlant, CanopyKind, FIXED_LOOK, canopy_model};
 use crate::simulation::vegetation::edits::{SEED_VARIANT_COUNTS, VARIANT_COUNTS as PIN_COUNTS};
+use crate::simulation::vegetation::edits::{STUMP_FIRST_VARIANT, TRUNK_FIRST_VARIANT, is_fallen_trunk};
 use godot_math::{Aabb, Basis, add3, basis_axis_angle, basis_columns, basis_mul, hash_int};
 use godot_math::{column_length_squared, hash_vector2, length3, lerp_f64, max_f64, max3, min3};
 use godot_math::{smoothstep_f64, sub3};
@@ -43,7 +44,7 @@ const SPECIES_COUNT: usize = 4;
 // Canopy species: a near level and a distant impostor.
 const CANOPY_SPECIES: usize = 2;
 /// Mesh variants per species (`TreeSpecies.VARIANT_COUNTS`), every one of them pinnable.
-pub(crate) const VARIANT_COUNTS: [usize; SPECIES_COUNT] = [12, 18, 26, 6];
+pub(crate) const VARIANT_COUNTS: [usize; SPECIES_COUNT] = [12, 21, 26, 12];
 /// The clipped hedge's variants (`TreeSpecies.HEDGE_FIRST_VARIANT`, `HEDGE_MODELS`): the three
 /// models of the one hedge. Every pin in the range plants it (they were a low, a medium and a tall
 /// hedge once, and saves still name all three); a module's position picks its model.
@@ -73,6 +74,9 @@ const STAND_OPEN_COVER: f64 = 0.35;
 const STAND_CLOSED_COVER: f64 = 0.7;
 // How far inside its range one understory variant may stop, as a share of the range.
 const UNDERSTORY_STAGGER_MIN: f64 = 0.75;
+// Where a stump and a fallen trunk stop being drawn: about two pixels tall at 1080p.
+const STUMP_RANGE_M: f64 = 170.0;
+const TRUNK_RANGE_M: f64 = 300.0;
 /// Floats per placement record: x, height, z, yaw, scale (a hedge's rise), species and variant byte.
 pub(crate) const PLACEMENT_STRIDE: usize = 6;
 /// Floats per hedge run: centre x, height, centre z, yaw, length and rise.
@@ -527,8 +531,9 @@ fn place(inputs: &ProductInputs, garden_first: usize, placed: &mut Vec<Placed>) 
         } else {
             appearance_variant(species, pinned_variant, seed)
         };
-        let (rows, tint) = if hedge {
-            (hedge_module_rows(record, seed, inputs.origin), [1.0; 3])
+        let trunk = is_fallen_trunk(species as u8, variant_byte as u8);
+        let (rows, tint) = if hedge || trunk {
+            (sheared_rows(record, seed, inputs.origin), [1.0; 3])
         } else {
             let scale = f64::from(record[4]);
             let (width, height) = if fixed {
@@ -603,6 +608,7 @@ fn canopy_height_ratio(species: usize, variant: usize, height_scale: f64) -> f64
         CanopyKind::Spruce => (28.0, 7.0),
         CanopyKind::Alder => (16.0, 4.0),
         CanopyKind::Rowan => (12.0, 3.0),
+        CanopyKind::Snag => (20.0, 4.0),
     };
     let height = f64::from(model_height) * height_scale;
     let excess = height - knee;
@@ -739,11 +745,12 @@ fn free_hedge_ends(
     }
 }
 
+// A fallen trunk lies along the ground the same way.
 // A hedge row closes only if every module keeps its authored size, stands upright and shares
 // one colour. Lane four is the ground's rise along the module, which shears its length to
 // follow the slope while its sides stay vertical. Half the modules stand turned about, by a bit
 // of the seed the model does not use, which doubles the faces a row shows.
-fn hedge_module_rows(record: &[f32], seed: i64, origin: [f32; 2]) -> [f32; TRANSFORM_FLOATS] {
+fn sheared_rows(record: &[f32], seed: i64, origin: [f32; 2]) -> [f32; TRANSFORM_FLOATS] {
     let yaw = f64::from(record[3]);
     let turn = if jitter_unit(seed, 29) < 0.5 {
         1.0
@@ -1238,6 +1245,10 @@ impl VegetationProduct {
                 f64::from(garden_end)
             } else if is_hedge(species, variant) {
                 s.far_m
+            } else if species == ROCK && variant >= usize::from(TRUNK_FIRST_VARIANT) {
+                TRUNK_RANGE_M
+            } else if species == ROCK && variant >= usize::from(STUMP_FIRST_VARIANT) {
+                STUMP_RANGE_M
             } else if species == ROCK {
                 s.rock_range_m * understory_stagger(variant)
             } else {

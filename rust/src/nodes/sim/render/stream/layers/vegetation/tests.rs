@@ -305,7 +305,9 @@ fn a_scripted_sequence_draws_one_version_and_its_command_digest_is_pinned() {
 // canopy height table follows the rebuilt tree models, which moves the soft height cap (with the
 // old table the sequence gives `0xb0383757405de99b`).
 // `VEG-61` re-pinned it: a patch's impostors begin nearer, for its small trees.
-const GOLDEN_DIGEST: u64 = 0x27961db512a462d7;
+// The dead trees (`VEG-63`) took the broadleaf buckets to 21 and the rocks to 12 with the stumps
+// and fallen trunks, so the later meshes register later (it was `0x27961db512a462d7`).
+const GOLDEN_DIGEST: u64 = 0x09c3bb4b2852f2bb;
 
 #[test]
 fn installs_take_class_then_distance_then_key_order_within_the_budget() {
