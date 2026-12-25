@@ -12,12 +12,14 @@ const ICONS := {
 	"food": preload("res://assets/ui/icons/commercial.svg"),
 	"goods": preload("res://assets/ui/icons/industry.svg"),
 	"patient": preload("res://assets/ui/icons/healthcare.svg"),
+	"yard": preload("res://assets/ui/icons/brush.svg"),
 }
 const TINTS := {
 	"taxi": Color(0.93, 0.70, 0.13),
 	"food": Color(0.85, 0.35, 0.28),
 	"goods": Color(0.27, 0.52, 0.80),
 	"patient": Color(0.80, 0.18, 0.16),
+	"yard": Color(0.24, 0.58, 0.36),
 }
 
 signal accepted(offer: Dictionary)

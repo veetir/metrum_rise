@@ -33,8 +33,8 @@ signal told(line: String)
 signal said(line: String)
 
 enum State { OFF, LOOKING, FETCHING, BOARDING, RIDING }
-## What the vehicle takes: fares and deliveries, emergency calls by road or by air, or nothing.
-enum Work { TAXI, AMBULANCE, HELICOPTER, NONE }
+## What the vehicle takes: fares and deliveries, emergency calls by road or by air, or yards to sweep.
+enum Work { TAXI, AMBULANCE, HELICOPTER, YARDS }
 
 # People are looked for this often and this near, with a trip at least this long.
 const LOOK_S := 0.5
@@ -130,6 +130,14 @@ const ROUGH_HARM := 0.018
 const ROUGH_FULL_MPS := 12.0
 const HURT_PAY := 0.5
 const CALLS := 3
+# The street sweeper's jobs: a yard counts as clean at this share, or once so much of a large one is.
+const CLEAN_SHARE := 0.8
+const CLEAN_MOST_M2 := 700.0
+const M2_A_COIN := 40.0
+const YARD_OFFER_M := 3000.0
+# Within so much of its gate the sweeping counts, and so many of its points are looked at a frame.
+const GATE_M := 14.0
+const SPOTS_A_FRAME := 200
 # A passenger asks for the hospital once the knocks of a ride add up to this many m/s: of each what is
 # over the first few, and at most so much, so one crash alone is never enough.
 const BUMP_FROM_MPS := 4.0
@@ -238,6 +246,13 @@ var top_speed_mps := 50.0
 var car_dirt := 0.0
 # The passenger's knocks so far, m/s, and whether they have spoken of them and of the dirt.
 var _bumps := 0.0
+## Whether a point of the ground is swept: set by drive_mode.gd for the street sweeper.
+var is_swept := Callable()
+# The yard's points not swept yet, how many have been and must be, and where to look next.
+var _spots := PackedVector2Array()
+var _swept := 0
+var _to_sweep := 1
+var _next_spot := 0
 var _has_asked := false
 var _has_remarked := false
 var _drift_points := 0
@@ -352,7 +367,7 @@ func serve(work: Work) -> void:
 
 
 func _set_work() -> void:
-	_phone.work = "Taxi and deliveries" if _work == Work.TAXI else "Emergency calls"
+	_phone.work = "Taxi and deliveries" if _work == Work.TAXI else "Yard cleaning" if _work == Work.YARDS else "Emergency calls"
 	_phone.when_empty = "Nothing nearby right now"
 	_phone.show_offers([] as Array[Dictionary])
 	_offers_s = INF
@@ -374,7 +389,7 @@ func phone_open() -> bool:
 
 ## The phone comes up, or goes away.
 func toggle_phone() -> void:
-	if _phone == null or _work == Work.NONE:
+	if _phone == null:
 		return
 	if _phone.is_open:
 		_phone.close()
@@ -403,7 +418,7 @@ func rest(on: bool) -> void:
 
 
 func _show() -> void:
-	visible = not _resting and _work != Work.NONE
+	visible = not _resting
 	if _hud != null:
 		if not visible:
 			_phone.close()
@@ -493,7 +508,7 @@ func advance(delta: float, car: Vector3, speed: float) -> void:
 	if seat.has_doors():
 		_move_seat(delta)
 	_offers_s += delta
-	if state == State.LOOKING and _work != Work.NONE:
+	if state == State.LOOKING:
 		_make_offers()
 	var goal := Vector3.INF
 	var nearest: Person
@@ -503,6 +518,9 @@ func advance(delta: float, car: Vector3, speed: float) -> void:
 			if goal == Vector3.INF or car.distance_to(person.stop) < car.distance_to(goal):
 				goal = person.stop
 				nearest = person
+	elif state == State.RIDING and _work == Work.YARDS:
+		_sweep_yard()
+		return
 	elif state == State.RIDING:
 		goal = _ride(delta)
 	elif state == State.FETCHING:
@@ -882,6 +900,9 @@ func _make_offers() -> void:
 	# Not under the player's eyes.
 	if _phone.is_open and _offers_s < INF and not _phone.offers.is_empty():
 		return
+	if _work == Work.YARDS:
+		_offer_yards()
+		return
 	if _work != Work.TAXI:
 		_make_calls()
 		return
@@ -911,6 +932,50 @@ func _make_offers() -> void:
 	if _peek_due:
 		_peek_due = false
 		_phone.peek()
+
+
+# The yards to sweep near here that are still dirty.
+func _offer_yards() -> void:
+	var yards: Variant = simulation_node.get_yards_to_sweep(_car, YARD_OFFER_M, CALLS * 2)
+	if yards is bool:
+		return
+	_offers_s = 0.0
+	_offers_at = _car
+	var list: Array[Dictionary] = []
+	for yard: Dictionary in yards:
+		var spots: PackedVector2Array = yard["spots"]
+		var need := mini(ceili(spots.size() * CLEAN_SHARE), int(CLEAN_MOST_M2))
+		# Every few points tell enough.
+		var clean := 0
+		for i in range(0, spots.size(), 7):
+			clean += int(is_swept.is_valid() and is_swept.call(spots[i]))
+		if clean * 7 > need / 4 or list.size() >= CALLS:
+			continue
+		var metres: float = yard["stop"].distance_to(_car) * 1.3
+		list.append({"kind": "yard", "title": place_name(yard["place"], ""), "detail": "clean the yard",
+			"way": distance_text(metres), "fare": _job_fare(metres) + roundi(need / M2_A_COIN),
+			"from": yard["way"][0], "spots": spots, "need": need})
+	_phone.show_offers(list)
+	if _peek_due:
+		_peek_due = false
+		_phone.peek()
+
+
+# The yard's share swept counts from the gate on; done, it pays.
+func _sweep_yard() -> void:
+	for i in mini(SPOTS_A_FRAME, _spots.size()):
+		_next_spot = _next_spot % _spots.size()
+		if is_swept.call(_spots[_next_spot]):
+			_swept += 1
+			_spots[_next_spot] = _spots[-1]
+			_spots.resize(_spots.size() - 1)
+			if _spots.is_empty():
+				break
+		else:
+			_next_spot += 1
+	_hud.show_ride("Clean the yard", _place, -1.0, 0, 1, 0.0, INF, -1.0, minf(float(_swept) / _to_sweep, 1.0))
+	if _swept >= _to_sweep:
+		_pay()
 
 
 # The emergency calls: someone ill at a door near here, and the hospital nearest to them.
@@ -1068,6 +1133,21 @@ func _fetch(delta: float) -> Vector3:
 	var left := _follow(delta)
 	if _job["kind"] == "patient":
 		_call_s += delta
+	if _job["kind"] == "yard":
+		_hud.show_ride("Clean the yard", _job["title"], left)
+		if _car.distance_to(_goal) < GATE_M:
+			_fare = _job["fare"]
+			_place = _job["title"]
+			_spots = _job["spots"].duplicate()
+			_to_sweep = _job["need"]
+			_swept = 0
+			_next_spot = 0
+			_tip = 0
+			_ride_s = INF
+			_clear_path()
+			_play("pickup")
+			state = State.RIDING
+		return Vector3.INF
 	_hud.show_ride("Pick up", _job["title"], left)
 	return _path[-1] if _path.size() > 1 else _goal
 

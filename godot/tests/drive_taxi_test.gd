@@ -49,6 +49,12 @@ class City extends Node:
 				"way": PackedVector3Array([Vector3(x, 0, 6), Vector3(x, 0, 12)])}
 		return [at.call(10, "residential", "House 2", 900.0), at.call(11, "commercial", "Kiosk 1", 300.0),
 			at.call(12, "commercial", "Small Barber 1", 320.0), at.call(13, "industrial", "Steel Mill", -500.0)]
+	func get_yards_to_sweep(_near: Vector3, _radius: float, _most: int) -> Variant:
+		var spots := PackedVector2Array()
+		for i in 200:
+			spots.append(Vector2(500 + i % 20, 10 + i / 20))
+		return false if busy else [{"id": 13, "zone": "industrial", "place": "Steel Mill", "stop": Vector3(500, 0, 2),
+			"way": PackedVector3Array([Vector3(500, 0, 6), Vector3(500, 0, 12)]), "spots": spots}]
 	func get_nearest_hospital(_near: Vector3) -> Variant:
 		return false if busy else hospital
 	func set_taxi_riders(ids: PackedInt64Array) -> Variant:
@@ -323,6 +329,37 @@ func _test_passenger(city: City) -> void:
 	layer.queue_free()
 
 
+# The street sweeper takes nobody, but yards to clean.
+func _test_yard(taxi: DriveTaxi) -> void:
+	var swept := {}
+	taxi.is_swept = func(at: Vector2) -> bool: return swept.has(at)
+	taxi.serve(DriveTaxi.Work.YARDS)
+	for i in 120:
+		taxi.advance(0.05, Vector3.ZERO, 0.0)
+	expect(taxi._waving.is_empty() and not taxi.on_job(), "no one waves at a sweeper")
+	expect(taxi._phone.offers.size() == 1 and taxi._phone.offers[0]["title"] == "Steel Mill", "a dirty yard is on the phone")
+	var offer := taxi._phone.offers[0]
+	taxi._take(offer)
+	taxi.advance(0.1, Vector3(300, 0, 2), 4.0)
+	expect(taxi.state == DriveTaxi.State.FETCHING, "first the way there")
+	taxi.advance(0.1, Vector3(500, 0, 2), 4.0)
+	expect(taxi.state == DriveTaxi.State.RIDING, "at the gate the work begins")
+	var had := taxi.earned
+	for i in 150:
+		swept[offer["spots"][i]] = true
+	for i in 5:
+		taxi.advance(0.1, Vector3(500, 0, 10), 2.0)
+	expect(taxi._swept == 150 and taxi.earned == had, "what is swept counts, half a yard does not pay")
+	for i in 170:
+		swept[offer["spots"][i]] = true
+	for i in 5:
+		taxi.advance(0.1, Vector3(500, 0, 10), 2.0)
+	expect(taxi.earned == had + offer["fare"] and not taxi.on_job(), "a clean one does, once")
+	taxi._offers_s = INF
+	taxi.advance(0.1, Vector3.ZERO, 0.0)
+	expect(taxi._phone.offers.is_empty(), "and is not offered again")
+
+
 func _hedge(obstacles: DriveObstacles, a: Vector2, b: Vector2) -> void:
 	var along := (b - a) * 0.5
 	var hedge := obstacles._box((a + b) * 0.5, along, along.orthogonal().normalized() * 0.45, 0.0)
@@ -583,12 +620,7 @@ func _run() -> void:
 	_test_room_behind(city)
 	_test_way_on_foot(city)
 	_test_by_air(city)
-	# The street sweeper takes nobody.
-	taxi.serve(DriveTaxi.Work.NONE)
-	for i in 120:
-		taxi.advance(0.05, Vector3.ZERO, 0.0)
-	taxi.toggle_phone()
-	expect(taxi._waving.is_empty() and not taxi.visible and not taxi.phone_open() and not taxi.on_job(), "no one waves at a sweeper")
+	_test_yard(taxi)
 	taxi.serve(DriveTaxi.Work.TAXI)
 	for i in 120:
 		taxi.advance(0.05, Vector3.ZERO, 0.0)

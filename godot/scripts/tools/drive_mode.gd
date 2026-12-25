@@ -746,7 +746,7 @@ func _open_for_jobs() -> void:
 # The jobs are those of what the player goes by.
 func _serve() -> void:
 	_taxi.serve(DriveTaxi.Work.HELICOPTER if by == By.AIR
-		else DriveTaxi.Work.NONE if _has_brushes
+		else DriveTaxi.Work.YARDS if _has_brushes
 		else DriveTaxi.Work.AMBULANCE if _has_beacon else DriveTaxi.Work.TAXI)
 
 
@@ -1923,6 +1923,7 @@ func _measure(entry: Dictionary) -> void:
 	if _has_brushes and _sweeper == null:
 		_sweeper = StreetSweeper.new(simulation_node)
 		add_child(_sweeper)
+		_taxi.is_swept = func(at: Vector2) -> bool: return _sweeper.dirt_at(at) <= 0.0
 	_serve()
 	for side in _beacons.size():
 		_beacons[side].position = Vector3((side - 0.5) * (_size.y + 0.6), _size.z + 0.3, -_size.x * 0.25)

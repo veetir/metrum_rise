@@ -1833,13 +1833,17 @@ in its place. What does not fit between the gantry's legs is refused with a line
 
 `godot/scripts/tools/street_sweeper.gd`, while the player drives the street sweeper. The right shoulder
 button or Space lets the brushes down and lifts them; the machine has no handbrake. With them down it
-goes at most 4 m/s. It takes no passengers and no jobs, so nobody waves at it and the phone stays away.
+goes at most 4 m/s. It takes no passengers, so nobody waves at it; its phone offers yards to clean.
 
 - **What is swept** is a map of texels of 0.25 m round the machine, with when each was first and last
   swept. `street_sweep.gdshaderinc` reads it in the road's shader, so sand goes and the asphalt behind
   is wet, then dries in 75 s. The map lives as long as the city is open; it is not saved.
 - **Sidewalks and yards** carry more leaves than dust. A thin film of it shows on their paving
   (`sweep_paving`), and sweeping leaves the same wet trail.
+- **Yard cleaning.** The phone lists up to three hospitals and industrial buildings with at least 120 m2 of
+  paving that is still dirty (`get_yards_to_sweep`); homes are left alone. From the gate on, the card shows
+  how much is swept. It is clean at 80 % of the paving, or 700 m2 of a large yard, and pays one coin for
+  every 40 m2 besides the way there.
 - **Leaves and stones** (`street_litter.gd`) lie along the kerbs within 85 m and leaves on the sidewalks,
   against their backs, and on every yard's paving within 48 m, most along its edges
   (`get_paved_lot`); the same ones every time. Each flies to the suction mouth when the ground under it is swept.

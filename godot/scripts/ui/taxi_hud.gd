@@ -30,6 +30,7 @@ var _times := 1
 var _hold := 0.0
 var _bearing := INF
 var _health := -1.0
+var _done := -1.0
 var _total := 0
 var _pop := ""
 var _pop_note := ""
@@ -43,16 +44,19 @@ func _init() -> void:
 
 ## Who rides or waves and where to, the metres left (negative: not riding yet), the pay now (0:
 ## none yet), its multiplier and the share left of the time that holds, and in the air which way it
-## is, clockwise from straight ahead, and a patient's health, 1 for full (negative: no patient). An
+## is, clockwise from straight ahead, a patient's health, 1 for full (negative: no patient), and the share of
+## a yard that is swept, shown for the way left (negative: no yard). An
 ## empty name hides the card.
 func show_ride(person: String, place: String, left_m := -1.0, pay := 0, times := 1, hold := 0.0,
-		bearing := INF, health := -1.0) -> void:
+		bearing := INF, health := -1.0, done := -1.0) -> void:
+	var swept := floorf(done * 100.0)
 	var well := snappedf(health, 0.01)
 	var shown := -1.0 if left_m < 0.0 else snappedf(left_m, 10.0)
 	var held := snappedf(hold, 0.005)
 	var turned := snappedf(bearing, 0.03) if is_finite(bearing) else INF
-	if [person, place, shown, pay, times, held, turned, well] == [_name, _place, _left_m, _pay, _times, _hold, _bearing, _health]:
+	if [person, place, shown, pay, times, held, turned, well, swept] == [_name, _place, _left_m, _pay, _times, _hold, _bearing, _health, _done]:
 		return
+	_done = swept
 	_bearing = turned
 	_health = well
 	_name = person
@@ -117,6 +121,8 @@ func _card(middle: float) -> void:
 	var way := ""
 	if _left_m >= 0.0:
 		way = "%d m" % int(_left_m) if _left_m < 1000.0 else "%.1f km" % (_left_m / 1000.0)
+	if _done >= 0.0:
+		way = "%d %%" % int(_done)
 	var who := maxf(_width(_name, 18), _width(_place, 27))
 	var width := who + PAD * 2.0
 	var arrow := ARROW + 14.0 if is_finite(_bearing) else 0.0

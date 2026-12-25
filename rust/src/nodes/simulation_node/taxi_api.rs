@@ -8,7 +8,9 @@
 
 use super::*;
 use crate::assets::{Anchor, AnchorType, AssetManifest};
-use crate::simulation::buildings::allocator::{Building, building_local_xz_pos};
+use crate::simulation::buildings::allocator::{
+    Building, BuildingSiteClient, building_local_xz_pos, site_footprint_contains,
+};
 use crate::simulation::economy::agents::{
     MODE_WALK, TRANSIT_IN_BUILDING, TRANSIT_NETWORK, transit_is_visible,
 };
@@ -24,6 +26,9 @@ const PAVEMENT_REACH_M: f32 = 14.0;
 const FROM_KERB_M: f32 = 1.1;
 /// A helipad this near a hospital's middle serves it.
 const PAD_REACH_M: f32 = 150.0;
+/// The grid a yard's paving is measured on, and the least worth sweeping.
+const YARD_STEP_M: f32 = 1.0;
+const YARD_LEAST_M2: f32 = 120.0;
 /// Prices the way to and from the junctions against the route's seconds.
 const TOWN_SPEED_MPS: f32 = 13.0;
 
@@ -172,6 +177,47 @@ impl SimulationNode {
         places.to_variant()
     }
 
+    /// Hospitals and industry within `radius_m` of `near` with a paved yard to sweep, nearest first,
+    /// at most `most`: places as [`Self::get_delivery_places`] gives them (a hospital's `zone` is
+    /// `healthcare`), with `spots`, the paving's points on a grid of `YARD_STEP_M` outside the
+    /// walls. Yards under `YARD_LEAST_M2` are left out. `O(buildings log buildings + yard area)`,
+    /// for when the player asks.
+    #[func]
+    pub fn get_yards_to_sweep(&self, near: Vector3, radius_m: f32, most: i64) -> Variant {
+        let Some(mut core) = self.try_lock_core() else {
+            return false.to_variant();
+        };
+        core.prepare_site_queries();
+        let near = Vector2::new(near.x, near.z);
+        let mut found: Vec<(f32, usize, &str)> = (core.allocator.buildings.iter().enumerate())
+            .filter(|(_, b)| !b.is_under_construction())
+            .filter_map(|(i, b)| {
+                let zone = if b.zone_type == ZoneType::Industrial {
+                    "industrial"
+                } else {
+                    is_hospital(&core, b).then_some("healthcare")?
+                };
+                let far = near.distance_to(Vector2::new(b.center_x, b.center_y));
+                (far <= radius_m).then_some((far, i, zone))
+            })
+            .collect();
+        found.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let least = (YARD_LEAST_M2 / (YARD_STEP_M * YARD_STEP_M)) as usize;
+        (found.into_iter())
+            .filter_map(|(_, i, zone)| {
+                let spots = yard_spots(core.allocator.building_sites.get(i)?);
+                if spots.len() < least {
+                    return None;
+                }
+                let mut place = place_by_road(&core, i, zone)?;
+                place.set("spots", PackedVector2Array::from(spots));
+                Some(place)
+            })
+            .take(usize::try_from(most).unwrap_or(0))
+            .collect::<Array<VarDictionary>>()
+            .to_variant()
+    }
+
     /// The hospital nearest `near`, as [`Self::get_delivery_places`] gives a place, with `zone`
     /// `healthcare`, `pads` and `yard`; empty in a city without one that can be driven to. The pads are
     /// where a helicopter can bring someone: its own decks, then those of buildings within
@@ -185,17 +231,12 @@ impl SimulationNode {
         };
         core.prepare_site_queries();
         let near = Vector2::new(near.x, near.z);
-        let is_hospital = |b: &Building| {
-            let entry = core.allocator.registry.get(&b.asset_id);
-            let data = entry.and_then(|entry| entry.manifest.building.as_ref());
-            data.is_some_and(|data| data.service_class.as_deref() == Some("healthcare"))
-        };
         let mut found: Vec<(f32, usize)> = core
             .allocator
             .buildings
             .iter()
             .enumerate()
-            .filter(|(_, b)| !b.is_under_construction() && is_hospital(b))
+            .filter(|(_, b)| !b.is_under_construction() && is_hospital(&core, b))
             .map(|(i, b)| (near.distance_to(Vector2::new(b.center_x, b.center_y)), i))
             .collect();
         found.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
@@ -307,6 +348,36 @@ fn place_by_road(core: &SimCore, i: usize, zone: &str) -> Option<VarDictionary> 
         "way": way,
         "stop": road.at + aside * (road.edge.width * 0.25),
     })
+}
+
+fn is_hospital(core: &SimCore, building: &Building) -> bool {
+    let entry = core.allocator.registry.get(&building.asset_id);
+    let data = entry.and_then(|entry| entry.manifest.building.as_ref());
+    data.is_some_and(|data| data.service_class.as_deref() == Some("healthcare"))
+}
+
+// The points of the grid of YARD_STEP_M on the paving of `site`, outside its walls.
+fn yard_spots(site: &BuildingSiteClient) -> Vec<Vector2> {
+    let paving = || site.surfaces.iter().map(|surface| &surface.vertices_world[..]);
+    let Some(first) = paving().flatten().next().copied() else {
+        return Vec::new();
+    };
+    let (low, high) = (paving().flatten()).fold((first, first), |(low, high), p| {
+        (low.coord_min(*p), high.coord_max(*p))
+    });
+    let (low, high) = (low / YARD_STEP_M, high / YARD_STEP_M);
+    let mut spots = Vec::new();
+    for z in low.y.ceil() as i32..=high.y.floor() as i32 {
+        for x in low.x.ceil() as i32..=high.x.floor() as i32 {
+            let at = Vector2::new(x as f32, z as f32) * YARD_STEP_M;
+            if paving().any(|surface| site_footprint_contains(surface, at))
+                && !site.yard_walls().any(|wall| site_footprint_contains(wall, at))
+            {
+                spots.push(at);
+            }
+        }
+    }
+    spots
 }
 
 // The landing decks that serve hospital `i`: pairs of the deck's middle and its door.
