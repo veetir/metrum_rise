@@ -148,9 +148,7 @@ const SPOTS_A_FRAME := 200
 const BUMP_FROM_MPS := 4.0
 const BUMP_MOST_MPS := 12.0
 const UNWELL_MPS := 21.0
-const UNWELL_LINE := "After this journey, I'm not feeling so good.\nCould you take me to the hospital instead?"
 const ENOUGH_LINE := "After this journey, I'm not feeling so good.\nI'd rather walk from here."
-const UNWELL_WHY := "Your passenger ended up in the hospital"
 const ENOUGH_WHY := "Your passenger had enough"
 const PATIENT_WHY := "Another ambulance takes the patient from here"
 # From this much dirt on the car, more than roads leave, a passenger pays less, down to this share.
@@ -262,9 +260,6 @@ var _spots := PackedVector2Array()
 var _swept := 0
 var _to_sweep := 1
 var _next_spot := 0
-var _has_asked := false
-# The job pays nothing any more.
-var _has_failed := false
 var _has_remarked := false
 var _drift_points := 0
 var _tip := 0
@@ -519,7 +514,7 @@ func _give_job_up() -> bool:
 		_finish()
 		return true
 	if rider != null:
-		rider.way = PackedVector3Array() if rider.ill else _door_near()
+		rider.way = PackedVector3Array()
 	if _customer != null:
 		_forget(_customer)
 		_customer = null
@@ -907,6 +902,10 @@ func _move_seat(delta: float) -> void:
 	if not seat.advance(delta, _speed > STOP_MPS):
 		return
 	seat.clear()
+	if person.way.is_empty():
+		# Let out early, where the car has come to a stand.
+		person.way = _door_near()
+		person.stop = _car + Vector3(-_heading.z, 0.0, _heading.x) * 5.0
 	person.detour = seat.way_off(person)
 	_leaving.append(person)
 
@@ -1322,35 +1321,14 @@ func _ride(delta: float) -> Vector3:
 		if car_dirt > DIRTY_FROM and not _has_remarked:
 			_has_remarked = true
 			said.emit(DIRTY_LINES[absi(hash(rider.id)) % DIRTY_LINES.size()])
-		if _bumps >= UNWELL_MPS and not _has_asked:
-			_ask_for_hospital()
-			if state != State.RIDING:
-				return Vector3.INF
+		# The passenger has had enough and the job has failed: they get out as soon as the car stands.
+		if _bumps >= UNWELL_MPS and (seat.has_doors() or _speed < STOP_MPS):
+			said.emit(ENOUGH_LINE)
+			_hud.show_failed(ENOUGH_WHY)
+			_give_job_up()
+			return Vector3.INF
 	_hud.show_ride(_who, _place, left, _pay_now(), _times(), _hold(), INF, health if _has_patient() else -1.0)
 	return _path[-1] if _path.size() > 1 else _goal
-
-
-# The passenger has had enough, and the job has failed: the ride goes on to the hospital nearest to here,
-# unpaid. Without one they get out where the car is.
-func _ask_for_hospital() -> void:
-	var hospital: Variant = simulation_node.get_nearest_hospital(_car)
-	if hospital is bool:
-		return
-	_has_asked = true
-	_has_failed = true
-	if hospital.is_empty():
-		said.emit(ENOUGH_LINE)
-		_hud.show_failed(ENOUGH_WHY)
-		_give_job_up()
-		return
-	rider.way = hospital["way"]
-	rider.place = place_name(hospital["place"], "")
-	_place = rider.place
-	_goal = rider.way[0]
-	_stopped_s = 0.0
-	_ask_wait = 0.0
-	_clear_path()
-	said.emit(UNWELL_LINE)
 
 
 # Keeps the way to the goal on the road; the metres left.
@@ -1401,8 +1379,6 @@ func _hold() -> float:
 
 
 func _pay_now() -> int:
-	if _has_failed:
-		return 0
 	var pay := _fare * _times() + _tip
 	if _has_patient():
 		return maxi(roundi(pay * lerpf(HURT_PAY, 1.0, health)), 1)
@@ -1457,10 +1433,6 @@ func drifted(points: int) -> void:
 
 
 func _pay() -> void:
-	if _has_failed:
-		_hud.show_failed(UNWELL_WHY)
-		_drop()
-		return
 	var pay := _pay_now()
 	earned += pay
 	_play("paid")
@@ -1511,13 +1483,13 @@ func _drop() -> void:
 		crew.bring_by(rider, FootWay.new(simulation_node, obstacles, bay.doors()[0], PackedVector3Array([way[0]]), _round_ambulance()), way)
 		rider = null
 	if rider != null and seat.who == rider and seat.is_inside():
-		rider.stop = Vector3.INF if not rider.way.is_empty() else rider.stop
-		if rider.way.is_empty():
-			rider.stop = _car + Vector3(-_heading.z, 0.0, _heading.x) * 5.0
+		rider.stop = Vector3.INF
 		seat.leave()
 		rider = null
 	if rider != null:
 		var out := Vector3.ZERO
+		if rider.way.is_empty():
+			rider.way = _door_near()
 		if rider.way.is_empty():
 			# To the right, where the pavement is.
 			out = Vector3(-_heading.z, 0.0, _heading.x) * 1.4
@@ -1537,8 +1509,6 @@ func _drop() -> void:
 # How the ride went, which must not follow the player into the next job, whatever its kind.
 func _forget_ride() -> void:
 	_bumps = 0.0
-	_has_asked = false
-	_has_failed = false
 	_has_remarked = false
 
 

@@ -1912,9 +1912,9 @@ shows who it is and where they are going, from the moment the car is near them.
   less for being thrown about.
 - **A dirty car.** Over half dirty, which roads alone never make it, the passenger says so once and pays
   less, down to 60 % in a filthy one. A wash on the way makes up for it.
-- **Too many crashes.** Knocks over 4 m/s add up, each at most 12; at 21 the passenger asks for the
-  hospital instead and the way leads to the nearest one. At least two crashes, no bar and no sound. The
-  job has failed by then and pays nothing. In a city without a hospital they get out where they are.
+- **Too many crashes.** Knocks over 4 m/s add up, each at most 12; at 21 the passenger has had enough and
+  the job has failed: the car stops, they get out there and walk off, and nothing is paid. At least two
+  crashes, no bar and no sound.
 - **A failed job** says "Mission failed" and in a few words why, where the pay would show (`show_failed` in
   `taxi_hud.gd`).
 - **Cancelling.** Stopped, the button for getting out ends any job: "Job cancelled", no pay. A passenger walks

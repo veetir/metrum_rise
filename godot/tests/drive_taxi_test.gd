@@ -300,8 +300,6 @@ func _test_passenger(city: City) -> void:
 	taxi.begin(layer)
 	var lines: Array[String] = []
 	taxi.said.connect(func(line: String) -> void: lines.append(line))
-	var had: Dictionary = city.hospital
-	city.hospital = {"way": PackedVector3Array([Vector3(700, 0, 6), Vector3(700, 0, 20)]), "stop": Vector3(700, 0, 2), "place": "Hospital"}
 	taxi.rider = taxi._make_person(city.fare(1, 40.0), city.fare(1, 40.0)["row"], Vector3(40, 0, 5))
 	taxi._fare = 10
 	taxi._set_off("Aino", "Barber", taxi.rider.way[0])
@@ -319,18 +317,14 @@ func _test_passenger(city: City) -> void:
 	taxi.car_dirt = 0.0
 	expect(taxi._pay_now() == 10, "a wash on the way makes up for it")
 	taxi.knocked(20.0)
-	city.busy = true
 	taxi.advance(0.1, Vector3(60, 0, 2), 10.0)
-	expect(lines.size() == 1, "a busy simulation is asked again")
-	city.busy = false
-	for i in 5:
-		taxi.advance(0.1, Vector3(60, 0, 2), 10.0)
-	expect(lines.size() == 2 and lines[-1] == DriveTaxi.UNWELL_LINE, "after the second they ask for the hospital, once")
-	expect(taxi._goal == Vector3(700, 0, 6) and taxi._place == "Hospital", "and the way leads there")
+	expect(taxi.rider != null and lines.size() == 1, "nobody gets out of a moving car")
 	var had_earned := taxi.earned
-	expect(taxi._pay_now() == 0, "for nothing: the job has failed")
-	taxi._pay()
-	expect(taxi.earned == had_earned and taxi.state == DriveTaxi.State.LOOKING and taxi._hud._pop_failed, "so the hospital pays nothing")
+	for i in 5:
+		taxi.advance(0.1, Vector3(60, 0, 2), 0.0)
+	expect(lines.size() == 2 and lines[-1] == DriveTaxi.ENOUGH_LINE, "after the second they have had enough")
+	expect(taxi.rider == null and taxi.earned == had_earned and taxi.state == DriveTaxi.State.LOOKING and taxi._hud._pop_failed,
+		"and the job ends there, unpaid")
 	# Flights and yards start without _set_off().
 	taxi.state = DriveTaxi.State.RIDING
 	expect(taxi._pay_now() > 0, "and a job of another kind does not fail with it")
@@ -351,14 +345,7 @@ func _test_passenger(city: City) -> void:
 	taxi.rider = taxi._make_person(city.fare(1, 40.0), city.fare(1, 40.0)["row"], Vector3(40, 0, 5))
 	taxi._set_off("Aino", "Barber", taxi.rider.way[0])
 	expect(taxi._pay_now() > 0, "the next one pays again")
-	city.hospital = {}
-	taxi.knocked(40.0)
-	taxi.knocked(40.0)
-	taxi.advance(0.1, Vector3(60, 0, 2), 0.0)
-	expect(taxi.rider == null and taxi.state == DriveTaxi.State.LOOKING and lines[-1] == DriveTaxi.ENOUGH_LINE,
-		"without a hospital they get out")
 	taxi.end()
-	city.hospital = had
 	taxi.queue_free()
 	layer.queue_free()
 

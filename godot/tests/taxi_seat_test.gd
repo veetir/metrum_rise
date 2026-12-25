@@ -16,6 +16,7 @@ var failures := 0
 
 class City extends Node:
 	func get_surface_below(_at: Vector2, _from_y: float) -> float: return 0.0
+	func get_delivery_places(_near: Vector3, _radius: float, _most: int) -> Variant: return []
 	func set_taxi_riders(_ids: PackedInt64Array) -> Variant: return PackedInt64Array()
 
 
@@ -35,6 +36,7 @@ func _run() -> void:
 		_test_ride(car, from, HINGES, Vector2(0.95, 2.25))
 		_test_ride(car, from * Vector3(1.0, 1.0, 1.2), CAB, Vector2(1.17, 3.95))
 	_test_driven_off(car)
+	_test_had_enough(car)
 	print("taxi_seat_test: %s" % ("PASS" if failures == 0 else "FAIL"))
 	quit(mini(failures, 1))
 
@@ -110,4 +112,31 @@ func _test_driven_off(car: Transform3D) -> void:
 	taxi._seat_rider(STEP)
 	expect(taxi.rider == null and taxi.seat.who == null and taxi._leaving.size() == 1, "whoever is left behind walks off")
 	expect(taxi.state == DriveTaxi.State.LOOKING, "and the taxi is free again")
+	taxi.queue_free()
+
+
+# Crashes end the job at speed; the passenger gets out only where the car has come to a stand.
+func _test_had_enough(car: Transform3D) -> void:
+	var taxi := _taxi(car, Vector3(3.0, 0.0, -2.0))
+	var person: DriveTaxi.Person = taxi.rider
+	taxi._hud = DriveTaxi.TaxiHud.new()
+	taxi.add_child(taxi._hud)
+	taxi.seat.take(person)
+	taxi.seat.phase = TaxiSeat.Phase.SEATED
+	taxi.seat._share = 1.0
+	taxi.state = DriveTaxi.State.RIDING
+	taxi._speed = 15.0
+	taxi._give_job_up()
+	expect(taxi.state == DriveTaxi.State.LOOKING and taxi.rider == null, "the job is over at once")
+	expect(taxi.holds_still(), "the car brakes to let them out")
+	for i in 60:
+		taxi._move_seat(STEP)
+	expect(taxi.seat.who == person and taxi._leaving.is_empty(), "they stay in while it moves")
+	taxi._speed = 0.0
+	taxi._car = car.origin + Vector3(20.0, 0.0, 0.0)
+	for i in 300:
+		if taxi.seat.who != null:
+			taxi._move_seat(STEP)
+	expect(taxi.seat.who == null and taxi._leaving == [person], "and get out when it stands")
+	expect(person.stop.distance_to(taxi._car) < 6.0, "beside where it stopped")
 	taxi.queue_free()
