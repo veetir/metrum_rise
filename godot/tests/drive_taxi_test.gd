@@ -8,7 +8,9 @@ const DriveTaxi := preload("res://scripts/tools/drive_taxi.gd")
 const DriftMeter := preload("res://scripts/tools/drift_meter.gd")
 const HelicopterBody := preload("res://scripts/tools/helicopter_body.gd")
 const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
+const MedicCrew := preload("res://scripts/tools/medic_crew.gd")
 const FootWay := preload("res://scripts/tools/foot_way.gd")
+const LoadingBay := preload("res://scripts/tools/loading_bay.gd")
 
 var failures := 0
 
@@ -137,7 +139,8 @@ func _test_ambulance(taxi: DriveTaxi, city: City) -> void:
 	expect(taxi._waving.is_empty(), "nobody waves for an ambulance")
 	expect(phone.offers.is_empty() and phone.when_empty.contains("hospital"), "no hospital, no calls, and why")
 	city.hospital = {"id": 20, "zone": "healthcare", "place": "Hospital", "stop": Vector3(400, 0, 2),
-		"way": PackedVector3Array([Vector3(400, 0, 6), Vector3(400, 0, 20)])}
+		"way": PackedVector3Array([Vector3(400, 0, 6), Vector3(400, 0, 20)]),
+		"yard": PackedVector3Array([Vector3(410, 0, 6), Vector3(410, 0, 40), Vector3(405, 0, 33), Vector3(403, 0, 33)])}
 	taxi._offers_s = INF
 	taxi.advance(1.0, Vector3(40, 0, 60), 10.0)
 	expect(not phone.offers.is_empty() and phone.offers.all(func(offer: Dictionary) -> bool:
@@ -150,20 +153,56 @@ func _test_ambulance(taxi: DriveTaxi, city: City) -> void:
 	taxi._path = PackedVector3Array([call["from"], call["from"] + Vector3.RIGHT * 0.1])
 	taxi._along = PackedFloat32Array([0.0, 0.1])
 	taxi.advance(1.0, call["from"], 0.0)
-	expect(taxi.state == DriveTaxi.State.BOARDING and taxi._helper == null, "the patient gets in, the other goes home")
+	expect(taxi.state == DriveTaxi.State.BOARDING and taxi._helper != null, "the patient gets in, the other stays to watch")
 	expect(taxi.on_job(), "the blue lights run on a call")
-	for i in 60:
-		taxi.advance(0.1, call["from"], 0.0)
+	var carried := false
+	var clear := true
+	var opened := 0.0
+	for i in 1200:
+		taxi.advance(0.05, call["from"], 0.0)
+		taxi._process(0.05)
+		carried = carried or (taxi._crew != null and taxi._crew.holds(taxi.rider))
+		clear = clear and _keeps_clear(taxi)
+		opened = maxf(opened, taxi.rear_open)
+		if taxi.state == DriveTaxi.State.RIDING:
+			break
+	expect(carried and taxi._crew == null, "the medics fetch the patient on the stretcher")
+	expect(clear, "nobody walks through the ambulance")
+	expect(opened == 1.0 and taxi.rear_open <= 0.02, "its rear doors open and shut")
 	expect(taxi.state == DriveTaxi.State.RIDING and taxi._ride_s >= 1.0, "the drive there counted")
-	taxi._path = PackedVector3Array([Vector3(399, 0, 2), Vector3(400, 0, 2)])
-	taxi._along = PackedFloat32Array([0.0, 1.0])
-	taxi.advance(1.0, Vector3(400, 0, 2), 0.0)
+	taxi.advance(2.0, Vector3(300, 0, 2), 5.0)
+	expect(taxi._path[-1].distance_to(Vector3(410, 0, 40)) < 0.1, "the way leads into the yard")
+	taxi.advance(2.0, Vector3(400, 0, 2), 0.0)
+	expect(taxi.earned == before, "on the street nobody pays")
+	taxi._heading = Vector3.BACK
+	taxi.advance(1.0, Vector3(410, 0, 40), 0.0)
 	expect(taxi.earned > before and taxi.state == DriveTaxi.State.LOOKING, "the hospital pays")
 	expect(not taxi.on_job(), "and rest without one")
+	expect(taxi._crews.size() == 1, "they wheel the patient in")
+	for i in 600:
+		taxi._process(0.05)
+		clear = clear and _keeps_clear(taxi)
+	expect(clear, "clear of the ambulance there too")
+	expect(taxi._crews.is_empty(), "and are gone behind the door")
 	taxi._take(call)
 	taxi.serve(DriveTaxi.Work.TAXI)
 	expect(taxi.state == DriveTaxi.State.LOOKING and taxi._waving.is_empty() and taxi._helper == null,
 		"another vehicle ends the call")
+
+
+# The medics come out only where nothing stands behind the machine, on the side that is clear.
+func _test_room_behind(city: Node) -> void:
+	for bay: LoadingBay in [LoadingBay.ambulance(Transform3D.IDENTITY), LoadingBay.helicopter(Transform3D.IDENTITY)]:
+		var obstacles := DriveObstacles.new()
+		obstacles.begin(city, self, Vector2.ZERO)
+		var free := bay.open_doors(obstacles)
+		expect(free == bay.doors(), "they come out on open ground")
+		if free.size() == 2:
+			_hedge(obstacles, Vector2(2.4, 1), Vector2(2.4, 9))
+			var left := bay.open_doors(obstacles)
+			expect(left.size() == 1 and left[0].x < 0.0, "beside a hedge on the other side (%s)" % left)
+		_hedge(obstacles, Vector2(-8, 4), Vector2(8, 4))
+		expect(bay.open_doors(obstacles).is_empty(), "not through a hedge behind it")
 
 
 # A hedge from `a` to `b`, in every square of `obstacles` near it.
@@ -257,22 +296,28 @@ func _test_by_air(city: City) -> void:
 		for i in int(seconds * 20.0):
 			taxi.advance_flight(0.05, machine)
 			taxi._process(0.05)
-	machine.stand(Vector3(900, 0, 80), 0.0, true)
+	machine.stand(Vector3(900, 0, 120), 0.0, true)
 	step.call(2.0)
 	expect(taxi.state == DriveTaxi.State.FETCHING and lines.is_empty(), "too far, nothing happens")
 	var closed: Array[Vector2] = [Vector2(892, 9), Vector2(908, 9), Vector2(908, 1), Vector2(892, 1)]
 	for i in 4:
 		_hedge(taxi.obstacles, closed[i], closed[(i + 1) % 4])
 	machine.stand(Vector3(900, 0, 26), 0.0, true)
-	step.call(3.0)
+	step.call(8.0)
 	expect(taxi.state == DriveTaxi.State.FETCHING and lines.size() == 1, "shut in, they stay and it says why once: %s" % [lines])
 	for cell: Array in taxi.obstacles._cells.values():
 		cell.clear()
 	machine.on_ground = false
 	step.call(0.1)
 	machine.on_ground = true
-	step.call(2.0)
-	expect(taxi.state == DriveTaxi.State.BOARDING and patient.at.z > 6.5, "they walk to it (%s)" % patient.at)
+	for i in 600:
+		step.call(0.05)
+		if taxi._crew.step == MedicCrew.Step.BACK and patient.at.z > 10.0:
+			break
+	expect(taxi.state == DriveTaxi.State.BOARDING and patient.at.z > 10.0, "they wheel the patient to it (%s)" % patient.at)
+	var clock := taxi._ride_s
+	step.call(0.5)
+	expect(taxi._ride_s == clock, "the time stands still for the medics")
 	machine.on_ground = false
 	step.call(0.1)
 	var left := patient.at
@@ -280,14 +325,15 @@ func _test_by_air(city: City) -> void:
 		"left behind, they wait there")
 	machine.on_ground = true
 	var tail := false
-	for i in 400:
+	for i in 800:
 		step.call(0.05)
 		var from := Vector2(patient.at.x - machine.at.x, patient.at.z - machine.at.z)
-		tail = tail or (from.y > 2.4 and absf(from.x) < 2.0 and from.y < 8.0)
+		tail = tail or (from.y > 5.0 and absf(from.x) < 2.0 and from.y < 8.0)
 		if taxi.state == DriveTaxi.State.RIDING:
 			break
-	expect(taxi.state == DriveTaxi.State.RIDING and not patient.figure.visible and not taxi._helper.figure.visible, "both are in")
-	expect(not tail, "nobody walks under the tail rotor")
+	expect(taxi.state == DriveTaxi.State.RIDING and not patient.figure.visible and taxi._crew == null, "the patient is in")
+	expect(not tail, "the stretcher keeps clear of the tail rotor")
+	expect(taxi._tip == DriveTaxi.CLOSE_TIP, "landing close pays more")
 	expect(taxi._flight.mark.position == Vector3(100, 0, 100), "the mark stands on the pad")
 
 	var before := taxi.earned
@@ -297,9 +343,10 @@ func _test_by_air(city: City) -> void:
 	machine.stand(Vector3(103, 0, 98), 0.0, true)
 	step.call(1.0)
 	expect(taxi.earned >= before + call["fare"] and taxi.state == DriveTaxi.State.LOOKING, "the pad pays")
-	expect(patient.figure.visible and not taxi._flight.mark.visible, "they get out")
-	step.call(14.0)
-	expect(taxi._leaving.is_empty() and taxi._walkers.is_empty(), "and go in by the door")
+	step.call(1.0)
+	expect(taxi._crews.size() == 1 and not taxi._flight.mark.visible, "they get out")
+	step.call(30.0)
+	expect(taxi._leaving.is_empty() and taxi._crews.is_empty(), "and go in by the door")
 
 	taxi._take(call)
 	expect(taxi.let_out() and taxi.state == DriveTaxi.State.LOOKING and taxi._helper == null, "a call can be given up")
@@ -309,10 +356,28 @@ func _test_by_air(city: City) -> void:
 	taxi.end()
 
 
+# Whether every medic and the stretcher is outside the ambulance or in the bay between its walls.
+func _keeps_clear(taxi: DriveTaxi) -> bool:
+	for crew: MedicCrew in taxi._all_crews():
+		if not crew.visible:
+			continue
+		var places := [crew._at]
+		for medic in crew._medics:
+			places.append(medic.multimesh.get_instance_transform(0).origin)
+		for place: Vector3 in places:
+			var at := taxi._van_here().affine_inverse() * place
+			if absf(at.z) < 2.9 and absf(at.x) < 1.2 and (absf(at.x) > 0.35 or at.z < -0.3):
+				print("in the wall: ", at)
+				return false
+	return true
+
+
 func _run() -> void:
 	var city := City.new()
 	var taxi := DriveTaxi.new()
 	taxi.simulation_node = city
+	taxi.obstacles = DriveObstacles.new()
+	taxi.obstacles.begin(city, self, Vector2.ZERO)
 	root.add_child(city)
 	root.add_child(taxi)
 	var layer := CanvasLayer.new()
@@ -386,17 +451,18 @@ func _run() -> void:
 	taxi.rider.name = "Aino"
 	taxi.state = DriveTaxi.State.RIDING
 	taxi.drifted(1000)
-	expect(taxi._drift_tip == 0, "not everyone likes a drift")
+	expect(taxi._tip == 0, "not everyone likes a drift")
 	taxi.rider.likes_drifts = true
 	taxi.drifted(DriveTaxi.DRIFT_POINTS * 2)
-	expect(taxi._drift_tip == 2, "who does tips for it")
+	expect(taxi._tip == 2, "who does tips for it")
 	taxi.drifted(100000)
-	expect(taxi._drift_tip == DriveTaxi.MOST_DRIFT_TIP, "up to so much a ride")
+	expect(taxi._tip == DriveTaxi.MOST_DRIFT_TIP, "up to so much a ride")
 	taxi.rider = null
 	taxi.state = DriveTaxi.State.LOOKING
 	_test_drift()
 	_test_phone(taxi)
 	_test_ambulance(taxi, city)
+	_test_room_behind(city)
 	_test_way_on_foot(city)
 	_test_by_air(city)
 	expect(not taxi.let_out(), "there is nobody to let out")

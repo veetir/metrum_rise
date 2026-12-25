@@ -448,6 +448,49 @@ def seams():
     return out
 
 
+# The rear doors under the boom, for the stretcher: from their hinges back along the hull to where it
+# is only the boom, and up to its underside.
+REAR_DOOR_Y = (-1.66, -3.06)
+REAR_DOOR_Z = 1.98
+HINGE_X = 0.80
+CLAMS = {}
+
+
+def block(low, high):
+    size = Vector(b - a for a, b in zip(low, high))
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Translation((Vector(low) + Vector(high)) / 2) @ Matrix.Diagonal((*size, 1.0)))
+    return to_object(bm, "block", "rubber")
+
+
+def clamshells(outer):
+    """Cuts the rear doors out of the hull into CLAMS, 8 mm smaller all round than their opening."""
+    gap = 0.008
+    for name, side in (("left", -1), ("right", 1)):
+        door = outer.copy()
+        door.data = outer.data.copy()
+        bpy.context.scene.collection.objects.link(door)
+        xs = sorted((side * gap * 0.5, side * 1.2))
+        shape = block((xs[0], REAR_DOOR_Y[1] + gap, 0.0), (xs[1], REAR_DOOR_Y[0] - gap, REAR_DOOR_Z - gap))
+        cut(door, [shape], "INTERSECT")
+        drop(shape)
+        livery(door)
+        parts = [round_as(door, HULL, ["paint", "paint_low", "paint_line"])]
+        # A handle by the middle.
+        parts.append(box((0.10, 0.03, 0.03), (side * 0.13, -2.32, smooth_through(HULL, -2.32)[0] - 0.008), "metal", 0.006, (-0.65, "X")))
+        CLAMS[name] = merge(parts, "clam_" + name)
+    shape = block((-1.2, REAR_DOOR_Y[1], 0.0), (1.2, REAR_DOOR_Y[0], REAR_DOOR_Z))
+    cut(outer, [shape])
+    drop(shape)
+
+
+def about(target, pivot):
+    """Moves `target`'s origin to `pivot`."""
+    target.data.transform(Matrix.Translation(-Vector(pivot)))
+    target.location = pivot
+    return target
+
+
 def hull(level):
     along, around = ((110, 72), (40, 28), (16, 12))[level]
     if level == 2:
@@ -500,24 +543,8 @@ def hull(level):
             parts.append(smooth(strip))
             cut(outer, [gap])
             drop(gap, wide)
-        # The clamshell doors under the boom: a seam round them and one between them.
-        ring = bmesh.new()
-        bmesh.ops.create_cube(ring, size=1.0, matrix=Matrix.Translation((0, -1.62, 1.2)) @ Matrix.Rotation(0.12, 4, "X") @ Matrix.Diagonal((2.4, 0.010, 1.55, 1.0)))
-        middle = bmesh.new()
-        bmesh.ops.create_cube(middle, size=1.0, matrix=Matrix.Translation((0, -2.35, 1.0)) @ Matrix.Diagonal((0.010, 1.46, 1.3, 1.0)))
-        for bm, grown in ((ring, (1.0, 6.0, 1.0)), (middle, (6.0, 1.0, 1.0))):
-            gap = to_object(bm, "gap", "rubber")
-            wide = gap.copy()
-            wide.data = gap.data.copy()
-            bpy.context.scene.collection.objects.link(wide)
-            centre = sum((v.co for v in wide.data.vertices), Vector()) / 8
-            for v in wide.data.vertices:
-                v.co = centre + Vector(a * b for a, b in zip(v.co - centre, grown))
-            strip = to_object(loft(HULL, along, around, 0.014), "strip", "rubber")
-            cut(strip, [wide], "INTERSECT")
-            parts.append(smooth(strip))
-            cut(outer, [gap])
-            drop(gap, wide)
+    if level == 0:
+        clamshells(outer)
     livery(outer)
     parts.append(round_as(outer, HULL, ["paint", "paint_low", "paint_line"]))
     cowl = to_object(loft(COWL, 60 if level == 0 else 20, 48 if level == 0 else 20), "cowl", "paint")
@@ -650,7 +677,7 @@ def seat(x, y, facing=1):
 
 
 def cabin():
-    parts = [box((1.50, 3.85, 0.05), (0, 0.42, 0.765), "dark", 0.0)]
+    parts = [box((1.50, 4.00, 0.05), (0, 0.345, 0.765), "dark", 0.0)]
     for x in (-0.38, 0.38):
         parts += seat(x, 1.55)
         # A stick between the knees, the lever beside the seat and the pedals.
@@ -666,12 +693,12 @@ def cabin():
     parts.append(box((0.24, 0.85, 0.28), (0, 1.90, 0.92), "dark", 0.02))
     parts.append(box((0.17, 0.42, 0.012), (0, 2.02, 1.066), "screen", 0.004))
     # Behind: the attendants' seats facing back and forward by the right door, the stretcher's rails
-    # on the left, a wall with kit, and the bulkhead.
+    # on the left before the rear doors, and a wall with kit beside them.
     parts += seat(0.42, 0.72, -1)
     parts += seat(0.42, -0.55, 1)
     for x in (-0.60, -0.22):
         parts.append(box((0.045, 2.15, 0.05), (x, -0.15, 0.815), "metal", 0.006))
-    parts.append(box((1.45, 0.05, 1.32), (0, -1.52, 1.45), "lining", 0.01))
+    parts.append(box((0.66, 0.05, 1.32), (0.40, -1.52, 1.45), "lining", 0.01))
     parts.append(box((0.46, 0.20, 0.36), (0.42, -1.40, 1.72), "linen", 0.02))
     parts.append(box((0.30, 0.018, 0.20), (0.42, -1.294, 1.74), "screen", 0.004))
     parts.append(tube([(-0.40, 0.55, 2.10), (-0.40, -1.2, 2.10)], 0.014, "metal", 8))
@@ -736,7 +763,29 @@ def lettering():
                     raise ValueError("%s does not fit on the hull" % words)
                 v.co = hit + normal * 0.009
             parts.append(smooth(to_object(bm, "words", "lettering"), 60.0))
-    return parts
+    # What lies on a rear door is a part of its own.
+    on_doors = {"left": [], "right": []}
+    for part in parts:
+        bm = bmesh.new()
+        bm.from_mesh(part.data)
+        for co, no in (((0, REAR_DOOR_Y[0], 0), (0, 1, 0)), ((0, 0, REAR_DOOR_Z), (0, 0, 1))):
+            bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], plane_co=co, plane_no=no)
+
+        def on_door(face):
+            at = face.calc_center_median()
+            return REAR_DOOR_Y[1] < at.y < REAR_DOOR_Y[0] and at.z < REAR_DOOR_Z
+
+        door = bm.copy()
+        bmesh.ops.delete(door, geom=[f for f in door.faces if not on_door(f)], context="FACES")
+        bmesh.ops.delete(bm, geom=[f for f in bm.faces if on_door(f)], context="FACES")
+        if door.faces:
+            side = "left" if door.faces[:][0].calc_center_median().x < 0.0 else "right"
+            on_doors[side].append(smooth(to_object(door, "words", "lettering"), 60.0))
+        else:
+            door.free()
+        bm.to_mesh(part.data)
+        bm.free()
+    return parts, on_doors
 
 
 # --- Rotors ---------------------------------------------------------------------------------------
@@ -808,7 +857,12 @@ def build():
         made["tail_%d" % level] = merge(tail_rotor(level), "tail_%d" % level)
         made["tail_%d" % level].location = TAIL_HUB
     made["pilot"] = merge(pilot(), "pilot")
-    made["lettering"] = merge(lettering(), "lettering")
+    words, on_doors = lettering()
+    made["lettering"] = merge(words, "lettering")
+    for side, sign in (("left", -1), ("right", 1)):
+        hinge = (sign * HINGE_X, REAR_DOOR_Y[0], 0.0)
+        made["clam_" + side] = about(CLAMS[side], hinge)
+        made["letters_" + side] = about(merge(on_doors[side], "letters_" + side), hinge)
     made["stretcher"] = merge(stretcher(), "stretcher")
     made["stretcher"].location = (-0.41, -0.15, 0.90)
     for name, one in made.items():
@@ -847,6 +901,7 @@ def stills(made, folder):
         "three-quarter": ((7.5, 9.0, 3.2), (0, -0.6, 1.5), 42),
         "rear": ((-7.5, -10.5, 4.0), (0, -2.0, 1.6), 42),
         "doors": ((4.2, 2.6, 1.75), (0, 0.9, 1.4), 45),
+        "open": ((-2.6, -6.6, 1.7), (-0.2, -1.4, 1.35), 40),
         "hub": ((2.2, 2.6, 4.1), (0, -0.1, 3.0), 45),
         "cockpit": ((0.0, 0.55, 1.75), (0.0, 3.0, 1.35), 18),
     }
@@ -855,7 +910,15 @@ def stills(made, folder):
         camera.data.lens = lens
         camera.rotation_euler = (Vector(target) - Vector(eye)).to_track_quat("-Z", "Y").to_euler()
         scene.render.filepath = "%s/%s.png" % (folder, name)
+        if name == "open":
+            made["clam_left"].rotation_euler.z = -1.9
+            made["clam_right"].rotation_euler.z = 1.9
+            for side in ("left", "right"):
+                made["letters_" + side].rotation_euler.z = made["clam_" + side].rotation_euler.z
         bpy.ops.render.render(write_still=True)
+        if name == "open":
+            for part in ("clam_left", "clam_right", "letters_left", "letters_right"):
+                made[part].rotation_euler.z = 0.0
     drop(ground, sun, camera)
 
 

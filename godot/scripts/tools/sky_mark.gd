@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 ## The mark of a place the helicopter is wanted at (docs/vehicles.md "Medical flights"): a circle of
-## light on the ground, and over it a column of light and a turning stone that are seen from far off.
+## light on the ground, and over it a column of light and a turning stone that are seen from far off;
+## round them, where it matters, how near to land.
 extends Node3D
 
 const LandingRing := preload("res://scripts/shaders/landing_ring.gdshader")
@@ -18,7 +19,13 @@ const STRENGTH := 0.95
 const STONE_M := Vector2(0.22, 0.62)
 const STONE_FROM_M := 22.0
 
+# The wide rings light a band this deep on whatever is this far above or below the middle.
+const BAND_M := 4.0
+const BAND_UP_M := 30.0
+const BAND_SIDES := 72
+
 var _ring: MeshInstance3D
+var _wide: Array[MeshInstance3D] = []
 var _column: MeshInstance3D
 var _stone: MeshInstance3D
 var _over_m := 0.0
@@ -44,6 +51,41 @@ func _init() -> void:
 	_stone = _part(gem, null)
 
 
+## The circles round it, metres, within which to land; none unless given.
+func show_reach(radii: Array[float], colour: Color) -> void:
+	while _wide.size() < radii.size():
+		_wide.append(_part(null, LandingRing))
+	for i in _wide.size():
+		_wide[i].visible = i < radii.size()
+		if not _wide[i].visible:
+			continue
+		_wide[i].mesh = _band(radii[i])
+		var ring: ShaderMaterial = _wide[i].material_override
+		ring.set_shader_parameter("colour", Vector3(colour.r, colour.g, colour.b))
+		ring.set_shader_parameter("radius_m", radii[i])
+		ring.set_shader_parameter("reach_up_m", BAND_UP_M)
+		ring.set_shader_parameter("spill_m", BAND_M * 0.4)
+
+
+# A hollow ring round the band of light, so that only the pixels near it are drawn.
+static func _band(radius: float) -> ArrayMesh:
+	var corners: Array[Vector2] = [Vector2(radius - BAND_M * 2.0, -BAND_UP_M), Vector2(radius + 1.5, -BAND_UP_M),
+		Vector2(radius + 1.5, BAND_UP_M), Vector2(radius - BAND_M * 2.0, BAND_UP_M)]
+	var points := PackedVector3Array()
+	for i in BAND_SIDES:
+		for k in 4:
+			for part: Vector2i in [Vector2i(0, 0), Vector2i(1, 1), Vector2i(0, 1), Vector2i(0, 0), Vector2i(1, 0), Vector2i(1, 1)]:
+				var corner := corners[(k + part.y) % 4]
+				var out := Vector2.from_angle(TAU * (i + part.x) / BAND_SIDES) * corner.x
+				points.append(Vector3(out.x, corner.y, out.y))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = points
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
 func _part(mesh: Mesh, shader: Shader) -> MeshInstance3D:
 	var part := MeshInstance3D.new()
 	part.mesh = mesh
@@ -60,6 +102,7 @@ func _part(mesh: Mesh, shader: Shader) -> MeshInstance3D:
 
 ## Puts it at `at`, a circle `radius` wide, the stone `over` it; `finish` where a job ends.
 func show_at(at: Vector3, radius: float, over: float, colour: Color, finish := false) -> void:
+	show_reach([], colour)
 	position = at
 	_over_m = over
 	(_ring.mesh as BoxMesh).size = Vector3(radius * 2.0 + 2.0, REACH_UP_M * 2.0, radius * 2.0 + 2.0)

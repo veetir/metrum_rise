@@ -177,6 +177,11 @@ func seat_pilot(seated: bool) -> void:
 	_model.seat_pilot(seated)
 
 
+## Its rear doors open by a share of 1; `is_empty` once the medics have its stretcher.
+func open_rear(share: float, is_empty: bool) -> void:
+	_model.open_rear(share, is_empty)
+
+
 ## Whether it can be put at `where` with room round it.
 func has_room(where: Vector3) -> bool:
 	var was := [at, _floor, _roof, _slope, _can_land, _why_not]

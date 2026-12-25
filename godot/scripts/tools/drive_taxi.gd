@@ -11,12 +11,15 @@
 ## agents' renderer, while in the simulation they walk on as if nothing had happened.
 extends Node3D
 
+const DriveGround := preload("res://scripts/tools/drive_ground.gd")
 const TaxiBay := preload("res://scripts/shaders/taxi_bay.gdshader")
 const TaxiMark := preload("res://scripts/shaders/taxi_mark.gdshader")
 const TaxiHud := preload("res://scripts/ui/taxi_hud.gd")
 const JobPhone := preload("res://scripts/ui/job_phone.gd")
 const MedicalFlight := preload("res://scripts/tools/medical_flight.gd")
+const MedicCrew := preload("res://scripts/tools/medic_crew.gd")
 const FootWay := preload("res://scripts/tools/foot_way.gd")
+const LoadingBay := preload("res://scripts/tools/loading_bay.gd")
 const GameSettings := preload("res://scripts/core/game_settings.gd")
 const UIStyle := preload("res://scripts/ui/ui_style.gd")
 
@@ -50,6 +53,9 @@ const WALK_MPS := 1.7
 const BOARD_S := 0.9
 # Someone walking off is forgotten once the car is this far.
 const LEFT_BEHIND_M := 90.0
+# Whoever is with someone ill makes room for the medics by so much, and watches until the machine is so far off.
+const MAKE_ROOM_M := 2.2
+const WATCH_M := 50.0
 # The phone's jobs: this near, this long at least, made anew after so long or so far.
 const OFFER_M := 1200.0
 const OFFER_TRIP_M := 250.0
@@ -68,6 +74,8 @@ const PATH_STEP_M := 1.5
 const LIFT_M := 0.14
 # Off the path by this much, the way is looked for afresh.
 const LOST_M := 18.0
+# The hospital's yard is all within so much of where the ambulance stops.
+const YARD_M := 48.0
 const ASK_S := 1.0
 const FARE := 5
 # The fare is paid three times for a drive that averages the first share of the vehicle's top speed
@@ -100,14 +108,19 @@ const AIR_OFFER_MOVED_M := 1500.0
 # Landed and settled for this long; and this near the middle of a helipad.
 const LANDED_S := 0.5
 const PAD_M := 8.0
-const AIR_WALK_MPS := 2.6
-const BESIDE_M := 0.9
 # A call by air pays three times within a good flight's time, and twice within so many times it: two
 # starts and landings with the walk between them, and the way at this pace.
 const AIR_START_S := 30.0
 const AIR_PACE_MPS := 28.0
 const AIR_TIMES: Array[float] = [1.0, 1.6]
 const PATIENT_RING_M := 2.6
+# What landing close adds to the pay.
+const CLOSE_TIP := 4
+# The ambulance: how far behind its middle one stands at its rear doors, where nobody walks through
+# it, and how far it may roll before it has left its crew.
+const AMBULANCE := Rect2(-1.5, -3.2, 3.0, 7.2)
+const DOORS_S := 0.8
+const ROLLED_M := 0.5
 
 ## Someone who waves, rides or walks off.
 class Person:
@@ -127,6 +140,8 @@ class Person:
 	var look := 0.0
 	var phase := STAND_PHASE
 	var wave := 0.0
+	# From mid-step at 0 to standing at -1, and on to bent over in pain at -2.
+	var stance := -1.0
 	var figure: MultiMeshInstance3D
 	var marker: MeshInstance3D
 	var bay: MeshInstance3D
@@ -173,17 +188,25 @@ var _way_m := 0.0
 ## The top speed of the vehicle driven.
 var top_speed_mps := 50.0
 var _drift_points := 0
-var _drift_tip := 0
+var _tip := 0
 var _car := Vector3.ZERO
 var _heading := Vector3.FORWARD
 var _path := PackedVector3Array()
+# In the hospital's yard: the gate, where the ambulance stops, before the door and the door.
+var _yard := PackedVector3Array()
 var _along := PackedFloat32Array()
 var _near := 0
 # The helicopter's side of a call; the way someone looks for on foot, and those who wait for it.
 var _flight: MedicalFlight
-var _foot_way: FootWay
-var _walkers: Array[Person] = []
-var _no_way := false
+# The medics out for the patient now, and those on their way in at the hospital.
+var _crew: MedicCrew
+var _crews: Array[MedicCrew] = []
+## The ambulance as it is drawn, by drive_mode.gd, how far its or the helicopter's rear doors are open, and whether the
+## medics have its stretcher.
+var van := Transform3D.IDENTITY
+var rear_open := 0.0
+var bay_is_empty := false
+var _stood := Vector3.INF
 var _hospital := {}
 # The helipads that serve the hospital: each its middle and its door; and the door landed at.
 var _pads := PackedVector3Array()
@@ -329,19 +352,25 @@ func end() -> void:
 func _stop_work() -> void:
 	if state == State.OFF:
 		return
-	for person: Person in _waving + _leaving + _walkers + [rider, _customer, _helper]:
+	for person: Person in _waving + _leaving + [rider, _customer, _helper]:
 		if person != null:
 			_forget(person)
 	_waving.clear()
 	_leaving.clear()
-	_walkers.clear()
-	_foot_way = null
+	_dismiss_crew()
+	for crew in _crews:
+		_forget(crew.patient)
+		crew.queue_free()
+	_crews.clear()
+	rear_open = 0.0
+	bay_is_empty = false
 	_flight.stop_looking()
 	_flight.mark.visible = false
 	rider = null
 	_customer = null
 	_helper = null
 	_job = {}
+	_yard.clear()
 	_hidden.clear()
 	_told = false
 	_clear_path()
@@ -352,13 +381,14 @@ func _stop_work() -> void:
 
 ## The job ends here, unpaid, and a passenger gets out. Whether there was one.
 func let_out() -> bool:
-	if state == State.BOARDING and _work == Work.HELICOPTER:
+	if state == State.BOARDING and rider.ill:
 		_wait_again()
 	if state == State.FETCHING:
 		for person in _waving:
 			_forget(person)
 			_hidden.erase(person.id)
 		_waving.clear()
+		_dismiss_crew()
 		_send_helper_in()
 		_finish()
 		return true
@@ -414,6 +444,9 @@ func advance(delta: float, car: Vector3, speed: float) -> void:
 		_accept(nearest)
 	elif state == State.FETCHING:
 		_load_up()
+	elif rider != null and rider.ill and LoadingBay.ambulance(_van_here()).open_doors(obstacles).is_empty():
+		_stopped_s = -8.0
+		told.emit("No room behind the ambulance for the medics")
 	else:
 		_pay()
 
@@ -428,16 +461,16 @@ func _process(delta: float) -> void:
 			set_process(false)
 		return
 	for person in _waving:
+		if _crew != null and _crew.holds(person):
+			continue
 		_turn_to(person, _car)
 		person.wave = 0.0 if person.ill else move_toward(person.wave, 1.0, delta * 3.0)
 		person.marker.position = person.at + Vector3.UP * (2.75 + 0.12 * sin(Time.get_ticks_msec() * 0.004))
 		person.marker.rotation.y += delta * 2.0
 		_draw(person)
-	_find_way_in()
-	if _helper != null and state == State.FETCHING:
-		_turn_to(_helper, _car)
-		_helper.wave = move_toward(_helper.wave, 1.0, delta * 3.0)
-		_draw(_helper)
+	_move_crews(delta)
+	if _helper != null:
+		_stand_by(delta)
 	if _customer != null and state == State.RIDING:
 		_turn_to(_customer, _car)
 		_customer.wave = 1.0 if _customer.at.distance_to(_car) < GREET_M else 0.0
@@ -446,7 +479,7 @@ func _process(delta: float) -> void:
 		if _walk_in(person, WALK_MPS * delta) or person.at.distance_to(_car) > LEFT_BEHIND_M:
 			_forget(person)
 			_leaving.erase(person)
-	if state == State.BOARDING and rider != null:
+	if state == State.BOARDING and rider != null and not rider.ill:
 		_draw(rider)
 
 
@@ -527,12 +560,14 @@ func _make_person(fare: Dictionary, row: PackedFloat32Array, at: Vector3) -> Per
 
 
 func _turn_to(person: Person, to: Vector3) -> void:
+	person.stance = move_toward(person.stance, -2.0 if person.ill else -1.0, get_process_delta_time() * 3.0)
 	person.facing = lerp_angle(person.facing, atan2(to.x - person.at.x, to.z - person.at.z), 0.15)
 
 
 # Walks `person` that far on towards `to`; the metres left.
 func _walk(person: Person, to: Vector3, step: float) -> float:
 	_turn_to(person, to)
+	person.stance = 0.0
 	person.at = person.at.move_toward(to, step)
 	person.phase = fposmod(person.phase + step / STRIDE_M, 1.0)
 	person.wave = 0.0
@@ -554,6 +589,7 @@ func _walk_in(person: Person, step: float) -> bool:
 		if blocked or _walk(person, person.stop, step) < 0.15:
 			person.stop = Vector3.INF
 			person.phase = STAND_PHASE
+			person.stance = -1.0
 			_draw(person)
 	return false
 
@@ -561,7 +597,7 @@ func _walk_in(person: Person, step: float) -> bool:
 func _draw(person: Person) -> void:
 	var pose := Basis(Vector3.UP, person.facing).scaled(Vector3.ONE * person.size)
 	person.figure.multimesh.set_instance_transform(0, Transform3D(pose, person.at))
-	person.figure.multimesh.set_instance_custom_data(0, Color(person.phase, person.look, person.wave, 0.0))
+	person.figure.multimesh.set_instance_custom_data(0, Color(person.phase, person.look, person.wave, person.stance))
 
 
 func _forget(person: Person) -> void:
@@ -596,19 +632,57 @@ func _accept(person: Person) -> void:
 	_told = false
 	person.marker.visible = false
 	person.bay.visible = false
-	_send_helper_in()
+	if not person.ill:
+		_send_helper_in()
 	_fare = _job.get("fare", FARE)
 	_board_s = 0.0
 	state = State.BOARDING
+	if person.ill:
+		_send_crew(LoadingBay.ambulance(_van_here()), _round_ambulance(), 15.0)
 
 
 func _board(delta: float) -> void:
+	if rider.ill:
+		if _car.distance_to(_stood) > ROLLED_M and not _crew.in_doorway():
+			_wait_again()
+		elif _crew.no_way:
+			_give_up("ambulance")
+		elif _crew.step == MedicCrew.Step.ABOARD:
+			_dismiss_crew()
+			var yard: PackedVector3Array = _job["to"].get("yard", PackedVector3Array())
+			_set_off(rider.name, rider.place, rider.way[0] if yard.is_empty() else yard[1])
+			_yard = yard
+			if not yard.is_empty():
+				rider.way = yard.slice(2)
+		return
 	_board_s += delta
 	var left := _walk(rider, Vector3(_car.x, rider.at.y, _car.z), WALK_MPS * 2.0 * delta)
 	if left > 1.3 and _board_s < BOARD_S * 2.5:
 		return
 	rider.figure.visible = false
 	_set_off(rider.name, rider.place, rider.way[0])
+
+
+# Whoever waits with someone ill waves the machine in, makes room for the medics, and watches them
+# and the machine until it is gone.
+func _stand_by(delta: float) -> void:
+	if state == State.FETCHING and _crew == null:
+		_turn_to(_helper, _car)
+		_helper.wave = move_toward(_helper.wave, 1.0, delta * 3.0)
+		_draw(_helper)
+		return
+	if state not in [State.FETCHING, State.BOARDING] and _helper.at.distance_to(_car) > WATCH_M:
+		_send_helper_in()
+		return
+	var room := _helper.way[0].move_toward(_helper.way[1], MAKE_ROOM_M) if _helper.way.size() > 1 else _helper.at
+	if Vector2(room.x - _helper.at.x, room.z - _helper.at.z).length() > 0.15:
+		_walk(_helper, room, WALK_MPS * delta)
+		_helper.on_way = 1
+		return
+	_helper.phase = STAND_PHASE
+	_helper.wave = move_toward(_helper.wave, 0.0, delta * 3.0)
+	_turn_to(_helper, _crew.position_now() if _crew != null and _crew.visible else _car)
+	_draw(_helper)
 
 
 # Whoever waited with someone ill goes back in.
@@ -714,6 +788,7 @@ func _put_out_patient(offer: Dictionary) -> void:
 	patient.ill = true
 	_waving.append(patient)
 	var beside := kerb - along * 0.9
+	_send_helper_in()
 	_helper = _make_person({"id": id + 1, "type": (id + 1) % 4, "way": door["way"], "stop": door["stop"],
 		"place": "", "home": ""}, _standing_row(id + 1, beside), beside)
 	_helper.marker.visible = false
@@ -810,6 +885,8 @@ func _fetch(delta: float) -> Vector3:
 
 
 func _load_up() -> void:
+	if _job["kind"] == "patient" and _crew != null and _crew.no_way and _car.distance_to(_stood) < ROLLED_M:
+		return
 	if _job.has("caller") or _job["kind"] == "patient":
 		_accept(_waving[0])
 		return
@@ -836,7 +913,7 @@ func _set_off(who: String, place: String, goal: Vector3) -> void:
 	_call_m = _way_m if _job.get("kind", "") == "patient" else 0.0
 	_ask_wait = 0.0
 	_drift_points = 0
-	_drift_tip = 0
+	_tip = 0
 	_way_m = _call_m + _car.distance_to(_goal) * 1.3
 	_clear_path()
 	state = State.RIDING
@@ -858,12 +935,16 @@ func _follow(delta: float) -> float:
 	if _path.size() > 1:
 		lost = _follow_path() > LOST_M
 		left = maxf(_along[-1] - _along[_near], 0.0)
-	if lost and _ask_wait <= 0.0:
+	# In the yard no road leads on.
+	if lost and _ask_wait <= 0.0 and (_yard.is_empty() or left > YARD_M):
 		_ask_wait = ASK_S
-		var way: Variant = simulation_node.get_taxi_route(_car, _goal)
+		var way: Variant = simulation_node.get_taxi_route(_car, _goal if _yard.is_empty() else _yard[0])
 		if way is Dictionary and not way.is_empty():
 			var first := _path.is_empty()
-			_lay_path(way["points"], way.get("to_kerb_m", 0.0))
+			var points: PackedVector3Array = way["points"]
+			if not _yard.is_empty():
+				points.append_array(_yard.slice(0, 2))
+			_lay_path(points, way.get("to_kerb_m", 0.0) if _yard.is_empty() else 0.0)
 			if first:
 				_way_m = _call_m + _along[-1]
 	return left
@@ -894,7 +975,7 @@ func _hold() -> float:
 
 
 func _pay_now() -> int:
-	return _fare * _times() + _drift_tip
+	return _fare * _times() + _tip
 
 
 ## A drift of `points` was driven: a passenger who likes that tips for it. Nobody pays less for one.
@@ -902,7 +983,7 @@ func drifted(points: int) -> void:
 	if state != State.RIDING or rider == null or not rider.likes_drifts:
 		return
 	_drift_points += points
-	_drift_tip = mini(_drift_points / DRIFT_POINTS, MOST_DRIFT_TIP)
+	_tip = mini(_drift_points / DRIFT_POINTS, MOST_DRIFT_TIP)
 
 
 func _pay() -> void:
@@ -911,7 +992,12 @@ func _pay() -> void:
 	_play("paid")
 	paid.emit()
 	var times := _times()
-	_hud.show_money(pay, "×%d for speed" % times if times > 1 else "")
+	var why: Array[String] = []
+	if times > 1:
+		why.append("×%d for speed" % times)
+	if _work == Work.HELICOPTER and _tip > 0:
+		why.append("+%d for landing close" % _tip)
+	_hud.show_money(pay, ", ".join(why))
 	_hud.show_total(earned)
 	_drop()
 
@@ -938,6 +1024,16 @@ func _drop() -> void:
 		_get_down(_pad_door)
 		_finish()
 		return
+	if rider != null and rider.ill:
+		var bay := LoadingBay.ambulance(_van_here())
+		var way := rider.way.duplicate()
+		if way.is_empty():
+			way.append(_van_here() * Vector3(3.0, 0.0, 6.5))
+		_stood = _car
+		var crew := _new_crew()
+		crew.bay = bay
+		crew.bring_by(rider, FootWay.new(simulation_node, obstacles, bay.doors()[0], PackedVector3Array([way[0]]), _round_ambulance()), way)
+		rider = null
 	if rider != null:
 		var out := Vector3.ZERO
 		if rider.way.is_empty():
@@ -958,7 +1054,9 @@ func _drop() -> void:
 
 # Free for the next job.
 func _finish() -> void:
+	_send_helper_in()
 	_job = {}
+	_yard.clear()
 	_call_s = 0.0
 	_call_m = 0.0
 	_clear_path()
@@ -1032,12 +1130,16 @@ func _call_out(offer: Dictionary) -> void:
 	_goal = patient.at
 	_ride_s = 0.0
 	_stopped_s = 0.0
-	_no_way = false
 	_way_m = _car.distance_to(_goal) + _goal.distance_to(_pads[0])
-	_drift_tip = 0
+	_tip = 0
 	_clear_path()
-	_flight.mark.show_at(_goal, PATIENT_RING_M, 2.75, UIStyle.SIGN_YELLOW)
+	_mark_patient()
 	state = State.FETCHING
+
+
+func _mark_patient() -> void:
+	_flight.mark.show_at(_goal, PATIENT_RING_M, 2.75, UIStyle.SIGN_YELLOW)
+	_flight.mark.show_reach([MedicalFlight.CLOSE_M, MedicalFlight.WALK_M], UIStyle.SIGN_YELLOW)
 
 
 func _show_flight(who: String, place: String) -> void:
@@ -1060,47 +1162,35 @@ func _has_landed(delta: float, machine: Node3D, at: Vector3, reach: float) -> bo
 func _fly_there(delta: float, machine: Node3D) -> void:
 	_ride_s += delta
 	_show_flight("Pick up", _job["title"])
-	_flight.survey(_goal)
-	if not machine.on_ground:
-		_no_way = false
-	if _no_way or not _has_landed(delta, machine, _goal, MedicalFlight.WALK_M):
+	if _crew != null and _crew.step == MedicCrew.Step.WAITING and _goal != _waving[0].at:
+		_goal = _waving[0].at
+		_mark_patient()
+	if _crew == null:
+		_flight.survey(_goal)
+	if not machine.on_ground and _crew != null:
+		_crew.no_way = false
+	if (_crew != null and _crew.no_way) or not _has_landed(delta, machine, _goal, MedicalFlight.WALK_M):
 		return
 	_stopped_s = 0.0
+	_tip = CLOSE_TIP if Vector2(_goal.x - _car.x, _goal.z - _car.z).length() < MedicalFlight.CLOSE_M else 0
 	rider = _waving.pop_back()
-	_foot_way = _flight.way_aboard(rider.at)
+	_send_crew(_flight.bay(), _flight.keep_off(), MedicalFlight.ROUND_M, _flight.known_ground())
 	state = State.BOARDING
 
 
-# They look for a way to the machine, walk to its door one behind the other and climb in.
-func _walk_aboard(delta: float, machine: Node3D) -> void:
-	_ride_s += delta
+# The medics bring whoever is ill aboard; the time stands still meanwhile.
+func _walk_aboard(_delta: float, machine: Node3D) -> void:
 	_show_flight("Pick up", _job["title"])
 	if not machine.on_ground:
 		_wait_again()
 		return
-	if _foot_way != null:
-		if not _foot_way.search(MedicalFlight.LANDED_SEARCH_US):
-			return
-		var way := _foot_way.points
-		_foot_way = null
-		if way.is_empty():
-			_wait_again()
-			_no_way = true
-			told.emit("No way through to the helicopter")
-			return
-		way.append(way[-1].lerp(machine.at, 0.5))
-		for person: Person in [rider, _helper]:
-			person.on_way = 0
-			person.way = way
-		_flight.mark.visible = false
-	var step := AIR_WALK_MPS * delta
-	if rider.figure.visible and _walk_in(rider, step):
-		rider.figure.visible = false
-	if rider.at.distance_to(_helper.at) > BESIDE_M or not rider.figure.visible:
-		if _helper.figure.visible and _walk_in(_helper, step):
-			_helper.figure.visible = false
-	if rider.figure.visible or _helper.figure.visible:
+	if _crew.no_way:
+		_give_up("helicopter")
 		return
+	if _crew.step != MedicCrew.Step.ABOARD:
+		_flight.mark.visible = _flight.mark.visible and _crew.step < MedicCrew.Step.LIFTING
+		return
+	_dismiss_crew()
 	_who = _job["title"]
 	_place = rider.place
 	_goal = _pads[0]
@@ -1110,19 +1200,25 @@ func _walk_aboard(delta: float, machine: Node3D) -> void:
 	state = State.RIDING
 
 
-# The machine left without them: they wait where they are.
+# The medics cannot get to the patient from where the machine stands: it has to move.
+func _give_up(machine: String) -> void:
+	told.emit(("No room behind the %s for the medics" if _crew.no_room else "No way through to the %s") % machine)
+	_wait_again()
+	_crew.no_way = true
+
+
+# The machine left without them: the medics and the patient wait where they are.
 func _wait_again() -> void:
-	_foot_way = null
-	for person: Person in [rider, _helper]:
-		person.way = PackedVector3Array()
-		person.phase = STAND_PHASE
-		person.figure.visible = true
-		_draw(person)
+	_crew.leave()
 	_waving.append(rider)
 	_goal = rider.at
-	rider = null
 	_stopped_s = 0.0
-	_flight.mark.show_at(_goal, PATIENT_RING_M, 2.75, UIStyle.SIGN_YELLOW)
+	if _work == Work.HELICOPTER:
+		_mark_patient()
+	else:
+		_clear_path()
+		_ask_wait = 0.0
+	rider = null
 	state = State.FETCHING
 
 
@@ -1135,43 +1231,101 @@ func _fly_back(delta: float, machine: Node3D) -> void:
 			_pad_door = _pads[i + 1]
 			if _has_landed(delta, machine, _pads[i], PAD_M):
 				_stopped_s = 0.0
+				if _flight.bay().open_doors(obstacles).is_empty():
+					_stopped_s = -8.0
+					told.emit("No room behind the helicopter for the medics")
+					return
 				_pay()
 			return
 	_stopped_s = 0.0
 
 
-# Both climb out on the side of `door` and go in by it; infinite where they are only let out.
+# The medics bring the patient out and in by `door`; infinite where they are only let out.
 func _get_down(door: Vector3) -> void:
-	var beside := _flight.doors()
-	var from := beside[0]
-	if door.is_finite() and beside[1].distance_to(door) < from.distance_to(door):
-		from = beside[1]
-	_foot_way = _flight.way_out(from, door) if door.is_finite() else null
-	var aft := (_flight.from_machine(Vector2(0.0, 1.0)) - _car) * BESIDE_M
-	for person: Person in [rider, _helper]:
-		person.at = from
-		from -= aft
-		person.way = PackedVector3Array()
-		person.on_way = 0
-		person.stop = Vector3.INF
-		person.phase = STAND_PHASE
-		person.figure.visible = true
-		_draw(person)
-		(_walkers if _foot_way != null else _leaving).append(person)
-	rider = null
-	_helper = null
-
-
-# Those who climbed out go in once their way is found, or stay where they are.
-func _find_way_in() -> void:
-	if _walkers.is_empty() or (_foot_way != null and not _foot_way.search(MedicalFlight.SEARCH_US)):
+	_stood = _car
+	var bay := _flight.bay()
+	var beside := bay.open_doors(obstacles)
+	if beside.is_empty():
+		_forget(rider)
+		rider = null
 		return
-	for person in _walkers:
-		if _foot_way != null:
-			person.way = _foot_way.points
-		_leaving.append(person)
-	_walkers.clear()
-	_foot_way = null
+	var crew := _new_crew()
+	crew.bay = bay
+	if door.is_finite():
+		var nearer := beside[0] if beside[0].distance_to(door) < beside[-1].distance_to(door) else beside[-1]
+		crew.bring_by(rider, _flight.way_out(nearer, door))
+	else:
+		crew.bring_by(rider, null)
+	rider = null
+
+
+# --- The medics ------------------------------------------------------------------------------
+
+# Sends the crew for the patient, or those already out on from where they are.
+func _send_crew(bay: LoadingBay, keep_off: Array[FootWay.KeepOff], detour: float,
+		known: FootWay = null) -> void:
+	_stood = _car
+	if _crew == null:
+		_crew = MedicCrew.new(simulation_node, obstacles, agents)
+		add_child(_crew)
+	_crew.bay = bay
+	_crew.fetch(rider, keep_off, detour, known)
+
+
+func _dismiss_crew() -> void:
+	if _crew != null:
+		_crew.queue_free()
+		_crew = null
+
+
+func _new_crew() -> MedicCrew:
+	var crew := MedicCrew.new(simulation_node, obstacles, agents)
+	add_child(crew)
+	_crews.append(crew)
+	return crew
+
+
+func _move_crews(delta: float) -> void:
+	var open := false
+	bay_is_empty = false
+	for crew in _all_crews():
+		open = open or (crew.wants_doors() and _car.distance_to(_stood) < ROLLED_M)
+		bay_is_empty = bay_is_empty or crew.visible
+	rear_open = move_toward(rear_open, 1.0 if open else 0.0, delta / DOORS_S)
+	for crew in _all_crews():
+		crew.doors_open = rear_open
+		crew.advance(delta)
+	for crew: MedicCrew in _crews.duplicate():
+		if crew.is_done() or (crew.step == MedicCrew.Step.LEFT and crew.position_now().distance_to(_car) > LEFT_BEHIND_M):
+			_forget(crew.patient)
+			crew.queue_free()
+			_crews.erase(crew)
+
+
+func _all_crews() -> Array[MedicCrew]:
+	var all := _crews.duplicate()
+	if _crew != null:
+		all.append(_crew)
+	return all
+
+
+## Whether the machine waits: somebody is in its doorway.
+func holds_still() -> bool:
+	return _all_crews().any(func(crew: MedicCrew) -> bool: return crew.in_doorway())
+
+
+func _van_here() -> Transform3D:
+	if van != Transform3D.IDENTITY:
+		return van
+	return Transform3D(Basis.looking_at(Vector3(_heading.x, 0.0, _heading.z).normalized()), _car)
+
+
+func _round_ambulance() -> Array[FootWay.KeepOff]:
+	var place := FootWay.KeepOff.new()
+	place.at = Vector2(_car.x, _car.z)
+	place.yaw = atan2(-_heading.x, -_heading.z)
+	place.rect = AMBULANCE
+	return [place]
 
 
 func _play(id: String) -> void:
@@ -1254,6 +1408,10 @@ func _lay_path(line: PackedVector3Array, to_kerb_m := 0.0) -> void:
 		var before := points.duplicate()
 		for i in range(1, points.size() - 1):
 			points[i] = (before[i - 1] + before[i] + before[i + 1]) / 3.0
+	if not _yard.is_empty():
+		for i in points.size():
+			if points[i].distance_to(points[-1]) < YARD_M:
+				points[i].y = DriveGround.height(simulation_node, Vector2(points[i].x, points[i].z), points[i].y)
 	_path = points
 	var vertices := PackedVector3Array()
 	var uvs := PackedVector2Array()

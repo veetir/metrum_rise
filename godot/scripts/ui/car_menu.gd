@@ -67,7 +67,7 @@ func fill(looks: Array, at: int, colour: int, others: Array[Dictionary] = []) ->
 ## Whether look `entry` may be driven: one with a close-up, or a truck. Others are drawn for traffic
 ## and look poor from behind the wheel.
 static func offered(entry: Dictionary) -> bool:
-	return bool(entry["is_truck"]) or not (entry["closeup"] as Dictionary).is_empty()
+	return bool(entry["is_truck"]) or not (entry.get("closeup", {}) as Dictionary).is_empty()
 
 
 ## Steps the chosen car by `by` rows, wrapping round and past what is not offered.

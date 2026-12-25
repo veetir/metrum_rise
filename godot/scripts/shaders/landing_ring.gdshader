@@ -13,6 +13,8 @@ uniform vec3 colour : source_color = vec3(1.0);
 uniform float radius_m = 2.5;
 // How far above and below its middle a surface is lit.
 uniform float reach_up_m = 1.2;
+// How far inwards its light reaches; 0 for a share of the circle.
+uniform float spill_m = 0.0;
 // A chequered finish line round it.
 uniform bool finish = false;
 
@@ -33,9 +35,10 @@ void fragment() {
 	// From far up the line keeps the width of a pixel or two.
 	float pixel = length(view.xyz / view.w) * 2.0 / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
 	float line = exp(-pow(inside / max(0.16, pixel * 1.4), 2.0));
-	float spill = exp(-max(inside, 0.0) / (radius_m * 0.35)) * smoothstep(-0.5, 0.0, inside);
+	float deep_m = spill_m > 0.0 ? spill_m : radius_m * 0.35;
+	float spill = exp(-max(inside, 0.0) / deep_m) * smoothstep(-0.5, 0.0, inside);
 	// Slow swells run inwards.
-	float swell = pow(0.5 + 0.5 * cos(TAU * (inside / radius_m * 1.5 - TIME * 0.55)), 3.0);
+	float swell = pow(0.5 + 0.5 * cos(TAU * (inside * 0.525 / deep_m - TIME * 0.55)), 3.0);
 	float glow = line * (0.65 + 0.35 * swell) + spill * (0.45 + 0.40 * swell);
 	float level = 1.0 - smoothstep(reach_up_m * 0.6, reach_up_m, abs(at.y));
 	glow *= level;

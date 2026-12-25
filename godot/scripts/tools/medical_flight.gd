@@ -10,18 +10,21 @@ extends Node3D
 const DriveGround := preload("res://scripts/tools/drive_ground.gd")
 const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
 const FootWay := preload("res://scripts/tools/foot_way.gd")
+const LoadingBay := preload("res://scripts/tools/loading_bay.gd")
 const SkyMark := preload("res://scripts/tools/sky_mark.gd")
 
-## People walk no further than this to the helicopter.
-const WALK_M := 40.0
+## The medics go no further than this from the helicopter, and landing nearer than CLOSE_M pays more.
+const WALK_M := 90.0
+const CLOSE_M := 30.0
+# The ground known before it lands.
+const SURVEY_M := 40.0
 # A landing spot is looked for on circles this far from the door, at points so far apart.
-const CIRCLES_M: Array[float] = [11.0, 16.0, 21.0, 26.0, 31.0, 36.0]
+const CIRCLES_M: Array[float] = [11.0, 16.0, 21.0, 26.0, 31.0, 36.0, 46.0, 58.0, 72.0]
 const SPOTS_M := 6.0
+const SPOTS_AT_MOST := 18
 # Ways that fail before a door is given up.
 const WAYS_AT_MOST := 5
 const SEARCH_US := 1000
-# With the machine landed the player waits for it.
-const LANDED_SEARCH_US := 4000
 # Once it has landed they go a longer way round, along a hedge to its gap.
 const ROUND_M := 60.0
 # Of the places given so many are asked about, the calls standing this far apart.
@@ -29,11 +32,10 @@ const ASKED := 12
 const APART_M := 150.0
 # How much a place that is hard to reach by road counts against one that is not.
 const OFF_ROAD := 1.7
-# In the machine's frame, its nose to -y: beside its doors, and what nobody walks through: the
-# cabin, and the tail with its rotor.
-const DOOR_M := Vector2(1.75, 0.3)
-const CABIN := Rect2(-1.35, -3.2, 2.7, 6.0)
-const TAIL := Rect2(-2.2, 2.4, 4.4, 7.0)
+# What nobody walks through, in the machine's frame, its nose to -y: the cabin, and the tail with its
+# rotor and the open rear doors.
+const CABIN := Rect2(-1.35, -3.2, 2.7, 5.0)
+const TAIL := Rect2(-2.6, 1.3, 5.2, 8.1)
 
 ## The machine that is to land, a HelicopterBody.
 var machine: Node3D
@@ -159,7 +161,7 @@ func _is_road(at: Vector3) -> bool:
 static func _spots_round(door: Vector3) -> PackedVector3Array:
 	var spots := PackedVector3Array()
 	for k in range(CIRCLES_M.size() - 1, -1, -1):
-		var count := int(TAU * CIRCLES_M[k] / SPOTS_M)
+		var count := mini(int(TAU * CIRCLES_M[k] / SPOTS_M), SPOTS_AT_MOST)
 		for i in count:
 			var way := Vector2.from_angle(TAU * i / count) * CIRCLES_M[k]
 			spots.append(door + Vector3(way.x, 0.0, way.y))
@@ -172,37 +174,29 @@ static func _spots_round(door: Vector3) -> PackedVector3Array:
 ## way_aboard() is found soon after landing.
 func survey(from: Vector3) -> void:
 	if _ground == null or _ground._start != from:
-		_ground = FootWay.survey(simulation_node, obstacles, from, WALK_M)
+		_ground = FootWay.survey(simulation_node, obstacles, from, SURVEY_M)
+	if not obstacles.read_round(Vector2(from.x, from.z), WALK_M):
+		return
 	_ground.search(SEARCH_US)
 
 
-## The search for a way from `from` to the machine's nearer door.
-func way_aboard(from: Vector3) -> FootWay:
-	var way := FootWay.new(simulation_node, obstacles, from, doors(), _keep_off(), ROUND_M)
-	way.know(_ground)
-	return way
+## The ground known so far round whoever is waiting.
+func known_ground() -> FootWay:
+	return _ground
 
 
 ## The search for a way from the machine's door at `from` to `to`.
 func way_out(from: Vector3, to: Vector3) -> FootWay:
-	return FootWay.new(simulation_node, obstacles, from, PackedVector3Array([to]), _keep_off())
+	return FootWay.new(simulation_node, obstacles, from, PackedVector3Array([to]), keep_off())
 
 
-## Where one stands beside the machine's two doors.
-func doors() -> PackedVector3Array:
-	var beside := PackedVector3Array()
-	for side: float in [-1.0, 1.0]:
-		beside.append(from_machine(Vector2(DOOR_M.x * side, DOOR_M.y)))
-	return beside
+## Where the machine takes the stretcher in, standing where it is.
+func bay() -> LoadingBay:
+	return LoadingBay.helicopter(Transform3D(Basis(Vector3.UP, machine.heading), machine.at))
 
 
-## A point of the machine's own frame, x to its right and y to its tail, on its floor's height.
-func from_machine(local: Vector2) -> Vector3:
-	var out := local.rotated(-machine.heading)
-	return machine.at + Vector3(out.x, 0.0, out.y)
-
-
-func _keep_off() -> Array[FootWay.KeepOff]:
+## The parts of the machine nobody walks through.
+func keep_off() -> Array[FootWay.KeepOff]:
 	var all: Array[FootWay.KeepOff] = []
 	for rect: Rect2 in [CABIN, TAIL]:
 		var place := FootWay.KeepOff.new()

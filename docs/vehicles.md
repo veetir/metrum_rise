@@ -119,7 +119,7 @@ as a **normalised `UNSIGNED_BYTE` `VEC4`**. There is no float form and no second
 
 | Channel | Meaning | Byte value |
 | --- | --- | --- |
-| R | part | `0` body; `1` front left wheel, `2` front right, `3` rear left, `4` rear right (up to `8`, in sidecar order) |
+| R | part | `0` body; `1` front left wheel, `2` front right, `3` rear left, `4` rear right (up to `8`, in sidecar order); in a close-up also `9` and `10` rear doors, `11` the stretcher |
 | G | surface | `0` plain; `1..15` a lamp; `32..47` glass; other values unused |
 | B | paint | `255` on painted body panels, `0` elsewhere (glass, tyres, trim, lamps, plates) |
 | A | unused | `255` |
@@ -1725,8 +1725,9 @@ until it is paid (lamp bit 6), and after dark each throws blue light on what is 
 `building.healthcare.sairaala_ela`, in the bundled pack `healthcare`, under Services > Healthcare. A lot
 of 9 × 6 cells by a street: a brick base of two floors, a ward block of four, 26 parking places, a
 covered ambulance bay on the right with its own way in and out, and a helicopter deck of 22 m on the
-roof, 27 m up. The deck is part of the model, and the helicopter lands on it as on any flat roof; its
-`helipad` anchor makes it the end of [medical flights](#medical-flights). The hospital costs and does
+roof, 27 m up. The deck is a mesh part of its own (`tools/helipad_models.py`), and the helicopter lands on it as on any flat roof; its
+`helipad` anchor makes it the end of [medical flights](#medical-flights), and its `ambulance_bay` anchor
+is where the [ambulance](#emergency-calls) stops. The hospital costs and does
 nothing else yet.
 
 ### Jobs
@@ -1770,7 +1771,10 @@ a job is paid.
 
 In an [ambulance](#ambulance) nobody waves and the phone lists up to three emergency calls instead of
 taxi rides and deliveries. Someone ill stands at the kerb of their building with whoever called, who
-waves. They get in, and the way leads to the hospital nearest to the player (`get_nearest_hospital`).
+waves. [The medics](#the-medics) fetch the patient, and the way leads to the hospital nearest to the
+player (`get_nearest_hospital`), in by its ambulance gate and to the emergency door, where they wheel the
+patient in. The road beside it does not count. A hospital whose asset has no `ambulance_bay` anchor is
+reached at its kerb.
 The time for the multiplier runs from the moment the call is taken, over both drives, so a city whose
 hospital is far from its homes pays its driver less. Without a hospital the phone says so. Changing to
 another vehicle ends the call. The ill are made up from the buildings standing; nobody in the
@@ -1778,30 +1782,48 @@ simulation falls ill.
 
 #### Medical flights
 
-The helicopter's phone lists emergency calls too, in any paint. The pilot stays aboard: whoever is ill
-and whoever called walk to the machine, and it takes them to the hospital's helipad.
+The helicopter's phone lists emergency calls too, in any paint. The pilot stays aboard: two medics
+fetch whoever is ill on a stretcher, and the machine takes them to the hospital's helipad.
 
 - **From the roof.** Tools > Fly lights the pad of the nearest hospital, and a click on that hospital
   starts there, in the medical paint. A click elsewhere starts there as before.
 - **Which calls.** `medical_flight.gd` weighs up to 12 places within 3 km: the farther from the hospital,
   and the longer the road against the straight line, the sooner it is asked. A place is offered only
-  when the helicopter has room to stand (`has_room`) off the road within 36 m of its kerb, and
-  someone can walk from the kerb to there. It reads the city a little each frame, so calls come in one by one
-  over a few seconds. The phone says why there are none: no hospital, no helipad, or no open ground.
+  when the helicopter has room to stand off the road within 72 m of whoever is ill, and the medics can
+  walk between the two. It reads the city a little each frame, so calls come in one by one over a few
+  seconds. The phone says why there are none: no hospital, no helipad, or no open ground.
+- **Where to land.** Two rings on the ground round whoever is ill show how near is near enough: the
+  medics come from anywhere within 90 m, and landing within the inner ring, 30 m, pays a little more.
 - **The mark** (`sky_mark.gd`): a circle of light on the ground, a column of light that shows over the
   roofs, and a turning stone that keeps its size from far off; yellow over whoever is ill, and in the
   colour of the finish line, with its checks, on the pad. The card at the top has an arrow beside the distance.
-- **Boarding.** Once the machine has stood within 40 m of them for half a second, they look for a
-  way (`foot_way.gd`: a search over squares of 0.7 m that tests the car's obstacles, water and
-  steps), walk round to the nearer side door and climb in. The ground round them is tested during
-  the flight there, about 1 ms a frame, so that they soon set off. Nobody passes through a hedge,
-  fence or wall, or under the tail. If there is no way, one line says so and they stay. If the
-  machine lifts off, they wait where they are.
-- **The end.** Standing on a pad of that hospital pays, as the ambulance does. They climb out and
-  walk to the roof's door.
+- **Boarding.** On the ground, [the medics](#the-medics) get out at the rear with the stretcher.
+  Whoever called gets in by the side door. If there is no way, one line says so and nobody sets off. If the
+  machine lifts off, the medics wait where they are, and it cannot lift off while they are in its doorway.
+- **The end.** Standing on a pad of that hospital pays, as the ambulance does. The medics wheel the
+  patient to the roof's door.
 - **The time** for three times the pay is 30 s and one more for every 28 m of the straight way there
   and back; twice the pay lasts 1.6 times as long. It runs from the moment the call is taken, the walk
   included, so landing close is worth it. A clean flight of 1.7 km takes 67 of its 91 s.
+
+#### The medics
+
+`medic_crew.gd` is two medics and a stretcher, for the ambulance and the helicopter alike.
+
+- **The machine's rear** (`loading_bay.gd`) says how high the floor is, where the doorway is and how low
+  one must bow in it. The rear doors open, the medics step down, and the stretcher's legs unfold as it
+  leaves the floor; on the way back the legs fold as it goes in. Nobody passes through the machine: its body and its open
+  doors are obstacles to all who walk near it, and it is held still while someone is in the doorway.
+- **Room behind it.** The doors stay shut where a hedge, wall, tree or stone stands within 0.45 m of
+  the way out; the player reads that there is no room for the medics, and moves the machine. The
+  helicopter's medics take whichever side is clear.
+- **The way** is searched as for anyone on foot (`foot_way.gd`): round hedges, fences, walls, water and steps.
+- **Whoever is ill** stands bent with an arm across the belly and sways until they are lifted. Whoever
+  called makes room, stays, and watches an ambulance until it is 50 m away before going in.
+
+`tools/stretcher_model.py` builds the stretcher in Blender. The ambulance's rear doors are parts 9 and 10
+of the [close-up](#close-up-of-the-driven-vehicle), and the stretcher standing in it part 11; the vertex shader turns the doors about
+hinges read from the mesh (`driven_doors.gdshaderinc`). The helicopter's are nodes of its model.
 
 #### Flights of their own
 

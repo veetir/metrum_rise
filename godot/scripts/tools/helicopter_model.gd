@@ -25,6 +25,8 @@ const LEVELS_M: Array[float] = [45.0, 160.0]
 # The share of full speed at which the blades start to blur, and where only the disc is left.
 const BLUR := Vector2(0.3, 0.62)
 const DISC_ALPHA := 0.13
+# Radians a rear door swings when it is wide open.
+const DOOR_SWING := 1.9
 
 # One helicopter's materials, kept from the menu on so their shaders stay compiled.
 static var _warm: Array[Material] = []
@@ -48,18 +50,25 @@ func _init() -> void:
 	_tail.position = (model.get_node("tail_0") as Node3D).position
 	add_child(_rotor)
 	add_child(_tail)
+	var lettered: Array[MeshInstance3D] = []
 	for part: MeshInstance3D in model.find_children("*", "MeshInstance3D"):
 		model.remove_child(part)
 		part.owner = null
 		_parts[part.name] = part
 		var turning := _rotor if part.name.begins_with("rotor") else _tail if part.name.begins_with("tail") else null
-		if turning == null:
+		if part.name.begins_with("letters_"):
+			lettered.append(part)
+		elif turning == null:
 			add_child(part)
 		else:
 			part.position = Vector3.ZERO
 			turning.add_child(part)
 		_dress(part)
 	model.free()
+	# What is written on a rear door turns with it.
+	for part in lettered:
+		part.position = Vector3.ZERO
+		_parts[part.name.replace("letters", "clam")].add_child(part)
 	_discs = [_disc(_rotor, ROTOR_M, Vector3.ZERO), _disc(_tail, TAIL_ROTOR_M, Vector3(0.0, 0.0, PI * 0.5))]
 	_set_levels()
 	wear(0)
@@ -106,13 +115,21 @@ func wear(which: int) -> void:
 	_paint_materials["paint"].albedo_color = paint["body"]
 	_paint_materials["paint_low"].albedo_color = paint["low"]
 	_paint_materials["paint_line"].albedo_color = paint["line"]
-	_parts["lettering"].visible = paint.has("letters")
+	for name: String in ["lettering", "letters_left", "letters_right"]:
+		_parts[name].visible = paint.has("letters")
 	if paint.has("letters"):
 		_paint_materials["lettering"].albedo_color = paint["letters"]
 
 
 func seat_pilot(seated: bool) -> void:
 	_parts["pilot"].visible = seated
+
+
+## The rear doors open by a share of 1; `is_empty` hides the stretcher.
+func open_rear(share: float, is_empty: bool) -> void:
+	_parts["clam_left"].rotation.y = -DOOR_SWING * share
+	_parts["clam_right"].rotation.y = DOOR_SWING * share
+	_parts["stretcher"].visible = not is_empty
 
 
 ## The rotors at `share` of full speed, turned by `spin` and `tail_spin` radians. The blades fade
@@ -160,6 +177,10 @@ func _set_levels() -> void:
 		var part := _parts[name]
 		var level := int(name.right(1)) if name.right(1).is_valid_int() else 0
 		var last := level == 2 or (level == 1 and not name.begins_with("body"))
+		if name.begins_with("clam") or name.begins_with("letters_"):
+			# The farther levels have their doors in the hull.
+			part.visibility_range_end = 0.0 if full else LEVELS_M[0]
+			continue
 		part.visibility_range_begin = 0.0 if level == 0 else LEVELS_M[level - 1]
 		part.visibility_range_end = 0.0 if last or (full and level == 0) else LEVELS_M[level]
 		if level > 0:

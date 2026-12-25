@@ -1030,7 +1030,10 @@ func _fly(delta: float, pads: Array[int], steering: bool) -> void:
 	command.aside = clampf(command.aside, -1.0, 1.0)
 	command.climb = clampf(command.climb, -1.0, 1.0)
 	_air.look = Vector2(_look_yaw + (PI if _look_back else 0.0), _look_pitch)
+	if _taxi.holds_still():
+		command.climb = minf(command.climb, 0.0)
 	_air.advance(delta, command)
+	_air.body.open_rear(_taxi.rear_open, _taxi.bay_is_empty)
 	_hear_helicopter(delta)
 	_tell_landing(delta, command.climb)
 	_taxi.advance_flight(delta, _air.body)
@@ -1238,6 +1241,9 @@ func _turn(pads: Array[int]) -> float:
 ## One step of the drive: `pedal` 1 accelerates and -1 brakes, `turn` 1 is full left. O(1): six
 ## ground heights for the car, one for the camera.
 func advance(delta: float, pedal: float, turn: float, handbrake := false) -> void:
+	if _taxi.holds_still():
+		pedal = 0.0
+		handbrake = true
 	_handbrake = handbrake
 	var from := travel
 	var speed_before := speed
@@ -1272,6 +1278,7 @@ func advance(delta: float, pedal: float, turn: float, handbrake := false) -> voi
 	_sway_hedge(delta)
 	_drift.advance(delta, slip_angle(), speed)
 	_taxi.top_speed_mps = _top_speed
+	_taxi.van = _car.global_transform
 	_taxi.advance(delta, car_position, speed)
 	_sounds.follow(delta, self, _gears, _obstacles, _is_truck())
 	_gauge.show_state(roundi(absf(speed) * 3.6), _gears.gear, _gears.rpm)
@@ -1586,6 +1593,8 @@ func _in_rock(at: Vector2) -> bool:
 func _draw_car() -> void:
 	var frame := Basis(Vector3.UP, heading) * Basis(Vector3.RIGHT, _pitch) * Basis(Vector3.BACK, -_lean)
 	_car.global_transform = Transform3D(frame, car_position)
+	if _has_beacon:
+		VehicleResources.open_rear(_car.multimesh.mesh, _taxi.rear_open, _taxi.bay_is_empty)
 	var body := _body - Vector3(car_position.y, _pitch, _lean)
 	RenderingServer.global_shader_parameter_set("driven_body", body)
 	var lamps := DRIVEN | _indicators | (0 if _car_waits else LIGHTS_ON)
