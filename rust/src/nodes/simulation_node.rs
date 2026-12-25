@@ -139,6 +139,7 @@ use std::time::Instant;
 
 mod agent_frame_api;
 mod agent_inspection_api;
+mod road_paint_api;
 mod taxi_api;
 mod asset_api;
 pub(crate) mod async_backdrop;

@@ -63,7 +63,8 @@ godot/assets/sounds/world/drive` renders the driven vehicle's, `tools/sounds/gro
 godot/assets/sounds` its fence, meadow and forest floor, `tools/sounds/hover_sounds.py
 godot/assets/sounds` the hover sounds, and `tools/sounds/taxi_sounds.py
 godot/assets/sounds/world/taxi` the taxi's. `tools/sounds/horn_sounds.py
-godot/assets/sounds/world/drive` renders the horns and the siren, `sweeper_sounds.py` the street sweeper's, and `police_sounds.py
+godot/assets/sounds/world/drive` renders the horns and the siren, `sweeper_sounds.py` the street sweeper's,
+`crossing_sounds.py` the kerbs, the paint and the gong, and `police_sounds.py
 godot/assets/sounds/world/police_shout` the officer's shouts. A new event needs a line in
 `credits.txt`. `tools/sounds/drive_preview.py` mixes a short drive without the
 game.
@@ -166,13 +167,17 @@ Drive mode ([`vehicles.md`](vehicles.md#drive-mode)) has its own sounds under `w
 - **Street sweeper.** `sweeper_fan` is its motor and suction fan, in place of the car's engine, and
   `sweeper_brush` the brushes while they are down: quiet, as they are heard for minutes on end.
 - **Knocks.** `shift`, `crash`, `bump`, `fence`, `sign` and `hedge`.
+- **Kerbs and paint.** Each axle knocks on a kerb by itself: `kerb_soft`, and `kerb_firm` above
+  8 m/s, where the suspension is heard too. `paint` is a tyre on the line between two lanes, or on a
+  zebra once a metre: faint. `drive_crossings.gd` finds a kerb as a step in the ground under a wheel
+  and asks `get_road_paint` for the paint near the car.
 - **Echo.** All of it plays on the `Drive` bus, made under World when the mode starts. Four rays a
   frame look for building walls up to 96 m away: a wall answers from its own side with a delay,
   walls all round and trees add reverb, and a tunnel or a deck overhead adds the most. The fence skips it:
   repeated, its jingle sounds like several. The echo is a second copy of the sounds on the
   `DriveEcho` bus, so homes can answer duller and softer than hard walls.
 - **Camera.** The car gets quieter as the camera moves away from it; its echo and the ground much
-  less, the wind not at all.
+  less, the wind not at all, so `WIND` is low enough for a truck's farther camera.
 
 ### The helicopter
 
@@ -180,7 +185,9 @@ It plays through the same loops, buses and echo (`fly` in `drive_sounds.gd`): `h
 the blades, `heli_slap` the harder beat in a climb or a bend, `heli_turbine` the engines. Pitch and
 level follow the rotor, so it starts and runs down by ear too, and it fades with the camera's
 distance when the player walks away. Walls answer less the higher it flies, not at all from 60 m.
-`tools/sounds/helicopter_sounds.py` computes the three.
+`tools/sounds/helicopter_sounds.py` computes the three. `heli_gong` is the cockpit's warning, a gong
+as in the light Airbus helicopters: banked over 41 degrees, or sinking over 10 m/s below 35 m, and
+at most every 8 s.
 
 ## Settings
 

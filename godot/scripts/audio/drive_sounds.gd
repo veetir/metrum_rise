@@ -52,7 +52,8 @@ const NEAREST := 0.75
 const ECHO_SHOTS := 4
 # Wind and tyre noise are heard for minutes on end at speed: the wind's level, and what is left of
 # the road's roar there.
-const WIND := 0.3
+const WIND := 0.2
+const AIR_WIND := 0.3
 const FAST_ROLL := 0.6
 const GROUND_INTERVAL_S := 0.12
 # Walls answer a helicopter less the higher it is, and from this height not at all.
@@ -72,6 +73,14 @@ const SHIFT_BLOW := 0.45
 const BLOW_FROM := 0.4
 # The knock from which a hit is a crash, m/s into the wall.
 const CRASH_MPS := 6.0
+# Faster than this a kerb reaches the suspension too.
+const FIRM_KERB_MPS := 8.0
+# The helicopter's gong: banked or sinking this hard for so long, and quiet for a while after.
+const WILD_BANK := 0.72
+const WILD_SINK_MPS := 10.0
+const WILD_SINK_BELOW_M := 35.0
+const WILD_S := 0.5
+const GONG_REST_S := 8.0
 # A fence is heard again only after the car has been off it this long.
 const FENCE_REST_S := 0.5
 
@@ -102,6 +111,8 @@ var _boost := 0.0
 var _held_boost := 0.0
 var _scrape := 0.0
 var _fence_rest := 0.0
+var _wild_s := 0.0
+var _gong_rest := 0.0
 var _ray := 0
 var _walls := PackedFloat32Array()
 var _home := PackedFloat32Array()
@@ -171,6 +182,17 @@ func hit(into: float) -> void:
 		_shot("crash", linear_to_db(clampf(into / 20.0, 0.35, 1.0)))
 	elif into > 0.8:
 		_shot("bump", linear_to_db(clampf(into / CRASH_MPS, 0.2, 1.0)))
+
+
+## An axle goes up or down a kerb at `pace` m/s.
+func kerb(pace: float) -> void:
+	_shot("kerb_firm" if pace > FIRM_KERB_MPS else "kerb_soft",
+		linear_to_db(clampf(remap(pace, 4.0, 16.0, 0.5, 1.0), 0.15, 1.0)))
+
+
+## A tyre goes over a painted line.
+func paint(pace: float) -> void:
+	_shot("paint", linear_to_db(clampf(pace / 12.0, 0.1, 1.0)))
 
 
 ## A metal fence run into at `into` m/s: one jingle of the mesh, and a hard hit is a crash too.
@@ -283,12 +305,19 @@ func fly(delta: float, machine: HelicopterBody, reach: float, obstacles: DriveOb
 		1.0 - clampf(machine.height / ECHO_UP_M, 0.0, 1.0))
 	for loop in _loops():
 		loop.target = 0.0
+	var is_wild := not machine.on_ground and (absf(machine.bank) > WILD_BANK
+		or machine.height < WILD_SINK_BELOW_M and machine.velocity.y < -WILD_SINK_MPS)
+	_wild_s = _wild_s + delta if is_wild else 0.0
+	_gong_rest = maxf(_gong_rest - delta, 0.0)
+	if _wild_s > WILD_S and _gong_rest <= 0.0:
+		_gong_rest = GONG_REST_S
+		_shot("heli_gong")
 	var turning := machine.rotor
 	var beat := turning * turning
 	_bed("heli_rotor", beat * lerpf(0.6, 1.0, machine.load), turning)
 	_bed("heli_slap", beat * smoothstep(0.45, 1.0, machine.load), turning)
 	_bed("heli_turbine", smoothstep(0.0, 0.7, turning) * lerpf(0.6, 1.0, machine.load), 0.55 + 0.45 * turning)
-	_bed("wind", WIND * pow(clampf(machine.velocity.length() / 50.0, 0.0, 1.0), 1.6), 0.7 + machine.velocity.length() / 80.0)
+	_bed("wind", AIR_WIND * pow(clampf(machine.velocity.length() / 50.0, 0.0, 1.0), 1.6), 0.7 + machine.velocity.length() / 80.0)
 
 
 func _process(delta: float) -> void:

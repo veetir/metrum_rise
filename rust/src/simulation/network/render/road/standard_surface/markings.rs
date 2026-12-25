@@ -99,6 +99,22 @@ impl FinnishLaneLine {
     }
 }
 
+/// The lateral offsets of the lines between `edge`'s lanes, none on an unmarked street or across a
+/// median; positive to the right in its forward frame. O(lanes log lanes).
+pub(crate) fn lane_line_offsets(edge: &Edge) -> Vec<f32> {
+    if FinnishLaneLine::for_edge(edge).is_none() {
+        return Vec::new();
+    }
+    let forward = (0..edge.fwd_lanes as i8).map(|lane| vehicle_lane_offset(edge, lane));
+    let backward = (0..edge.bkw_lanes as i8).map(|lane| vehicle_lane_offset(edge, -1 - lane));
+    let mut lanes: Vec<f32> = forward.chain(backward).collect();
+    lanes.sort_unstable_by(f32::total_cmp);
+    (lanes.windows(2))
+        .filter(|pair| pair[1] - pair[0] < config::LANE_WIDTH * 1.1)
+        .map(|pair| (pair[0] + pair[1]) * 0.5)
+        .collect()
+}
+
 pub(in crate::simulation::network::render::road) fn emit_compiled_lane_markings(
     mesh: &mut NetworkMeshData,
     graph: &RegionGraph,

@@ -30,6 +30,7 @@ mod verge;
 mod preview_parts;
 
 pub(crate) use preview_parts::PreviewOverlayParts;
+pub(crate) use standard_surface::lane_line_offsets;
 
 pub(super) const MIN_SEGMENT_LEN: f32 = 0.01;
 pub(super) const MARKING_RENDER_Z_BIAS_M: f32 = ROAD_DECAL_RENDER_Z_BIAS_M;

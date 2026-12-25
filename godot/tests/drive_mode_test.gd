@@ -18,6 +18,8 @@ class Ground extends Node:
 	func get_world_surface_height(at: Vector2) -> float: return top.call(at)
 	# Rock on both sides of a tunnel this wide along z; none while infinite.
 	var bore := INF
+	func get_road_paint(_at: Vector2, _radius: float) -> Variant:
+		return false
 	func get_surface_below(at: Vector2, from_y: float) -> float:
 		if get_world_surface_height(at) <= from_y: return get_world_surface_height(at)
 		return below if absf(at.x) < bore * 0.5 else NAN

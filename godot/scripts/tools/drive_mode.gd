@@ -58,6 +58,7 @@ const CarDirt := preload("res://scripts/tools/car_dirt.gd")
 const CarWash := preload("res://scripts/tools/car_wash.gd")
 const StreetSweeper := preload("res://scripts/tools/street_sweeper.gd")
 const DriveSounds := preload("res://scripts/audio/drive_sounds.gd")
+const DriveCrossings := preload("res://scripts/tools/drive_crossings.gd")
 const DriveTaxi := preload("res://scripts/tools/drive_taxi.gd")
 const SkyMark := preload("res://scripts/tools/sky_mark.gd")
 const DriftMeter := preload("res://scripts/tools/drift_meter.gd")
@@ -290,6 +291,7 @@ var _size := Vector3(4.5, 1.8, 1.45)
 var _front_axle := 1.3
 var _rear_axle := 1.3
 var _wheel_base := 2.6
+var _crossings := DriveCrossings.new()
 var _top_speed := CAR_TOP_SPEED_MPS
 var _acceleration := CAR_ACCELERATION
 var _brake_rate := CAR_BRAKING
@@ -1632,6 +1634,14 @@ func _settle(delta: float, ahead: Vector2) -> void:
 	var fr := _ground(at + front + side, car_position.y)
 	var bl := _ground(at - rear - side, car_position.y)
 	var br := _ground(at - rear + side, car_position.y)
+	if _fall > 0.0:
+		_crossings.lift()
+	else:
+		var places := PackedVector3Array()
+		for wheel: Vector3 in [Vector3(front.x - side.x, fl, front.y - side.y), Vector3(front.x + side.x, fr, front.y + side.y),
+				Vector3(-rear.x - side.x, bl, -rear.y - side.y), Vector3(-rear.x + side.x, br, -rear.y + side.y)]:
+			places.append(wheel + Vector3(at.x, 0.0, at.y))
+		_crossings.roll(delta, simulation_node, places, ahead, tan(_pitch))
 	var weight := 1.0 if delta <= 0.0 else 1.0 - exp(-SETTLE_RATE * delta)
 	var ground := lerpf((bl + br) * 0.5, (fl + fr) * 0.5, _rear_axle / _wheel_base)
 	# Over a hump between the wheels the floor rides on it.
@@ -1792,6 +1802,8 @@ func _build() -> void:
 		_taxi.simulation_node = simulation_node
 		add_child(_taxi)
 		_gears.shifted.connect(_sounds.shifted)
+		_crossings.kerb.connect(_sounds.kerb)
+		_crossings.paint.connect(_sounds.paint)
 		_wash = CarWash.new(_obstacles)
 		add_child(_wash)
 		_foot = OnFoot.new(simulation_node, _obstacles)
