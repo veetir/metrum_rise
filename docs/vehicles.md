@@ -1704,6 +1704,18 @@ the contract's vertex ids, and the window glass, which is really transparent
 from a model of named parts and writes its three small palette maps. Both surfaces move on the
 springs together (`driven_body.gdshaderinc`). A vehicle without one is driven as its nearest tier.
 
+In a close-up the paint byte also holds what the face is made of: its low seven bits are the material
+class that gives the face its grain (`driven_stuff.gdshaderinc`), and `128` on top means that it takes
+the car's paint. The tool gives a material named `paint_car` that bit.
+
+### Estate Compact
+
+`vehicle.civil.estate_compact` keeps its tiers for the traffic and has a close-up of 109,000 triangles
+for the player, of the same outline, wheels and lamps. The four doors, the tailgate, the bonnet and the
+bumpers are separate panels with joints between them. The glass is clear, and behind it are five
+seats, a dash, a luggage cover and a driver. The lamps have housings behind a clear cover. It takes every
+paint of the palette, as the traffic's estate does.
+
 ### Ambulance
 
 `vehicle.ambulance.ambulanssi_ela`, in the bundled pack `healthcare`: 5.97 × 2.05 × 2.63 m, one

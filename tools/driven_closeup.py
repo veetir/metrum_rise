@@ -7,7 +7,8 @@ and Pillow.
     tools/driven_closeup.py <closeup.glb> <asset folder> <name>
 
 A material's colour, roughness and metal become one square of three small maps, and its lamp id is
-the number its name ends in (`lamp_red_3`). Parts named `wheel_*` get the wheel ids 1 to 4."""
+the number its name ends in (`lamp_red_3`). Parts named `wheel_*` get the wheel ids 1 to 4. A material
+named `paint_car` takes the colour the player picks, multiplied by its own, which is near white."""
 import json
 import os
 import re
@@ -24,6 +25,8 @@ LIT = {"white": (255, 250, 238), "amber": (255, 150, 24), "red": (255, 28, 20), 
 # each its grain.
 STUFF = {"tyre": 1, "rim": 2, "alu": 2, "paint_": 3, "trim_black": 4, "seal": 4, "floor": 4, "lining": 4,
          "seat": 5, "blanket": 5, "cloth": 5, "lamp_bowl": 7, "lamp_": 6, "beacon": 6, "skin": 8}
+# The car's own paint: the third id byte is then over 127, and its low bits are still the class.
+PAINTED, PAINTED_FACE = "paint_car", 128
 TYPES = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 
@@ -123,6 +126,8 @@ def main():
                 turned[node["name"]] = turned.get(node["name"], 0) + int(flip.sum())
             glass = material.get("alphaMode") == "BLEND"
             stuff = next((v for k, v in STUFF.items() if base.startswith(k)), 0)
+            if base.startswith(PAINTED):
+                stuff += PAINTED_FACE
             surfaces[glass].append((points, normals, faces, cell, part, lamp, stuff))
         for child in node.get("children", []):
             walk(child, here, part)

@@ -88,7 +88,7 @@ func driven_mesh(look_index: int) -> ArrayMesh:
 	if surfaces.size() < 2:
 		push_error("A close-up needs a body and its glass: " + str(closeup["mesh"]))
 		return mesh_for_bucket(look_index * TIERS)
-	var body := _body_material(look, closeup, "", false)
+	var body := _body_material(look, closeup, "", look["paint"])
 	body.shader = CLOSEUP_SHADER
 	var glass := ShaderMaterial.new()
 	glass.shader = GLASS_SHADER
