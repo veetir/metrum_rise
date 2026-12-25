@@ -484,6 +484,7 @@ impl SimCore {
         if view.cuts_anything() {
             self.transit_network.lane_system.refresh_planar_bounds();
         }
+        self.gyms.refresh(&self.allocator);
         let mut scratch = std::mem::take(&mut self.snapshot_agent_scratch);
         let core = &*self;
         let agent_count = core.agents.len();
@@ -716,7 +717,12 @@ impl SimCore {
                 walk_phase: (self.agents.walk_phase[i] + walker_step_beat(seed)).fract(),
                 custom: [0.0; 4],
                 look: walker_look(seed),
-                build: walker_build(seed, child, self.agents.age_group[i] == AGE_ELDER),
+                build: walker_build(
+                    seed,
+                    child,
+                    self.agents.age_group[i] == AGE_ELDER,
+                    self.gyms.near(&self.allocator, self.agents.home_building[i]),
+                ),
             })
         } else {
             // Off-lane footprints are grounded per bucket after bucketing.
@@ -1195,6 +1201,7 @@ impl SimCore {
                     seed,
                     child,
                     self.agents.age_group[i] == AGE_ELDER,
+                    self.gyms.near(&self.allocator, self.agents.home_building[i]),
                 ));
             } else {
                 let lane_y = lane_pose.map(|(pos, _)| pos.y + AGENT_SURFACE_CLEARANCE_M);

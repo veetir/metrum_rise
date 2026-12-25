@@ -5283,6 +5283,10 @@ indexed the agents past their end, a panic in the snapshot).
   figure's body shapes (`<figure>_shapes.exr`, a row each) to the pose. A third of the adults are
   heavier than the plain figure, one in twelve shows some training, every elder is bent a little,
   and children are plain.
+- **Gym.** Living by the gym `leisure:building.parks.leposyke` changes bodies: in full within 200 m of
+  it and fading to nothing at 700 m. In full, two adults in five train and harder than elsewhere, the
+  heavy are half as heavy and one in 150 is a giant. `snapshot/gyms.rs` keeps the gyms' places and
+  measures from the walker's home; nothing is saved and the simulation never reads it.
 - **What it does not do.** Children are the adult model scaled down.
   The palettes are shader constants, not pack data. On a crossing
   (a junction's foot connector) walkers coming the other way do not make room: a connector has
