@@ -977,6 +977,18 @@ impl SimulationNode {
         })
     }
 
+    /// Where on the yards' paving `points` lie, for the leaves on it: each one's height and how
+    /// near the paving's edge it is, 0 to 1 (the share of the points `beside_m` from it that are
+    /// bare ground), or NaN off the paving and on roads. Read from the published surface
+    /// (`CODE-26`), never the core lock. `O(points)` surface queries.
+    #[func]
+    pub fn get_paved_lot(&self, points: PackedVector2Array, beside_m: f32) -> PackedVector2Array {
+        let queries = self.frame_queries();
+        let spots = (queries.surface.as_ref())
+            .map(|surface| surface.paved_lot_at(points.as_slice(), beside_m));
+        PackedVector2Array::from(spots.unwrap_or_default())
+    }
+
     /// Raycasts against the terrain heightmap: the hit, or `null` for none.
     ///
     /// Per-frame callers use it without `wait`: it never stalls the Godot main thread while the
