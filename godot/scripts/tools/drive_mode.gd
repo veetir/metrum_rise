@@ -1658,7 +1658,7 @@ func _draw_car() -> void:
 	var night := 0.0 if _car_waits else smoothstep(VehicleHeadlights.LAMPS_ON_ELEVATION_DEG.x,
 		VehicleHeadlights.LAMPS_ON_ELEVATION_DEG.y, SceneLighting.current_sun_elevation_deg)
 	_light.visible = night > 0.0
-	_light.light_energy = VehicleHeadlights.CONE_ENERGY * night
+	_light.light_energy = (VehicleHeadlights.BEAM_ENERGY if _light.shadow_enabled else VehicleHeadlights.CONE_ENERGY) * night
 	var level := move_toward(_tail_level, TAIL_BRAKE_GAIN if _braking else 1.0,
 		(TAIL_BRAKE_GAIN - 1.0) * get_process_delta_time() / TAIL_RISE_S)
 	for tail in _tails:
@@ -1730,15 +1730,7 @@ func _build() -> void:
 		add_child(_air)
 		_pad_mark = SkyMark.new()
 		add_child(_pad_mark)
-		_light = SpotLight3D.new()
-		_light.shadow_enabled = false
-		_light.light_volumetric_fog_energy = 0.0
-		_light.light_color = VehicleHeadlights.COLOR
-		_light.light_specular = 0.3
-		_light.spot_range = VehicleHeadlights.RANGE_M
-		_light.spot_attenuation = VehicleHeadlights.DECAY
-		_light.spot_angle = VehicleHeadlights.CONE_ANGLE_DEG
-		_light.spot_angle_attenuation = VehicleHeadlights.CONE_ANGLE_ATTENUATION
+		_light = VehicleHeadlights.make_lamp(true)
 		_car.add_child(_light)
 		for i in 2:
 			var tail := SpotLight3D.new()
