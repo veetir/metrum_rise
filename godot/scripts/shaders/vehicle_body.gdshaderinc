@@ -48,6 +48,7 @@ varying vec3 rest_normal;
 varying vec3 wheel_point; // from the wheel's middle
 #include "res://scripts/shaders/driven_stuff.gdshaderinc"
 #include "res://scripts/shaders/driven_doors.gdshaderinc"
+#include "res://scripts/shaders/driven_brushes.gdshaderinc"
 #endif
 
 #define STANDARD_LIGHT_DIFFUSE_BURLEY
@@ -109,6 +110,7 @@ void vertex() {
 	rest_normal = NORMAL;
 	wheel_point = part >= 1 && part <= 8 ? VERTEX - wheels[part - 1].xyz : vec3(0.0);
 	open_rear(part, VERTEX, NORMAL);
+	sweep(part, stuff == STUFF_BRISTLE, VERTEX, NORMAL, TANGENT, BINORMAL);
 #endif
 	if (part >= 1 && part <= 8) {
 		vec4 wheel = wheels[part - 1];
@@ -130,6 +132,11 @@ void vertex() {
 		TANGENT = rotation * TANGENT;
 		BINORMAL = rotation * BINORMAL;
 	}
+#ifdef DRIVEN_CLOSEUP
+	if (stuff == STUFF_BRISTLE) {
+		press_bristles(part, VERTEX);
+	}
+#endif
 	int lamps = int(INSTANCE_CUSTOM.z + 0.5) & 255;
 	int look = int(INSTANCE_CUSTOM.w + 0.5);
 	int paint = look & 63;
