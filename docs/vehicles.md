@@ -1036,7 +1036,8 @@ contract's frame is unchanged; switching later is a contained render change.
 
 ### One body shader
 
-`godot/scripts/shaders/vehicle_body.gdshader`, with the cloud shadow (`standard_light.gdshaderinc`),
+`godot/scripts/shaders/vehicle_body.gdshaderinc`, compiled as `vehicle_body.gdshader` for every vehicle
+and as `driven_closeup.gdshader` for the [close-up](#close-up-of-the-driven-vehicle), with the cloud shadow (`standard_light.gdshaderinc`),
 rain, the street lamps' light and the draw fade (`agent_draw_fade.gdshaderinc`); bodies receive no
 shadows, as before:
 
@@ -1576,7 +1577,7 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
 - **Weight.** The turn follows the stick through a damped swing, so the tail comes round a moment
   later, passes its line a little and settles. The body stands on its own springs over the wheels:
   it squats, dives, leans out of a bend and bounces over a kerb (`driven_body` in
-  `vehicle_body.gdshader`, for the driven car only).
+  `driven_body.gdshaderinc`, for the driven car only).
 - **Gears** (`godot/scripts/tools/drive_gears.gd`). Six gears and reverse, changed by themselves,
   with a dip in the pull at each change. The gauge at the bottom right
   (`godot/scripts/ui/drive_gauge.gd`) shows the revs, the speed and the gear.
@@ -1683,7 +1684,8 @@ it by.
 `tools/helipad_models.py` builds its models in Blender. The deck, markings and lights are one part,
 0.1 m thick, so a building can carry the same `helipad_deck.glb` on its roof as a mesh part at the roof's
 height, with `window_brightness = 8` for the lights, which burn while it is dark. The lot's paving
-under the deck keeps the grass off it.
+under the deck keeps the grass off it. The deck's asphalt, wear and markings are one picture that the tool
+draws, 2048 pixels near and 512 far.
 
 **Later, not built.** What each would need:
 
@@ -1704,12 +1706,17 @@ the contract's vertex ids, and the window glass, which is really transparent
 from a model of named parts and writes its three small palette maps. Both surfaces move on the
 springs together (`driven_body.gdshaderinc`). A vehicle without one is driven as its nearest tier.
 
+The body's third id byte says what a face is made of, from the first word of its material's name
+(`STUFF` in the tool): rubber, metal, paint, plastic, cloth, lamp lens, reflector or skin.
+`driven_stuff.gdshaderinc` gives each its grain, dust and shine from the position on the model, with
+no picture to load. Detail finer than a pixel fades out. Only this one vehicle pays for it.
+
 ### Ambulance
 
 `vehicle.ambulance.ambulanssi_ela`, in the bundled pack `healthcare`: 5.97 × 2.05 × 2.63 m, one
-livery, a close-up of 75,000 triangles. Its `spawn_weight` is 0, so it is in the car menu but not
-in the traffic. Its blue lenses flash alternately by day and night while it is driven (lamp bit 6),
-and after dark each throws blue light on what is around it. The jobs phone offers it
+livery, a close-up of 109,000 triangles with a driver in the cab. Its `spawn_weight` is 0, so it is in the car menu but not
+in the traffic. Its blue lenses flash alternately by day and night while it is on a call, from taking it
+until it is paid (lamp bit 6), and after dark each throws blue light on what is around it. The jobs phone offers it
 [emergency calls](#emergency-calls).
 
 ### Hospital

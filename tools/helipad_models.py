@@ -3,7 +3,7 @@
 
     blender -b --factory-startup -P tools/helipad_models.py -- OUT_FOLDER [STILL.png]
 
-`helipad_deck.glb` is a round deck with its marking cut into the top and its edge lights: it lies on
+`helipad_deck.glb` is a round deck, its worn asphalt and marking one picture, with its edge lights: it lies on
 the ground or on a roof alike. `helipad_windsock.glb` stands beside it. Blender's +Z is up.
 """
 import math
@@ -20,11 +20,13 @@ H_TALL, H_WIDE, H_LINE = 4.0, 2.6, 0.55
 LIGHTS = 16
 LIGHT_R = 8.55
 SIDES = 96
+SHEET_M = 18.4  # The picture of the deck covers this square.
+SHEET_PX = (2048, 512)  # Near and far.
 
 COLOURS = {
     # name: (colour, roughness, metallic, glow)
-    "deck": ((0.17, 0.18, 0.18), 0.9, 0.0, 0.0),
-    "paint": ((0.92, 0.92, 0.90), 0.75, 0.0, 0.0),
+    "deck": ((0.12, 0.12, 0.115), 0.9, 0.0, 0.0),
+    "foot": ((0.30, 0.30, 0.29), 0.9, 0.0, 0.0),
     "housing": ((0.75, 0.52, 0.05), 0.6, 0.0, 0.0),
     "lens": ((0.02, 0.85, 0.28), 0.3, 0.0, 1.0),
     "steel": ((0.62, 0.63, 0.62), 0.5, 0.15, 0.0),
@@ -34,29 +36,85 @@ COLOURS = {
 }
 
 
-def grain():
-    """A tile of brushed concrete, 4 m across: near white, tinted by each material."""
-    rng = np.random.default_rng(7)
-    n = 256
-    freq = np.fft.fftfreq(n)
+def surface(n):
+    """The whole deck from above, SHEET_M across and `n` pixels a side: worn asphalt with its paving
+    joints, sealed cracks, oil and the scuffs of skids, under paint that has started to flake.
+    Returns its colour and its roughness."""
+    rng = np.random.default_rng(11)
+    line = (np.arange(n) + 0.5) / n * SHEET_M - SHEET_M / 2
+    x, y = np.meshgrid(line, line)
+    freq = np.fft.fftfreq(n, SHEET_M / n)
     radius = np.hypot(freq[:, None], freq[None, :])
-    radius[0, 0] = 1.0
-    out = np.zeros((n, n))
-    for power, weight in ((1.7, 0.7), (0.5, 0.3)):
-        spectrum = np.fft.fft2(rng.standard_normal((n, n))) / radius ** power
-        spectrum[0, 0] = 0.0
-        field = np.fft.ifft2(spectrum).real
-        out += weight * field / field.std()
-    value = np.clip(0.90 + 0.035 * out, 0.0, 1.0)
-    image = bpy.data.images.new("concrete", n, n)
-    pixels = np.ones((n, n, 4))
-    pixels[..., :3] = value[..., None]
-    image.pixels = pixels.ravel().tolist()
+
+    def cloud(low, high, power=1.0):
+        """Noise with features between `low` and `high` metres, mean 0 and deviation 1."""
+        wide = np.where((radius > 1 / high) & (radius < 1 / low), np.maximum(radius, 1e-6) ** -power, 0.0)
+        field = np.fft.ifft2(np.fft.fft2(rng.standard_normal((n, n))) * wide).real
+        return field / field.std()
+
+    step = lambda low, high, v: np.clip((v - low) / (high - low), 0, 1) ** 2 * (3 - 2 * np.clip((v - low) / (high - low), 0, 1))
+    pixel = SHEET_M / n
+    stones = cloud(max(0.016, 2 * pixel), 0.06, 0.3)
+    patches = cloud(0.8, 9.0, 1.4)
+    blotches = cloud(0.12, 0.9, 1.0)
+    away = np.hypot(x, y)
+    value = 0.115 * (1 + 0.16 * stones + 0.11 * patches + 0.05 * blotches)
+    value += 0.05 * step(1.5, 2.6, stones)  # The pale stones that lie bare.
+    rough = 0.90 + 0.03 * stones
+    # Laid in three strips, each a shade of its own.
+    strip = np.floor((x + 1.9 + 0.012 * cloud(0.3, 3.0)) / 3.8)
+    value *= 1 + 0.07 * np.sin(strip * 2.4 + 0.6)
+    joint = np.abs((x + 1.9 + 0.012 * cloud(0.3, 3.0)) % 3.8 - 1.9)
+    value *= 1 - 0.45 * step(1.885, 1.897, joint)
+    # Cracks: where a slow noise crosses zero, in some places only, and tar poured over most.
+    bend = cloud(1.0, 14.0, 2.2)
+    slope = np.hypot(*np.gradient(bend, pixel)) + 0.4
+    crack = np.abs(bend) / slope
+    where = step(1.15, 1.5, cloud(3.0, 12.0, 1.2))
+    tar = (1 - step(0.022, 0.034, crack + 0.006 * blotches)) * where
+    # Oil and soot under where the engines stand, and scuffs from the skids, 2.2 m apart.
+    oil = step(1.3, 3.2, cloud(0.2, 1.6, 1.6) + 1.7 * np.exp(-(away / 2.0) ** 2))
+    scuff = np.zeros((n, n))
+    for turn, cx, cy, long in ((0.05, 0.1, -0.2, 1.5), (-0.13, -0.25, 0.35, 1.3), (0.32, 0.3, 0.15, 1.1), (3.0, 0.0, -0.6, 1.4), (1.45, -0.4, 0.1, 1.0)):
+        u, v = (x - cx) * math.cos(turn) + (y - cy) * math.sin(turn), -(x - cx) * math.sin(turn) + (y - cy) * math.cos(turn)
+        for side in (-1.1, 1.1):
+            scuff = np.maximum(scuff, np.exp(-((u - side) / 0.045) ** 2) * (1 - step(long * 0.6, long, np.abs(v))))
+    scuff *= step(-0.9, 0.8, cloud(0.04, 0.5, 0.6))
+    # Dust and a little moss blown against the rim.
+    rim = step(DECK_R - 1.3, DECK_R, away + 0.35 * patches * 0.5)
+    colour = value[..., None] * np.array([1.0, 0.985, 0.955])
+    # The paint, flaked where the stones stand out and scrubbed thin in the middle.
+    ring = (away > RING[0]) & (away < RING[1])
+    letter = (np.abs(y) < H_TALL / 2) & (np.abs(x) < H_WIDE / 2) & ((np.abs(x) > H_WIDE / 2 - H_LINE) | (np.abs(y) < H_LINE / 2))
+    painted = np.where(ring | letter, 1.0, 0.0)
+    wear = 0.9 * stones + 0.8 * blotches + 0.55 * patches + 0.7 * np.exp(-(away / 2.6) ** 2)
+    painted *= 1 - 0.88 * step(1.25, 2.2, wear)
+    white = (0.60 + 0.03 * stones + 0.035 * blotches)[..., None] * np.array([1.0, 0.985, 0.93])
+    colour = colour * (1 - painted[..., None]) + white * painted[..., None]
+    rough = rough * (1 - painted) + 0.70 * painted
+    for mask, tint, much, shine in ((rim * step(-0.5, 1.4, blotches), (0.115, 0.112, 0.07), 0.55, 0.95), (oil, (0.040, 0.039, 0.037), 0.6, 0.62),
+                                    (scuff, (0.022, 0.022, 0.023), 0.75, 0.75), (tar, (0.018, 0.018, 0.019), 0.75, 0.55)):
+        share = (much * mask)[..., None]
+        colour = colour * (1 - share) + np.array(tint) * share
+        rough = rough * (1 - share[..., 0]) + shine * share[..., 0]
+    return np.clip(colour, 0.0, 1.0), np.clip(rough, 0.0, 1.0)
+
+
+def picture(name, pixels, colour):
+    n = len(pixels)
+    image = bpy.data.images.new(name, n, n)
+    if not colour:
+        image.colorspace_settings.name = "Non-Color"
+    out = np.ones((n, n, 4), np.float32)
+    if colour:
+        pixels = np.where(pixels <= 0.0031308, pixels * 12.92, 1.055 * pixels ** (1 / 2.4) - 0.055)
+    out[..., :3] = pixels
+    image.pixels.foreach_set(out.ravel())
     image.pack()
     return image
 
 
-def material(name, image):
+def material(name, maps):
     colour, rough, metal, glow = COLOURS[name]
     made = bpy.data.materials.new(name)
     made.use_nodes = True
@@ -66,16 +124,16 @@ def material(name, image):
     shader.inputs["Roughness"].default_value = rough
     shader.inputs["Metallic"].default_value = metal
     shader.inputs["Base Color"].default_value = (*colour, 1.0)
-    if name in ("deck", "paint"):
-        texture = tree.nodes.new("ShaderNodeTexImage")
-        texture.image = image
-        mix = tree.nodes.new("ShaderNodeMix")
-        mix.data_type = "RGBA"
-        mix.blend_type = "MULTIPLY"
-        mix.inputs["Factor"].default_value = 1.0
-        mix.inputs[7].default_value = (*colour, 1.0)
-        tree.links.new(texture.outputs["Color"], mix.inputs[6])
-        tree.links.new(mix.outputs[2], shader.inputs["Base Color"])
+    if name == "deck":
+        top = tree.nodes.new("ShaderNodeTexImage")
+        top.image = maps[0]
+        tree.links.new(top.outputs["Color"], shader.inputs["Base Color"])
+        grain = tree.nodes.new("ShaderNodeTexImage")
+        grain.image = maps[1]
+        parts = tree.nodes.new("ShaderNodeSeparateColor")
+        tree.links.new(grain.outputs["Color"], parts.inputs["Color"])
+        tree.links.new(parts.outputs["Green"], shader.inputs["Roughness"])
+        tree.links.new(parts.outputs["Blue"], shader.inputs["Metallic"])
     if glow > 0.0:
         # The game lights only what has an emission texture, by night (RENDER-11).
         lamp = tree.nodes.new("ShaderNodeTexImage")
@@ -124,7 +182,9 @@ class Builder:
             flat = abs(polygon.normal.z) > 0.5
             for loop in polygon.loop_indices:
                 p = mesh.vertices[mesh.loops[loop].vertex_index].co
-                uv.data[loop].uv = (p.x / 4.0, p.y / 4.0) if flat else (math.atan2(p.y, p.x) * DECK_R / 4.0, p.z / 4.0)
+                # An edge takes the asphalt just inside it.
+                k = 1.0 if flat else 0.97 - p.z
+                uv.data[loop].uv = (p.x * k / SHEET_M + 0.5, p.y * k / SHEET_M + 0.5)
         node = bpy.data.objects.new(name, mesh)
         bpy.context.scene.collection.objects.link(node)
         bpy.context.view_layer.objects.active = node
@@ -138,7 +198,7 @@ class Builder:
 
 
 def deck(materials, detail):
-    """The top is one sheet in two paints, so no paint can flicker against the deck."""
+    """A flat round slab; its marking is in the picture, so it wears with the asphalt."""
     b = Builder()
     sides = SIDES if detail == 0 else 40
 
@@ -146,33 +206,11 @@ def deck(materials, detail):
         return [(r * math.cos(math.tau * k / sides), r * math.sin(math.tau * k / sides), z) for k in range(sides)]
 
     bevel = 0.03
-    loops = [ring(RING[0]), ring(RING[1]), ring(DECK_R - bevel), ring(DECK_R, DECK_M - bevel), ring(DECK_R, 0.0)]
-    for (low, high), kind in zip(zip(loops, loops[1:]), ("paint", "deck", "deck", "deck")):
+    loops = [ring(DECK_R - bevel), ring(DECK_R, DECK_M - bevel), ring(DECK_R, 0.0)]
+    b.face(loops[0], "deck")
+    for low, high in zip(loops, loops[1:]):
         for k in range(sides):
-            b.face([low[k], high[k], high[(k + 1) % sides], low[(k + 1) % sides]], kind)
-    # The H and what is round it, as a grid; the rest of the disc fans out from the grid's border.
-    xs = [-H_WIDE / 2, -H_WIDE / 2 + H_LINE, H_WIDE / 2 - H_LINE, H_WIDE / 2]
-    ys = [-H_TALL / 2, -H_LINE / 2, H_LINE / 2, H_TALL / 2]
-    for i in range(3):
-        for j in range(3):
-            kind = "paint" if i != 1 or j == 1 else "deck"
-            b.face([(xs[i], ys[j], DECK_M), (xs[i + 1], ys[j], DECK_M), (xs[i + 1], ys[j + 1], DECK_M), (xs[i], ys[j + 1], DECK_M)], kind)
-    border = [(x, ys[0]) for x in xs] + [(xs[3], y) for y in ys[1:]] + [(x, ys[3]) for x in xs[2::-1]] + [(xs[0], y) for y in ys[2:0:-1]]
-    outer = [(p[0], p[1]) for p in loops[0]]
-    i = j = 0
-    at = lambda p: math.atan2(p[1], p[0]) % math.tau
-    start = min(range(len(border)), key=lambda k: at(border[k]))
-    border = border[start:] + border[:start]
-    turn = lambda points, k: at(points[k % len(points)]) + math.tau * (k // len(points))
-    while i < len(border) or j < len(outer):
-        inner_next = i < len(border) and (j >= len(outer) or turn(border, i + 1) <= turn(outer, j + 1))
-        a, c = border[i % len(border)], outer[j % len(outer)]
-        d = border[(i + 1) % len(border)] if inner_next else outer[(j + 1) % len(outer)]
-        b.face([(*a, DECK_M), (*c, DECK_M), (*d, DECK_M)], "deck")
-        if inner_next:
-            i += 1
-        else:
-            j += 1
+            b.face([low[k], high[k], high[(k + 1) % sides], low[(k + 1) % sides]], "deck")
     for k in range(LIGHTS):
         a = math.tau * (k + 0.5) / LIGHTS
         x, y = LIGHT_R * math.cos(a), LIGHT_R * math.sin(a)
@@ -187,7 +225,7 @@ def deck(materials, detail):
 def windsock(materials, detail):
     b = Builder()
     sides = 14 if detail == 0 else 6
-    b.post(0, 0, 0.0, 0.12, 0.26, 0.26, "deck", sides)
+    b.post(0, 0, 0.0, 0.12, 0.26, 0.26, "foot", sides)
     b.post(0, 0, 0.12, 5.2, 0.055, 0.035, "steel", sides)
     b.post(0, 0, 5.2, 5.34, 0.06, 0.05, "beacon", sides)
     # A sock half filled: it leaves the mast level and droops towards its end.
@@ -217,17 +255,25 @@ def clear():
 def main():
     args = sys.argv[sys.argv.index("--") + 1:]
     clear()
-    image = grain()
-    materials = {name: material(name, image) for name in COLOURS}
+    sheets = []
+    for n in SHEET_PX:
+        colour, rough = surface(n)
+        orm = np.stack([np.ones_like(rough), rough, np.zeros_like(rough)], -1)
+        maps = (picture("deck_%d" % n, colour, True), picture("deck_orm_%d" % n, orm, False))
+        sheets.append({name: material(name, maps) for name in COLOURS})
+    materials = sheets[0]
     for name, build in (("helipad_deck", deck), ("helipad_windsock", windsock)):
         for detail in (0, 1):
+            materials = sheets[detail]
             node = build(materials, detail)
             node.data.calc_loop_triangles()
             path = os.path.join(args[0], name + ("" if detail == 0 else "_far") + ".glb")
-            bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_yup=True)
+            bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_yup=True,
+                                      export_image_format="JPEG", export_image_quality=88)
             print("HELIPAD %s: %d triangles" % (os.path.basename(path), len(node.data.loop_triangles)))
             clear()
     if len(args) > 1:
+        materials = sheets[0]
         deck(materials, 0)
         windsock(materials, 0).location = (10.5, 10.5, 0)
         scene = bpy.context.scene
