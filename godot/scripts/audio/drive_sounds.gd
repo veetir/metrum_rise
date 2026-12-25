@@ -17,12 +17,15 @@ const HelicopterBody := preload("res://scripts/tools/helicopter_body.gd")
 
 const PREFIX := "world.drive."
 const BEDS: Array[String] = ["screech", "scrub", "dirt", "grass", "forest", "roll", "wind", "scrape",
-	"turbo", "heli_rotor", "heli_slap", "heli_turbine", "siren", "air_horn", "car_horn", "truck_horn"]
+	"turbo", "heli_rotor", "heli_slap", "heli_turbine", "siren", "siren_fast",
+	"sweeper_brush", "sweeper_fan", "air_horn", "car_horn", "truck_horn"]
 # These answer the button at once.
 const HORNS: Array[String] = ["air_horn", "car_horn", "truck_horn"]
 const HORN_RATE := 45.0
 # The siren under the driver's own blast.
 const SIREN_UNDER_HORN := 0.45
+# How long the siren stays fast after a blast.
+const SIREN_FAST_S := 2.5
 const BUS := "Drive"
 const ECHO_BUS := "DriveEcho"
 # How fast a level follows its target, 1/s, and the level that counts as silence.
@@ -93,6 +96,7 @@ var _delay: AudioEffectDelay
 var _dull: AudioEffectLowPassFilter
 var _reverb: AudioEffectReverb
 var _running := false
+var _siren_fast_s := 0.0
 var _boost := 0.0
 # The boost while the engine last pulled, 0 once it is let out.
 var _held_boost := 0.0
@@ -210,7 +214,7 @@ func follow(delta: float, car: Node3D, gears: DriveGears, obstacles: DriveObstac
 		_paved = simulation.get_hovered_edge(at.x, at.y) >= 0 or simulation.pick_building_at(at.x, at.y) != null
 		if not _paved:
 			_ground = GROUND_BEDS.get(simulation.get_biome_at(at.x, at.y).get("primary_name", ""), "dirt")
-	for name: String in ["heli_rotor", "heli_slap", "heli_turbine"]:
+	for name: String in ["heli_rotor", "heli_slap", "heli_turbine", "sweeper_brush", "sweeper_fan"]:
 		_bed(name, 0.0, 1.0)
 	_boost = move_toward(_boost, gears.load * clampf((gears.rpm / gears.red_line - 0.3) / 0.4, 0.0, 1.0),
 		delta * (1.4 if gears.load > 0.5 else 5.0))
@@ -240,11 +244,28 @@ func follow(delta: float, car: Node3D, gears: DriveGears, obstacles: DriveObstac
 	_scrape = 0.0
 
 
-## One frame of the horn `name`, held or not, and of the siren.
-func warn(name: String, held: bool, siren: bool) -> void:
+## One frame of a street sweeper after follow(): its own motor instead of the car's, and the brushes,
+## `turning` 0 to 1 and `down` on the ground or not.
+func sweep(pace: float, turning: float, down: bool) -> void:
+	for name: String in _engines:
+		for loop: Loop in _engines[name]:
+			loop.target = 0.0
+	var moving := clampf(pace / 11.0, 0.0, 1.0)
+	_bed("turbo", 0.0, 1.0)
+	_bed("sweeper_fan", 0.6 + 0.2 * moving + 0.2 * turning, 0.94 + 0.12 * moving + 0.03 * turning)
+	_bed("sweeper_brush", turning * (0.8 + 0.2 * clampf(pace / 4.0, 0.0, 1.0)) if down else 0.0, 0.92 + 0.03 * pace)
+
+
+## One frame of the horn `name`, held or not, and of the siren, which turns fast for a while with a
+## blast of the horn.
+func warn(delta: float, name: String, held: bool, siren: bool) -> void:
 	for horn in HORNS:
 		_bed(horn, 1.0 if held and horn == name else 0.0, 1.0)
-	_bed("siren", (SIREN_UNDER_HORN if held else 1.0) if siren else 0.0, 1.0)
+	_siren_fast_s = SIREN_FAST_S if held else maxf(_siren_fast_s - delta, 0.0)
+	var level := (SIREN_UNDER_HORN if held else 1.0) if siren else 0.0
+	var fast := _siren_fast_s > 0.0
+	_bed("siren", 0.0 if fast else level, 1.0)
+	_bed("siren_fast", level if fast else 0.0, 1.0)
 
 
 ## One frame of a helicopter, flown or running down where it stands. `reach` is the camera's distance

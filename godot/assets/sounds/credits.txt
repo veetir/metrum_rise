@@ -55,6 +55,9 @@ world.drive.scrub
 world.drive.shift
 world.drive.sign
 world.drive.siren
+world.drive.siren_fast
+world.drive.sweeper_brush
+world.drive.sweeper_fan
 world.drive.truck_horn
 world.drive.truck_off.1050
 world.drive.truck_off.1600

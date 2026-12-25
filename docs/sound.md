@@ -63,7 +63,7 @@ godot/assets/sounds/world/drive` renders the driven vehicle's, `tools/sounds/gro
 godot/assets/sounds` its fence, meadow and forest floor, `tools/sounds/hover_sounds.py
 godot/assets/sounds` the hover sounds, and `tools/sounds/taxi_sounds.py
 godot/assets/sounds/world/taxi` the taxi's. `tools/sounds/horn_sounds.py
-godot/assets/sounds/world/drive` renders the horns and the siren. A new event needs a line in
+godot/assets/sounds/world/drive` renders the horns and the siren, `sweeper_sounds.py` the street sweeper's. A new event needs a line in
 `credits.txt`. `tools/sounds/drive_preview.py` mixes a short drive without the
 game.
 
@@ -160,7 +160,10 @@ Drive mode ([`vehicles.md`](vehicles.md#drive-mode)) has its own sounds under `w
   loudest when the driver lifts, quietly at a change up.
 - **Horns and siren.** `car_horn`, `truck_horn` and the ambulance's `air_horn` sound while the button
   is held. `siren` runs while the ambulance is on its way to a call or to the hospital, unless the
-  player has switched it off, and steps back under the air horn.
+  player has switched it off. Under the air horn it steps back and turns to `siren_fast`, for
+  2.5 s after the blast too.
+- **Street sweeper.** `sweeper_fan` is its motor and suction fan, in place of the car's engine, and
+  `sweeper_brush` the brushes while they are down: quiet, as they are heard for minutes on end.
 - **Knocks.** `shift`, `crash`, `bump`, `fence`, `sign` and `hedge`.
 - **Echo.** All of it plays on the `Drive` bus, made under World when the mode starts. Four rays a
   frame look for building walls up to 96 m away: a wall answers from its own side with a delay,

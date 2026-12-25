@@ -1299,7 +1299,7 @@ func advance(delta: float, pedal: float, turn: float, handbrake := false) -> voi
 	_taxi.van = _car.global_transform
 	_taxi.advance(delta, car_position, speed)
 	_sounds.follow(delta, self, _gears, _obstacles, _is_truck())
-	_sounds.warn("air_horn" if _has_beacon else "truck_horn" if _is_truck() else "car_horn", _horn_held(),
+	_sounds.warn(delta, "air_horn" if _has_beacon else "truck_horn" if _is_truck() else "car_horn", _horn_held(),
 		_has_beacon and _siren_on and _taxi.on_the_way())
 	_gauge.show_state(roundi(absf(speed) * 3.6), _gears.gear, _gears.rpm)
 

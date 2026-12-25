@@ -4,7 +4,8 @@
 
     python3 tools/sounds/horn_sounds.py godot/assets/sounds/world/drive
 
-Needs numpy. Each function returns one loop whose end runs into its start: whole cycles, filtered on
+The siren is a siren box's: a square wave whose pitch climbs and falls as a capacitor charges and empties,
+24 times a minute, or 200 times for the fast one. Needs numpy. Each function returns one loop whose end runs into its start: whole cycles, filtered on
 a circle.
 """
 import sys
@@ -40,21 +41,48 @@ def tone(phase, partials):
     return sum(a * np.sin(2 * np.pi * k * phase) for k, a in partials.items())
 
 
-def siren():
-    """A rounded electronic sweep with a quiet octave divider."""
-    n = round(4.75 * SR)
-    t = np.arange(n) / n
-    rise = 0.37
-    ramp = np.where(t < rise, t / rise, (1 - t) / (1 - rise))
-    # Ease the turns without lingering on the high note.
-    sweep = ramp - 0.59 * np.sin(2 * np.pi * ramp) / (2 * np.pi)
-    pitch = 475 * 2.09 ** sweep
+def charge(t, share, bend=2.2):
+    """An electronic siren's pitch, 0 to 1 and back: a capacitor charging for `share` of the turn, then emptying."""
+    up = (1 - np.exp(-bend * t / share)) / (1 - np.exp(-bend))
+    down = (np.exp(-bend * (t - share) / (1 - share)) - np.exp(-bend)) / (1 - np.exp(-bend))
+    return np.where(t < share, up, down)
+
+
+def square(phase, pitch, duty=0.5, top=5200):
+    """A square wave without aliasing: each harmonic fades out before `top`."""
+    x = np.zeros(len(phase))
+    for k in range(1, 14):
+        x += np.sin(np.pi * k * duty) / k * np.cos(2 * np.pi * k * phase) * np.clip((top - k * pitch) / 1200, 0, 1)
+    return x
+
+
+def whole(pitch):
     phase = np.cumsum(pitch) / SR
-    phase *= 2 * round(phase[-1] / 2) / phase[-1]
-    body = tone(phase, {0.5: 0.14, 1: 1, 1.5: 0.045, 2: 0.34, 3: 0.225, 4: 0.075})
-    x = body * (1 - 0.22 * sweep ** 2)
-    f = freqs(n)
-    return circle(x, high(f, 175) * low(f, 2200, 5) * low(f, 2650, 12))
+    return phase * np.round(phase[-1]) / phase[-1]
+
+
+def horn_speaker(x):
+    """Broad lower-mid projection with a softer upper register."""
+    f = freqs(len(x))
+    response = high(f, 430, 3) * bell(f, 860, 1.15, 1.32)
+    response *= bell(f, 1420, 1.7, .88) * low(f, 2550, 4)
+    return circle(x, response)
+
+
+def wail():
+    """24 sweeps per minute, with a quick catch and a longer fall."""
+    n = round(2.5 * SR)
+    curve = charge(np.arange(n) / n, .39, 1.42)
+    pitch = 630 * (1350 / 630) ** curve
+    return horn_speaker(square(whole(pitch), pitch, .425))
+
+
+def yelp():
+    """Five sharp turns in 1.5 seconds."""
+    n = round(1.5 * SR)
+    curve = charge((np.arange(n) * 5 % n) / n, .48, 1.7)
+    pitch = 690 * (1430 / 690) ** curve
+    return horn_speaker(square(whole(pitch), pitch, .44))
 
 
 def horns(notes, spectrum, flutter, breath, seed):
@@ -111,6 +139,6 @@ def truck_horn():
 
 if __name__ == "__main__":
     out = Path(sys.argv[1])
-    for name, loop, level in (("siren", siren(), -19.0), ("air_horn", air_horn(), -8.0),
+    for name, loop, level in (("siren", wail(), -19.0), ("siren_fast", yelp(), -19.0), ("air_horn", air_horn(), -8.0),
                               ("car_horn", car_horn(), -12.0), ("truck_horn", truck_horn(), -9.0)):
         write(out, name, loop, {"loop": "true", "volume_db": level}, rms=0.2)
