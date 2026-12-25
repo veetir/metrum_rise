@@ -94,6 +94,9 @@ func driven_mesh(look_index: int) -> ArrayMesh:
 	glass.shader = GLASS_SHADER
 	glass.set_shader_parameter("albedo_texture", _texture(closeup["albedo"]))
 	glass.set_shader_parameter("orm_texture", _texture(closeup["orm"]))
+	var hinges := _rear_hinges(surfaces[0])
+	for material: ShaderMaterial in [body, glass]:
+		material.set_shader_parameter("rear_hinges", hinges)
 	var mesh := ArrayMesh.new()
 	for arrays: Array in surfaces.slice(0, 2):
 		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
@@ -104,6 +107,30 @@ func driven_mesh(look_index: int) -> ArrayMesh:
 		VehicleLamps.add_surfaces(mesh, "closeup%d" % look["model"], look["head_lamp"], look["tail_lamp"],
 			_lamp_materials, draw_fade_m)
 	return mesh
+
+
+# The outer edge of each rear door, x and z, the left one first; zero without doors.
+static func _rear_hinges(arrays: Array) -> Vector4:
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var ids: PackedFloat32Array = arrays[Mesh.ARRAY_CUSTOM0]
+	var out := Vector4.ZERO
+	for i in points.size():
+		var part := int(ids[i] + 0.5) & 255
+		if part == 9 and points[i].x < out.x:
+			out = Vector4(points[i].x, points[i].z, out.z, out.w)
+		elif part == 10 and points[i].x > out.z:
+			out = Vector4(out.x, out.y, points[i].x, points[i].z)
+	return out
+
+
+## Opens the rear doors of `mesh`, from driven_mesh(), by a share of 1; `is_empty` once the medics have
+## its stretcher.
+static func open_rear(mesh: Mesh, share: float, is_empty: bool) -> void:
+	for i in mini(mesh.get_surface_count(), 2):
+		var material := mesh.surface_get_material(i) as ShaderMaterial
+		if material != null:
+			material.set_shader_parameter("rear_open", share)
+			material.set_shader_parameter("bay_is_empty", is_empty)
 
 
 ## A tier's surface arrays in the drawn frame, read once a revision. Empty when it cannot be read.

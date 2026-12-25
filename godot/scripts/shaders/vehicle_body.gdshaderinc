@@ -47,6 +47,7 @@ varying vec3 rest_point;
 varying vec3 rest_normal;
 varying vec3 wheel_point; // from the wheel's middle
 #include "res://scripts/shaders/driven_stuff.gdshaderinc"
+#include "res://scripts/shaders/driven_doors.gdshaderinc"
 #endif
 
 #define STANDARD_LIGHT_DIFFUSE_BURLEY
@@ -107,6 +108,7 @@ void vertex() {
 	rest_point = VERTEX;
 	rest_normal = NORMAL;
 	wheel_point = part >= 1 && part <= 8 ? VERTEX - wheels[part - 1].xyz : vec3(0.0);
+	open_rear(part, VERTEX, NORMAL);
 #endif
 	if (part >= 1 && part <= 8) {
 		vec4 wheel = wheels[part - 1];

@@ -7,7 +7,8 @@ and Pillow.
     tools/driven_closeup.py <closeup.glb> <asset folder> <name>
 
 A material's colour, roughness and metal become one square of three small maps, and its lamp id is
-the number its name ends in (`lamp_red_3`). Parts named `wheel_*` get the wheel ids 1 to 4."""
+the number its name ends in (`lamp_red_3`). Parts named `wheel_*` get the wheel ids 1 to 4,
+the rear doors 9 and 10, and a stretcher that the medics can take out 11."""
 import json
 import os
 import re
@@ -17,7 +18,8 @@ import sys
 import numpy as np
 from PIL import Image
 
-WHEELS = {"wheel_front_left": 1, "wheel_front_right": 2, "wheel_rear_left": 3, "wheel_rear_right": 4}
+PARTS = {"wheel_front_left": 1, "wheel_front_right": 2, "wheel_rear_left": 3, "wheel_rear_right": 4,
+         "door_rear_left": 9, "door_rear_right": 10, "stretcher_inside": 11}
 CELL, SIDE = 16, 8
 LIT = {"white": (255, 250, 238), "amber": (255, 150, 24), "red": (255, 28, 20), "blue": (20, 70, 255)}
 # What a material is made of, by the first name its own begins with: driven_stuff.gdshaderinc gives
@@ -98,7 +100,7 @@ def main():
     def walk(index, parent, part):
         node = doc["nodes"][index]
         here = parent @ matrix(node)
-        part = WHEELS.get(node["name"], part)
+        part = PARTS.get(node["name"], part)
         chunks = doc["meshes"][node["mesh"]]["primitives"] if "mesh" in node else []
         flips = inside_out([(accessor(doc, data, p["attributes"]["POSITION"]).astype(float),
                              accessor(doc, data, p["indices"]).reshape(-1, 3)) for p in chunks]) if chunks else []
