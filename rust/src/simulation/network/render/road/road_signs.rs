@@ -96,6 +96,15 @@ pub(crate) enum RoadSignKind {
     MarkerPost,
 }
 
+/// How far along its kerb the sign of model index `kind` may stand from its place, metres, to keep
+/// out of a yard's entrance: a speed limit or marker post says the same a little further on, the
+/// others belong to what they stand before.
+pub(crate) fn sign_slide_m(kind: u8) -> f32 {
+    let free = (RoadSignKind::Speed30 as u8..=RoadSignKind::Speed80 as u8).contains(&kind)
+        || kind >= RoadSignKind::Speed20 as u8;
+    if free { 30.0 } else { 3.0 }
+}
+
 /// Pole-base pose, with yaw rotating the model's +Z front toward approaching traffic.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RoadSign {

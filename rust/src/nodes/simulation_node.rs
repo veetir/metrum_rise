@@ -143,6 +143,7 @@ mod road_paint_api;
 mod taxi_api;
 mod asset_api;
 pub(crate) mod async_backdrop;
+mod async_clear_poles;
 pub(crate) mod async_horizon;
 mod async_jobs;
 mod async_terrain;

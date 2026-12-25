@@ -905,6 +905,39 @@ fn leaves_lie_on_the_paved_yard_and_not_on_the_road() {
 }
 
 #[test]
+fn signs_stand_beside_a_yards_entrance_not_in_it() {
+    let mut core = kuopio_yard_fixture(true);
+    core.refresh_frame_queries();
+    let surface = core.frame_queries().surface.clone().unwrap();
+    let mut moved = 0;
+    for site in &core.allocator.building_sites {
+        let p = &site.surfaces[0].vertices_world;
+        let toward_road = (p[0] - p[3]).normalized();
+        let along = (p[1] - p[0]).normalized();
+        let on_kerb = |share: f32| {
+            let at = p[0].lerp(p[1], share) + toward_road * 1.0;
+            Vector3::new(at.x, core.get_world_surface_height_internal(at), at.y)
+        };
+        let (at, yaw) = (on_kerb(0.5), along.x.atan2(along.y));
+        let now = surface.clear_poles(&[(at, yaw, 30.0)], &[])[0];
+        if now == at {
+            continue;
+        }
+        moved += 1;
+        let step = Vector2::new(now.x - at.x, now.z - at.z);
+        let half = p[0].distance_to(p[1]) * 0.5;
+        assert!(step.dot(along).abs() > half, "{step:?} is still in front of the {half} m half");
+        assert!(step.dot(toward_road).abs() < 0.5, "{step:?} leaves the kerb");
+        assert_eq!(surface.clear_poles(&[(at, yaw, 3.0)], &[])[0], at, "too far for a crossing sign");
+        // Another pole there sends it elsewhere, and one that stands clear stays.
+        let other = surface.clear_poles(&[(at, yaw, 30.0)], &[Vector2::new(now.x, now.z)])[0];
+        assert!(other == at || other.distance_to(now) >= 1.5);
+        assert_eq!(surface.clear_poles(&[(now, yaw, 30.0)], &[])[0], now);
+    }
+    assert!(moved > 0, "a sign in front of some yard moves");
+}
+
+#[test]
 fn cars_pitch_and_roll_on_compiled_yards_in_both_access_directions() {
     use crate::simulation::economy::agents::MODE_CAR;
 

@@ -20470,6 +20470,12 @@ cosmetic: traffic ignores them.
   rim with its three white arrows, 5 cm below B5's triangle tip, with a grey plate behind it, as
   model `B5-D2`; `E1-B5-D2` adds E1-1's plate 6 cm above the
   triangle on the same pole.
+- **Yard entrances.** A sign or street light never stands where a yard's paving comes out to the
+  street, if there is room beside it. Its road chunk is not made again when a building appears, so
+  `godot/scripts/renderers/clear_poles.gd` has one chunk's poles at a time held against the published
+  ground in the background, when it changed (`PoleClearer`, `snapshot/clear_poles.rs`), and draws a blocking one at the nearest free place
+  along the same kerb: a speed limit or marker post up to 30 m away, a street light up to 12 m, any
+  other sign up to 3 m, never past a side street. The driven car meets it where it is drawn.
 - Signs facing the same way on the same side keep 12 m apart along the street, in priority
   crossing, ring entry, speed, warning; a lower sign moves on, away from the junction, or is left out.
 - Poles stand 0.5 m behind the kerb face on the sidewalk (measured from the face; it was

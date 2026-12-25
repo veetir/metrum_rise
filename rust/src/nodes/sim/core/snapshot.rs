@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 mod agents;
+mod clear_poles;
 mod frame_queries;
 
 pub(crate) use agents::AgentPoseScratch;
