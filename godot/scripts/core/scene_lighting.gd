@@ -91,10 +91,10 @@ const FAR_FADE_CURVE := 2.60
 # small casters such as tree crowns rather than as softness. The full moon subtends the same
 # angle, so the cycle never has a reason to change this and the GPU probe keeps it as a lever.
 const SUN_ANGULAR_DISTANCE_DEG := 0.55
-# SSIL carries window light spill (RENDER-10). Window thresholds in `window_lighting.rs` span
-# 1-8 degrees of sun elevation with a 0.35 degree fade, so above this no window is lit. By day
-# SSIL changed the measured image by under 0.3/255 and cost 1.5-1.9 ms (RENDER-15).
-const WINDOW_LIGHT_MAX_SUN_ELEVATION_DEG := 8.35
+# SSIL carries window light spill (RENDER-10). It fades in over these sun elevations, as the sun's
+# shadows end. The first windows light at 8 degrees, but until the sun is down daylight drowns their
+# spill, and SSIL took 3-6 ms of the slowest frames of the day (RENDER-121).
+const WINDOW_SPILL_DEG := Vector2(-2.0, 0.0)
 const SHADOW_MAX_DISTANCE_M := 420.0
 const SHADOW_SPLIT_1 := 0.10
 const SHADOW_SPLIT_2 := 0.28
@@ -106,11 +106,15 @@ const SHADOW_NORMAL_BIAS := 1.25
 # it, and with the low soft-shadow filter a trunk's shadow broke into dots and stopped short of
 # its root. One, with the high filter in project.godot, keeps it whole from the root.
 const SHADOW_BLUR := 1.0
-# Moonlight fainter than this casts no shadow, and brighter moonlight casts one without the
+# Under a sun lower than this nearly everything lies in some shadow, and the variable penumbra, free
+# at noon, took 3-5 ms. An even blur of this many texels looks much the same there (RENDER-121).
+const LOW_SUN_DEG := 12.0
+const LOW_SUN_SHADOW_BLUR := 4.0
+# Moonlight fainter than this, and the last of the sun (RENDER-121), casts no shadow, and brighter moonlight casts one without the
 # variable penumbra. In a road cut under the midsummer night's moon (energy 0.027 of a full 0.26)
 # the shadows cost 10.3 ms of a 34.6 ms frame and dropping them moved 0.13 % of the pixels by more
 # than 8/255; the low moon shades nearly every pixel, so the penumbra filter alone was 6.7 ms.
-const MOON_SHADOW_MIN_ENERGY := 0.05
+const SHADOW_MIN_ENERGY := 0.05
 const GROUND_SHADOW_AMBIENT := 0.50
 const GROUND_SHADOW_SUN_STRENGTH := 0.50
 const GROUND_SHADOW_MIN_VISIBILITY := 0.02
@@ -160,9 +164,11 @@ var _distance_fade_begin_m := -1.0
 var _distance_fade_end_m := -1.0
 var _sun: DirectionalLight3D
 var _shadow_grid := SunShadowGrid.new()
-# The penumbra the shadow quality gives the sun, and whether the moon's plain one replaced it.
+# The penumbra and blur the shadow quality gives the sun, and whose shadows are set now.
+enum Edges { SUN, LOW_SUN, MOON }
 var _sun_penumbra_deg := SUN_ANGULAR_DISTANCE_DEG
-var _moon_penumbra := false
+var _sun_blur := SHADOW_BLUR
+var _edges := Edges.SUN
 var _sky_material: Material
 var _contact_effect: ContactShadowEffect
 var _cloud_effect: WeatherCloudEffect
@@ -433,11 +439,23 @@ func _apply_key_light(sample: DayCycleConfig.Sample) -> void:
 	_sun.light_color = sample.key_color
 	_sun.light_energy = sample.key_energy
 	_sun.light_indirect_energy = sample.key_indirect_energy
-	_sun.shadow_enabled = not sample.is_moonlit or sample.key_energy >= MOON_SHADOW_MIN_ENERGY
-	if sample.is_moonlit != _moon_penumbra:
-		_moon_penumbra = sample.is_moonlit
-		_sun.light_angular_distance = 0.0 if _moon_penumbra else _sun_penumbra_deg
+	_sun.shadow_enabled = sample.key_energy >= SHADOW_MIN_ENERGY
+	_apply_shadow_edges(sample)
 	_sun.global_transform = Transform3D(_key_light_basis(sample.key_direction), _sun.global_position)
+
+# Only on a change, so that a benchmark may set its own.
+func _apply_shadow_edges(sample: DayCycleConfig.Sample) -> void:
+	var edges := Edges.SUN
+	if sample.is_moonlit:
+		edges = Edges.MOON
+	elif sample.sun_elevation_deg < LOW_SUN_DEG:
+		edges = Edges.LOW_SUN
+	if edges == _edges:
+		return
+	_edges = edges
+	_sun.light_angular_distance = _sun_penumbra_deg if edges == Edges.SUN else 0.0
+	# Low shadow quality has hard edges at any hour.
+	_sun.shadow_blur = LOW_SUN_SHADOW_BLUR if edges == Edges.LOW_SUN and _sun_penumbra_deg > 0.0 else _sun_blur
 
 # The key light's axes, turned so that the shadows' texels keep their place (sun_shadow_grid.gd).
 func _key_light_basis(direction: Vector3) -> Basis:
@@ -487,9 +505,9 @@ func _apply_environment_palette(sample: DayCycleConfig.Sample) -> void:
 	# every hour instead of leaving a daytime blue curtain standing at midnight.
 	_distance_fade_environment.fog_light_color = sample.fog_color
 	_distance_fade_environment.fog_sun_scatter = sample.fog_sun_scatter
-	_distance_fade_environment.ssil_enabled = (
-		ssil_allowed and window_spill and sample.sun_elevation_deg < WINDOW_LIGHT_MAX_SUN_ELEVATION_DEG
-	)
+	var spill := 1.0 - smoothstep(WINDOW_SPILL_DEG.x, WINDOW_SPILL_DEG.y, sample.sun_elevation_deg)
+	_distance_fade_environment.ssil_enabled = ssil_allowed and window_spill and spill > 0.0
+	_distance_fade_environment.ssil_intensity = spill
 
 func _apply_shader_globals(sample: DayCycleConfig.Sample) -> void:
 	current_sun_elevation_deg = sample.sun_elevation_deg
@@ -843,7 +861,8 @@ func apply_graphics_settings() -> void:
 func _apply_shadow_quality(sun: DirectionalLight3D) -> void:
 	apply_shadow_quality(sun, GameSettings.get_shadow_quality())
 	_sun_penumbra_deg = sun.light_angular_distance
-	_moon_penumbra = false
+	_sun_blur = sun.shadow_blur
+	_edges = Edges.SUN
 
 ## Sets the sun's shadows as the graphics setting `quality` (`GameSettings.SHADOW_QUALITY_*`)
 ## draws them. The benchmarks' shadow variants (`shadow_variants.gd`) start from it.

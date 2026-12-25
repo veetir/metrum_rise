@@ -2823,6 +2823,31 @@ grass). Frame time on the M2 Pro at 3456x2168, half render scale, four alternati
 `sun_shadow_grid_test.gd` checks that the texels keep their place. `scene_shadow_split_distances_m`,
 which only the debug views read, still holds the old fixed distances.
 
+### Low sun (2026-12-25, `RENDER-121`)
+
+The hour before sunset had the slowest frames of the day. Three things in `scene_lighting.gd`:
+
+- Under 12 degrees of sun nearly every pixel lies in some shadow, and the variable penumbra searches for
+  blockers there; at noon it is nearly free. The low sun has an even blur of 4 texels instead
+  (`LOW_SUN_SHADOW_BLUR`). It differs where trees far off shade a wall: the penumbra let the sun through
+  their shadow, the even blur does not, so such walls are darker.
+- SSIL, the light that windows spill, fades in from sunset to 2 degrees under the horizon, not from 8.35
+  degrees up, where daylight drowns it.
+- The sun's last light, under `SHADOW_MIN_ENERGY`, casts no shadow, as a faint moon's.
+
+M2 Pro, player settings (3456x2168 at half scale), a town of a few houses, clock stopped, median frame:
+
+| View | 14:00 | 20:00 | 21:00 | 21:36 |
+|---|---|---|---|---|
+| By a building, before | 32.0 ms | 37.5 ms | 38.1 ms | |
+| By a building, after | 32.1 ms | 32.4 ms | 30.0 ms | |
+| Among trees, before | | | 41.6 ms | 45.1 ms |
+| Among trees, after | 33.0 ms | 32.1 ms | 33.3 ms | 31.1 ms |
+| From above, before | 32.6 ms | 36.4 ms | 37.0 ms | |
+| From above, after | 32.3 ms | | 31.0 ms | |
+
+Left: among trees the ten minutes before 21:32 still take 36.5 ms.
+
 ### A lake keeps its mirror (2026-12-24, `RENDER-116`)
 
 A lake seen across a street changed between dark (its shore mirrored) and light as one drove. The rays that choose
@@ -25663,7 +25688,7 @@ Current deterministic rules:
   opposite the sun, turning locked to the stars. The orbit's 5 degree tilt and every perturbation
   are left out. Moonlight scales with the lit fraction squared (a quarter moon gives a quarter of a
   full one's light, really nearer a tenth) and needs the moon above the horizon, so moonless hours
-  are lit by the ambient floor alone. The moon casts shadows only from `MOON_SHADOW_MIN_ENERGY` up,
+  are lit by the ambient floor alone. The moon casts shadows only from `SHADOW_MIN_ENERGY` up,
   and without the sun's wide penumbra: at midsummer midnight they took 10 ms of a frame at a road
   cut in Kuopio, and turning them off changed 0.13 % of its pixels by more than 8 of 255. The sky shader shades the disk from the true sun direction
   with a soft terminator and a faint earthshine, and keeps a pale disk in a daylit sky.
@@ -25867,7 +25892,8 @@ Grids: `benchmark-results/idle/suite/grid-shadow-*.png`.
 SSIL and glow (`RENDER-15`): by day, SSIL off changed the image by `0.02-0.54/255` mean and saved
 `1.5-1.95 ms`; at night with lit windows (`test-game-1`, 22:00) it removes the window light
 spill. Glow off saved `0.5 ms` with an exactly identical image in every pose, day and night.
-`scene_lighting.gd` now enables SSIL only while the sun is below `8.35` degrees, the highest
+`scene_lighting.gd` then enabled SSIL only while the sun was below `8.35` degrees (since `RENDER-121`
+only [from sunset](#low-sun-2026-12-25-render-121)), the highest
 window threshold (`window_lighting.rs`, 1-8 degrees) plus its fade. At 22:00 the image and frame
 time are unchanged; by day idle p50 (new asset pack installed, matched baseline): overview
 `13.73 -> 11.79`, close `11.38 -> 9.69`, ground `9.69 -> 8.09`, town `9.52 -> 8.06`, `city_low`

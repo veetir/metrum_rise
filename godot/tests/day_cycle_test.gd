@@ -306,7 +306,8 @@ func _test_sky_turns_with_the_sun() -> void:
 		_expect(m.z.is_equal_approx(pole), "the celestial pole must stand due north at the latitude, step %d" % step)
 		_expect(is_equal_approx(m.determinant(), 1.0), "the celestial basis must be a rotation, step %d" % step)
 
-# A faint moon casts no shadow, a bright one a plain shadow, and the sun its soft one again.
+# A faint moon casts no shadow, a bright one a plain shadow, the sun its soft one again, and a low sun
+# an even blur (RENDER-121). At low shadow quality every edge stays hard.
 func _test_moon_shadow() -> void:
 	var lighting: Node = load("res://scripts/core/scene_lighting.gd").new()
 	var light := DirectionalLight3D.new()
@@ -315,12 +316,21 @@ func _test_moon_shadow() -> void:
 	lighting._apply_shadow_quality(light)
 	var soft := light.light_angular_distance
 	var sample := DayCycleConfig.create_sample()
-	for step: Array in [[true, 0.027, false, 0.0], [true, 0.2, true, 0.0], [false, 1.0, true, soft]]:
+	for step: Array in [[true, 0.027, false, 0.0, 1.0, -9.0], [true, 0.2, true, 0.0, 1.0, -9.0],
+			[false, 1.0, true, soft, 1.0, 40.0], [false, 1.0, true, 0.0, lighting.LOW_SUN_SHADOW_BLUR, 5.0],
+			[false, 0.01, false, 0.0, lighting.LOW_SUN_SHADOW_BLUR, 0.2], [false, 1.0, true, 0.0, lighting.LOW_SUN_SHADOW_BLUR, 5.0]]:
 		sample.is_moonlit = step[0]
 		sample.key_energy = step[1]
+		sample.sun_elevation_deg = step[5]
 		lighting._apply_key_light(sample)
 		_expect(light.shadow_enabled == step[2] and is_equal_approx(light.light_angular_distance, step[3]),
 			"key light at energy %.3f has the wrong shadow" % step[1])
+		_expect(is_equal_approx(light.shadow_blur, step[4]), "sun at %.0f degrees has the wrong blur" % step[5])
+	lighting._sun_penumbra_deg = 0.0
+	lighting._sun_blur = 0.0
+	lighting._edges = lighting.Edges.SUN
+	lighting._apply_key_light(sample)
+	_expect(light.shadow_blur == 0.0, "low shadow quality must keep its hard edges under a low sun")
 	lighting.free()
 	light.free()
 
