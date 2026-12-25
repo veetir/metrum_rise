@@ -6,6 +6,7 @@ extends SceneTree
 
 const HelicopterBody := preload("res://scripts/tools/helicopter_body.gd")
 const DriveMode := preload("res://scripts/tools/drive_mode.gd")
+const WalkerBody := preload("res://scripts/tools/walker_body.gd")
 const Obstacles := preload("res://scripts/tools/drive_obstacles.gd")
 const STEP := 1.0 / 60.0
 
@@ -282,7 +283,7 @@ func _play(ground: Node) -> void:
 	mode.start_flight(Vector3(5.0, 0.0, 5.0), 0.0)
 	mode.set_process(false)
 	expect(mode.by == DriveMode.By.AIR and mode._air.visible, "a flight starts")
-	expect(mode._menu.look == 2, "the menu shows the helicopter")
+	expect(mode._menu.look == WalkerBody.PEOPLE.size(), "the menu shows the helicopter")
 	for i in 240:
 		mode._air.advance(STEP, _order(0.0, 0.0, 0.0, 1.0))
 	var view := camera.get_view_state()
@@ -303,7 +304,7 @@ func _play(ground: Node) -> void:
 	_press(mode, JOY_BUTTON_LEFT_SHOULDER, false)
 	expect(not mode._taxi.phone_open(), "and stays away")
 	mode._menu.move(1)
-	expect(mode.by == DriveMode.By.AIR and mode._menu.look == 2, "nor by the menu")
+	expect(mode.by == DriveMode.By.AIR and mode._menu.look == WalkerBody.PEOPLE.size(), "nor by the menu")
 	for i in 900:
 		mode._air.advance(STEP, _order(0.0, 0.0, 0.0, -1.0))
 	_press(mode, JOY_BUTTON_B)
