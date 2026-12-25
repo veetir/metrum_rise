@@ -8,6 +8,9 @@ const UIStyle := preload("res://scripts/ui/ui_style.gd")
 const Coin := preload("res://assets/ui/icons/money.svg")
 
 const EDGE := 26.0
+const TOTAL_HEIGHT := 38.0
+## Where a panel in the same corner starts, clear of the money.
+const BELOW_TOTAL := Vector2(EDGE, EDGE + TOTAL_HEIGHT + 12.0)
 ## Dark enough to read over a bright sky.
 const SHELL := Color(0.07, 0.07, 0.07, 0.88)
 const POP_S := 2.6
@@ -82,7 +85,7 @@ func _draw() -> void:
 		_card(wide * 0.5)
 	if _total > 0:
 		var width := 24.0 + 8.0 + _width(str(_total), 24)
-		var box := Rect2(EDGE, EDGE, width + 32.0, 38.0)
+		var box := Rect2(EDGE, EDGE, width + 32.0, TOTAL_HEIGHT)
 		_shell(box, 1.0)
 		_coin(Vector2(box.position.x + 16.0, box.get_center().y), 22.0, 1.0)
 		_text(Vector2(box.position.x + 48.0, box.position.y + 27.0), str(_total), 24, UIStyle.TEXT_PRIMARY)

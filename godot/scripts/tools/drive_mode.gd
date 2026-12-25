@@ -40,6 +40,7 @@ const VehicleLamps := preload("res://scripts/renderers/vehicle_lamps.gd")
 const SceneLighting := preload("res://scripts/core/scene_lighting.gd")
 const UIStyle := preload("res://scripts/ui/ui_style.gd")
 const CarMenu := preload("res://scripts/ui/car_menu.gd")
+const TaxiHud := preload("res://scripts/ui/taxi_hud.gd")
 const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
 const DriveGround := preload("res://scripts/tools/drive_ground.gd")
 const GrassTracks := preload("res://scripts/tools/grass_tracks.gd")
@@ -1869,4 +1870,4 @@ func _build_hud() -> void:
 	_menu.visible = false
 	_menu.chosen.connect(_choose)
 	_hud.add_child(_menu)
-	_menu.position = Vector2(28.0, 28.0)
+	_menu.position = UIStyle.scaled_vector2(TaxiHud.BELOW_TOTAL)

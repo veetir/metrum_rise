@@ -526,6 +526,7 @@ func _run() -> void:
 	mode._menu.fill(looks, 0, 0)
 	_press(mode, JOY_BUTTON_Y)
 	expect(mode._menu.visible, "the top button opens the menu")
+	expect(mode._menu.position.y >= (mode.TaxiHud.EDGE + mode.TaxiHud.TOTAL_HEIGHT) * mode.UIStyle.ui_scale(), "the menu keeps clear of the money")
 	_press(mode, JOY_BUTTON_DPAD_LEFT)
 	expect(mode._menu.paint == 2, "left steps the paint round")
 	_press(mode, JOY_BUTTON_DPAD_DOWN)
