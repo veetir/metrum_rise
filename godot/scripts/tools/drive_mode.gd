@@ -1589,7 +1589,8 @@ func _draw_car() -> void:
 	var body := _body - Vector3(car_position.y, _pitch, _lean)
 	RenderingServer.global_shader_parameter_set("driven_body", body)
 	var lamps := DRIVEN | _indicators | (0 if _car_waits else LIGHTS_ON)
-	if _has_beacon:
+	var flashing := _has_beacon and _taxi.on_job()
+	if flashing:
 		lamps |= BEACON
 	if _braking:
 		lamps |= BRAKE
@@ -1607,7 +1608,7 @@ func _draw_car() -> void:
 		tail.light_energy = TAIL_ENERGY * level * night
 	for side in _beacons.size():
 		var turn := fposmod(SceneLighting.current_wind_clock_s * BEACON_RATE + 0.5 * side, 1.0)
-		_beacons[side].visible = _has_beacon and night > 0.0
+		_beacons[side].visible = flashing and night > 0.0
 		_beacons[side].light_energy = BEACON_ENERGY * night \
 			* smoothstep(0.0, 0.06, turn) * (1.0 - smoothstep(0.2, 0.42, turn))
 	if level != _tail_level and _glow != null:

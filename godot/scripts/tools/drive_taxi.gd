@@ -276,6 +276,11 @@ func _set_work() -> void:
 	_offers_s = INF
 
 
+## Whether a job is under way, from taking it until it is paid.
+func on_job() -> bool:
+	return state >= State.FETCHING
+
+
 func phone_open() -> bool:
 	return _phone != null and _phone.is_open
 

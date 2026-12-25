@@ -151,6 +151,7 @@ func _test_ambulance(taxi: DriveTaxi, city: City) -> void:
 	taxi._along = PackedFloat32Array([0.0, 0.1])
 	taxi.advance(1.0, call["from"], 0.0)
 	expect(taxi.state == DriveTaxi.State.BOARDING and taxi._helper == null, "the patient gets in, the other goes home")
+	expect(taxi.on_job(), "the blue lights run on a call")
 	for i in 60:
 		taxi.advance(0.1, call["from"], 0.0)
 	expect(taxi.state == DriveTaxi.State.RIDING and taxi._ride_s >= 1.0, "the drive there counted")
@@ -158,6 +159,7 @@ func _test_ambulance(taxi: DriveTaxi, city: City) -> void:
 	taxi._along = PackedFloat32Array([0.0, 1.0])
 	taxi.advance(1.0, Vector3(400, 0, 2), 0.0)
 	expect(taxi.earned > before and taxi.state == DriveTaxi.State.LOOKING, "the hospital pays")
+	expect(not taxi.on_job(), "and rest without one")
 	taxi._take(call)
 	taxi.serve(DriveTaxi.Work.TAXI)
 	expect(taxi.state == DriveTaxi.State.LOOKING and taxi._waving.is_empty() and taxi._helper == null,
