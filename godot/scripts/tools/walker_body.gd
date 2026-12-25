@@ -10,12 +10,16 @@ const DriveGround := preload("res://scripts/tools/drive_ground.gd")
 const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
 
 ## Who can be walked with: the name in the menu, the key in agents.gd's `walker_mmis`, the look that
-## picks clothes and hair, how far one stride cycle of its walk carries it, metres, and its run.
+## picks clothes and hair, how far one stride cycle of its walk carries it, metres, and its run;
+## `top` and `trousers` for a uniform, and `shout`, the event of what they call out.
 const PEOPLE: Array[Dictionary] = [
 	{"name": "Man", "type": 0, "look": 0.031, "stride_m": 1.62,
 		"run": "res://assets/models/characters/Quaternius/VAT/male_vat_run.exr"},
 	{"name": "Woman", "type": 2, "look": 0.36, "stride_m": 1.70,
-		"run": "res://assets/models/characters/Quaternius/VAT/female_vat_run.exr"}]
+		"run": "res://assets/models/characters/Quaternius/VAT/female_vat_run.exr"},
+	{"name": "Police officer", "type": 0, "look": 0.031, "stride_m": 1.62,
+		"run": "res://assets/models/characters/Quaternius/VAT/male_vat_run.exr",
+		"top": Color(0.035, 0.05, 0.11), "trousers": Color(0.03, 0.035, 0.06), "shout": "world.police_shout"}]
 
 const WALK_MPS := 2.6
 const JOG_MPS := 5.2
@@ -53,6 +57,10 @@ const RUN_FULL_MPS := 4.2
 
 const STEP_EVENT := "world.footstep"
 const STEP_HEARD_M := 12.0
+const SHOUT_HEARD_M := 30.0
+const MOUTH_M := 1.6
+# The arm goes up with a shout and comes down over this long, when they stand still.
+const SHOUT_S := 0.9
 
 var simulation_node: Node
 var agents: Node
@@ -66,9 +74,12 @@ var phase := 0.0
 var reach := 0.0
 ## The share of the run in the poses.
 var running := 0.0
+## How far an arm is up for a shout, 0 to 1.
+var arm := 0.0
 var person := 0
 
 var _fall := 0.0
+var _shout_s := 0.0
 var _figure: MultiMeshInstance3D
 var _materials: Dictionary[int, ShaderMaterial] = {}
 
@@ -119,8 +130,21 @@ func _own_material(who: int, city: ShaderMaterial) -> ShaderMaterial:
 			push_error("The run is missing: %s" % PEOPLE[who]["run"])
 		else:
 			own.set_shader_parameter("run_texture", ImageTexture.create_from_image(clip))
+		if PEOPLE[who].has("top"):
+			own.set_shader_parameter("uniform_top", PEOPLE[who]["top"])
+			own.set_shader_parameter("uniform_trousers", PEOPLE[who]["trousers"])
 		_materials[who] = own
 	return _materials[who]
+
+
+## Calls out what this person calls out, if they do and are done with the last one.
+func shout() -> void:
+	if _shout_s > 0.0 or not PEOPLE[person].has("shout"):
+		return
+	_shout_s = SHOUT_S
+	var sound := get_node_or_null("/root/Sound")
+	if sound != null:
+		sound.play_at(PEOPLE[person]["shout"], at + Vector3.UP * MOUTH_M, 0.0, SHOUT_HEARD_M)
 
 
 ## One step towards `way`, up to 1 long, at a share of `pace` m/s. O(1) ground reads and the
@@ -139,6 +163,7 @@ func advance(delta: float, way: Vector2, pace: float) -> void:
 	_move(velocity * delta)
 	_settle(delta)
 	_step(delta, _flat(at).distance_to(before))
+	_shout_s = maxf(_shout_s - delta, 0.0)
 	_draw()
 
 
@@ -235,7 +260,8 @@ func stride_m() -> float:
 func _draw() -> void:
 	# The models face +Z.
 	_figure.multimesh.set_instance_transform(0, Transform3D(Basis(Vector3.UP, heading + PI), at))
-	_figure.multimesh.set_instance_custom_data(0, Color(phase, PEOPLE[person]["look"], 0.0,
+	arm = sin(PI * sqrt(_shout_s / SHOUT_S)) if velocity.length() < 0.2 else 0.0
+	_figure.multimesh.set_instance_custom_data(0, Color(phase, PEOPLE[person]["look"], arm,
 		1.0 + running if running > 0.001 else reach - 1.0))
 
 

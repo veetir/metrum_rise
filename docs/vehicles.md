@@ -1611,8 +1611,8 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
 
 ### On foot
 
-Tools > Walk puts a person where the click falls, seen from behind. The car menu lists a man and a
-woman after the cars, so the player can change to either at any time, and back.
+Tools > Walk puts a person where the click falls, seen from behind. The car menu lists a man, a
+woman and a police officer after the cars, so the player can change to either at any time, and back.
 
 - **Three parts.** `godot/scripts/tools/walker_body.gd` is the person: position, legs, what stops
   them. It reads no controls: `advance` takes a direction and a pace, so the game itself can steer one.
@@ -1621,6 +1621,8 @@ woman after the cars, so the player can change to either at any time, and back.
 - **Controls.** The left stick walks as the camera looks (2.6 m/s), the bottom button or Shift jogs
   (5.2 m/s), the right stick or the mouse turns the view, up and down on the pad or the wheel set its
   distance. After 1.2 seconds without a turn by hand the view comes round behind a walker who turns.
+- **The police officer** calls out with the horn's button (`world.police_shout`), an arm up when
+  standing still. Nobody in the city takes notice yet.
 - **Out of the car and in.** The right button or F stops the car and lets the player out by the left
   door, or by another side when that one is blocked. The car stays, solid, with its lamps off; the
   same button within 1.6 m of it gets in. Jobs wait meanwhile.
@@ -1901,7 +1903,7 @@ Only the taxi's tips use the points; the screen does not show them.
 | Look round | right stick: the view sets off gently, stays where it is held, up to 109° aside (`stick_look.gd`, the same in the air and on foot) | middle-button drag |
 | Look back | press the right stick | none |
 | Indicators | pad left and right | Q and E |
-| Horn; in the ambulance its air horn | press the left stick | H |
+| Horn; in the ambulance its air horn; the police officer's shout | press the left stick | H |
 | The ambulance's siren on or off, remembered | Select | G |
 | Camera distance | pad up and down | wheel |
 | Jobs phone | left shoulder button; in the helicopter a tap, as holding it slides | Tab |

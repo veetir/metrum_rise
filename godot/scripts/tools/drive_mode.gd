@@ -12,7 +12,8 @@
 ## the camera's distance, the top button opens the car menu, Start leaves. In the menu the pad or
 ## left stick moves and the bottom, right or top button closes it. The right button stops the car and
 ## gets out of it, or in beside it; with a passenger aboard it lets them out first. On foot the left
-## stick walks, the right stick turns the view and the bottom button jogs. In the air the left stick
+## stick walks, the right stick turns the view, the bottom button jogs and a police officer shouts with
+## the left stick pressed. In the air the left stick
 ## flies ahead, back and turns, the bottom button or right trigger climbs, the left button or left
 ## trigger descends and the shoulders slide aside; landed, the right button gets out.
 ## Keyboard and mouse: W/S/A/D or the arrows, Space the handbrake, C the car menu, Q/E the
@@ -477,6 +478,7 @@ func _driving_input(event: InputEvent) -> void:
 				KEY_E when by == By.CAR: _indicate(INDICATOR_RIGHT)
 				KEY_F: _step_out_or_in()
 				KEY_G when by == By.CAR and _has_beacon: _toggle_siren()
+				KEY_H when by == By.FOOT: _foot.body.shout()
 				KEY_SPACE when by == By.CAR and _has_brushes: _sweeper.lower(not _sweeper.is_down)
 	elif event is InputEventJoypadButton:
 		if event.button_index == JOY_BUTTON_RIGHT_STICK:
@@ -487,6 +489,7 @@ func _driving_input(event: InputEvent) -> void:
 				JOY_BUTTON_LEFT_SHOULDER: _open_menu(false)
 				JOY_BUTTON_START: stop()
 				JOY_BUTTON_BACK when by == By.CAR and _has_beacon: _toggle_siren()
+				JOY_BUTTON_LEFT_STICK when by == By.FOOT: _foot.body.shout()
 				JOY_BUTTON_RIGHT_SHOULDER when by == By.CAR and _has_brushes: _sweeper.lower(not _sweeper.is_down)
 				JOY_BUTTON_B: _step_out_or_in()
 				JOY_BUTTON_DPAD_LEFT: _indicate(INDICATOR_LEFT)

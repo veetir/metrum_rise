@@ -48,6 +48,9 @@ world.drive.fence
 world.drive.forest
 world.drive.grass
 world.drive.hedge
+world.drive.heli_rotor
+world.drive.heli_slap
+world.drive.heli_turbine
 world.drive.roll
 world.drive.scrape
 world.drive.screech
@@ -70,6 +73,7 @@ world.drive.truck_on.600
 world.drive.turbo
 world.drive.wind
 world.footstep
+world.police_shout
 world.road_drag
 world.road_place
 world.road_snap
