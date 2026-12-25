@@ -125,8 +125,14 @@ func _test_phone(taxi: DriveTaxi) -> void:
 
 
 func _test_ambulance(taxi: DriveTaxi, city: City) -> void:
-	taxi.serve(DriveTaxi.Work.AMBULANCE)
 	var phone: Control = taxi._phone
+	# No call is cut in the phone, nor what it says with none.
+	for title in DriveTaxi.AILMENTS:
+		expect(phone._width(title, 19) <= phone.title_room("88"), "'%s' is cut in the phone" % title)
+	for line: String in ["The city has no hospital", "The hospital has no helipad", "Listening for calls",
+			"No open ground near a call"]:
+		expect(phone._width(line, 18) <= phone._row_box(0).size.x - 24.0, "'%s' is wider than the phone" % line)
+	taxi.serve(DriveTaxi.Work.AMBULANCE)
 	taxi.advance(1.0, Vector3(40, 0, 60), 10.0)
 	expect(taxi._waving.is_empty(), "nobody waves for an ambulance")
 	expect(phone.offers.is_empty() and phone.when_empty.contains("hospital"), "no hospital, no calls, and why")

@@ -117,8 +117,8 @@ func _card(middle: float) -> void:
 	var box := Rect2(middle - width * 0.5, EDGE, width, CARD_HEIGHT)
 	_shell(box, 1.0)
 	var x := box.position.x + PAD
-	_text(Vector2(x, EDGE + 25.0), _name, 18, UIStyle.TEXT_PRIMARY)
-	_text(Vector2(x, EDGE + 53.0), _place, 27, UIStyle.TEXT_PRIMARY)
+	_text(Vector2(x, EDGE + 23.0), _name, 18, UIStyle.TEXT_PRIMARY)
+	_text(Vector2(x, EDGE + 54.0), _place, 27, UIStyle.TEXT_PRIMARY)
 	if way == "":
 		return
 	x += who + GAP
