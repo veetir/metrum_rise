@@ -24,6 +24,10 @@ class Ground extends Node:
 	func get_drive_ground(_at: Vector3) -> String: return kind
 	func get_vehicle_catalogue() -> Dictionary: return {"revision": 1, "looks": []}
 	func pick_building_at(_x: float, _z: float) -> Variant: return null
+	func get_taxi_fares(_near: Vector3, _radius: float, _trip: float, _most: int) -> Variant: return []
+	func set_taxi_riders(ids: PackedInt64Array) -> Variant: return ids
+	func get_delivery_places(_near: Vector3, _radius: float, _most: int) -> Variant: return []
+	func get_nearest_hospital(_near: Vector3) -> Variant: return {}
 
 
 class Manager extends Node:
@@ -257,10 +261,10 @@ func _run() -> void:
 	quit(1 if failures > 0 else 0)
 
 
-func _press(mode: Node3D, button: JoyButton) -> void:
+func _press(mode: Node3D, button: JoyButton, down := true) -> void:
 	var event := InputEventJoypadButton.new()
 	event.button_index = button
-	event.pressed = true
+	event.pressed = down
 	mode._driving_input(event)
 
 
@@ -285,6 +289,19 @@ func _play(ground: Node) -> void:
 	expect(absf(view[1] - mode._air.body.at.y - 2.6) < 0.5, "the view climbs with it (%.2f)" % (view[1] - mode._air.body.at.y))
 	_press(mode, JOY_BUTTON_B)
 	expect(mode.by == DriveMode.By.AIR, "nobody gets out in the air")
+	# The phone's button also slides: only a tap is the phone's, and with it up the machine hovers.
+	_press(mode, JOY_BUTTON_LEFT_SHOULDER)
+	expect(not mode._taxi.phone_open(), "pressed, it may still be a slide")
+	mode._shoulder_ms -= 500
+	_press(mode, JOY_BUTTON_LEFT_SHOULDER, false)
+	expect(not mode._taxi.phone_open(), "held, it was one")
+	_press(mode, JOY_BUTTON_LEFT_SHOULDER)
+	_press(mode, JOY_BUTTON_LEFT_SHOULDER, false)
+	expect(mode._taxi.phone_open() and mode._taxi._phone.work == "Emergency calls", "tapped, the phone comes up")
+	_press(mode, JOY_BUTTON_LEFT_SHOULDER)
+	expect(not mode._taxi.phone_open(), "and goes away")
+	_press(mode, JOY_BUTTON_LEFT_SHOULDER, false)
+	expect(not mode._taxi.phone_open(), "and stays away")
 	mode._menu.move(1)
 	expect(mode.by == DriveMode.By.AIR and mode._menu.look == 2, "nor by the menu")
 	for i in 900:

@@ -6,6 +6,9 @@ extends SceneTree
 
 const DriveTaxi := preload("res://scripts/tools/drive_taxi.gd")
 const DriftMeter := preload("res://scripts/tools/drift_meter.gd")
+const HelicopterBody := preload("res://scripts/tools/helicopter_body.gd")
+const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
+const FootWay := preload("res://scripts/tools/foot_way.gd")
 
 var failures := 0
 
@@ -25,8 +28,17 @@ class City extends Node:
 	func get_taxi_route(from: Vector3, _to: Vector3) -> Variant:
 		routes += 1
 		return {"length_m": 400.0 - from.x, "points": PackedVector3Array([from, Vector3(400, 0, 2)])}
+	func get_world_surface_height(_at: Vector2) -> float:
+		return 0.0
 	func get_surface_below(_at: Vector2, _from_y: float) -> float:
 		return 0.0
+	# Roads all round, but for a green south of the home at 900.
+	func get_drive_ground(at: Vector3) -> String:
+		return "meadow" if Rect2(880, 16, 40, 30).has_point(Vector2(at.x, at.z)) else "road"
+	func get_camera_water_surface_at(_at: Vector2) -> float:
+		return NAN
+	func get_terrain_world_size() -> Vector2:
+		return Vector2(4000.0, 4000.0)
 	func get_delivery_places(_near: Vector3, _radius: float, _most: int) -> Variant:
 		if busy:
 			return false
@@ -113,7 +125,7 @@ func _test_phone(taxi: DriveTaxi) -> void:
 
 
 func _test_ambulance(taxi: DriveTaxi, city: City) -> void:
-	taxi.serve(true)
+	taxi.serve(DriveTaxi.Work.AMBULANCE)
 	var phone: Control = taxi._phone
 	taxi.advance(1.0, Vector3(40, 0, 60), 10.0)
 	expect(taxi._waving.is_empty(), "nobody waves for an ambulance")
@@ -141,9 +153,134 @@ func _test_ambulance(taxi: DriveTaxi, city: City) -> void:
 	taxi.advance(1.0, Vector3(400, 0, 2), 0.0)
 	expect(taxi.earned > before and taxi.state == DriveTaxi.State.LOOKING, "the hospital pays")
 	taxi._take(call)
-	taxi.serve(false)
+	taxi.serve(DriveTaxi.Work.TAXI)
 	expect(taxi.state == DriveTaxi.State.LOOKING and taxi._waving.is_empty() and taxi._helper == null,
 		"another vehicle ends the call")
+
+
+# A hedge from `a` to `b`, in every square of `obstacles` near it.
+func _hedge(obstacles: DriveObstacles, a: Vector2, b: Vector2) -> void:
+	var along := (b - a) * 0.5
+	var hedge := obstacles._box((a + b) * 0.5, along, along.orthogonal().normalized() * 0.45, 0.0)
+	hedge.is_hedge = true
+	obstacles._add(hedge, obstacles._key((a + b) * 0.5))
+
+
+func _test_way_on_foot(city: City) -> void:
+	var obstacles := DriveObstacles.new()
+	obstacles.begin(city, self, Vector2.ZERO)
+	_hedge(obstacles, Vector2(-12, 5), Vector2(6, 5))
+	var way := FootWay.new(city, obstacles, Vector3.ZERO, PackedVector3Array([Vector3(0, 0, 10)]))
+	while not way.search(1000):
+		pass
+	expect(way.points.size() > 2 and way.points[-1].distance_to(Vector3(0, 0, 10)) < 0.01, "a way round the hedge")
+	for i in way.points.size() - 1:
+		for k in 40:
+			var at := way.points[i].lerp(way.points[i + 1], k / 40.0)
+			expect(obstacles.hit(Vector2(at.x, at.z), 0.25, 0.0).is_empty(), "never through it")
+	for wall: Array in [[Vector2(-12, 5), Vector2(-12, 20)], [Vector2(6, 5), Vector2(6, 20)], [Vector2(-12, 20), Vector2(6, 20)]]:
+		_hedge(obstacles, wall[0], wall[1])
+	way = FootWay.new(city, obstacles, Vector3.ZERO, PackedVector3Array([Vector3(0, 0, 10)]))
+	while not way.search(1000):
+		pass
+	expect(way.points.is_empty(), "and none into a closed yard")
+
+
+func _test_by_air(city: City) -> void:
+	var taxi := DriveTaxi.new()
+	taxi.simulation_node = city
+	taxi.obstacles = DriveObstacles.new()
+	taxi.obstacles.begin(city, self, Vector2.ZERO)
+	root.add_child(taxi)
+	var layer := CanvasLayer.new()
+	root.add_child(layer)
+	var lines: Array[String] = []
+	taxi.told.connect(func(line: String) -> void: lines.append(line))
+	var machine := HelicopterBody.new(city, taxi.obstacles)
+	root.add_child(machine)
+	machine.stand(Vector3(100, 0, 100), 0.0, true)
+	taxi.serve(DriveTaxi.Work.HELICOPTER)
+	taxi.begin(layer)
+	var phone: Control = taxi._phone
+	var pads := city.hospital
+	city.hospital = {}
+	taxi.advance_flight(0.1, machine)
+	expect(phone.offers.is_empty() and phone.when_empty.contains("no hospital"), "no hospital, no calls")
+	city.hospital = pads
+	city.hospital["pads"] = PackedVector3Array()
+	taxi._offers_s = INF
+	taxi.advance_flight(0.1, machine)
+	expect(phone.when_empty.contains("no helipad"), "a hospital without a helipad says so")
+	city.hospital["pads"] = PackedVector3Array([Vector3(100, 0, 100), Vector3(100, 0, 115)])
+	taxi._offers_s = INF
+	for i in 3000:
+		taxi.advance_flight(0.01, machine)
+		if not taxi._flight.is_looking():
+			break
+	expect(phone.offers.size() == 1 and phone.offers[0]["door"]["id"] == 10, "only the home beside the green calls: %s" % [phone.offers])
+	if phone.offers.is_empty():
+		return
+	var call: Dictionary = phone.offers[0]
+	taxi._take(call)
+	var patient: DriveTaxi.Person = taxi._waving[0]
+	expect(taxi._flight.mark.visible and taxi._flight.mark.position == patient.at, "the mark stands over them")
+	expect(taxi._times() == 3, "the time starts at three times")
+
+	# Too far, then beside a closed yard, then where they can walk.
+	var step := func(seconds: float) -> void:
+		for i in int(seconds * 20.0):
+			taxi.advance_flight(0.05, machine)
+			taxi._process(0.05)
+	machine.stand(Vector3(900, 0, 80), 0.0, true)
+	step.call(2.0)
+	expect(taxi.state == DriveTaxi.State.FETCHING and lines.is_empty(), "too far, nothing happens")
+	var closed: Array[Vector2] = [Vector2(892, 9), Vector2(908, 9), Vector2(908, 1), Vector2(892, 1)]
+	for i in 4:
+		_hedge(taxi.obstacles, closed[i], closed[(i + 1) % 4])
+	machine.stand(Vector3(900, 0, 26), 0.0, true)
+	step.call(3.0)
+	expect(taxi.state == DriveTaxi.State.FETCHING and lines.size() == 1, "shut in, they stay and it says why once: %s" % [lines])
+	for cell: Array in taxi.obstacles._cells.values():
+		cell.clear()
+	machine.on_ground = false
+	step.call(0.1)
+	machine.on_ground = true
+	step.call(2.0)
+	expect(taxi.state == DriveTaxi.State.BOARDING and patient.at.z > 6.5, "they walk to it (%s)" % patient.at)
+	machine.on_ground = false
+	step.call(0.1)
+	var left := patient.at
+	expect(taxi.state == DriveTaxi.State.FETCHING and taxi._waving == [patient] and taxi._flight.mark.position == left,
+		"left behind, they wait there")
+	machine.on_ground = true
+	var tail := false
+	for i in 400:
+		step.call(0.05)
+		var from := Vector2(patient.at.x - machine.at.x, patient.at.z - machine.at.z)
+		tail = tail or (from.y > 2.4 and absf(from.x) < 2.0 and from.y < 8.0)
+		if taxi.state == DriveTaxi.State.RIDING:
+			break
+	expect(taxi.state == DriveTaxi.State.RIDING and not patient.figure.visible and not taxi._helper.figure.visible, "both are in")
+	expect(not tail, "nobody walks under the tail rotor")
+	expect(taxi._flight.mark.position == Vector3(100, 0, 100), "the mark stands on the pad")
+
+	var before := taxi.earned
+	machine.stand(Vector3(300, 0, 100), 0.0, true)
+	step.call(1.0)
+	expect(taxi.earned == before, "elsewhere nobody pays")
+	machine.stand(Vector3(103, 0, 98), 0.0, true)
+	step.call(1.0)
+	expect(taxi.earned >= before + call["fare"] and taxi.state == DriveTaxi.State.LOOKING, "the pad pays")
+	expect(patient.figure.visible and not taxi._flight.mark.visible, "they get out")
+	step.call(14.0)
+	expect(taxi._leaving.is_empty() and taxi._walkers.is_empty(), "and go in by the door")
+
+	taxi._take(call)
+	expect(taxi.let_out() and taxi.state == DriveTaxi.State.LOOKING and taxi._helper == null, "a call can be given up")
+	taxi._take(call)
+	taxi.serve(DriveTaxi.Work.TAXI)
+	expect(taxi.state == DriveTaxi.State.LOOKING and not taxi._flight.mark.visible, "a car ends it")
+	taxi.end()
 
 
 func _run() -> void:
@@ -234,6 +371,8 @@ func _run() -> void:
 	_test_drift()
 	_test_phone(taxi)
 	_test_ambulance(taxi, city)
+	_test_way_on_foot(city)
+	_test_by_air(city)
 	expect(not taxi.let_out(), "there is nobody to let out")
 	taxi.end()
 	taxi._process(0.1)
