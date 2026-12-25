@@ -29,8 +29,8 @@ signal paid
 signal told(line: String)
 
 enum State { OFF, LOOKING, FETCHING, BOARDING, RIDING }
-## What the vehicle takes: fares and deliveries, or emergency calls by road or by air.
-enum Work { TAXI, AMBULANCE, HELICOPTER }
+## What the vehicle takes: fares and deliveries, emergency calls by road or by air, or nothing.
+enum Work { TAXI, AMBULANCE, HELICOPTER, NONE }
 
 # People are looked for this often and this near, with a trip at least this long.
 const LOOK_S := 0.5
@@ -162,6 +162,7 @@ var _customer: Person
 # Who waits with someone ill, and waves for them.
 var _helper: Person
 var _work := Work.TAXI
+var _resting := false
 # How long the call has waited, and how far the drive to it was.
 var _call_s := 0.0
 var _call_m := 0.0
@@ -247,6 +248,7 @@ func begin(hud: CanvasLayer) -> void:
 		_phone.accepted.connect(_take)
 		_phone.switched.connect(_switch)
 		_set_work()
+		_show()
 	_offers_s = INF
 	if _phone.is_on:
 		_start()
@@ -283,6 +285,7 @@ func serve(work: Work) -> void:
 	_flight.stop_looking()
 	if _phone != null:
 		_set_work()
+		_show()
 	if state == State.OFF:
 		return
 	for person in _waving:
@@ -315,7 +318,7 @@ func phone_open() -> bool:
 
 ## The phone comes up, or goes away.
 func toggle_phone() -> void:
-	if _phone == null:
+	if _phone == null or _work == Work.NONE:
 		return
 	if _phone.is_open:
 		_phone.close()
@@ -338,13 +341,18 @@ func phone_covers(at: Vector2) -> bool:
 
 ## Puts the jobs away while the player is not in the car, and takes them up again as they were.
 func rest(on: bool) -> void:
-	visible = not on
+	_resting = on
 	set_process(not on)
+	_show()
+
+
+func _show() -> void:
+	visible = not _resting and _work != Work.NONE
 	if _hud != null:
-		if on:
+		if not visible:
 			_phone.close()
-		_hud.visible = not on
-		_phone.visible = not on
+		_hud.visible = visible
+		_phone.visible = visible
 
 
 ## Closes: everyone is a walker of the city again.
@@ -420,7 +428,7 @@ func advance(delta: float, car: Vector3, speed: float) -> void:
 		_heading = _car.direction_to(car)
 	_car = car
 	_offers_s += delta
-	if state == State.LOOKING:
+	if state == State.LOOKING and _work != Work.NONE:
 		_make_offers()
 	var goal := Vector3.INF
 	var nearest: Person

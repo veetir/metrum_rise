@@ -1771,7 +1771,7 @@ nothing else yet.
 
 `godot/scripts/tools/street_sweeper.gd`, while the player drives the street sweeper. The right shoulder
 button or Space lets the brushes down and lifts them; the machine has no handbrake. With them down it
-goes at most 4 m/s.
+goes at most 4 m/s. It takes no passengers and no jobs, so nobody waves at it and the phone stays away.
 
 - **What is swept** is a map of texels of 0.25 m round the machine, with when each was first and last
   swept. `street_sweep.gdshaderinc` reads it in the road's shader, so sand goes and the asphalt behind

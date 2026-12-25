@@ -465,6 +465,16 @@ func _run() -> void:
 	_test_room_behind(city)
 	_test_way_on_foot(city)
 	_test_by_air(city)
+	# The street sweeper takes nobody.
+	taxi.serve(DriveTaxi.Work.NONE)
+	for i in 120:
+		taxi.advance(0.05, Vector3.ZERO, 0.0)
+	taxi.toggle_phone()
+	expect(taxi._waving.is_empty() and not taxi.visible and not taxi.phone_open() and not taxi.on_job(), "no one waves at a sweeper")
+	taxi.serve(DriveTaxi.Work.TAXI)
+	for i in 120:
+		taxi.advance(0.05, Vector3.ZERO, 0.0)
+	expect(not taxi._waving.is_empty() and taxi.visible, "a car gets its fares again")
 	expect(not taxi.let_out(), "there is nobody to let out")
 	taxi.end()
 	taxi._process(0.1)

@@ -721,6 +721,7 @@ func _open_for_jobs() -> void:
 # The jobs are those of what the player goes by.
 func _serve() -> void:
 	_taxi.serve(DriveTaxi.Work.HELICOPTER if by == By.AIR
+		else DriveTaxi.Work.NONE if _has_brushes
 		else DriveTaxi.Work.AMBULANCE if _has_beacon else DriveTaxi.Work.TAXI)
 
 
