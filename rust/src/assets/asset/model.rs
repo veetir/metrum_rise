@@ -277,6 +277,10 @@ pub enum SiteSurfaceMaterial {
     Asphalt,
     /// Light hard surface, commonly used for authored walkways and service pads.
     Concrete,
+    /// A parking lot's asphalt (`docs/buildings.md` "Parking lot paving"). No manifest names it:
+    /// the game lays it where a parking lot's manifest says asphalt.
+    #[serde(skip)]
+    LotAsphalt,
 }
 
 /// The edge a site surface gets where it meets bare ground (`RENDER-83`): the generated stone
@@ -345,7 +349,7 @@ impl SiteSurface {
     /// concrete (`RENDER-83`, decision D1).
     pub fn edge_kind(&self) -> SiteSurfaceEdge {
         self.edge.unwrap_or(match self.material {
-            SiteSurfaceMaterial::Asphalt => SiteSurfaceEdge::Kerb,
+            SiteSurfaceMaterial::Asphalt | SiteSurfaceMaterial::LotAsphalt => SiteSurfaceEdge::Kerb,
             SiteSurfaceMaterial::Concrete => SiteSurfaceEdge::Flush,
         })
     }
@@ -362,7 +366,7 @@ impl SiteSurface {
         setback: bool,
     ) -> SiteSurface {
         let edge = match class {
-            SiteSurfaceMaterial::Asphalt => SiteSurfaceEdge::Kerb,
+            SiteSurfaceMaterial::Asphalt | SiteSurfaceMaterial::LotAsphalt => SiteSurfaceEdge::Kerb,
             SiteSurfaceMaterial::Concrete => SiteSurfaceEdge::Flush,
         };
         SiteSurface {

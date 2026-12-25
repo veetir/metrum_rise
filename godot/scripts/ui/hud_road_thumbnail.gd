@@ -45,7 +45,7 @@ func paint(canvas: CanvasItem, rect: Rect2) -> void:
 	var x := rect.get_center().x - _total * px_per_m * 0.5
 	for index in _parts.size():
 		var band := Rect2(x, rect.position.y, _widths[index] * px_per_m, rect.size.y)
-		Glyph.draw_surface(canvas, band, _parts[index])
+		Glyph.draw_surface(canvas, band, _parts[index], index > 0)
 		var kind := String(_parts[index].get("kind", ""))
 		if kind in ["car_lane", "sidewalk", "footpath", "parking"]:
 			var side := minf(band.size.x - 2.0, 20.0)

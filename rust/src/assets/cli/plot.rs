@@ -179,7 +179,7 @@ pub(super) fn site_json(site: &PlotSite) -> Value {
     let surfaces: Vec<Value> = (site.surfaces.iter())
         .map(|s| {
             let material = match s.material {
-                SiteSurfaceMaterial::Asphalt => "asphalt",
+                SiteSurfaceMaterial::Asphalt | SiteSurfaceMaterial::LotAsphalt => "asphalt",
                 SiteSurfaceMaterial::Concrete => "concrete",
             };
             json!({"material": material, "name": s.name, "vertices": s.vertices,

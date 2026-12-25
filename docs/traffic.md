@@ -331,6 +331,24 @@ the conflict instead of teleporting or stopping only at the exact handoff point.
   sides, smoothness, pace range), `tests/walker_crowds.rs` (a sidewalk pass, a held pass while
   someone comes the other way), `walkers_queue_behind_one_standing_and_walk_through_moving_ones`.
 
+### Cycling (`ROAD-150`)
+
+A cyclist is a walker with a bicycle: its trip is planned, routed, charged and saved as a walk, on the
+same foot lanes ([split paths](roads.md#walking-and-cycling-paths-road-150)). Code: `agents/cycling.rs`.
+
+- **Who.** Two adults in three, half of the children and a third of the elders cycle at all, by their
+  seed. One of them takes the bicycle as it sets off on foot when the trip is 200 to 3,500 m
+  and at least a third of it runs along cycling halves. Without such paths nobody cycles. The check
+  reads the planned path once a departure.
+- **Speed.** 4.8 m/s (17.3 km/h) within 4.5 % on a cycling half; elsewhere, among the walkers, the
+  resident's walking speed.
+- **Place.** On a cycling half cyclists are drawn on it, to the right of its middle, and walkers on the
+  other half. Each minds only its own kind there. The shift eases in and out over the ends of
+  the lane. A cyclist counts a sidewalk without cycling as 30 m longer when it picks the side of a road.
+- **Not done.** Mode choice and the route are the walk's: a cycle path draws no trip from the car and
+  no longer way round. A cyclist standing still stays on the saddle.
+- **Save.** Bit 2 of a resident's saved `transit_mode` says it is cycling; older saves have none.
+
 ### One walking code path and the walking speed (`TRAFFIC-41`, `TRAFFIC-42`)
 
 **The clock.** Speeds are metres per real second at 1x, and one game minute is one real second
@@ -5269,14 +5287,25 @@ indexed the agents past their end, a panic in the snapshot).
   any size or pace is capped at 1x. Each is offset by a per-walker beat so walkers set off
   together do not step in time. Sizes change nothing in the simulation: lane spacing, speeds
   and queueing never read them (envelope and determinism records equal to the build before).
+- **Figures.** Four, one per `pedestrian_type`: a man in a jacket, a man in a hoodie, a woman in a
+  coat, a woman in a skirt (`tools/people/export_crowd.py`, about 900 points each, the people of
+  `tools/people` thinned). The men are 1.80 m tall and the women 1.67 m before the size above. A walk
+  cycle covers 1.5 m. The shader blends the two baked frames either side of the phase.
 - **Clothes and hair.** The instance custom data's `.y` carries a look in `[0, 1)` from the seed
-  (`.x` the walk phase, `.z` and `.w` spare; rows stay 16 floats). `pedestrian_walk.gdshader`
-  recolours the palette texels `agents.gd` names per model (`garment_slots`): top from 14
-  colours, trousers from 6 (the male model; the female model's top is a dress), hair from 6, each
-  picked by one digit of the look; skin and shoes keep the model's. The shader also blends the
-  two baked animation frames either side of the phase. The lit material keeps the cloud shadow
+  (`.x` is the walk phase; rows stay 16 floats). `pedestrian_walk.gdshader` recolours the palette
+  texels of `GARMENT_SLOTS`: top from 14 colours, trousers from 6, hair from 6, skin from 3 near
+  tones, each picked by one digit of the look. The lit material keeps the cloud shadow
   (`standard_light.gdshaderinc`).
-- **What it does not do.** Children are the adult model scaled down; elders are drawn as adults.
+- **Body.** `.z` is heavy above 0 and bent with age below, `.w` muscular
+  (`walker_gait::walker_build`, from the seed and the age group). The shader adds that much of the
+  figure's body shapes (`<figure>_shapes.exr`, a row each) to the pose. A third of the adults are
+  heavier than the plain figure, one in twelve shows some training, every elder is bent a little,
+  and children are plain.
+- **Gym.** Living by the gym `leisure:building.parks.leposyke` changes bodies: in full within 200 m of
+  it and fading to nothing at 700 m. In full, two adults in five train and harder than elsewhere, the
+  heavy are half as heavy and one in 150 is a giant. `snapshot/gyms.rs` keeps the gyms' places and
+  measures from the walker's home; nothing is saved and the simulation never reads it.
+- **What it does not do.** Children are the adult model scaled down.
   The palettes are shader constants, not pack data. On a crossing
   (a junction's foot connector) walkers coming the other way do not make room: a connector has
   no opposing lane, so only the walkers on the same connector are read.

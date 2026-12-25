@@ -4901,6 +4901,11 @@ largest channel at least 12 % above the smallest); it shines in the building's h
 be taken for a window, and an emission colour without a texture is not drawn in the game.
 `window_interior_test.gd` checks all but the last two on a model written as `.glb` and loaded as a pack's.
 
+**Painted shading.** A building material whose name ends in `_vcol` is multiplied by the model's vertex
+colours (`building_meshes.gd`), for age and shade that differ from panel to panel under one shared
+texture. Without the ending a colour layer in the `.glb` is ignored. `building_vertex_shading_test.gd`
+checks both.
+
 The word costs nothing measurable: in the measurement of `RENDER-117`, repeated, rooms took 0.2 ms at a
 house wall and 0.1 ms over the street of houses.
 

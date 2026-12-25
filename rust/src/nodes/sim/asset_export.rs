@@ -571,7 +571,7 @@ fn anchor_type_key(anchor_type: AnchorType) -> &'static str {
 
 fn site_surface_material_key(material: SiteSurfaceMaterial) -> &'static str {
     match material {
-        SiteSurfaceMaterial::Asphalt => "asphalt",
+        SiteSurfaceMaterial::Asphalt | SiteSurfaceMaterial::LotAsphalt => "asphalt",
         SiteSurfaceMaterial::Concrete => "concrete",
     }
 }

@@ -2212,6 +2212,7 @@ reopening requires a current reproduction, not an assumption that the old geomet
 - `TOOLS-33` building sidecar version 4 and [`buildings.md`](buildings.md) (2026-11-23, branch `buildings-doc`, for review): the draft command reads building sidecars of version 1 and version 4, whose doors state `floor_y_m` (the walking surface at the threshold) and `storey` (the storey the door opens to, or none); they are validated, kept in the ledger and shown in the report's door list, and nothing in the game uses them yet (`BUILD-02`). A version 4 model against a version 1 ledger copy is one information line, not stale. `buildings.md` now owns buildings as things: the model contract, the facts sidecar moved out of `asset_editor.md`, the ground rules between model and game, the lot conventions and the Kuopio reference catalogue.
 - `PERF-34` work per driving event (2026-11-24, branch `contract-checks`, for review): the economy contract's event counts are read per driving event (rows per buyer-site rebuild; trials, supplier searches and route quotes per staffing operation, trial and supplier search), and a count whose 10k city had no driving event is listed as not compared, failing only if neither workload compares it. `dev` failed the old rule on two zero-at-10k ratios and passes the new one; no scaling fault ([economy.md](economy.md#work-per-driving-event-perf-34)).
 - `PERF-32` job-search keys per search batch (2026-11-23, branch `perf-32`, for review): the economy contract's fiscal `job_search_keys` failure was no scaling fault. Its searchers search every hour, but a funded job is open in only one or two hours of the fiscal day, and the v12 fixture moved the 10k city from two such hours to one; per search, per batch and per key the work is flat or falls. The check compares keys per search batch (a job-queue slot that met an open job) at the same 1.2× household margin: 2.68× on the 2026-11-23 control that failed the old rule at 5.35×, 2.67× on `dev`. Runner change only; the baseline's event-count limits are listed as the same kind of ratio, unchanged ([economy.md](economy.md#job-search-keys-per-search-batch-perf-32)).
+- `ROAD-150` lets a walkway or sidewalk of at least 3.5 m be split between walking and cycling, and residents ride bicycles on them. [Roads](roads.md#walking-and-cycling-paths-road-150)
 - `ROAD-137` adds the Zebra tool to Roads. It places a walkable mid-road crossing and toggles existing crossings at the road surface. The cut snaps to nearby road knots; a removal leaves one road point at the cut, and undo restores the road exactly. [Roads](roads.md#zebra-tool-road-137)
 - `ROAD-136` gives walkways compact joints in the sidewalk paving and adjustable 1.5 to 5.0 m widths in the road builder and Road Properties. [Roads](roads.md#walkway-width-and-joints-road-136)
 - `ROAD-135` adds per-side sidewalk widths to the road builder and Road Properties, with format 133 persistence and 1.5 m defaults for older cities. [Roads](roads.md#per-side-sidewalk-widths-road-135)
@@ -3121,12 +3122,10 @@ reopening requires a current reproduction, not an assumption that the old geomet
   `home_building`, while freight and immigrant carriers recover to a connected border node with
   traffic-debug evidence preserved. See
   [`roads.md`](roads.md) and [`traffic.md`](traffic.md).
-- Pedestrian runtime characters now use Quaternius-derived VAT bakes for the shipped adult male
-  and adult female archetypes. The bake path selects the explicit walk action from the source
-  `.blend`, normalizes the rest mesh to `1.8 m`, preserves outfit color through vertex colors, and
-  keeps the renderer on the existing GPU VAT MultiMesh path instead of per-agent skeleton playback.
-  Walker MultiMeshes now use the same centralized dynamic shadow-caster policy as vehicles.
-  See [`asset_editor.md`](asset_editor.md).
+- The city's walkers are the project's own people (`tools/people`), thinned to about 900 points and
+  baked to a walk texture, with body shapes in a second one. The renderer stays on the GPU VAT
+  MultiMesh path instead of per-agent skeleton playback, and walkers follow the vehicles' dynamic
+  shadow-caster policy. See [`traffic.md`](traffic.md#walker-drawing-render-71).
 - Terrain/water streaming now smooths remaining activation spikes by keeping speculative prewarm
   local to the resident halo, deferring LOD/prewarm work when earlier render stages have already
   consumed the frame, skipping no-op baked/CDT terrain LOD mesh rebuilds, and running water mesh

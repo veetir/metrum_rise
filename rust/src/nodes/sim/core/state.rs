@@ -438,6 +438,8 @@ pub struct SimCore {
     pub(crate) vehicle_ground_generation: u64,
     /// Per-chunk posed-agent buffers the render snapshot reuses; render scratch, not state.
     pub(crate) snapshot_agent_scratch: super::snapshot::AgentPoseScratch,
+    /// Where the gyms are, for the bodies of the walkers living near one.
+    pub(crate) gyms: super::snapshot::Gyms,
     /// Route scratch of the slots' serial trip pricing and planning, installed as the frame
     /// thread's scratch while slots run, so it is prepared once (at load) rather than on each
     /// pool worker that first runs a slot (`SIM-02-K`); scratch, not state.
@@ -577,6 +579,7 @@ impl SimCore {
                 crate::nodes::sim::render::vehicle_ground::VEHICLE_GROUND_FULL_DETAIL_M,
             vehicle_ground_generation: 0,
             snapshot_agent_scratch: Default::default(),
+            gyms: Default::default(),
             slot_route_scratch: Default::default(),
             frame_end_slot: u64::MAX,
             vehicle_ground_support: vec![Default::default()],

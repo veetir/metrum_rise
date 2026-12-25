@@ -225,6 +225,39 @@ func _run() -> void:
 	await _undo("the parking lane")
 	_expect(int(simulation.get_edge_cross_section(edge).get("parking", -1)) == 0, "undo removes the parking lane")
 
+	# Cycling (`ROAD-150`): a 2 m sidewalk refuses it with the reason; a 3.5 m one takes it.
+	var cycling_left: CheckButton = window._cycling_checks[0]
+	_expect(cycling_left.is_visible_in_tree() and not cycling_left.button_pressed, "a road offers cycling per side")
+	cycling_left.button_pressed = true
+	_expect(window._warning_label.visible and window._warning_label.text == "Cycling needs a width of at least 3.5 m",
+		"a narrow sidewalk says why: %s" % window._warning_label.text)
+	_expect(not cycling_left.button_pressed, "the refused switch goes back")
+	window._sidewalk_steppers[0].changed.emit(3.5)
+	cycling_left.button_pressed = true
+	section = simulation.get_edge_cross_section(edge)
+	_expect(int(section.get("cycling", 0)) == 1 and cycling_left.button_pressed, "the left sidewalk has cycling: %s" % section)
+	_expect(window._layout_label.text.contains("cycling left"), "the layout names it: %s" % window._layout_label.text)
+	await _undo("cycling")
+	_expect(int(simulation.get_edge_cross_section(edge).get("cycling", -1)) == 0, "undo removes cycling")
+	await _undo("the sidewalk width")
+
+	# A walkway has it on one side at a time.
+	var path: int = simulation.get_hovered_edge(0.0, -80.0)
+	var paths: Array[int] = [path]
+	tool.selected_edges = paths
+	window.show_for_edges(paths)
+	window._footpath_stepper.changed.emit(4.0)
+	window._cycling_checks[1].button_pressed = true
+	_expect(int(simulation.get_edge_cross_section(path).get("cycling", 0)) == 2, "the walkway is split")
+	_expect(window._name_label.text == "Walking and cycling path", "and named: %s" % window._name_label.text)
+	cycling_left.button_pressed = true
+	_expect(int(simulation.get_edge_cross_section(path).get("cycling", 0)) == 1
+		and not window._cycling_checks[1].button_pressed, "the other side takes it over")
+	for step in ["the side", "the split", "the walkway width"]:
+		await _undo(step)
+	tool.selected_edges = selection
+	window.show_for_edges(selection)
+
 	# The speed limit's sign: two quick steps settle into one edit, undone at once.
 	window.show_for_edges(selection)
 	_expect(window._speed_row.visible and int(window._speed_picker.value) == 50, "the sign shows 50: %s" % window._speed_picker.value)

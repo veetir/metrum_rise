@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The shared body: joints, the shape under the clothes, the weights, and the two body shapes (heavy, old)."""
+"""The shared body: joints, the shape under the clothes, the weights, and the three body shapes (heavy, old, muscular)."""
 from field import *
 def unit(v): v = A(v, float); return v/np.linalg.norm(v)
 class Body:
@@ -28,7 +28,7 @@ class Body:
         t = np.where(below, L+(p-b)@v, (p-a)@u); o = np.where(below[:, None], b+((p-b)@v)[:, None]*v, a+((p-a)@u)[:, None]*u); return t, p-o
     def armness(s, q):
         t = (q-s.SH)@s.d1; off = (q-s.SH)@A([np.cos(s.arm), 0, np.sin(s.arm)]); far = sst(.05, .13, t); return sst(-.055, .075, t)*(1-far*(1-sst(-.082, -.050, off)))*sst(s.SH[0]*.62, s.SH[0]*.98, q[:, 0]+.35*np.maximum(t, 0))
-    # --- the two body shapes: smooth fields over space, so whatever lies outside stays outside
+    # --- the three body shapes: smooth fields over space, so whatever lies outside stays outside
     def heavy(s, P, legs=True):
         q = mir(P); sg = np.where(P[:, 0] < 0, -1., 1.); x, y, z = q.T; H = s.SH[2]/1.404; zz = z/H; g = lambda c, w: np.exp(-((zz-c)/w)**2)
         a = s.armness(q); f = s.female; hd = sst(1.48, 1.53, zz); D = np.zeros_like(q); tor = (1-a)*(1-hd)
@@ -70,6 +70,20 @@ class Body:
         h = (q-s.eye)/s.hs; X, Y, Z = h.T; face = sst(-.15, -.13, Z)*(1-a)
         D[:, 0] += s.hs*face*(-.0045*np.exp(-((Z+.045)/.020)**2)+.0040*np.exp(-((Z+.090)/.016)**2))*np.exp(-((Y+.045)/.035)**2)*np.tanh(X/.02)
         D[:, 2] -= s.hs*face*.0025*np.exp(-((X-.045)/.014)**2-((Z-.012)/.016)**2)*(Y < -.04)
+        D[:, 0] *= sg; return D
+    def muscular(s, P):
+        """Regular training; about twice the shift is a competing bodybuilder."""
+        q = mir(P); sg = np.where(P[:, 0] < 0, -1., 1.); x, y, z = q.T; H = s.SH[2]/1.404; zz = z/H; g = lambda c, w: np.exp(-((zz-c)/w)**2)
+        a = s.armness(q); hd = sst(1.47, 1.53, zz); tor = (1-a)*(1-hd)*sst(.62, .90, zz); front = sst(.05, -.09, y); D = np.zeros_like(q)
+        D[:, 0] += tor*(.030*g(1.31, .11)+.012*g(1.20, .08)-.004*g(1.04, .07))*H*np.tanh(x/.09)                              # the back's width; the waist stays
+        D[:, 1] -= tor*front*(.026*g(1.325, .075)*np.exp(-((x-.075*H)/(.075*H))**2)+.004*g(1.30, .09))*H                     # the chest, two halves
+        D[:, 1] += tor*(1-front)*(.024*g(1.33, .11)+.016*g(.91, .07))*H
+        D[:, 2] += (1-hd)*(1-a*.6)*.018*g(1.455, .045)*np.exp(-((x-.085*H)/(.055*H))**2)*sst(-.09, .0, y)*H                  # from the neck to the shoulders
+        rr = np.hypot(x, y-.012)+1e-6; ne = sst(1.43, 1.49, zz)*(1-sst(-.13, -.10, (z-s.eye[2])/s.hs)); D[:, 0] += ne*.012*x/rr; D[:, 1] += ne*.010*(y-.012)/rr
+        t, o = s.along(q, s.armline()); r = np.linalg.norm(o, axis=1)+1e-6; th = np.interp(t/s.la, [-.25, .05, .28, .55, .92, 1.22, 1.7, 1.95], [.012, .024, .016, .021, .008, .014, .003, .0])*H
+        D += a[:, None]*(A([.034*H, 0, 0])+o/r[:, None]*np.minimum(th, r)[:, None])                                         # carried away from the wider back
+        t, o = s.along(q, [s.HIP, s.KN, s.AN]); r = np.linalg.norm(o, axis=1)+1e-6; Lh = np.linalg.norm(s.KN-s.HIP); dn = o/r[:, None]*(np.interp(t/Lh, [-.2, .15, .5, .92, 1.32, 1.8, 2.1], [.012, .018, .020, .005, .012, .002, 0])*H)[:, None]
+        dn[:, 0] = np.where(dn[:, 0] < 0, dn[:, 0]*.35, dn[:, 0]); D += dn*((1-a)*(1-sst(.80, .96, zz)))[:, None]
         D[:, 0] *= sg; return D
 BONES = ["hips", "spine", "chest", "neck", "head", "clav.L", "arm.L", "fore.L", "hand.L", "fing.L", "clav.R", "arm.R", "fore.R", "hand.R", "fing.R", "thigh.L", "shin.L", "foot.L", "thigh.R", "shin.R", "foot.R"]
 BI = {b: i for i, b in enumerate(BONES)}

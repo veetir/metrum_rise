@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Bakes the crowd's figures (crowd.py) in the layout the walkers' shader reads (docs/traffic.md
+"Walker drawing"): a rest mesh standing, the walk as a texture of offsets, the palette, and
+`<name>_shapes.exr`, the offsets of the three body shapes, a row each: heavy, old, muscular. The ride,
+`<name>_vat_ride.exr`, is one turn of the cranks from the right pedal up, on the places of
+tools/bicycles.py RIDER, with `<name>_ride_shapes.exr` for the seated body.
+
+    blender -b --factory-startup -P tools/people/export_crowd.py -- godot/assets/models/people/crowd
+"""
+import sys, os; HERE = os.path.dirname(os.path.abspath(__file__)); sys.path[:0] = [HERE, os.path.dirname(HERE)]
+import bpy, json; import numpy as np; import crowd; from people import SI; from pose import *; from clips import gait, leg; from bicycles import RIDER
+OUT = sys.argv[sys.argv.index("--")+1]; os.makedirs(OUT, exist_ok=True); FRAMES = 30
+# sRGB: what the game does not recolour keeps these; the top, trousers and hair are each walker's own
+PALETTE = dict(skin=(.86, .69, .60), top=(.36, .42, .52), layer=(.82, .82, .80), trousers=(.24, .28, .36), shoes=(.17, .16, .16), sole=(.72, .71, .68), hair=(.36, .27, .19), white=(.86, .85, .83), iris=(.34, .42, .48), pupil=(.06, .06, .06), band=(.8, .8, .8), trim=(.15, .15, .16))
+def write(path, clip):
+    """Offsets, a row a frame, the first on top."""
+    high, wide, _ = clip.shape; image = bpy.data.images.new("clip", wide, high, float_buffer=True, is_data=True); image.colorspace_settings.name = "Non-Color"
+    px = np.ones((high, wide, 4), "f4"); px[..., :3] = clip[::-1]; image.pixels = px.ravel(); image.filepath_raw = path; image.file_format = "OPEN_EXR"; image.save()
+def between(a, c):
+    """The shortest turn that takes direction a to c."""
+    a, c = unit(a), unit(c); v = np.cross(a, c); K = A([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]]); return np.eye(3)+K+K@K/(1+a@c)
+def ride(b, n):
+    """Seated, a foot on each pedal and the hands on the grips; in the body's own metres, forward -y."""
+    k = 1/b.size; at = lambda side, y, z: A([side, -z, y])*k; mid = b.HIP*A([0, 1, 1]); base = joints(b)["hips"]; out = []; short = [0, 0]
+    seat = at(0, RIDER["saddle"][0]+.085, RIDER["saddle"][1]); ball = A([0, -.115*b.size_shoe, -b.AN[2]])
+    for i in range(n):
+        a = 2*np.pi*i/(n-1); Rh = rot(Z, 1.4*np.sin(a))@rot(X, 9); hips = seat+Rh@(base-mid); R = {"hips": Rh, "spine": rot(X, 5), "chest": rot(X, 6), "neck": rot(X, -9), "head": rot(X, -9)}
+        for sd, s, up in ((-1, ".R", 1), (1, ".L", -1)):
+            c, r = RIDER["crank"], RIDER["crank_length"]; pitch = -9+6*up*np.sin(a)-6*(1-up*np.cos(a))/2; pedal = at(sd*RIDER["pedal_side"], c[0]+up*r*np.cos(a)+.012, c[1]+up*r*np.sin(a))
+            h = hips+Rh@(b.HIP*A([sd, 1, 1])-base); ankle = pedal-rot(X, -pitch)@ball; T, Q, F = leg(b, Rh, h, ankle, pitch, sd); R["thigh"+s], R["shin"+s], R["foot"+s] = Rh.T@T, T.T@Q, Q.T@F
+            m = A([sd, 1, 1]); short[0] = max(short[0], np.linalg.norm(ankle-h)-np.linalg.norm(b.KN-b.HIP)-np.linalg.norm(b.AN-b.KN))
+            M = matrices(b, R, hips-base); G = M["chest"][0]; sh = G@(b.SH*m)+M["chest"][1]; u, v = (b.EL-b.SH)*m, (b.WR-b.EL)*m; l1, l2 = np.linalg.norm(u), np.linalg.norm(v)
+            wrist = at(sd*RIDER["grip_side"], RIDER["grip"][0]+.035, RIDER["grip"][1]-.075); d = wrist-sh; D = np.linalg.norm(d); short[1] = max(short[1], D-l1-l2); D = min(D, (l1+l2)*.998); d = unit(d)
+            al = np.arccos(np.clip((l1*l1+D*D-l2*l2)/(2*l1*D), -1, 1)); w = A([sd*.55, .35, -1.]); w = unit(w-d*(w@d)); e = l1*(d*np.cos(al)+w*np.sin(al)); U, L = between(u, e), between(v, d*D-e); R["arm"+s], R["fore"+s] = G.T@U, U.T@L
+        out.append((R, hips-base))
+    print("RIDE short of the pedals by %.0f mm, of the grips by %.0f mm" % tuple(1000*b.size*max(q, 0) for q in short)); return out
+flip = lambda P: np.stack([P[:, 0], P[:, 2], -P[:, 1]], 1).astype("f4")
+for who, outfit, hair, stride in crowd.WHO:
+    name = f"{who}_{outfit}"; bpy.ops.wm.read_factory_settings(use_empty=True); b, P, F, S, C, W = crowd.figure(who, outfit, hair); z = b.size; R, mv = poses(b)["stand"]
+    at = lambda Q, R, mv: skin(b, Q, W, R, mv)*z
+    rest = at(P, R, mv); n = len(P); me = bpy.data.meshes.new(name); me.from_pydata([tuple(map(float, v)) for v in rest], [], F); me.polygons.foreach_set("use_smooth", [True]*len(F))
+    u0, u1 = me.uv_layers.new(name="UVMap"), me.uv_layers.new(name="UVMap_VertexID"); c = me.color_attributes.new("tint", "FLOAT_COLOR", "POINT"); t = np.ones((n, 4)); t[:, :3] = np.clip(C, 0, 1); c.data.foreach_set("color", t.ravel()); me.color_attributes.active_color = c; me.color_attributes.render_color_index = 0
+    for f, s in zip(me.polygons, S):
+        for l, v in zip(f.loop_indices, f.vertices): u0.data[l].uv = ((s+.5)/16, .5); u1.data[l].uv = ((v+.5)/n, .5)
+    me.materials.append(bpy.data.materials.new("cloth")); ob = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(ob); ob.select_set(True)
+    bpy.ops.export_scene.gltf(filepath=f"{OUT}/{name}_walk_rest.gltf", export_format="GLTF_SEPARATE", export_yup=True, use_selection=True, export_animations=False, export_vertex_color="ACTIVE", export_all_vertex_colors=False)
+    # the walk begins as the left foot lands, one row more than the cycle so that the last is the first again
+    G = gait(b, "walk", stride/z, FRAMES-1); G.append(G[0]); write(f"{OUT}/{name}_vat_walk.exr", np.stack([flip(at(P, r, m)-rest) for r, m in G]))
+    write(f"{OUT}/{name}_shapes.exr", np.stack([flip(at(P+d, R, mv)-rest) for d in (b.heavy(P), b.old(P), b.muscular(P))]))
+    G = ride(b, FRAMES); write(f"{OUT}/{name}_vat_ride.exr", np.stack([flip(at(P, r, m)-rest) for r, m in G]))
+    write(f"{OUT}/{name}_ride_shapes.exr", np.stack([np.mean([flip(at(P+d, r, m)-at(P, r, m)) for r, m in G[:-1:4]], 0) for d in (b.heavy(P), b.old(P), b.muscular(P))]))
+    im = bpy.data.images.new("palette", 16, 1, alpha=True); px = np.ones((16, 4), "f4")
+    for k, i in SI.items(): px[i, :3] = PALETTE[k]
+    im.pixels = px.ravel(); im.filepath_raw = f"{OUT}/{name}_palette.png"; im.file_format = "PNG"; im.save()
+    g = json.load(open(f"{OUT}/{name}_walk_rest.gltf")); print("CROWD", name, "points", n, "drawn points", g["accessors"][0]["count"], "triangles", len(F), "tall", rest[:, 2].max().round(3), "lowest", rest[:, 2].min().round(3), list(g["meshes"][0]["primitives"][0]["attributes"]))

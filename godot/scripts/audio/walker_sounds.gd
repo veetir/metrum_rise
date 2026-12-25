@@ -14,6 +14,8 @@
 extends Node
 
 const POOL_SIZE := 10
+## Walker buckets on foot, one per figure (agents.gd `walker_mmis`).
+const FIGURE_COUNT := 4
 const UPDATE_INTERVAL_S := 1.0 / 30.0
 const ROW := 17
 const PHASE_AT := 12
@@ -57,8 +59,13 @@ func update(simulation_node: Object, walker_buffers: Dictionary) -> void:
 		_followed.clear()
 		return
 	var eye: Vector3 = _sound.listener_position()
+	# Only those on foot: cyclists take no steps (their buckets come after the figures').
+	var on_foot := {}
+	for bucket: int in walker_buffers:
+		if bucket < FIGURE_COUNT:
+			on_foot[bucket] = walker_buffers[bucket]
 	var rows: PackedFloat32Array = simulation_node.nearest_agent_rows(
-		walker_buffers, eye, SILENT_FROM_M.y, POOL_SIZE)
+		on_foot, eye, SILENT_FROM_M.y, POOL_SIZE)
 	for at in steps(rows):
 		_play_near(STEP_EVENT, at, eye, height)
 	_voice_in_s -= step

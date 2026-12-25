@@ -24,6 +24,8 @@ extends SceneTree
 const TIMEOUT_MS := 60000
 const LIBRARY := "user://road_types.json"
 const SW := {"kind": "sidewalk", "width_m": 1.5}
+# A stored type states the cycling half too (`ROAD-150`).
+const STORED_SW := {"kind": "sidewalk", "width_m": 1.5, "cycling": false}
 const BACK := {"kind": "car_lane", "forward": false}
 const AHEAD := {"kind": "car_lane", "forward": true}
 const SH := {"kind": "shoulder"}
@@ -260,6 +262,16 @@ func _run() -> void:
 	_expect(_builder.parts[0].width_m == 3.0 and _builder.parts[-1].width_m == 1.5,
 		"only the left sidewalk grew")
 	_expect(_widths_are(7.0, 11.5), "the strip measures 7 + 3 + 1.5 m")
+	# Cycling (`ROAD-150`): 3 m is too narrow and the status line says so; 3.5 m takes it.
+	var cycling: CheckButton = _builder.part_popup.cycling_check
+	_expect(cycling.visible and not cycling.button_pressed, "the sidewalk offers cycling")
+	cycling.button_pressed = true
+	_expect(_builder.create_button.disabled and _builder.status_label.text == "Cycling needs a width of at least 3.5 m",
+		"a narrow sidewalk refuses cycling: %s" % _builder.status_label.text)
+	sidewalk._plus.pressed.emit()
+	_expect(bool(_builder.check.is_valid) and int(_builder.check.get("cycling", 0)) == 1, "3.5 m takes cycling on the left")
+	cycling.button_pressed = false
+	sidewalk._minus.pressed.emit()
 	var width_type: Dictionary = _simulation.create_road_type(
 		"Sidewalk Width Test", _builder.rust_parts(), 50, true, true, {})
 	var width_id := String(width_type.get("id", ""))
@@ -511,7 +523,7 @@ func _run() -> void:
 	var copy_name: String = _builder.name_edit.text
 	_expect(copy_name != "Builder Test Avenue" and not _builder.create_button.disabled, "the copy has a free name: %s" % copy_name)
 	list.pick("builtin:road_4l")
-	_expect(_builder.parts == [{"kind": "sidewalk", "width_m": 3.0}, BACK, BACK, AHEAD, AHEAD, {"kind": "sidewalk", "width_m": 3.0}] and _builder.editing_id.is_empty() and list.delete_button.disabled,
+	_expect(_builder.parts == [{"kind": "sidewalk", "width_m": 3.0, "cycling": false}, BACK, BACK, AHEAD, AHEAD, {"kind": "sidewalk", "width_m": 3.0, "cycling": false}] and _builder.editing_id.is_empty() and list.delete_button.disabled,
 		"a built-in starts a new type and cannot be deleted")
 	list.pick("builtin:walkway")
 	_expect(not list.duplicate_button.disabled and _widths_are(2.0, 2.0), "the walkway starts at 2 m")
@@ -681,7 +693,7 @@ func _run() -> void:
 	_builder.create_button.pressed.emit()
 	await process_frame
 	var right_type := _type_named("1+1 R")
-	_expect(bool(right_type.get("usable", false)) and int(right_type.get("sidewalks", -1)) == 2 and right_type.get("parts", []) == [BACK, AHEAD, SW],
+	_expect(bool(right_type.get("usable", false)) and int(right_type.get("sidewalks", -1)) == 2 and right_type.get("parts", []) == [BACK, AHEAD, STORED_SW],
 		"the right-only type: %s" % right_type)
 	await _open()
 	_set_sidewalk(false, false)
@@ -690,7 +702,7 @@ func _run() -> void:
 	await process_frame
 	var left_type := _type_named("1+1 L")
 	var left_id := String(left_type.get("id", ""))
-	_expect(bool(left_type.get("usable", false)) and int(left_type.get("sidewalks", -1)) == 1 and left_type.get("parts", []) == [SW, BACK, AHEAD],
+	_expect(bool(left_type.get("usable", false)) and int(left_type.get("sidewalks", -1)) == 1 and left_type.get("parts", []) == [STORED_SW, BACK, AHEAD],
 		"the left-only type is usable: %s" % left_type)
 	_expect(_ui.road_type_menu.custom_ids.has(left_id) and _tool.intent().road_type_id == left_id and _tool.intent().sidewalks == 1,
 		"the Roads row lists it and the tool draws it: %s" % _tool.intent().sidewalks)
@@ -702,7 +714,7 @@ func _run() -> void:
 		"the drawn road reads back as left: %s" % left_section)
 	await _open()
 	list.pick(left_id)
-	_expect(_builder.parts == [SW, BACK, AHEAD, SH] and _builder.has_sidewalk(true) and not _builder.has_sidewalk(false),
+	_expect(_builder.parts == [STORED_SW, BACK, AHEAD, SH] and _builder.has_sidewalk(true) and not _builder.has_sidewalk(false),
 		"an edited left-only type loads its side: %s" % [_builder.parts])
 	_set_sidewalk(false, true)
 	_builder.create_button.pressed.emit()

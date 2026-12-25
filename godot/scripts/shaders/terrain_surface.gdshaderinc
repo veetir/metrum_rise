@@ -28,6 +28,7 @@ uniform sampler2D terrain_grain_albedo : source_color, filter_linear_mipmap_anis
 uniform sampler2D site_asphalt_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D site_asphalt_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D site_asphalt_roughness_tex : hint_roughness_r, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D site_lot_grain_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D site_concrete_albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D site_concrete_normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D site_concrete_roughness_tex : hint_roughness_r, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -628,6 +629,7 @@ vec3 cliff_masks(vec2 uv) {
 
 #include "res://scripts/shaders/ground_paving.gdshaderinc"
 #ifdef TERRAIN_GRADED
+#include "res://scripts/shaders/lot_asphalt.gdshaderinc"
 #include "res://scripts/shaders/street_sweep.gdshaderinc"
 #endif
 
@@ -937,11 +939,12 @@ void fragment() {
 	// The material class paints the site paving, with the yards' texture and lighting. The base
 	// variant (PlaneMesh patches and base cells) has no material class and draws no paving.
 	bool asphalt = cell_mask_here.class_id == 1;
+	bool lot = cell_mask_here.class_id == 3;
 	float paving_class = float(cell_mask_here.class_id > 0 && terrain_visual_debug_mode == 0
 		&& terrain_grass_visual_debug_mode == 0);
 	// A quad on a material edge (grass, asphalt, concrete) runs the grass block and both paving
 	// reads in all four lanes (quad_mixed, above); each lane then keeps its own material.
-	bool material_edge = quad_mixed(paving_class * (asphalt ? 1.0 : 2.0)) > 0.0;
+	bool material_edge = quad_mixed(paving_class * float(cell_mask_here.class_id)) > 0.0;
 #else
 	// Base cells name their lattice code (PlaneMesh patches -1) and no slot.
 	vec4 graded_debug = vec4(0.0, 1e30, float(var_cell.y), -1.0);
@@ -1539,14 +1542,20 @@ void fragment() {
 			site_asphalt_albedo_floor, site_asphalt_floor_influence
 		);
 	}
-	if ((paved_surface > 0.5 && !asphalt) || material_edge) {
+	if ((paved_surface > 0.5 && lot) || material_edge) {
+		PavingSample worn = sample_lot_asphalt(site_lot_grain_tex, var_world_pos.xz);
+		if (lot) {
+			paving = worn;
+		}
+	}
+	if ((paved_surface > 0.5 && !asphalt && !lot) || material_edge) {
 		PavingSample concrete = sample_paving(
 			site_concrete_albedo_tex, site_concrete_normal_tex, site_concrete_roughness_tex,
 			var_world_pos.xz, site_concrete_uv_scale, site_concrete_macro_uv_scale,
 			site_concrete_macro_influence, site_concrete_brightness,
 			site_concrete_albedo_floor, site_concrete_floor_influence
 		);
-		if (!asphalt) {
+		if (!asphalt && !lot) {
 			paving = concrete;
 		}
 	}

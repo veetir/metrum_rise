@@ -228,8 +228,8 @@ impl SimCore {
             .map(|(i, surface)| {
                 parts.as_ref().and_then(|p| p.surfaces.get(i)).map_or(
                     match surface.material {
-                        crate::assets::SiteSurfaceMaterial::Asphalt => SiteSurfaceEdge::Kerb,
                         crate::assets::SiteSurfaceMaterial::Concrete => SiteSurfaceEdge::Flush,
+                        _ => SiteSurfaceEdge::Kerb,
                     },
                     |authored| authored.edge_kind(),
                 )

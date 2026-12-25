@@ -8,9 +8,11 @@ use std::sync::Arc;
 mod agents;
 mod clear_poles;
 mod frame_queries;
+mod gyms;
 
 pub(crate) use agents::AgentPoseScratch;
 pub(crate) use frame_queries::{FrameQueries, FrameQueriesPublisher, SurfaceView};
+pub(crate) use gyms::Gyms;
 
 use super::state::{PendingDemandSpawnAction, SimCore};
 use crate::nodes::sim::render::mist::MistSlot;

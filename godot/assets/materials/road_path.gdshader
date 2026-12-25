@@ -17,6 +17,7 @@ varying float cloud_sun;
 #include "res://scripts/shaders/road_surface_finnish.gdshaderinc"
 #include "res://scripts/shaders/path_surface_finnish.gdshaderinc"
 #include "res://scripts/shaders/street_sweep.gdshaderinc"
+#include "res://scripts/shaders/cycle_path.gdshaderinc"
 
 // After the includes: their function parameters may not shadow a uniform.
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -30,6 +31,7 @@ uniform float brightness = 1.0;
 uniform vec3 albedo_floor = vec3(0.0);
 uniform float floor_influence = 0.0;
 uniform sampler2D detail_texture : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D grain_texture : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float wetness : hint_range(0.0, 1.0) = 0.0;
 
 void vertex() {
@@ -48,7 +50,12 @@ void fragment() {
 	vec2 road_m = road_space ? UV : world_pos.xz;
 	float half_width_m = road_space ? max(round(path.r) * 0.1, 0.5) : 1.0e4;
 	float age = clamp((path.a - 128.0) / 127.0, 0.0, 1.0);
-	float kind = round(path.b);
+	// Blue from 128 marks a path split between walking and cycling (`split_color`), always paved.
+	bool split = path.b > 127.5;
+	float kind = split ? 0.0 : round(path.b);
+	float across_px = fwidth(UV.y);
+	vec2 ground_dx = dFdx(world_pos.xz);
+	vec2 ground_dy = dFdy(world_pos.xz);
 
 	// Both looks are evaluated in uniform control flow: the path functions take derivatives.
 	vec3 path_albedo;
@@ -73,6 +80,11 @@ void fragment() {
 		albedo_tex, normal_tex, roughness_tex, world_pos.xz,
 		uv_scale, macro_uv_scale, macro_influence, brightness, albedo_floor, floor_influence
 	);
+	if (split) {
+		cycle_path_paint(UV, (round(path.b) - 128.0) * 0.1, across_px,
+			fp_noise(world_pos.xz * 5.0),
+			cycle_asphalt(grain_texture, world_pos.xz, ground_dx, ground_dy), paving);
+	}
 	sweep_paving(world_pos.xz, 0.30, paving.albedo, paving.roughness);
 	vec3 paving_t = paving_tangent(NORMAL, VIEW_MATRIX);
 

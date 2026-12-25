@@ -195,6 +195,7 @@ static func road_sidewalk_material() -> ShaderMaterial:
 		_road_sidewalk_material = _new_sidewalk_asphalt(ROAD_PATH_SHADER)
 		_road_sidewalk_material.resource_name = "road_sidewalk_asphalt_04"
 		_road_sidewalk_material.set_shader_parameter("detail_texture", load_texture(ROAD_AGGREGATE_DETAIL))
+		_road_sidewalk_material.set_shader_parameter("grain_texture", load_texture(ROAD_ASPHALT_GRAIN))
 	return _road_sidewalk_material
 
 static func road_sidewalk_face_material() -> ShaderMaterial:
@@ -342,6 +343,7 @@ static func _new_sidewalk_asphalt(shader_path: String) -> ShaderMaterial:
 
 ## Bind the same paving textures and tone to the terrain's tagged frontage faces.
 static func apply_terrain_paving_parameters(material: ShaderMaterial) -> void:
+	material.set_shader_parameter("site_lot_grain_tex", load_texture(ROAD_ASPHALT_GRAIN))
 	for kind: String in [MATERIAL_ASPHALT, MATERIAL_CONCRETE]:
 		var paving := site_surface_material(kind)
 		for parameter: String in ["albedo_tex", "normal_tex", "roughness_tex", "uv_scale", "macro_uv_scale", "macro_influence", "brightness", "albedo_floor", "floor_influence"]:

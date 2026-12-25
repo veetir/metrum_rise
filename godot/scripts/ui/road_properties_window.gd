@@ -51,6 +51,7 @@ const MIN_SIZE := Vector2i(428, 140)
 ## Parking code bits of the left and right kerb, as Rust's `parking` reports them.
 const PARKING_LEFT := 1
 const PARKING_RIGHT := 2
+const SPLIT_PATH := "Walking and cycling path"
 
 var _simulation_node: Node
 var _select_tool: Node
@@ -80,6 +81,8 @@ var _sidewalk_row: HBoxContainer
 var _sidewalk_steppers: Array[RoadWidthStepper] = []
 var _footpath_row: HBoxContainer
 var _footpath_stepper: RoadWidthStepper
+var _cycling_row: HBoxContainer
+var _cycling_checks: Array[CheckButton] = []
 var _pending_width_edit: Array = []
 var _speed_row: HBoxContainer
 var _speed_picker: SpeedSignPicker
@@ -212,6 +215,29 @@ func _build_window() -> void:
 	_footpath_stepper = RoadWidthStepper.new()
 	_footpath_stepper.changed.connect(_on_width_changed.bind("footpath_width_m"))
 	_footpath_row.add_child(_footpath_stepper)
+
+	# The cycling half (`ROAD-150`): of each sidewalk, or the side of a walkway it is on.
+	_cycling_row = HBoxContainer.new()
+	_cycling_row.add_theme_constant_override("separation", 8)
+	root_vbox.add_child(_cycling_row)
+	var cycling_label := Label.new()
+	cycling_label.text = "Cycling"
+	cycling_label.tooltip_text = "Left and right looking along the direction the road was drawn."
+	cycling_label.mouse_filter = Control.MOUSE_FILTER_PASS
+	cycling_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cycling_label.add_theme_color_override("font_color", UIStyle.TEXT_DIM)
+	UIStyle.set_font_size(cycling_label, 13)
+	_cycling_row.add_child(cycling_label)
+	for side: int in range(2):
+		var check := CheckButton.new()
+		check.focus_mode = Control.FOCUS_NONE
+		check.text = "Left" if side == 0 else "Right"
+		UIStyle.set_font_size(check, 13)
+		check.toggled.connect(_on_cycling_toggled.bind(1 << side))
+		check.mouse_entered.connect(_light_side.bind(1 << side))
+		check.mouse_exited.connect(_light_side.bind(0))
+		_cycling_row.add_child(check)
+		_cycling_checks.append(check)
 
 	# The speed limit as its sign; turning it changes only the speed, in place.
 	_speed_row = HBoxContainer.new()
@@ -448,7 +474,8 @@ func _refresh_type() -> void:
 		_type_picker.select(0)
 	_mark_type_tiles()
 	var current_type := _picked_type()
-	_name_label.text = String(current_type.get("name", CUSTOM_LAYOUT))
+	var split := first.has("footpath_width_m") and int(first.get("cycling", 0)) > 0
+	_name_label.text = String(current_type.get("name", SPLIT_PATH if split else CUSTOM_LAYOUT))
 	HudIcons.set_road(_current_tile, current_type)
 	# The speed is the sign row's.
 	_layout_label.text = RoadTypeMenu.describe(first, false, false)
@@ -473,9 +500,14 @@ func _refresh_parking() -> void:
 func _refresh_widths() -> void:
 	_sidewalk_row.hide()
 	_footpath_row.hide()
+	_cycling_row.hide()
 	if _selected_edges.size() != 1:
 		return
 	var section: Dictionary = _simulation_node.get_edge_cross_section(_selected_edges[0])
+	var cycling := int(section.get("cycling", 0))
+	for side in range(2):
+		_cycling_checks[side].set_pressed_no_signal((cycling & (1 << side)) != 0)
+	_cycling_row.visible = section.has("footpath_width_m") or int(section.get("sidewalks", 0)) != 0
 	if section.has("footpath_width_m"):
 		_footpath_stepper.set_width_no_signal(float(section["footpath_width_m"]))
 		_footpath_row.show()
@@ -493,10 +525,24 @@ func _on_width_changed(width_m: float, field: String) -> void:
 		return
 	var section: Dictionary = _simulation_node.get_edge_cross_section(_selected_edges[0])
 	section[field] = width_m
+	_edit_section(section, "The width could not change")
+
+# A walkway has cycling on one side at most: turning one side on turns the other off.
+func _on_cycling_toggled(on: bool, side_bit: int) -> void:
+	if _selected_edges.size() != 1 or _select_tool == null:
+		return
+	var section: Dictionary = _simulation_node.get_edge_cross_section(_selected_edges[0])
+	var others := 0 if section.has("footpath_width_m") else int(section.get("cycling", 0)) & ~side_bit
+	section["cycling"] = others | (side_bit if on else 0)
+	_edit_section(section, "Cycling could not change")
+
+# Asks Rust's verdict on the selected road as `section` and applies it, or says why not.
+func _edit_section(section: Dictionary, refusal: String) -> void:
 	var args := _type_arguments(section)
 	var verdict: Dictionary = _select_tool.callv("preview_selected_edge_cross_section", args)
 	if not bool(verdict.get("is_valid", false)):
-		_warning_label.text = RoadReasonText.text(verdict, "The width could not change")
+		_refresh_widths()
+		_warning_label.text = RoadReasonText.text(verdict, refusal)
 		_warning_label.show()
 		return
 	_pending_width_edit = args
@@ -509,6 +555,7 @@ func _cancel_width_edit() -> void:
 	_pending_width_edit.clear()
 	_verdict = {}
 	_select_tool.show_demolition({})
+	_refresh_widths()
 
 # The first selected car road's limit on the sign; hidden when only walkways are selected.
 func _refresh_speed() -> void:
@@ -607,7 +654,7 @@ func _apply() -> void:
 		_pending_width_edit.clear()
 		_refresh()
 		if refused > 0:
-			_warning_label.text = "The width could not change"
+			_warning_label.text = "The road could not change"
 			_warning_label.show()
 		return
 	var type := _picked_type()
