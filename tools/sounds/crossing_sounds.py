@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Synthesizes what an axle hits on the road and the helicopter's gong.
+"""Synthesizes what an axle hits on the road.
 
     python3 tools/sounds/crossing_sounds.py godot/assets/sounds/world/drive
 
@@ -53,15 +53,6 @@ def paint(v):
     return _edges(x, t, 0.005)
 
 
-def gong():
-    """One struck tone, soft at the start and gone in a second."""
-    n = int(1.3 * SR)
-    t = np.arange(n) / SR
-    x = sum(level * np.sin(2 * np.pi * 420 * k * t) * np.exp(-t / life)
-            for k, level, life in ((1, 1, 0.34), (2.0, 0.22, 0.16), (2.76, 0.10, 0.09)))
-    return _edges(x, t, 0.006)
-
-
 def _edges(x, t, rise):
     return x * (1 - np.exp(-t / rise)) * np.clip((t[-1] - t) / 0.03, 0, 1)
 
@@ -72,7 +63,6 @@ def main(out):
         write(out, "kerb_soft", kerb(v, False), {**once, "volume_db": -6.0}, peak=0.75, name=f"kerb_soft_{v}")
         write(out, "kerb_firm", kerb(v, True), {**once, "volume_db": -6.0}, peak=0.75, name=f"kerb_firm_{v}")
         write(out, "paint", paint(v), {**once, "volume_db": -19.0}, peak=0.6, name=f"paint_{v}")
-    write(out, "heli_gong", gong(), {"max_voices": 1, "volume_db": -14.0}, peak=0.6)
 
 
 if __name__ == "__main__":

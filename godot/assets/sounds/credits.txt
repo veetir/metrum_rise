@@ -48,7 +48,6 @@ world.drive.fence
 world.drive.forest
 world.drive.grass
 world.drive.hedge
-world.drive.heli_gong
 world.drive.heli_rotor
 world.drive.heli_slap
 world.drive.heli_turbine

@@ -59,17 +59,12 @@ def slap(seed):
 
 
 def turbine(seed):
-    """Two small engines behind their cowls: a dull rush with a soft, slightly unsteady tone in it."""
+    """Two small engines behind their cowls: a dull rush without a tone, which would beat all the flight."""
     n = int(SR * SECONDS)
     f = freqs(n)
-    t = np.arange(n) / SR
     rng = np.random.default_rng(seed)
     rush = circle(noise(rng, n), high(f, 220) * low(f, 1100, 2) * peak_at(f, 640, 1.5, 1.8))
-    tone = np.zeros(n)
-    for hz, size in ((412.0, 1.0), (415.0, 0.8), (824.5, 0.25)):    # Whole turns in the loop.
-        sway = np.cumsum(slow(rng, n, 2.0)) / SR
-        tone += size * np.sin(2 * np.pi * hz * t + 1.2 * (sway - np.linspace(0, sway[-1], n)))
-    return rush / rush.std() + 0.38 * tone / tone.std()
+    return rush / rush.std()
 
 
 if __name__ == "__main__":

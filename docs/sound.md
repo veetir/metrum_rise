@@ -64,7 +64,7 @@ godot/assets/sounds` its fence, meadow and forest floor, `tools/sounds/hover_sou
 godot/assets/sounds` the hover sounds, and `tools/sounds/taxi_sounds.py
 godot/assets/sounds/world/taxi` the taxi's. `tools/sounds/horn_sounds.py
 godot/assets/sounds/world/drive` renders the horns and the siren, `sweeper_sounds.py` the street sweeper's,
-`crossing_sounds.py` the kerbs, the paint and the gong, and `police_sounds.py
+`crossing_sounds.py` the kerbs and the paint, and `police_sounds.py
 godot/assets/sounds/world/police_shout` the officer's shouts. A new event needs a line in
 `credits.txt`. `tools/sounds/drive_preview.py` mixes a short drive without the
 game.
@@ -185,9 +185,8 @@ It plays through the same loops, buses and echo (`fly` in `drive_sounds.gd`): `h
 the blades, `heli_slap` the harder beat in a climb or a bend, `heli_turbine` the engines. Pitch and
 level follow the rotor, so it starts and runs down by ear too, and it fades with the camera's
 distance when the player walks away. Walls answer less the higher it flies, not at all from 60 m.
-`tools/sounds/helicopter_sounds.py` computes the three. `heli_gong` is the cockpit's warning, a gong
-as in the light Airbus helicopters: banked over 41 degrees, or sinking over 10 m/s below 35 m, and
-at most every 8 s.
+`tools/sounds/helicopter_sounds.py` computes the three. The engines have no tone of their own and
+the cockpit gives no warnings: either is heard all the flight.
 
 ## Settings
 

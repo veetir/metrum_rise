@@ -75,12 +75,6 @@ const BLOW_FROM := 0.4
 const CRASH_MPS := 6.0
 # Faster than this a kerb reaches the suspension too.
 const FIRM_KERB_MPS := 8.0
-# The helicopter's gong: banked or sinking this hard for so long, and quiet for a while after.
-const WILD_BANK := 0.72
-const WILD_SINK_MPS := 10.0
-const WILD_SINK_BELOW_M := 35.0
-const WILD_S := 0.5
-const GONG_REST_S := 8.0
 # A fence is heard again only after the car has been off it this long.
 const FENCE_REST_S := 0.5
 
@@ -111,8 +105,6 @@ var _boost := 0.0
 var _held_boost := 0.0
 var _scrape := 0.0
 var _fence_rest := 0.0
-var _wild_s := 0.0
-var _gong_rest := 0.0
 var _ray := 0
 var _walls := PackedFloat32Array()
 var _home := PackedFloat32Array()
@@ -305,13 +297,6 @@ func fly(delta: float, machine: HelicopterBody, reach: float, obstacles: DriveOb
 		1.0 - clampf(machine.height / ECHO_UP_M, 0.0, 1.0))
 	for loop in _loops():
 		loop.target = 0.0
-	var is_wild := not machine.on_ground and (absf(machine.bank) > WILD_BANK
-		or machine.height < WILD_SINK_BELOW_M and machine.velocity.y < -WILD_SINK_MPS)
-	_wild_s = _wild_s + delta if is_wild else 0.0
-	_gong_rest = maxf(_gong_rest - delta, 0.0)
-	if _wild_s > WILD_S and _gong_rest <= 0.0:
-		_gong_rest = GONG_REST_S
-		_shot("heli_gong")
 	var turning := machine.rotor
 	var beat := turning * turning
 	_bed("heli_rotor", beat * lerpf(0.6, 1.0, machine.load), turning)
