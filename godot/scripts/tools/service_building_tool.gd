@@ -315,6 +315,8 @@ func _make_ghost_material(color: Color) -> StandardMaterial3D:
 	mat.albedo_color = color
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# The lot is graded only when built, so until then a slope may cover part of the building.
+	mat.no_depth_test = true
 	mat.render_priority = 8
 	return mat
 
