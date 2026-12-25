@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 ## Drive mode's car menu (docs/vehicles.md "Drive mode"): one row per look of the vehicle
-## catalogue and the chosen look's paints. The choice applies as it moves, so the car on the road
+## catalogue made for a close view and the chosen look's paints. The choice applies as it moves, so the car on the road
 ## is the preview. DriveMode owns the input and calls `move` and `recolour`; rows take clicks.
 extends PanelContainer
 
@@ -58,15 +58,25 @@ func fill(looks: Array, at: int, colour: int, others: Array[Dictionary] = []) ->
 		for state in ["pressed", "hover_pressed"]:
 			row.add_theme_stylebox_override(state, _row_style(Color(UIStyle.HUD_ACCENT, 0.35)))
 		row.pressed.connect(_choose.bind(i, 0))
+		row.visible = i >= looks.size() or offered(looks[i])
 		_list.add_child(row)
 		_rows.append(row)
 	_show_choice()
 
 
-## Steps the chosen car by `by` rows, wrapping round.
+## Whether look `entry` may be driven: one with a close-up, or a truck. Others are drawn for traffic
+## and look poor from behind the wheel.
+static func offered(entry: Dictionary) -> bool:
+	return bool(entry["is_truck"]) or not (entry["closeup"] as Dictionary).is_empty()
+
+
+## Steps the chosen car by `by` rows, wrapping round and past what is not offered.
 func move(by: int) -> void:
-	if not _rows.is_empty():
-		_choose(posmod(look + by, _rows.size()), 0)
+	for step in range(1, _rows.size() + 1):
+		var at := posmod(look + by * step, _rows.size())
+		if _rows[at].visible:
+			_choose(at, 0)
+			return
 
 
 ## Shows `at` as chosen without choosing it.

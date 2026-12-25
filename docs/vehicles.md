@@ -1604,8 +1604,9 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
   rubber, the nose dives and the camera surges towards the car. It stops from 100 km/h in about
   1.8 seconds. A light brake only slows it. The
   handbrake in a straight line stops it a little later; in a drift it slows the car less.
-- **Car menu** (`godot/scripts/ui/car_menu.gd`). One row per look in the vehicle catalogue, so a
-  vehicle added by a pack appears by itself, and the paints of a look that takes paint. The choice
+- **Car menu** (`godot/scripts/ui/car_menu.gd`). One row per look in the vehicle catalogue that
+  has a close-up or is a truck, so a vehicle a pack adds with a close-up appears by itself, and the
+  paints of a look that takes paint. Other vehicles are drawn for traffic only and are not listed. The choice
   applies at once to the car on the road.
 
 ### On foot

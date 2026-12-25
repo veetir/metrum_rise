@@ -518,8 +518,9 @@ func _run() -> void:
 	var paints := PackedColorArray([Color.RED, Color.BLUE, Color.WHITE])
 	var tiers := PackedStringArray(["res://none/a.glb"])
 	var looks := [
-		{"id": "vehicle.civil.one", "model": 0, "paint": true, "palette": paints, "tiers": tiers, "albedo": "one_albedo_plain.png"},
-		{"id": "vehicle.utility.two", "model": 1, "paint": false, "palette": paints, "tiers": tiers, "albedo": "two_albedo_haulier.png"},
+		{"id": "vehicle.civil.one", "model": 0, "paint": true, "palette": paints, "tiers": tiers, "albedo": "one_albedo_plain.png", "is_truck": false, "closeup": {"mesh": "a"}},
+		{"id": "vehicle.utility.van", "model": 2, "paint": true, "palette": paints, "tiers": tiers, "albedo": "van_albedo_plain.png", "is_truck": false, "closeup": {}},
+		{"id": "vehicle.utility.two", "model": 1, "paint": false, "palette": paints, "tiers": tiers, "albedo": "two_albedo_haulier.png", "is_truck": true, "closeup": {}},
 	]
 	mode._menu.chosen.disconnect(mode._choose)
 	mode._menu.fill(looks, 0, 0)
@@ -528,7 +529,7 @@ func _run() -> void:
 	_press(mode, JOY_BUTTON_DPAD_LEFT)
 	expect(mode._menu.paint == 2, "left steps the paint round")
 	_press(mode, JOY_BUTTON_DPAD_DOWN)
-	expect(mode._menu.look == 1 and mode._menu.paint == 0, "down picks the next car")
+	expect(mode._menu.look == 2 and mode._menu.paint == 0, "down picks the next car, past one with no close-up")
 	_press(mode, JOY_BUTTON_DPAD_RIGHT)
 	expect(mode._menu.paint == 0, "a livery has no paints")
 	_hold(JOY_BUTTON_A, true)

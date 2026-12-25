@@ -1707,8 +1707,8 @@ func _build() -> void:
 		_build_hud()
 	# The packs can change between drives.
 	_resources.refresh(simulation_node)
-	if _look >= _resources.looks.size():
-		_look = 0
+	if _look >= _resources.looks.size() or not CarMenu.offered(_resources.looks[_look]):
+		_look = maxi(_resources.looks.find_custom(CarMenu.offered), 0)
 		_paint = 0
 	var others: Array[Dictionary] = []
 	for person in WalkerBody.PEOPLE:
