@@ -2608,6 +2608,42 @@ fn sidewalk_widths_round_trip_through_the_edge_table() {
     assert!(network::load_graph(&conn).is_err());
 }
 
+// `ROAD-150`: cycling is saved beside the sidewalk sides; a row from before it loads as walking
+// only, and cycling on too narrow a path is refused.
+#[test]
+fn cycling_round_trips_through_the_edge_table() {
+    use crate::simulation::network::graph::{SidewalkSides, SidewalkWidths};
+    use crate::simulation::network::roadbed::fixtures;
+
+    let mut current = fixtures::t_junction(false);
+    let widths = SidewalkWidths::new(4.0, 3.5).unwrap();
+    current.edge_mut(1).sidewalk_widths = widths.with_cycling(SidewalkSides::LEFT);
+    let mut conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(SCHEMA).unwrap();
+    let maps = build_snapshot_maps(&current, &BuildingAllocator::new()).unwrap();
+    let tx = conn.transaction().unwrap();
+    tx.execute("INSERT INTO save_meta VALUES (?1, 0, 'test')", [SAVE_VERSION])
+        .unwrap();
+    network::save_network(&tx, &current, &maps, 0).unwrap();
+    tx.commit().unwrap();
+    let loaded = network::load_graph(&conn).unwrap();
+    assert_eq!(loaded.edge(1).sidewalk_widths, current.edge(1).sidewalk_widths);
+    assert_eq!(loaded.edge(0).sidewalk_widths.cycling(), SidewalkSides::NONE);
+
+    let set = |column: &str, value: f64| {
+        conn.execute(
+            &format!("UPDATE network_edges SET {column} = ?1 WHERE edge_id = 1"),
+            [value],
+        )
+        .unwrap();
+    };
+    set("sidewalk_left_m", 3.0);
+    assert!(network::load_graph(&conn).is_err(), "too narrow for cycling");
+    set("sidewalks", 3.0);
+    let old = network::load_graph(&conn).unwrap();
+    assert_eq!(old.edge(1).sidewalk_widths.cycling(), SidewalkSides::NONE);
+}
+
 // `PARK-05`, save format 118: parking and a turn pocket are independent fields of one edge.
 #[test]
 fn parking_and_pocket_round_trip_together() {
