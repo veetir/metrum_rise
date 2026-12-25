@@ -35,6 +35,8 @@ const HDR_DAY_SKY := Vector2(0.65, 0.35)
 # The scene brightness the clouds level off at, a little above white on the screen
 # (weather_cloud_composite.glsl).
 const HDR_CLOUDS := 0.95
+# The light a cloud before the sun gives round it, where the disk alone would show through as a dot.
+const HDR_CLOUD_SUN := 8.0
 const DayCycleConfig := preload("res://scripts/core/day_cycle.gd")
 const GameSettings := preload("res://scripts/core/game_settings.gd")
 const SunShadowGrid := preload("res://scripts/core/sun_shadow_grid.gd")
@@ -466,6 +468,8 @@ func _apply_hdr(peak: float) -> void:
 	_apply_environment_palette(current_sample())
 
 func _apply_environment_palette(sample: DayCycleConfig.Sample) -> void:
+	_cloud_effect.sun_glow = sample.sun_disk_color.srgb_to_linear() \
+			* (HDR_CLOUD_SUN * minf(sample.sun_disk_intensity, 1.0)) if _hdr else Color.BLACK
 	if _distance_fade_environment == null:
 		return
 	_distance_fade_environment.background_color = sample.sky_horizon

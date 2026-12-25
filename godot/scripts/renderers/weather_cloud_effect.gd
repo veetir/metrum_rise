@@ -60,6 +60,8 @@ var soft_texture := Texture2DRD.new()
 var shadow_window := Vector4.ZERO
 ## The brightness clouds level off at on an HDR screen; 0 on others.
 var ceiling := 0.0
+## The light of the sun's disk that the clouds before it spread, on an HDR screen; black on others.
+var sun_glow := Color.BLACK
 ## The baked transmission, read by every receiver the frame after it is made.
 var shadow_texture := Texture2DRD.new()
 
@@ -159,7 +161,7 @@ func _initialize() -> void:
 	_nearest_clamp = _create_sampler(RenderingDevice.SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE, false)
 	_view_bytes.resize(320)
 	_panorama_bytes.resize(320)
-	_composite_push.resize(16)
+	_composite_push.resize(48)
 	_shadow_push.resize(48)
 	_view_params = _rd.uniform_buffer_create(_view_bytes.size())
 	_panorama_params = _rd.uniform_buffer_create(_panorama_bytes.size())
@@ -298,7 +300,11 @@ func _render_callback(callback_type: int, render_data: RenderData) -> void:
 	_dispatch_march(list, _panorama_uniforms[write], Vector2i(PANORAMA_TEXELS, PANORAMA_TEXELS) / 2)
 	_rd.compute_list_add_barrier(list)
 	_rd.compute_list_bind_compute_pipeline(list, _composite_pipeline)
-	_pack_vec4(_composite_push, 0, size.x, size.y, ceiling, 0.0)
+	_pack_vec4(_composite_push, 0, size.x, size.y, ceiling, absf(projection.y.y) * size.y * 0.5)
+	var sun_view := camera.basis.inverse() * Vector3(sun.x, sun.y, sun.z)
+	_pack_vec4(_composite_push, 16, sun_view.x, sun_view.y, sun_view.z, 0.0)
+	_pack_vec4(_composite_push, 32, sun_glow.r, sun_glow.g, sun_glow.b,
+		1.0 if sun_glow.get_luminance() > 0.0 else 0.0)
 	for view in buffers.get_view_count():
 		var color_rd := buffers.get_color_layer(view)
 		var depth_rd := buffers.get_depth_layer(view)
