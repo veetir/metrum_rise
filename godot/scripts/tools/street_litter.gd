@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## Leaves and grit along the kerbs near the player, for the street sweeper to take
+## Leaves and grit along the kerbs, and leaves on the sidewalks and the yards' paving, near the player, for the street sweeper to take
 ## (`street_litter.gdshader`). Each street's pieces follow from its number alone, so they lie where
-## they lay when the player comes back; the shader knows which of them have been swept. Streets are
-## filled one at a time as they come near, and let go of when far: O(pieces of that street).
+## they lay when the player comes back; the shader knows which of them have been swept. A stretch of a
+## street or a square of yard is filled a frame as they come near, and let go of when far.
 extends Node3D
 
 const SHADER := preload("res://scripts/shaders/street_litter.gdshader")
@@ -11,7 +11,17 @@ const NEAR_M := 85.0
 const FAR_M := 115.0
 const LEAVES_A_METRE := 22.0
 const STONES_A_METRE := 12.0
-const AT_MOST := 3000
+# On a sidewalk the leaves lie against its back, on a yard along the paving's edges and in drifts.
+const SIDEWALK_LEAVES_A_METRE := 11.0
+const KERB_M := 0.15
+const KERB_UP_M := 0.12
+const YARD_CELL_M := 6.0
+const YARD_LEAVES_A_CELL := 240
+const YARD_NEAR_M := 48.0
+const YARD_FAR_M := 66.0
+# A street is filled in stretches of about this length.
+const STRETCH_M := 45.0
+const BESIDE_M := 0.7
 const MOVED_M := 8.0
 # Reading the city's streets takes no more than this a frame.
 const READ_US := 700
@@ -29,8 +39,11 @@ var _read := 0
 var _all_read := false
 # Every street: its line's box on the ground.
 var _boxes: Array[Rect2] = []
-var _shown: Dictionary[int, MultiMeshInstance3D] = {}
-var _waiting: Array[int] = []
+# By street and stretch.
+var _shown: Dictionary[Vector2i, MultiMeshInstance3D] = {}
+var _waiting: Array[Vector2i] = []
+var _yards: Dictionary[Vector2i, MultiMeshInstance3D] = {}
+var _yards_waiting: Array[Vector2i] = []
 var _at := Vector3.INF
 var _paint: ShaderMaterial
 var _piece: ArrayMesh
@@ -53,6 +66,8 @@ func follow(at: Vector3) -> void:
 		_choose()
 	if not _waiting.is_empty():
 		_fill(_waiting.pop_front())
+	elif not _yards_waiting.is_empty():
+		_fill_yard(_yards_waiting.pop_front())
 
 
 ## The menu's pipeline prewarm templates (`RENDER-43`).
@@ -105,41 +120,95 @@ func _read_streets() -> void:
 func _choose() -> void:
 	var here := Vector2(_at.x, _at.z)
 	_waiting.clear()
+	for part: Vector2i in _shown.keys():
+		var node := _shown[part]
+		if here.distance_to(Vector2(node.position.x, node.position.z)) > FAR_M + STRETCH_M * 0.5:
+			node.queue_free()
+			_shown.erase(part)
 	for street in _boxes.size():
-		if _boxes[street].size == Vector2.ZERO:
+		if _boxes[street].size == Vector2.ZERO \
+				or here.distance_to(here.clamp(_boxes[street].position, _boxes[street].end)) > NEAR_M:
 			continue
-		var off := here.distance_to(here.clamp(_boxes[street].position, _boxes[street].end))
-		if _shown.has(street):
-			if off > FAR_M:
-				_shown[street].queue_free()
-				_shown.erase(street)
-		elif off < NEAR_M:
-			_waiting.append(street)
+		var line: PackedVector3Array = _city.get_edge_geometry_3d(street)
+		var span := _length(line) - 2.0 * END_M
+		var parts := _stretches(span)
+		for i in parts:
+			var middle := _on_line(line, END_M + span * (i + 0.5) / parts, 0.0)
+			if not _shown.has(Vector2i(street, i)) and here.distance_to(Vector2(middle.x, middle.z)) < NEAR_M + STRETCH_M * 0.5:
+				_waiting.append(Vector2i(street, i))
+	_yards_waiting.clear()
+	for cell: Vector2i in _yards.keys():
+		if here.distance_to((Vector2(cell) + Vector2.ONE * 0.5) * YARD_CELL_M) > YARD_FAR_M:
+			if _yards[cell] != null:
+				_yards[cell].queue_free()
+			_yards.erase(cell)
+	var low := Vector2i(((here - Vector2.ONE * YARD_NEAR_M) / YARD_CELL_M).floor())
+	var high := Vector2i(((here + Vector2.ONE * YARD_NEAR_M) / YARD_CELL_M).floor())
+	for z in range(low.y, high.y + 1):
+		for x in range(low.x, high.x + 1):
+			var cell := Vector2i(x, z)
+			if not _yards.has(cell) and here.distance_to((Vector2(cell) + Vector2.ONE * 0.5) * YARD_CELL_M) < YARD_NEAR_M:
+				_yards_waiting.append(cell)
+	_yards_waiting.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return a.distance_squared_to(low + (high - low) / 2) < b.distance_squared_to(low + (high - low) / 2))
 
 
-func _fill(street: int) -> void:
-	var line: PackedVector3Array = _city.get_edge_geometry_3d(street)
-	if line.size() < 2:
-		return
+# The leaves on the yards' paving in one square of the ground. A square without any is remembered too.
+func _fill_yard(cell: Vector2i) -> void:
+	_yards[cell] = null
+	var dice := RandomNumberGenerator.new()
+	dice.seed = hash(cell)
+	var corner := Vector2(cell) * YARD_CELL_M
+	var points := PackedVector2Array()
+	for i in roundi(YARD_LEAVES_A_CELL * amount):
+		points.append(corner + Vector2(dice.randf(), dice.randf()) * YARD_CELL_M)
+	var lie: PackedVector2Array = _city.get_paved_lot(points, BESIDE_M)
+	var kept: Array[Transform3D] = []
+	var from := Vector3(corner.x, 0.0, corner.y)
+	for i in lie.size():
+		if not is_finite(lie[i].x):
+			continue
+		# In patches over the open yard, everywhere along its edges.
+		var patch := 0.5 + 0.5 * sin(points[i].x * 0.31 + 2.0 * sin(points[i].y * 0.17)) * sin(points[i].y * 0.27 + 1.3)
+		if dice.randf() > maxf(lie[i].y * 4.0, 0.06 + 0.8 * patch * patch * patch):
+			continue
+		if kept.is_empty():
+			from.y = lie[i].x
+		kept.append(_lying(dice, true, Vector3(points[i].x, lie[i].x, points[i].y) - from))
+	if not kept.is_empty():
+		_yards[cell] = _lay(kept, kept.size(), dice, from)
+
+
+static func _length(line: PackedVector3Array) -> float:
 	var long := 0.0
 	for i in line.size() - 1:
 		long += line[i].distance_to(line[i + 1])
+	return long
+
+
+static func _stretches(span: float) -> int:
+	return maxi(ceili(span / STRETCH_M), 1) if span > 1.0 else 0
+
+
+func _fill(part: Vector2i) -> void:
+	var street := part.x
+	var line: PackedVector3Array = _city.get_edge_geometry_3d(street)
+	var whole := _length(line) - 2.0 * END_M
+	var parts := _stretches(whole)
+	if part.y >= parts:
+		return
 	var section: Dictionary = _city.get_edge_cross_section(street)
 	var half := _carriageway(street, section) * 0.5
-	var span := long - 2.0 * END_M
-	if span <= 1.0 or half <= 1.0:
+	if half <= 1.0:
 		return
+	var span := whole / parts
+	var start := END_M + span * part.y
 	var dice := RandomNumberGenerator.new()
-	dice.seed = street * 7919 + 13
-	var leaves := mini(int(span * LEAVES_A_METRE * amount * dice.randf_range(0.5, 1.4)), AT_MOST)
-	var stones := mini(int(span * STONES_A_METRE * amount), AT_MOST)
-	var pieces := MultiMesh.new()
-	pieces.transform_format = MultiMesh.TRANSFORM_3D
-	pieces.use_colors = true
-	pieces.use_custom_data = true
-	pieces.mesh = _piece
-	pieces.instance_count = leaves + stones
-	var from := line[line.size() / 2]
+	dice.seed = hash(part)
+	var leaves := int(span * LEAVES_A_METRE * amount * dice.randf_range(0.5, 1.4))
+	var stones := int(span * STONES_A_METRE * amount)
+	var lying: Array[Transform3D] = []
+	var from := _on_line(line, start + span * 0.5, 0.0)
 	var heaps := maxi(int(span / 9.0), 1)
 	for i in leaves + stones:
 		var is_leaf := i < leaves
@@ -151,12 +220,41 @@ func _fill(street: int) -> void:
 		var side := 1.0 if dice.randf() < 0.5 else -1.0
 		# Against the kerb, fewer and fewer towards the middle.
 		var inward := minf(absf(dice.randfn(0.0, 0.42)) + 0.04, half) if dice.randf() < 0.86 else dice.randf() * half
-		var spot := _on_line(line, along + END_M, side * (half - inward))
-		var size := dice.randf_range(0.055, 0.115) if is_leaf else dice.randf_range(0.012, 0.03)
-		var tilt := 0.35 if is_leaf else 3.0
-		var basis := Basis.from_euler(Vector3(dice.randfn(0.0, tilt), dice.randf() * TAU, dice.randfn(0.0, tilt)))
-		basis = basis * Basis.from_scale(Vector3(size, size * (1.0 if is_leaf else 2.4), size))
-		pieces.set_instance_transform(i, Transform3D(basis, spot + Vector3.UP * (LIFT_M if is_leaf else size * 0.4) - from))
+		var spot := _on_line(line, start + along, side * (half - inward))
+		lying.append(_lying(dice, is_leaf, spot - from))
+	# The sidewalks' leaves, before the others: the stones come last.
+	var walked: Array[Transform3D] = []
+	for side: float in [-1.0, 1.0]:
+		var wide: float = section.get("sidewalk_left_m" if side < 0.0 else "sidewalk_right_m", 0.0) - KERB_M
+		if wide < 0.5:
+			continue
+		for i in int(span * SIDEWALK_LEAVES_A_METRE * amount * dice.randf_range(0.6, 1.3)):
+			var back := minf(absf(dice.randfn(0.0, 0.3)) + 0.05, wide) if dice.randf() < 0.6 else dice.randf() * wide
+			var spot := _on_line(line, start + dice.randf() * span, side * (half + KERB_M + wide - back))
+			walked.append(_lying(dice, true, spot + Vector3.UP * KERB_UP_M - from))
+	_shown[part] = _lay(walked + lying, walked.size() + leaves, dice, from)
+
+
+# How a piece lies at `at`: a leaf nearly flat, a stone any way up.
+static func _lying(dice: RandomNumberGenerator, is_leaf: bool, at: Vector3) -> Transform3D:
+	var size := dice.randf_range(0.055, 0.115) if is_leaf else dice.randf_range(0.012, 0.03)
+	var tilt := 0.35 if is_leaf else 3.0
+	var basis := Basis.from_euler(Vector3(dice.randfn(0.0, tilt), dice.randf() * TAU, dice.randfn(0.0, tilt)))
+	basis = basis * Basis.from_scale(Vector3(size, size * (1.0 if is_leaf else 2.4), size))
+	return Transform3D(basis, at + Vector3.UP * (LIFT_M if is_leaf else size * 0.4))
+
+
+# Draws the pieces round `from`, the first `leaves` of them leaves.
+func _lay(lying: Array[Transform3D], leaves: int, dice: RandomNumberGenerator, from: Vector3) -> MultiMeshInstance3D:
+	var pieces := MultiMesh.new()
+	pieces.transform_format = MultiMesh.TRANSFORM_3D
+	pieces.use_colors = true
+	pieces.use_custom_data = true
+	pieces.mesh = _piece
+	pieces.instance_count = lying.size()
+	for i in lying.size():
+		var is_leaf := i < leaves
+		pieces.set_instance_transform(i, lying[i])
 		var color: Color = LEAF_COLORS[dice.randi_range(0, LEAF_COLORS.size() - 1)] * dice.randf_range(0.7, 1.25) if is_leaf \
 			else Color(0.30, 0.27, 0.24) * dice.randf_range(0.5, 1.4)
 		pieces.set_instance_color(i, color)
@@ -169,7 +267,7 @@ func _fill(street: int) -> void:
 	# The pieces leave the box while they fly.
 	node.extra_cull_margin = 4.0
 	add_child(node)
-	_shown[street] = node
+	return node
 
 
 # The width between the kerbs.

@@ -1838,8 +1838,11 @@ goes at most 4 m/s. It takes no passengers and no jobs, so nobody waves at it an
 - **What is swept** is a map of texels of 0.25 m round the machine, with when each was first and last
   swept. `street_sweep.gdshaderinc` reads it in the road's shader, so sand goes and the asphalt behind
   is wet, then dries in 75 s. The map lives as long as the city is open; it is not saved.
-- **Leaves and stones** (`street_litter.gd`) lie along the kerbs within 85 m, the same ones every time.
-  Each flies to the suction mouth when the ground under it is swept.
+- **Sidewalks and yards** carry more leaves than dust. A thin film of it shows on their paving
+  (`sweep_paving`), and sweeping leaves the same wet trail.
+- **Leaves and stones** (`street_litter.gd`) lie along the kerbs within 85 m and leaves on the sidewalks,
+  against their backs, and on every yard's paving within 48 m, most along its edges
+  (`get_paved_lot`); the same ones every time. Each flies to the suction mouth when the ground under it is swept.
 - **Grit, dust and water** (`street_spray.gd`) fly off the brushes, as much as there is dirt under them.
 
 Nothing of it is simulated: every piece follows from its numbers and the sweeper's clock.

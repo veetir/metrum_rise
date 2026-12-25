@@ -16,6 +16,7 @@ varying float cloud_sun;
 #include "res://scripts/shaders/weather_clouds.gdshaderinc"
 #include "res://scripts/shaders/road_surface_finnish.gdshaderinc"
 #include "res://scripts/shaders/path_surface_finnish.gdshaderinc"
+#include "res://scripts/shaders/street_sweep.gdshaderinc"
 
 // After the includes: their function parameters may not shadow a uniform.
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -72,6 +73,7 @@ void fragment() {
 		albedo_tex, normal_tex, roughness_tex, world_pos.xz,
 		uv_scale, macro_uv_scale, macro_influence, brightness, albedo_floor, floor_influence
 	);
+	sweep_paving(world_pos.xz, 0.30, paving.albedo, paving.roughness);
 	vec3 paving_t = paving_tangent(NORMAL, VIEW_MATRIX);
 
 	// A paved walkway (kind 0) is a sidewalk away from a road: it takes the sidewalk paving so

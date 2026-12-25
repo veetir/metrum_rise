@@ -123,6 +123,43 @@ impl SurfaceView {
         class
     }
 
+    /// For each point that lies on a yard's paving, not on a road, its ground height and the share of
+    /// the four points `beside_m` from it along the axes that are neither paving nor road, 0 to 1:
+    /// how near the paving's edge it is. NaN for any other point. One surface gather over the
+    /// points' box, then up to five class queries a point.
+    pub(crate) fn paved_lot_at(&self, points: &[Vector2], beside_m: f32) -> Vec<Vector2> {
+        let Some(&first) = points.first() else {
+            return Vec::new();
+        };
+        let (low, high) = (points.iter()).fold((first, first), |(low, high), p| {
+            (low.coord_min(*p), high.coord_max(*p))
+        });
+        let middle = (low + high) * 0.5;
+        let reach = f64::from((high - low).x.max((high - low).y) * 0.5 + beside_m) + 0.01;
+        self.with_graded_surface(|surface, scratch| {
+            surface.gather_near(f64::from(middle.x), f64::from(middle.y), reach, scratch);
+            // Paving and road, each.
+            let hard = |p: Vector2, scratch: &mut QueryScratch| {
+                let (x, z) = (f64::from(p.x), f64::from(p.y));
+                let road = surface.mask_near(x, z, scratch) == GroundClass::Road;
+                (!road && surface.paved_near(x, z, scratch), road)
+            };
+            (points.iter())
+                .map(|&p| {
+                    if !hard(p, scratch).0 {
+                        return Vector2::new(f32::NAN, 0.0);
+                    }
+                    let bare = [Vector2::RIGHT, Vector2::LEFT, Vector2::UP, Vector2::DOWN]
+                        .into_iter()
+                        .filter(|way| hard(p + *way * beside_m, scratch) == (false, false))
+                        .count();
+                    let y = surface.ground_height_near(f64::from(p.x), f64::from(p.y), scratch);
+                    Vector2::new(y as f32, bare as f32 * 0.25)
+                })
+                .collect()
+        })
+    }
+
     /// The drawn water level under a camera with its 5 cm lift, NaN on dry land, as
     /// `SimulationNode::get_camera_water_surface_at` answered from the core: the water's
     /// bounded wet-neighbour reconstruction against the graded ground.

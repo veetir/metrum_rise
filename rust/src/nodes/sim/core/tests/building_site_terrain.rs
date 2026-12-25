@@ -883,6 +883,28 @@ fn cars_and_walkers_enter_and_exit_on_compiled_yards() {
 }
 
 #[test]
+fn leaves_lie_on_the_paved_yard_and_not_on_the_road() {
+    let mut core = kuopio_yard_fixture(true);
+    core.refresh_frame_queries();
+    let surface = core.frame_queries().surface.clone().unwrap();
+    for site in &core.allocator.building_sites {
+        let p = &site.surfaces[0].vertices_world;
+        let inside = p[0].lerp(p[1], 0.5).lerp(p[3].lerp(p[2], 0.5), 0.5);
+        let road = p[0].lerp(p[1], 0.5) + (p[0] - p[3]).normalized() * 3.5;
+        let away = p[0].lerp(p[1], 0.5) - (p[0] - p[3]).normalized() * 400.0;
+        let spots = surface.paved_lot_at(&[inside, road, away], 0.2);
+        let height = core.get_world_surface_height_internal(inside);
+        assert!((spots[0].x - height).abs() < 0.01, "{spots:?} is not at {height}");
+        assert_eq!(spots[0].y, 0.0, "the middle is far from the paving's edge");
+        assert!(spots[1].x.is_nan() && spots[2].x.is_nan(), "{spots:?}");
+        // From just inside a corner some of the points beside it are off the paving.
+        let corner = p[2].lerp(inside, 0.02);
+        assert!(surface.paved_lot_at(&[corner], 1.5)[0].y > 0.0);
+    }
+    assert!(surface.paved_lot_at(&[], 0.7).is_empty());
+}
+
+#[test]
 fn cars_pitch_and_roll_on_compiled_yards_in_both_access_directions() {
     use crate::simulation::economy::agents::MODE_CAR;
 

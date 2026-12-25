@@ -630,6 +630,7 @@ vec3 cliff_masks(vec2 uv) {
 #include "res://scripts/shaders/ground_paving.gdshaderinc"
 #ifdef TERRAIN_GRADED
 #include "res://scripts/shaders/lot_asphalt.gdshaderinc"
+#include "res://scripts/shaders/street_sweep.gdshaderinc"
 #endif
 
 void vertex() {
@@ -1561,6 +1562,7 @@ void fragment() {
 	if (paved_surface > 0.5) {
 		// Graded frontage is paving: use the same texture, normal basis and lighting as yards.
 		// On a material edge the grass block ran too: every output it wrote is set again here.
+		sweep_paving(var_world_pos.xz, 0.45, paving.albedo, paving.roughness);
 		float paving_wet = weather_wetness((INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).y);
 		weather_wet_surface(paving_wet, 0.9, paving.albedo, paving.roughness);
 		IRRADIANCE = vec4(0.0);
