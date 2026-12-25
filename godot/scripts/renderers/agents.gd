@@ -34,8 +34,12 @@ const WALK_SHADER := preload("res://scripts/shaders/pedestrian_walk.gdshader")
 
 @onready var simulation_node = $"../SimulationNode"
 
-# Key: pedestrian_type (int), Value: MultiMeshInstance3D
+# Key: walker bucket (int), Value: MultiMeshInstance3D. A bucket is the figure (0 to 3) on foot, 4
+# more on a bicycle and 8 more on one near the camera (`ROAD-150`, Rust's `walker_bucket`).
 var walker_mmis: Dictionary = {}
+# Key: a cyclists' walker bucket, Value: the MultiMeshInstance3D of their bicycles, drawn from the
+# same rows as the riders.
+var bicycle_mmis: Dictionary = {}
 # Key: car bucket (look * 4 + tier), Value: MultiMeshInstance3D
 var car_mmis: Dictionary = {}
 ## The drawn buffers per bucket as Rust installed them (walker type, car type key).
@@ -45,6 +49,11 @@ var texture_cache: Dictionary = {}
 const WALKER_VAT_FRAMES := 30.0
 # Quaternius walk clips are baked in the opposite temporal direction from our distance phase.
 const WALKER_VAT_REVERSE_PHASE := true
+const FIGURE_COUNT := 4
+const BICYCLE_SHADER := preload("res://scripts/shaders/bicycle.gdshader")
+const BICYCLE_DIR := "res://assets/models/bicycles/"
+# Each figure's bicycle (tools/bicycles.py).
+const BICYCLES: Array[String] = ["city", "small", "small", "city"]
 # A car's transform, then its custom data.
 const CAR_STRIDE := 16
 # A walker's transform, then its custom data (the walk phase and look, then two spare).
@@ -78,7 +87,8 @@ var _casters_attached := false
 static func pipeline_prewarm_surfaces() -> Array:
 	var format := (Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FORMAT_TEX_UV
 		| Mesh.ARRAY_FORMAT_TEX_UV2)
-	return [[PipelineTemplate.format_mesh(format, true), PipelineTemplate.bare(WALK_SHADER)]]
+	return [[PipelineTemplate.format_mesh(format, true), PipelineTemplate.bare(WALK_SHADER)],
+		[_load_bicycle("city_far"), PipelineTemplate.bare(BICYCLE_SHADER)]]
 
 func _ready():
 	# --- Walker MultiMeshes — VAT (Vertex Animation Texture) pipeline ---
@@ -128,64 +138,38 @@ func _ready():
 	var pedestrian_vat_debug_mode := MetrumDebug.visual_mode_index("pedestrian_vat")
 
 	for p_type in person_meshes:
-		var gltf_doc   := GLTFDocument.new()
-		var gltf_state := GLTFState.new()
-		var err := gltf_doc.append_from_file(person_meshes[p_type], gltf_state)
-		if err != OK:
-			push_error("Failed to load VAT mesh: " + person_meshes[p_type])
+		var mesh := _load_gltf_mesh(person_meshes[p_type])
+		if mesh == null:
 			continue
 
-		var node := gltf_doc.generate_scene(gltf_state)
-		if not node:
-			push_error("Could not generate scene from: " + person_meshes[p_type])
+		var walk_tex := _load_vat(person_vat_tex[p_type])
+		var ride_tex := _load_vat(person_vat_tex[p_type].replace("_walk", "_ride"))
+		if walk_tex == null or ride_tex == null:
 			continue
-
-		# Source .blend is scale=1 rotation=0 → GLTF has no node rotation.
-		# _extract_first_mesh returns the raw mesh resource (no baking needed).
-		var mesh = _extract_first_mesh(node)
-		node.free()
-		if not mesh:
-			push_error("No mesh found in: " + person_meshes[p_type])
-			continue
-
-		var vat_path  := ProjectSettings.globalize_path(person_vat_tex[p_type])
-		var vat_image := Image.load_from_file(vat_path)
-		if not vat_image:
-			push_error("Could not load VAT texture: " + person_vat_tex[p_type])
-			continue
-		var vat_tex := ImageTexture.create_from_image(vat_image)
-		# Note: In Godot 4, the 'filter_nearest' hint in the shader
-		# takes care of this perfectly.
-
-		var mmi := MultiMeshInstance3D.new()
-		var mm  := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_colors       = false
-		mm.use_custom_data  = true   # INSTANCE_CUSTOM.x = walk_phase, .y = look, both [0..1)
-		mm.instance_count   = 0
-		mm.mesh             = mesh
-		mmi.multimesh       = mm
-		SceneLightingConfig.apply_shadow_policy(
-			mmi,
-			SceneLightingConfig.SHADOW_DYNAMIC_CASTER,
-			"walkers"
-		)
-
-		var mat := ShaderMaterial.new()
-		mat.shader = WALK_SHADER
-		mat.set_shader_parameter("vat_texture",    vat_tex)
-		mat.set_shader_parameter("albedo_texture", _load_source_texture(person_palettes[p_type]))
-		mat.set_shader_parameter("num_frames",     WALKER_VAT_FRAMES)
-		mat.set_shader_parameter("albedo_tint",    person_tints[p_type])
-		mat.set_shader_parameter("garment_slots",  person_garment_slots[p_type])
-		mat.set_shader_parameter("debug_mode",     pedestrian_vat_debug_mode)
-		mat.set_shader_parameter("reverse_phase",  WALKER_VAT_REVERSE_PHASE)
-		mat.set_shader_parameter("draw_fade_m",    Vector2(draw[0], draw[1]))
-		mmi.material_override = mat
-
-		add_child(mmi)
-		walker_mmis[p_type] = mmi
-
+		# On foot, on a bicycle, on a bicycle near the camera.
+		for bucket in [p_type, p_type + FIGURE_COUNT, p_type + 2 * FIGURE_COUNT]:
+			var rides: bool = bucket >= FIGURE_COUNT
+			var mat := ShaderMaterial.new()
+			mat.shader = WALK_SHADER
+			mat.set_shader_parameter("vat_texture",    ride_tex if rides else walk_tex)
+			mat.set_shader_parameter("albedo_texture", _load_source_texture(person_palettes[p_type]))
+			mat.set_shader_parameter("num_frames",     WALKER_VAT_FRAMES)
+			mat.set_shader_parameter("albedo_tint",    person_tints[p_type])
+			mat.set_shader_parameter("garment_slots",  person_garment_slots[p_type])
+			mat.set_shader_parameter("debug_mode",     pedestrian_vat_debug_mode)
+			mat.set_shader_parameter("reverse_phase",  WALKER_VAT_REVERSE_PHASE and not rides)
+			mat.set_shader_parameter("draw_fade_m",    Vector2(draw[0], draw[1]))
+			walker_mmis[bucket] = _add_walker_node(mesh, mat)
+			if not rides:
+				continue
+			var detail := "near" if bucket >= 2 * FIGURE_COUNT else "far"
+			var bicycle := _load_bicycle("%s_%s" % [BICYCLES[p_type], detail])
+			if bicycle == null:
+				continue
+			var paint := ShaderMaterial.new()
+			paint.shader = BICYCLE_SHADER
+			paint.set_shader_parameter("draw_fade_m", Vector2(draw[0], draw[1]))
+			bicycle_mmis[bucket] = _add_walker_node(bicycle, paint)
 
 	# --- Car MultiMeshes (Civilians) ---
 	add_child(_headlights)
@@ -292,7 +276,9 @@ func update_swarm(delta: float = 0.0):
 	var changed_walkers: PackedInt64Array = frame["changed_walkers"]
 	_walker_buckets_uploaded = changed_walkers.size()
 	for p_type in changed_walkers:
-		_upload(walker_mmis.get(p_type), walker_buffers.get(p_type, PackedFloat32Array()), WALKER_STRIDE)
+		var rows: PackedFloat32Array = walker_buffers.get(p_type, PackedFloat32Array())
+		_upload(walker_mmis.get(p_type), rows, WALKER_STRIDE)
+		_upload(bicycle_mmis.get(p_type), rows, WALKER_STRIDE)
 	var walkers_us := Time.get_ticks_usec()
 	car_buffers = frame["cars"]
 	for type_key in frame["changed_cars"]:
@@ -353,6 +339,8 @@ func _attach_shadow_casters() -> void:
 	_casters_attached = true
 	for key in walker_mmis:
 		_register_caster(0, key, walker_mmis[key])
+	for key in bicycle_mmis:
+		_register_caster(2, key, bicycle_mmis[key])
 
 func _caster_stream() -> Node:
 	var stream := get_node_or_null("../StreamNode")
@@ -454,7 +442,67 @@ func _load_source_texture(path: String) -> Texture2D:
 	texture_cache[path] = tex
 	return tex
 
-func _extract_first_mesh(root: Node) -> Mesh:
+# One bucket's node for walkers, cyclists or bicycles: rows with custom data (INSTANCE_CUSTOM.x the
+# phase, .y the look, both 0 to 1).
+func _add_walker_node(mesh: Mesh, material: ShaderMaterial) -> MultiMeshInstance3D:
+	var mmi := MultiMeshInstance3D.new()
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = false
+	mm.use_custom_data = true
+	mm.instance_count = 0
+	mm.mesh = mesh
+	mmi.multimesh = mm
+	SceneLightingConfig.apply_shadow_policy(mmi, SceneLightingConfig.SHADOW_DYNAMIC_CASTER, "walkers")
+	mmi.material_override = material
+	add_child(mmi)
+	return mmi
+
+# The one mesh of a glTF file, read from the source as the import is `keep`; null with an error.
+static func _load_gltf_mesh(path: String) -> Mesh:
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	if document.append_from_file(path, state) != OK:
+		push_error("Failed to load mesh: " + path)
+		return null
+	var node := document.generate_scene(state)
+	if node == null:
+		push_error("Could not generate scene from: " + path)
+		return null
+	var mesh := _extract_first_mesh(node)
+	node.free()
+	if mesh == null:
+		push_error("No mesh found in: " + path)
+	return mesh
+
+# A bicycle with its part colours moved to CUSTOM0, where every renderer reads them as written.
+static func _load_bicycle(bicycle: String) -> Mesh:
+	var source := _load_gltf_mesh(BICYCLE_DIR + bicycle + ".gltf")
+	if source == null:
+		return null
+	var arrays := source.surface_get_arrays(0)
+	var colours: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	var parts := PackedByteArray()
+	parts.resize(colours.size() * 4)
+	for i in colours.size():
+		parts.encode_u32(i * 4, colours[i].to_abgr32())
+	arrays[Mesh.ARRAY_COLOR] = null
+	arrays[Mesh.ARRAY_TANGENT] = null
+	arrays[Mesh.ARRAY_CUSTOM0] = parts
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {},
+		Mesh.ARRAY_CUSTOM_RGBA8_UNORM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	return mesh
+
+# A baked clip (`filter_nearest` in the shader); null with an error.
+func _load_vat(path: String) -> Texture2D:
+	var image := Image.load_from_file(ProjectSettings.globalize_path(path))
+	if image == null:
+		push_error("Could not load VAT texture: " + path)
+		return null
+	return ImageTexture.create_from_image(image)
+
+static func _extract_first_mesh(root: Node) -> Mesh:
 	if root is MeshInstance3D and root.mesh:
 		return root.mesh
 	for child in root.get_children():
