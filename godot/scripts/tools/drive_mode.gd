@@ -54,6 +54,8 @@ const TyreMarks := preload("res://scripts/tools/tyre_marks.gd")
 const DriveGears := preload("res://scripts/tools/drive_gears.gd")
 const DriveGauge := preload("res://scripts/ui/drive_gauge.gd")
 const GameSettings := preload("res://scripts/core/game_settings.gd")
+const CarDirt := preload("res://scripts/tools/car_dirt.gd")
+const CarWash := preload("res://scripts/tools/car_wash.gd")
 const StreetSweeper := preload("res://scripts/tools/street_sweeper.gd")
 const DriveSounds := preload("res://scripts/audio/drive_sounds.gd")
 const DriveTaxi := preload("res://scripts/tools/drive_taxi.gd")
@@ -127,6 +129,9 @@ const DRIFT_MIN_SPEED := 6.0
 const SLIDE_RATE := 9.0
 const BITE_RATE := 2.8
 const HANDBRAKE_BRAKING := 6.0
+# How fast the camera goes over to watch the car being washed, 1/s, and its view there.
+const WATCH_RATE := 2.2
+const WATCH_DEG := 66.0
 # The handbrake pulled in a straight line locks the wheels: it stops the car, short of the brake.
 const HANDBRAKE_STOPPING := 11.0
 # The brake stood on locks the tyres: from this much pedal and this speed, m/s, so many times a
@@ -317,6 +322,10 @@ var _braking := false
 var _drifting := false
 var _drift := DriftMeter.new()
 var _handbrake := false
+var _dirt := CarDirt.new()
+var _wash: CarWash
+# How far the camera has gone over to watching the wash, 0 to 1.
+var _watching := 0.0
 var _lock := 0.0 # how far the brake has locked the tyres, 0 to 1
 var _surge := 0.0 # how far the view has followed it
 var _yaw_push := 0.0
@@ -408,6 +417,8 @@ func stop() -> void:
 			node.visible = true
 	_hidden.clear()
 	_rest_sweeper()
+	_wash.stop()
+	_watching = 0.0
 	var here := _here()
 	_foot.end()
 	_air.end()
@@ -844,6 +855,8 @@ func _say(line: String) -> void:
 
 # The button beside the accelerator: a passenger out first, then the player, or back in.
 func _step_out_or_in() -> void:
+	if _wash.working:
+		return
 	if by == By.FOOT:
 		if _car_waits and _reach_to(car_position, heading, Vector2(_size.y, _size.x)) < GET_IN_M:
 			_get_in()
@@ -910,6 +923,7 @@ func _rest_sweeper() -> void:
 # The car stands with its engine and lamps off.
 func _leave_car() -> void:
 	speed = 0.0
+	_wash.stop()
 	_rest_sweeper()
 	_car_waits = true
 	_indicators = 0
@@ -1091,6 +1105,9 @@ func _tell_landing(delta: float, climb: float) -> void:
 # The menu's choice: a look of the catalogue's cars, then one of the people, then the helicopter. It
 # takes the place of what the player goes by now.
 func _choose(look: int, paint: int) -> void:
+	if _wash.working:
+		_show_in_menu()
+		return
 	var cars: int = _resources.looks.size()
 	var flying := look == cars + WalkerBody.PEOPLE.size()
 	if by == By.AIR and not flying and (not _air.body.on_ground or _air.body.on_roof()):
@@ -1285,7 +1302,7 @@ func _turn(pads: Array[int]) -> float:
 ## One step of the drive: `pedal` 1 accelerates and -1 brakes, `turn` 1 is full left. O(1): six
 ## ground heights for the car, one for the camera.
 func advance(delta: float, pedal: float, turn: float, handbrake := false) -> void:
-	if _taxi.holds_still():
+	if _taxi.holds_still() or _wash.working:
 		pedal = 0.0
 		handbrake = true
 	_handbrake = handbrake
@@ -1312,6 +1329,7 @@ func advance(delta: float, pedal: float, turn: float, handbrake := false) -> voi
 	for i in moves:
 		if _move(moved / moves) or _collide(delta / moves):
 			break
+	_soil(delta)
 	_settle(delta, Vector2(-sin(heading), -cos(heading)))
 	_swing_body(delta, 0.0 if delta <= 0.0 else (speed - speed_before) / delta, sideways)
 	_draw_car()
@@ -1325,6 +1343,8 @@ func advance(delta: float, pedal: float, turn: float, handbrake := false) -> voi
 	_taxi.van = _car.global_transform
 	_taxi.advance(delta, car_position, speed)
 	_sounds.follow(delta, self, _gears, _obstacles, _is_truck())
+	if _wash.working:
+		_sounds.wash(_wash.turning)
 	if _has_brushes:
 		_sweeper.advance(delta, _car.global_transform)
 		_sounds.sweep(absf(speed), _sweeper.turning, _sweeper.is_sweeping())
@@ -1715,6 +1735,16 @@ func _follow(delta: float) -> void:
 	var wide := VIEW_DEG + WIDE_DEG * minf(pow(speed / WIDE_AT_MPS, 2.0), 1.0)
 	camera.fov = wide if delta <= 0.0 else lerpf(camera.fov, wide, 1.0 - exp(-WIDE_RATE * delta))
 	camera.terrain_clearance_enabled = false
+	_watching = move_toward(_watching, 1.0 if _wash.working else 0.0, delta * WATCH_RATE)
+	if _watching > 0.0:
+		var ease := smoothstep(0.0, 1.0, _watching)
+		var from: Array[Vector3] = _wash.view()
+		pivot = pivot.lerp(from[1], ease)
+		var back := from[0] - from[1]
+		yaw = lerp_angle(yaw, atan2(back.x, back.z), ease)
+		pitch = lerpf(pitch, -asin(back.normalized().y), ease)
+		distance = lerpf(distance, back.length(), ease)
+		camera.fov = lerpf(camera.fov, WATCH_DEG, ease)
 	camera.set_view_state(PackedFloat32Array([pivot.x, pivot.y, pivot.z, yaw, pitch, distance, 0.0]))
 
 
@@ -1738,6 +1768,8 @@ func _build() -> void:
 		_taxi.simulation_node = simulation_node
 		add_child(_taxi)
 		_gears.shifted.connect(_sounds.shifted)
+		_wash = CarWash.new(_obstacles)
+		add_child(_wash)
 		_foot = OnFoot.new(simulation_node, _obstacles)
 		_foot.visible = false
 		add_child(_foot)
@@ -1809,6 +1841,7 @@ func _show_car(look: int, paint: int) -> void:
 	if look < _resources.looks.size():
 		_measure(_resources.looks[look])
 		_rest_sweeper()
+		_dirt.show(_resources.looks[look]["id"], mesh)
 	_distance = clampf(_size.x * CAMERA_LENGTHS, NEAR_M, FAR_M)
 
 
@@ -1824,6 +1857,22 @@ func _fit_tail_lights(mesh: Mesh) -> void:
 	_glow.set_shader_parameter("tail_gain", _tail_level)
 	# Past its fade distance the box collapses in its vertex shader and draws nothing.
 	(mesh.surface_get_material(body + 1) as ShaderMaterial).set_shader_parameter("fade_m", Vector2(-2.0, -1.0))
+
+
+# The ground dirties the vehicle, and a car wash it stands in cleans it.
+func _soil(delta: float) -> void:
+	if _look >= _resources.looks.size():
+		return
+	var id: String = _resources.looks[_look]["id"]
+	if _fall <= 0.0:
+		_dirt.roll(id, _ground_kind, speed * delta)
+	var washed := _wash.working
+	var line := _wash.advance(delta, Transform3D(Basis(Vector3.UP, heading), car_position), _size, speed, _dirt.level(id))
+	if line:
+		_say(line)
+	if washed and not _wash.working:
+		_dirt.wash(id, 1.0)
+	_dirt.show(id, _car.multimesh.mesh, _wash.washed_to())
 
 
 # The vehicle's size, axles, track and wheel radius (a wheel stands on the ground), and how it

@@ -256,6 +256,11 @@ func sweep(pace: float, turning: float, down: bool) -> void:
 	_bed("sweeper_brush", turning * (0.8 + 0.2 * clampf(pace / 4.0, 0.0, 1.0)) if down else 0.0, 0.92 + 0.03 * pace)
 
 
+## One frame of the car wash's brushes, `turning` from 0 to 1.
+func wash(turning: float) -> void:
+	_bed("sweeper_brush", 0.7 * turning, 0.8)
+
+
 ## One frame of the horn `name`, held or not, and of the siren, which turns fast for a while with a
 ## blast of the horn.
 func warn(delta: float, name: String, held: bool, siren: bool) -> void:

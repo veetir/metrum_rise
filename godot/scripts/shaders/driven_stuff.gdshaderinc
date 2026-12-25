@@ -17,6 +17,12 @@ const int STUFF_BLACK_STEEL = 10;
 const int STUFF_BRISTLE = 11;
 const int STUFF_HOSE = 12;
 
+// How dirty the car is, 0 to 1, and with what, linear (car_dirt.gd).
+uniform float car_dirt = 0.35;
+uniform vec3 car_dirt_tint = vec3(0.17, 0.145, 0.115);
+// While it is washed: the model's Z that the brushes have cleaned it up to.
+uniform float car_washed_to = -100.0;
+
 float stuff_hash(vec3 p) {
 	p = fract(p * 0.1031);
 	p += dot(p, p.zyx + 31.32);
@@ -59,7 +65,9 @@ void stuff_surface(int kind, vec3 p, vec3 n, vec3 w, vec3 view, inout vec3 albed
 	float mid = stuff_noise(p * 17.0);
 	// Road dirt: thrown up from below, more behind the wheels than elsewhere.
 	float dirt = smoothstep(1.05, 0.30, p.y + 0.45 * (broad - 0.5)) * (0.55 + 0.45 * mid);
-	const vec3 DUST = vec3(0.17, 0.145, 0.115);
+	float left = smoothstep(-0.12, 0.12, p.z - car_washed_to + 0.3 * (mid - 0.5));
+	dirt *= smoothstep(0.0, 0.35, car_dirt) * left;
+	vec3 DUST = car_dirt_tint;
 	float height = 0.0;
 	if (kind == STUFF_RUBBER) {
 		float r = length(w.yz);
@@ -163,6 +171,30 @@ void stuff_surface(int kind, vec3 p, vec3 n, vec3 w, vec3 view, inout vec3 albed
 	} else if (kind == STUFF_HOSE) {
 		albedo = mix(albedo * (0.8 + 0.4 * broad), DUST, 0.05 + 0.13 * mid * smoothstep(0.2, 0.9, n.y));
 		roughness = 0.55 + 0.2 * mid;
+	}
+	// What soft ground throws up: caked low down, climbing with the amount, spatter above that.
+	float thrown = smoothstep(0.25, 1.0, car_dirt);
+	bool inside = kind == STUFF_CLOTH || kind == STUFF_SKIN || (kind == STUFF_PLASTIC && p.y > 0.75);
+	if (thrown > 0.0 && !inside) {
+		// Ragged at every size, and drawn out along the car, the way it flew.
+		vec3 flown = p * vec3(1.0, 1.0, 0.45);
+		float fine = stuff_noise(flown * 62.0);
+		float finest = mix(0.5, stuff_noise(flown * 170.0), stuff_seen(0.006, pixel));
+		float edge = p.y + 0.34 * (broad - 0.5) + 0.22 * (stuff_noise(flown * 9.0) - 0.5)
+			+ 0.16 * (mid - 0.5) + 0.14 * (fine - 0.5) + 0.10 * (finest - 0.5);
+		float line = mix(0.18, 0.92, thrown);
+		float caked = smoothstep(line + 0.03, line - 0.05, edge);
+		// Spatter thins out upwards, and a thin film of the same lies under it.
+		float reach = smoothstep(line + 0.75, line - 0.05, p.y + 0.3 * (broad - 0.5)) * smoothstep(0.0, 0.5, thrown);
+		float drops = smoothstep(0.0, 0.05, fine * 0.45 + finest * 0.55 - mix(0.86, 0.56, reach)) * step(0.01, reach);
+		float haze = 0.35 * reach * reach * (0.6 + 0.4 * mid);
+		float mud = max(max(caked * (0.90 + 0.10 * finest), 0.9 * drops), haze) * smoothstep(0.0, 0.2, thrown) * left;
+		// Glass and lamps are wiped, more or less.
+		mud *= kind == 0 || kind == STUFF_LENS || kind == STUFF_REFLECTOR ? 0.45 : 0.94;
+		albedo = mix(albedo, DUST * (0.72 + 0.28 * mid + 0.28 * finest), mud);
+		roughness = mix(roughness, 0.92, mud);
+		metallic *= 1.0 - mud;
+		height += 0.0016 * mud * (0.6 * fine + 0.4 * finest) * stuff_seen(0.016, pixel);
 	}
 	normal = stuff_bend(normal, view, height);
 }
