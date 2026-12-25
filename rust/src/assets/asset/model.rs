@@ -258,6 +258,10 @@ pub enum AnchorType {
     /// building's wall, `forward` out of the wall, named. A generated plot's recipe paves a path
     /// to it; walkers keep the main entrance, so it has no way of its own.
     ServiceDoor,
+    /// Where a helicopter touches down, on a deck of the building's own (`docs/vehicles.md`
+    /// "Medical flights"): the deck's middle at its height, `forward` and `length_m` the way
+    /// from there to the door people leave it by. Read by the helicopter's jobs only.
+    Helipad,
 }
 
 /// Material for an authored building yard surface.

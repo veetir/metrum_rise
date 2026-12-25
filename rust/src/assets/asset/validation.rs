@@ -238,6 +238,12 @@ impl AssetManifest {
                     AnchorType::Entrance => validate_dwelling_entrance(self, b, anchor)?,
                     AnchorType::LoadingDoor => validate_loading_door(&self.asset_id, anchor)?,
                     AnchorType::ServiceDoor => validate_service_door(self, anchor)?,
+                    AnchorType::Helipad => validate_positive_anchor_field(
+                        &self.asset_id,
+                        anchor,
+                        "length_m",
+                        anchor.length_m,
+                    )?,
                     AnchorType::Driveway => {
                         validate_positive_anchor_field(
                             &self.asset_id,
