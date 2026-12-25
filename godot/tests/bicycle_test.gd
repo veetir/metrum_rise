@@ -17,6 +17,8 @@ class RenderSource extends RefCounted:
 	func advance_agent_frame(_delta: float, _full: bool) -> Dictionary:
 		return {"installed": true, "cars": {}, "walkers": walkers, "changed_cars": PackedInt64Array(),
 			"changed_walkers": PackedInt64Array(walkers.keys()), "vehicle_revision": 0}
+	func get_vehicle_catalogue() -> Dictionary:
+		return {"revision": 0, "looks": [], "meshes": []}
 	# The walker sounds ask for the nearest feet.
 	func nearest_agent_rows(rows: Dictionary, _eye: Vector3, _reach: float, _count: int) -> PackedFloat32Array:
 		heard = rows.keys()

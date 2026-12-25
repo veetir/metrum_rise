@@ -188,6 +188,7 @@ func _build_window() -> void:
 
 	part_popup = RoadPartPopup.new()
 	part_popup.width_changed.connect(func(width_m: float): set_part_width(_popup_index, width_m))
+	part_popup.cycling_changed.connect(func(on: bool): set_part_cycling(_popup_index, on))
 	part_popup.median_changed.connect(func(style: int, width: float): set_median(_popup_index, style, width))
 	part_popup.move_requested.connect(func(step: int): move_part_by(_popup_index, step))
 	part_popup.remove_requested.connect(func(): remove_part(_popup_index))
@@ -605,6 +606,14 @@ func set_part_width(index: int, width_m: float) -> void:
 	if not part_popup.width_grids.has(part.get("kind", "")):
 		return
 	part["width_m"] = width_m
+	_layout_changed()
+
+## Turns the cycling half of a sidewalk or walkway part on or off (`ROAD-150`); Rust refuses a
+## part too narrow for it and the status line says so.
+func set_part_cycling(index: int, on: bool) -> void:
+	if index < 0 or index >= parts.size() or not part_popup.width_grids.has(parts[index].get("kind", "")):
+		return
+	parts[index]["cycling"] = on
 	_layout_changed()
 
 # Asks Rust's verdict on the layout and shows it. The strip draws a shoulder band at each end
