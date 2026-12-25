@@ -704,6 +704,33 @@ entry also uses a per-tick claim to avoid two cars grabbing the same zero-distan
 Car exits check outgoing-lane occupancy and acquire the same reservation (`AUDIT-01-A11`). A
 blocked car waits at the connector end with its route intact until the outgoing entry clears.
 
+**Ordinary junctions (`TRAFFIC-06`, `TRAFFIC-09`, `TRAFFIC-18`).** At nodes with three or
+more vehicle arms outside rings, lane construction clips each pair of 2.1 m wide connector
+ribbons in XZ. A table indexed by lane id holds the first and last shared stations on both
+turns, including merges, and the crossing stations on zebra lanes. Rebuilds retire and
+remap the table with the connectors. Neither lane size nor the save format changes.
+
+Each tick groups the nearest car on each occupied approach within 80 m by node. A car
+waits until the rear on a conflicting movement clears the shared stretch, including a
+rear overhanging from its exit. It also waits for a walker occupying a shared zebra
+stretch. Cars on the same connector follow normally. A blocked exit slot holds a new
+arrival only if the exit tail is stopped and the entering car would still cover a
+conflict at the connector end. The claim checks occupancy and conflicting claims again.
+
+For overlapping arrival windows, more traffic lanes across both directions win. Between
+opposing approaches straight traffic wins over a turn. Otherwise the car on the right
+goes first. Arrival uses the approach speed or the turn speed, whichever is higher,
+then the turn speed through the shared stretch. Blocked heads drop out before arbitration.
+A four-way cycle or equal priority goes to the longest wait, then the lower agent index.
+After one connector traversal plus a body length of waiting, seniority also beats fresh
+arrivals. The saved blocked timer counts this wait inside the no-overtake buffer.
+A yielding head brakes to put its front at the mouth. The gridlock check follows the
+blocking lane at that line.
+
+Grouping costs O(occupied lanes). Per approaching head the work is linear in local
+successors and conflicts, with binary search per zebra bucket. Breaking a cycle scans
+the remaining heads at that node. Scratch retains capacity across ticks.
+
 **Tried and rejected: don't block the box (`TRAFFIC-14`, round R14C, 2026-10-31).** A rule that
 let a car onto a connector only while the connector's exit lane had room, from its start to its
 tail car, for every car already on the connector plus this one (tail distance at least `(cars on
@@ -720,7 +747,7 @@ and bankruptcies 0.03 to 0.57; 19 notes against 14. The claim test alone (no bra
 against 29-30k. With it the 100k city formed no cycle at all to day 12 (68,436 cars on road,
 3,652 held at nodes, 371 at attach points; with `TRAFFIC-16` as well 70,575 / 3,710 / 376). A
 rule against a standing exit queue only, which needs the exit's speeds at the tick's start, is
-recorded under `TRAFFIC-09`; it is not built.
+now restricted to exits that would leave a shared stretch occupied.
 
 A car that starts at a node (border-origin freight, an arrival carrier, a replan at a node, or a
 zero-hop route onto its planned detach lane) enters its first lane under the same two checks
@@ -1298,7 +1325,7 @@ artifact folders stay local):
 
 Round R7c (2026-11-06, branch `port-r7c-giveway`, landed on `dev` 2026-11-06). A car entering a
 [roundabout](roads.md#roundabouts-road-62) gives way to the ring, without waiting for `TRAFFIC-06`;
-every other junction still has no right of way.
+ordinary junctions now use the rules in [Junction Connectors](#junction-connectors).
 
 **Data.** The connector builder gives each connector from an arm onto a ring lane a `RingEntry
 { circulating, ring_in }`: the connector from the ring lane into the same ring lane (a two-lane
@@ -5645,9 +5672,9 @@ The measured ignored tests are
 - normal road bends do not yet use curvature speed limits
 - full IDM approach-speed interaction is not implemented because lead-vehicle speed is not tracked
 - overtaking has no driver personality, urgency, emergency behavior, or multi-car prediction
-- there are no traffic lights, stop signs, yield priorities, or priority-road rules yet
-  (`TRAFFIC-06` plans junction priority, yield and stop control); a roundabout's entries give way
-  to the ring ([round R7c](#give-way-on-entry-to-a-roundabout-road-62)), nothing else does
+- traffic lights and explicit priority, yield and stop signs remain open. Ring nodes keep
+  their [entry rule](#give-way-on-entry-to-a-roundabout-road-62). The ordinary junction
+  rule uses lane count and does not predict a walker stepping onto a crossing later.
 - lane changes are centerline S-curves, not full swept-body collision geometry
 - resident parking trips, curb queues and building entrance reservations are not yet modeled; physical supply and parked test cars are described above
 - connector lanes are generated from lane necks; if road geometry changes materially, lane rebuild

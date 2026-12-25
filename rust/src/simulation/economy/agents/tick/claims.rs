@@ -36,6 +36,7 @@ pub(in crate::simulation::economy::agents::tick) struct LaneClaimContext<'a> {
     owners: &'a [AtomicUsize],
     modes: &'a [MovementClaimMode],
     // The serial part: an `Egress` step left to it may claim (`PERF-33`).
+    pub(super) junctions: Option<&'a super::Junctions>,
     serial_pass: bool,
 }
 
@@ -48,6 +49,7 @@ impl<'a> LaneClaimContext<'a> {
         Self {
             owners,
             modes,
+            junctions: None,
             serial_pass: false,
         }
     }
@@ -57,8 +59,13 @@ impl<'a> LaneClaimContext<'a> {
         Self {
             owners: self.owners,
             modes: self.modes,
+            junctions: self.junctions,
             serial_pass: true,
         }
+    }
+
+    pub(super) fn claimed(&self, lane: usize) -> bool {
+        self.owners.get(lane).is_some_and(|o| o.load(Ordering::Relaxed) != usize::MAX)
     }
 
     /// Returns whether an agent may acquire an unreserved lane during movement.

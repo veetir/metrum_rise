@@ -125,19 +125,32 @@ impl AgentSystem {
                     target_speed = target_speed.min(cap);
                 }
 
+                let yielding = transit == TRANSIT_NETWORK && gap == f32::MAX
+                    && self.junctions.blocker(lid, i, &transit_network.lane_system).is_some();
+                let stop = (transit_network.lane_system.lanes[lid].length - my_d - half).max(0.);
+                if yielding {
+                    target_speed = target_speed.min(braking_speed_for_distance(0., stop));
+                }
                 let traffic_blocked = transit == TRANSIT_NETWORK
                     && *s_lane_change_from_idm.get(i) == u32::MAX
                     && cooldown <= 0.0
                     && gap < overtake_follow_gap(cur_spd, half)
                     && cur_spd + OVERTAKE_MIN_SPEED_GAIN_MS < v_max;
-                if traffic_blocked {
+                // Inside the end buffer no overtake can start. Keep the saved
+                // blocked timer running for a head waiting at the line.
+                if traffic_blocked || (yielding && stop <= 0.1) {
                     *s_overtake_blocked_idm.get_mut(i) += delta;
                 } else {
                     *s_overtake_blocked_idm.get_mut(i) = 0.0;
                 }
 
                 // This phase reads only this agent's speed; the shared lane snapshot holds distances.
-                *s_speed_idm.get_mut(i) = limit_speed_change(cur_spd, target_speed, delta);
+                let next = limit_speed_change(cur_spd, target_speed, delta);
+                *s_speed_idm.get_mut(i) = if yielding && delta > 0. {
+                    next.min(stop / delta)
+                } else {
+                    next
+                };
             });
         }
     }
@@ -226,7 +239,12 @@ impl AgentSystem {
         Some(SpeedOutlook {
             v_max,
             gap,
-            cap: cap.unwrap_or(f32::INFINITY),
+            cap: if self.junctions.blocker(lid, i, &transit_network.lane_system).is_some() {
+                let stop = (transit_network.lane_system.lanes[lid].length - my_d - half).max(0.);
+                cap.unwrap_or(f32::INFINITY).min(braking_speed_for_distance(0., stop))
+            } else {
+                cap.unwrap_or(f32::INFINITY)
+            },
         })
     }
 }
