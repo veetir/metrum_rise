@@ -195,6 +195,7 @@ static func road_sidewalk_material() -> ShaderMaterial:
 		_road_sidewalk_material = _new_sidewalk_asphalt(ROAD_PATH_SHADER)
 		_road_sidewalk_material.resource_name = "road_sidewalk_asphalt_04"
 		_road_sidewalk_material.set_shader_parameter("detail_texture", load_texture(ROAD_AGGREGATE_DETAIL))
+		_road_sidewalk_material.set_shader_parameter("grain_texture", load_texture(ROAD_ASPHALT_GRAIN))
 	return _road_sidewalk_material
 
 static func road_sidewalk_face_material() -> ShaderMaterial:

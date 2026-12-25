@@ -31,6 +31,7 @@ uniform float brightness = 1.0;
 uniform vec3 albedo_floor = vec3(0.0);
 uniform float floor_influence = 0.0;
 uniform sampler2D detail_texture : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D grain_texture : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float wetness : hint_range(0.0, 1.0) = 0.0;
 
 void vertex() {
@@ -53,6 +54,8 @@ void fragment() {
 	bool split = path.b > 127.5;
 	float kind = split ? 0.0 : round(path.b);
 	float across_px = fwidth(UV.y);
+	vec2 ground_dx = dFdx(world_pos.xz);
+	vec2 ground_dy = dFdy(world_pos.xz);
 
 	// Both looks are evaluated in uniform control flow: the path functions take derivatives.
 	vec3 path_albedo;
@@ -79,7 +82,8 @@ void fragment() {
 	);
 	if (split) {
 		cycle_path_paint(UV, (round(path.b) - 128.0) * 0.1, across_px,
-			fp_noise(world_pos.xz * 5.0), paving.albedo, paving.roughness);
+			fp_noise(world_pos.xz * 5.0),
+			cycle_asphalt(grain_texture, world_pos.xz, ground_dx, ground_dy), paving);
 	}
 	sweep_paving(world_pos.xz, 0.30, paving.albedo, paving.roughness);
 	vec3 paving_t = paving_tangent(NORMAL, VIEW_MATRIX);

@@ -12631,8 +12631,8 @@ type of its own; a walkway without it stays for walking only. With it on the wal
 - **Data.** `Edge::cycle_half` gives the half's line, width and direction in constant time from two
   bits of the packed sidewalk widths. They are saved in bits 2 and 3 of `network_edges.sidewalks`,
   which were always 0: older saves load as walking only and the save version is unchanged.
-- **Look.** The cycling half is darker asphalt with a white line beside it and a painted bicycle every
-  24 m in each direction (`cycle_path.gdshaderinc`, no textures). A split span passes metres along and
+- **Look.** The cycling half is red asphalt with its own stones, a white line beside it and a painted
+  bicycle every 24 m in each direction (`cycle_path.gdshaderinc`, with the road's `asphalt_grain.png`). A split span passes metres along and
   from the line as its UVs (`Uvs::Split`), and blue from 128 in its colour marks it (`split_color`).
   Junction and joint pieces stay plain, so the line stops at the mouth; zebras are unchanged.
 - **Cost.** A split path costs what a plain one of its width does.

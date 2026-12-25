@@ -18,7 +18,7 @@ const PAVING := 3
 
 const ASPHALT := Color(0.22, 0.22, 0.24)
 const SIDEWALK := Color(0.58, 0.56, 0.52)
-const CYCLING := Color(0.34, 0.33, 0.32)
+const CYCLING := Color(0.50, 0.30, 0.26)
 const GRASS_FILL := Color(0.29, 0.47, 0.22)
 const PAVING_FILL := Color(0.63, 0.59, 0.52)
 const SHOULDER_FILL := Color(0.42, 0.40, 0.36)
