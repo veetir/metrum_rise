@@ -6,6 +6,8 @@
 extends SceneTree
 
 const TIMEOUT_MS := 60_000
+# The orbit distance in the camera's view state.
+const DISTANCE := 5
 
 var _failed := 0
 var _input: Node
@@ -84,6 +86,7 @@ func _run() -> void:
 	await _test_buildings()
 	await _test_terrain()
 	await _test_zoning()
+	await _test_scrolling()
 	_main.queue_free()
 	await _settle()
 	print("build_menu_test: ", "PASS" if _failed == 0 else "%d FAILED" % _failed)
@@ -224,3 +227,51 @@ func _test_zoning() -> void:
 	_menu.close()
 	await _settle()
 	_expect(not _input.parcel_outlines.shown, "closing hides them")
+
+# A scroll over the open panel moves its list and leaves the camera; over the city it zooms.
+func _test_scrolling() -> void:
+	# The pointer needs a window with room for the menu.
+	root.size = Vector2i(1600, 1000)
+	await _press("roads")
+	var panel: Control = _menu.panel
+	var spacer := Control.new()
+	spacer.custom_minimum_size.y = 4000.0
+	panel._lines.add_child(spacer)
+	await _settle()
+	_input._camera_window_focused = true
+	var camera: Node = root.get_camera_3d()
+	var zoom: float = camera.get_view_state()[DISTANCE]
+	var over: Vector2 = panel.tiles[0].get_global_rect().get_center()
+	await _scroll(over, false)
+	_expect(panel._scroll.scroll_vertical > 0, "a two-finger scroll moves the list")
+	panel._scroll.scroll_vertical = 0
+	await _scroll(over, true)
+	_expect(panel._scroll.scroll_vertical > 0, "the wheel moves the list")
+	_expect(is_equal_approx(camera.get_view_state()[DISTANCE], zoom), "scrolling the list does not zoom")
+	_menu.close()
+	await _settle()
+	_expect(is_equal_approx(camera.get_view_state()[DISTANCE], zoom), "closing the menu does not zoom")
+	await _scroll(root.get_visible_rect().size * Vector2(0.5, 0.4), false)
+	_expect(not is_equal_approx(camera.get_view_state()[DISTANCE], zoom), "a scroll over the city zooms")
+
+func _scroll(at: Vector2, wheel: bool) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = at
+	motion.global_position = at
+	root.push_input(motion, true)
+	await _settle()
+	if wheel:
+		for pressed in [true, false]:
+			var notch := InputEventMouseButton.new()
+			notch.button_index = MOUSE_BUTTON_WHEEL_DOWN
+			notch.pressed = pressed
+			notch.position = at
+			notch.global_position = at
+			root.push_input(notch, true)
+	else:
+		var pan := InputEventPanGesture.new()
+		pan.position = at
+		pan.delta = Vector2(0.0, 2.0)
+		root.push_input(pan, true)
+	for frame in 20:
+		await process_frame

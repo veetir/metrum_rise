@@ -410,6 +410,9 @@ func _input(event):
 	if current_tool == Tool.BIOME and biome_brush.apply_gesture(event):
 		get_viewport().set_input_as_handled()
 		return
+	# Over a menu the wheel, a two-finger scroll and a pinch are the menu's.
+	if _is_scroll(event) and get_viewport().gui_get_hovered_control() != null:
+		return
 	var camera := get_viewport().get_camera_3d() as CameraNode
 	if not camera:
 		return
@@ -438,6 +441,10 @@ func _input(event):
 		camera.zoom(-event.delta.y)
 	elif event is InputEventMagnifyGesture:
 		camera.zoom(log(event.factor) / log(camera.zoom_speed))
+
+static func _is_scroll(event: InputEvent) -> bool:
+	return event is InputEventGesture or (event is InputEventMouseButton
+		and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN])
 
 # The pause menu or Options is up over the city.
 func _overlay_open() -> bool:

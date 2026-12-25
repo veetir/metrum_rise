@@ -104,7 +104,7 @@ static func paint_picture(canvas: CanvasItem, rect: Rect2, of: Dictionary) -> vo
 		canvas.draw_rect(rect, RoadPartGlyph.GRASS_FILL)
 		var road: RoadThumbnail = of["road"]
 		var per_m := PATH_PX_PER_M if road.is_path() else ROAD_PX_PER_M
-		road.paint(canvas, rect, per_m * Look.scale)
+		road.paint(canvas, rect, per_m * Look.scale, true)
 	elif of.get("waiting", false):
 		canvas.draw_rect(rect, Look.color("backdrop"))
 	elif of.get("photo") != null:
