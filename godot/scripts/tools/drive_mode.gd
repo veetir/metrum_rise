@@ -185,6 +185,8 @@ const GROOVE_WIDTH_M := 0.42
 const STICK_DEADZONE := 0.15
 # The right stick held all the way looks this far aside, up and down.
 const STICK_LOOK := Vector2(1.9, 0.5)
+# How long what a passenger says stays at the bottom.
+const SAID_S := 7.0
 # Held down this long over a place that takes no landing, the player is told why.
 const HELD_DOWN_S := 0.4
 # The helicopter's paint for flights from the hospital, among HelicopterModel.PAINTS.
@@ -311,6 +313,7 @@ var _shoulder_ms := 0
 # Shows the hospital's pad while the player chooses where to fly from.
 var _pad_mark: SkyMark
 var _landing_line: Label
+var _said_s := 0.0
 var _wait_for_release := false
 # The controller last driven with, or -1 on the keyboard.
 var _pad := -1
@@ -373,8 +376,14 @@ func _ready() -> void:
 	process_priority = PROCESS_PRIORITY
 	Input.add_joy_mapping(PS3_PC_PAD, true)
 	_siren_on = GameSettings.get_value(GameSettings.SECTION_SOUND, GameSettings.KEY_SIREN, true)
+	_dirt.recall()
 	set_process(false)
 	set_process_input(false)
+
+
+func _exit_tree() -> void:
+	if state == State.DRIVING:
+		_dirt.keep()
 
 
 func is_driving() -> bool:
@@ -418,6 +427,8 @@ func stop() -> void:
 	_hidden.clear()
 	_rest_sweeper()
 	_wash.stop()
+	_dirt.keep()
+	_said_s = 0.0
 	_watching = 0.0
 	var here := _here()
 	_foot.end()
@@ -853,6 +864,13 @@ func _say(line: String) -> void:
 		input_manager.undo_notice.show_line(line)
 
 
+# What a passenger says, at the bottom of the screen for a while.
+func _hear(line: String) -> void:
+	_landing_line.text = line
+	_landing_line.visible = true
+	_said_s = SAID_S
+
+
 # The button beside the accelerator: a passenger out first, then the player, or back in.
 func _step_out_or_in() -> void:
 	if _wash.working:
@@ -925,6 +943,7 @@ func _leave_car() -> void:
 	speed = 0.0
 	_wash.stop()
 	_rest_sweeper()
+	_dirt.keep()
 	_car_waits = true
 	_indicators = 0
 	_braking = false
@@ -954,6 +973,8 @@ func _go_on_foot(at: Vector3, yaw: float) -> void:
 	by = By.FOOT
 	_car.visible = _car_waits
 	_gauge.visible = false
+	_landing_line.visible = false
+	_said_s = 0.0
 	_taxi.rest(true)
 	_foot.begin(at, yaw, _person)
 	_foot.advance(0.0, Vector2.ZERO, false)
@@ -1342,6 +1363,9 @@ func advance(delta: float, pedal: float, turn: float, handbrake := false) -> voi
 	_taxi.top_speed_mps = _top_speed
 	_taxi.van = _car.global_transform
 	_taxi.advance(delta, car_position, speed)
+	if _said_s > 0.0:
+		_said_s -= delta
+		_landing_line.visible = _said_s > 0.0 and _taxi.on_job()
 	_sounds.follow(delta, self, _gears, _obstacles, _is_truck())
 	if _wash.working:
 		_sounds.wash(_wash.turning)
@@ -1865,13 +1889,16 @@ func _soil(delta: float) -> void:
 		return
 	var id: String = _resources.looks[_look]["id"]
 	if _fall <= 0.0:
-		_dirt.roll(id, _ground_kind, speed * delta)
+		var street := _sweeper.dirt_at(Vector2(car_position.x, car_position.z)) if _sweeper != null else 0.5
+		_dirt.roll(id, _ground_kind, speed * delta, street)
 	var washed := _wash.working
 	var line := _wash.advance(delta, Transform3D(Basis(Vector3.UP, heading), car_position), _size, speed, _dirt.level(id))
 	if line:
 		_say(line)
 	if washed and not _wash.working:
 		_dirt.wash(id, 1.0)
+		_dirt.keep()
+	_taxi.car_dirt = _dirt.level(id)
 	_dirt.show(id, _car.multimesh.mesh, _wash.washed_to())
 
 
@@ -1932,6 +1959,7 @@ func _build_hud() -> void:
 	_drift.landed.connect(_taxi.drifted)
 	_taxi.paid.connect(_shake_paid)
 	_taxi.told.connect(_say)
+	_taxi.said.connect(_hear)
 	_gauge.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT, Control.PRESET_MODE_MINSIZE, 20)
 	_menu = CarMenu.new()
 	_menu.visible = false

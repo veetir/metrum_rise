@@ -1817,9 +1817,11 @@ nothing else yet.
 
 ### Dirt on the driven vehicle
 
-`car_dirt.gd` keeps a level from 0 to 1 and a colour for each vehicle while the city is open. Each
+`car_dirt.gd` keeps a level from 0 to 1 and a colour for each vehicle, in the settings too (`drive/dirt`), so it is the
+same in every city and after a restart. Each
 metre driven adds to it by the ground (`get_drive_ground`): roads slowly and up to a limit, a meadow in
-seconds, forest, mire and shore almost at once. It never fades. The close-up shader
+seconds, forest, mire and shore almost at once. A dirty street soils it up to twice as fast and a swept
+one at a quarter of the pace (`StreetSweeper.dirt_at`). It never fades. The close-up shader
 (`driven_stuff.gdshaderinc`) draws the dust and, above a quarter, mud that climbs up the body.
 
 Only a car wash cleans it (`car_wash.gd`, the asset's measures in `car_wash_facts.gd`). A vehicle driven
@@ -1862,6 +1864,11 @@ shows who it is and where they are going, from the moment the car is near them.
 - **The pay** is 5, or 4 and one more for every 220 m for a job from the phone, times up to 3 for a fast drive: the multiplier falls as the seconds pass.
 - **Drift tips.** Every other passenger likes a drift and tips for one, up to 6 a ride. Nobody pays
   less for being thrown about.
+- **A dirty car.** Over half dirty, which roads alone never make it, the passenger says so once and pays
+  less, down to 60 % in a filthy one. A wash on the way makes up for it.
+- **Too many crashes.** Knocks over 4 m/s add up, each at most 12; at 21 the passenger asks for the
+  hospital instead and the way leads to the nearest one. At least two crashes, no bar and no sound. The
+  fare is never lower for it. A city without a hospital hears nothing.
 - **Names.** The simulation has none; each person keeps one by their render ID. The destination is
   its asset's name without size, side and number, "Home", or "A friend's home".
 

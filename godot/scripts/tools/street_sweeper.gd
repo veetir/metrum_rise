@@ -77,6 +77,13 @@ func rest() -> void:
 	spray.stop()
 
 
+## How dirty the street is at `at`, 0 where it is swept.
+func dirt_at(at: Vector2) -> float:
+	var cell := Vector2i((at / TEXEL_M).floor())
+	var ground: Image = _tiles.get(Vector2i(cell.x >> 7, cell.y >> 7))
+	return 0.0 if ground != null and ground.get_pixel(cell.x & 127, cell.y & 127).r > 0.0 else dirt
+
+
 ## Whether the brushes are on the ground.
 func is_sweeping() -> bool:
 	return is_down and lift_m < 0.03

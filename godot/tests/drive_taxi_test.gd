@@ -280,6 +280,49 @@ func _test_room_behind(city: Node) -> void:
 
 
 # A hedge from `a` to `b`, in every square of `obstacles` near it.
+# Too many crashes, and a dirty car: what the passenger says and pays.
+func _test_passenger(city: City) -> void:
+	var taxi := DriveTaxi.new()
+	taxi.simulation_node = city
+	root.add_child(taxi)
+	var layer := CanvasLayer.new()
+	root.add_child(layer)
+	taxi.begin(layer)
+	var lines: Array[String] = []
+	taxi.said.connect(func(line: String) -> void: lines.append(line))
+	var had: Dictionary = city.hospital
+	city.hospital = {"way": PackedVector3Array([Vector3(700, 0, 6), Vector3(700, 0, 20)]), "stop": Vector3(700, 0, 2), "place": "Hospital"}
+	taxi.rider = taxi._make_person(city.fare(1, 40.0), city.fare(1, 40.0)["row"], Vector3(40, 0, 5))
+	taxi._fare = 10
+	taxi._set_off("Aino", "Barber", taxi.rider.way[0])
+	taxi._ride_s = 1000.0
+	taxi.knocked(40.0)
+	taxi.advance(0.1, Vector3(60, 0, 2), 10.0)
+	expect(lines.is_empty() and taxi._pay_now() == 10, "one crash is forgiven")
+	taxi.car_dirt = 0.45
+	taxi.advance(0.1, Vector3(60, 0, 2), 10.0)
+	expect(lines.is_empty() and taxi._pay_now() == 10, "nobody minds road dust")
+	taxi.car_dirt = 1.0
+	taxi.advance(0.1, Vector3(60, 0, 2), 10.0)
+	taxi.advance(0.1, Vector3(60, 0, 2), 10.0)
+	expect(lines.size() == 1 and taxi._pay_now() == 6, "a filthy car gets one remark and less pay")
+	taxi.car_dirt = 0.0
+	expect(taxi._pay_now() == 10, "a wash on the way makes up for it")
+	taxi.knocked(20.0)
+	city.busy = true
+	taxi.advance(0.1, Vector3(60, 0, 2), 10.0)
+	expect(lines.size() == 1, "a busy simulation is asked again")
+	city.busy = false
+	for i in 5:
+		taxi.advance(0.1, Vector3(60, 0, 2), 10.0)
+	expect(lines.size() == 2 and lines[-1] == DriveTaxi.UNWELL_LINE, "after the second they ask for the hospital, once")
+	expect(taxi._goal == Vector3(700, 0, 6) and taxi._place == "Hospital" and taxi._pay_now() >= 10, "and the way leads there")
+	taxi.end()
+	city.hospital = had
+	taxi.queue_free()
+	layer.queue_free()
+
+
 func _hedge(obstacles: DriveObstacles, a: Vector2, b: Vector2) -> void:
 	var along := (b - a) * 0.5
 	var hedge := obstacles._box((a + b) * 0.5, along, along.orthogonal().normalized() * 0.45, 0.0)
@@ -536,6 +579,7 @@ func _run() -> void:
 	_test_drift()
 	_test_phone(taxi)
 	_test_ambulance(taxi, city)
+	_test_passenger(city)
 	_test_room_behind(city)
 	_test_way_on_foot(city)
 	_test_by_air(city)

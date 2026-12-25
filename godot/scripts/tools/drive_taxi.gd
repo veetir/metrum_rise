@@ -29,6 +29,8 @@ const UIStyle := preload("res://scripts/ui/ui_style.gd")
 signal paid
 ## One plain line for the player.
 signal told(line: String)
+## Something the passenger says to the driver.
+signal said(line: String)
 
 enum State { OFF, LOOKING, FETCHING, BOARDING, RIDING }
 ## What the vehicle takes: fares and deliveries, emergency calls by road or by air, or nothing.
@@ -128,6 +130,17 @@ const ROUGH_HARM := 0.018
 const ROUGH_FULL_MPS := 12.0
 const HURT_PAY := 0.5
 const CALLS := 3
+# A passenger asks for the hospital once the knocks of a ride add up to this many m/s: of each what is
+# over the first few, and at most so much, so one crash alone is never enough.
+const BUMP_FROM_MPS := 4.0
+const BUMP_MOST_MPS := 12.0
+const UNWELL_MPS := 21.0
+const UNWELL_LINE := "After this journey, I'm not feeling so good.\nCould you take me to the hospital instead?"
+# From this much dirt on the car, more than roads leave, a passenger pays less, down to this share.
+const DIRTY_FROM := 0.5
+const DIRTY_PAY := 0.6
+const DIRTY_LINES: Array[String] = ["Did you drive here through a swamp?", "I hope the seats are cleaner than the doors.",
+	"I could write my name on this car.", "Is there a car under all that mud?"]
 # The helicopter's calls: from this far, made anew after so far.
 const AIR_OFFER_M := 3000.0
 const AIR_OFFER_MOVED_M := 1500.0
@@ -221,6 +234,12 @@ var _ride_s := 0.0
 var _way_m := 0.0
 ## The top speed of the vehicle driven.
 var top_speed_mps := 50.0
+## How dirty the vehicle driven is, 0 to 1.
+var car_dirt := 0.0
+# The passenger's knocks so far, m/s, and whether they have spoken of them and of the dirt.
+var _bumps := 0.0
+var _has_asked := false
+var _has_remarked := false
 var _drift_points := 0
 var _tip := 0
 var _car := Vector3.ZERO
@@ -1084,6 +1103,9 @@ func _set_off(who: String, place: String, goal: Vector3) -> void:
 	_drift_points = 0
 	_tip = 0
 	health = 1.0
+	_bumps = 0.0
+	_has_asked = false
+	_has_remarked = false
 	_way_m = _call_m + _car.distance_to(_goal) * 1.3
 	_clear_path()
 	state = State.RIDING
@@ -1093,8 +1115,36 @@ func _set_off(who: String, place: String, goal: Vector3) -> void:
 func _ride(delta: float) -> Vector3:
 	_ride_s += delta
 	var left := _follow(delta)
+	if _has_fare():
+		if car_dirt > DIRTY_FROM and not _has_remarked:
+			_has_remarked = true
+			said.emit(DIRTY_LINES[absi(hash(rider.id)) % DIRTY_LINES.size()])
+		if _bumps >= UNWELL_MPS and not _has_asked:
+			_ask_for_hospital(left)
 	_hud.show_ride(_who, _place, left, _pay_now(), _times(), _hold(), INF, health if _has_patient() else -1.0)
 	return _path[-1] if _path.size() > 1 else _goal
+
+
+# The passenger has had enough: the ride goes on to the hospital nearest to here, if there is one. Its
+# time and pay are those of the whole way, so the detour costs the player nothing.
+func _ask_for_hospital(left: float) -> void:
+	var hospital: Variant = simulation_node.get_nearest_hospital(_car)
+	if hospital is bool:
+		return
+	_has_asked = true
+	if hospital.is_empty() or _goal.distance_to(hospital["way"][0]) < STOP_M:
+		return
+	rider.way = hospital["way"]
+	rider.place = place_name(hospital["place"], "")
+	_place = rider.place
+	_goal = rider.way[0]
+	_call_m = maxf(_way_m - left, 0.0)
+	_way_m = _call_m + _car.distance_to(_goal) * 1.3
+	_fare = maxi(_fare, _job_fare(_way_m))
+	_stopped_s = 0.0
+	_ask_wait = 0.0
+	_clear_path()
+	said.emit(UNWELL_LINE)
 
 
 # Keeps the way to the goal on the road; the metres left.
@@ -1146,7 +1196,19 @@ func _hold() -> float:
 
 func _pay_now() -> int:
 	var pay := _fare * _times() + _tip
-	return maxi(roundi(pay * lerpf(HURT_PAY, 1.0, health)), 1) if _has_patient() else pay
+	if _has_patient():
+		return maxi(roundi(pay * lerpf(HURT_PAY, 1.0, health)), 1)
+	return maxi(roundi(pay * _clean_share()), 1) if _has_fare() else pay
+
+
+# The share of the fare a passenger pays in a car this dirty.
+func _clean_share() -> float:
+	return remap(maxf(car_dirt, DIRTY_FROM), DIRTY_FROM, 1.0, 1.0, DIRTY_PAY)
+
+
+# Whether a taxi's passenger is in the car.
+func _has_fare() -> bool:
+	return state == State.RIDING and _work == Work.TAXI and rider != null
 
 
 func _has_patient() -> bool:
@@ -1157,6 +1219,8 @@ func _has_patient() -> bool:
 func knocked(mps: float) -> void:
 	if _has_patient():
 		health = maxf(health - minf(maxf(mps - KNOCK_FROM_MPS, 0.0) * KNOCK_HARM, KNOCK_MOST), 0.0)
+	elif _has_fare():
+		_bumps += clampf(mps - BUMP_FROM_MPS, 0.0, BUMP_MOST_MPS)
 
 
 ## It goes off the road for `delta` s, between trees or in the open.
@@ -1182,6 +1246,8 @@ func _pay() -> void:
 	var why: Array[String] = []
 	if times > 1:
 		why.append("×%d for speed" % times)
+	if _has_fare() and _clean_share() < 0.95:
+		why.append("less for the dirty car")
 	if _work == Work.HELICOPTER and _tip > 0:
 		why.append("+%d for landing close" % _tip)
 	_hud.show_money(pay, ", ".join(why))

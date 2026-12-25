@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 ## How dirty each driven vehicle is, 0 to 1, and with what. Roads dirty it slowly, soft ground fast.
-## It never fades by itself: only `wash` takes it off. Kept per vehicle while the city is open.
+## It never fades by itself: only `wash` takes it off. Kept per vehicle, in the settings too, so a car is
+## as dirty the next day as it was left.
 extends RefCounted
+
+const GameSettings := preload("res://scripts/core/game_settings.gd")
 
 ## Ground (get_drive_ground) to how dirty it can make a car, the metres that take a clean one there,
 ## and the colour, linear.
@@ -17,9 +20,28 @@ const GROUNDS: Dictionary[String, Array] = {
 ## Every forest and mire.
 const WILD := [1.0, 12.0, MUD]
 const FRESH := 0.15
+## How much faster than a middling street the dirtiest one soils a car, and how much slower a swept one.
+const DIRTY_STREET := 2.0
+const SWEPT_STREET := 0.25
 
 var _levels: Dictionary[String, float] = {}
 var _tints: Dictionary[String, Color] = {}
+
+
+## As they were left.
+func recall() -> void:
+	var kept: Dictionary = GameSettings.get_value("drive", "dirt", {})
+	for id: String in kept:
+		_levels[id] = kept[id][0]
+		_tints[id] = kept[id][1]
+
+
+## Writes them down.
+func keep() -> void:
+	var kept := {}
+	for id in _levels:
+		kept[id] = [_levels[id], tint(id)]
+	GameSettings.set_value("drive", "dirt", kept)
 
 
 func level(id: String) -> float:
@@ -30,8 +52,10 @@ func tint(id: String) -> Color:
 	return _tints.get(id, DUST)
 
 
-## Vehicle `id` rolled `metres` over `ground`.
-func roll(id: String, ground: String, metres: float) -> void:
+## Vehicle `id` rolled `metres` over `ground`; a street is itself dirty by `street`, 0 swept to 1.
+func roll(id: String, ground: String, metres: float, street := 0.5) -> void:
+	if ground == "road":
+		metres *= lerpf(SWEPT_STREET, 1.0, street * 2.0) if street < 0.5 else lerpf(1.0, DIRTY_STREET, street * 2.0 - 1.0)
 	var made: Array = GROUNDS.get(ground, WILD)
 	var now := level(id)
 	var gain := minf(absf(metres) * made[0] / made[1], made[0] - now)
