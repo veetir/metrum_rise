@@ -56,10 +56,10 @@ use crate::nodes::sim::render::lane_pose::{sample_lane_change_pose, sample_lane_
 use crate::simulation::economy::agents::data::AgentSystem;
 use crate::simulation::economy::agents::walker_crowd::{Opposing, walker_lateral_m};
 use crate::simulation::economy::agents::walker_gait::{
-    SIDE_OFFSET_MAX_M, walker_is_child, walker_look, walker_pace, walker_side_offset_m,
+    SIDE_OFFSET_MAX_M, walker_build, walker_is_child, walker_look, walker_pace, walker_side_offset_m,
     walker_size, walker_step_beat,
 };
-use crate::simulation::economy::agents::{MODE_CAR, TRANSIT_NETWORK, transit_is_visible};
+use crate::simulation::economy::agents::{AGE_ELDER, MODE_CAR, TRANSIT_NETWORK, transit_is_visible};
 use crate::simulation::network::lanes::LanePlanarBox;
 use crate::simulation::network::lanes::LaneSystem;
 use crate::simulation::parking::turns::{GATE_LANE_OFFSET_M, MAX_DRAWN_OFFSET_M};
@@ -84,8 +84,9 @@ struct PosedAgent {
     walk_phase: f32,
     // A car's instance custom data (`RENDER-65`).
     custom: [f32; 4],
-    // The walker's clothes and hair (`walker_gait::walker_look`).
+    // The walker's clothes and hair (`walker_gait::walker_look`), then its body (`walker_build`).
     look: f32,
+    build: [f32; 2],
 }
 
 // Why an agent has no instance in this snapshot.
@@ -464,6 +465,7 @@ impl SimCore {
         let mut row = [0.0; 16];
         row[..12].copy_from_slice(&agent.transform);
         row[12..14].copy_from_slice(&[agent.walk_phase, agent.look]);
+        row[14..16].copy_from_slice(&agent.build);
         Some((agent.key, row))
     }
 
@@ -628,6 +630,7 @@ impl SimCore {
                 walk_phase: (self.agents.walk_phase[i] + walker_step_beat(seed)).fract(),
                 custom: [0.0; 4],
                 look: walker_look(seed),
+                build: walker_build(seed, child, self.agents.age_group[i] == AGE_ELDER),
             })
         } else {
             // Off-lane footprints are grounded per bucket after bucketing.
@@ -660,6 +663,7 @@ impl SimCore {
                 walk_phase: 0.0,
                 custom,
                 look: 0.0,
+                build: [0.0; 2],
             })
         }
     }
@@ -846,7 +850,7 @@ fn bucket_posed_agents(chunks: &[PoseChunk], snapshot: &mut RenderSnapshot) {
             fill_buckets(pedestrian_transforms, chunks, false, |buffer, agent| {
                 buffer.extend_from_slice(&agent.transform);
                 // Walk phase in CUSTOM_DATA0.x (the MultiMesh uses custom data).
-                buffer.extend_from_slice(&[agent.walk_phase, agent.look, 0.0, 0.0]);
+                buffer.extend_from_slice(&[agent.walk_phase, agent.look, agent.build[0], agent.build[1]]);
             })
         },
         || {
@@ -1091,8 +1095,11 @@ impl SimCore {
                 push_transform(buffer, basis, Vector3::new(world_x, world_y, world_z));
                 buffer.push(walk_cycle);
                 buffer.push(walker_look(seed));
-                buffer.push(0.0);
-                buffer.push(0.0);
+                buffer.extend(walker_build(
+                    seed,
+                    child,
+                    self.agents.age_group[i] == AGE_ELDER,
+                ));
             } else {
                 let lane_y = lane_pose.map(|(pos, _)| pos.y + AGENT_SURFACE_CLEARANCE_M);
                 if eye.is_some_and(|eye| eye.excludes(world_x, lane_y, world_z, true)) {

@@ -43,11 +43,14 @@ var walker_buffers: Dictionary = {}
 var car_buffers: Dictionary = {}
 var texture_cache: Dictionary = {}
 const WALKER_VAT_FRAMES := 30.0
-# Quaternius walk clips are baked in the opposite temporal direction from our distance phase.
-const WALKER_VAT_REVERSE_PHASE := true
+const CROWD_DIR := "res://assets/models/people/crowd/"
+# The figure of each `pedestrian_type` (tools/people/export_crowd.py).
+const CROWD_FIGURES: Array[String] = ["man_jacket", "man_hoodie", "woman_coat", "woman_skirt"]
+# Palette texels the shader recolours per walker: top, trousers and hair.
+const GARMENT_SLOTS := Vector3i(1, 3, 6)
 # A car's transform, then its custom data.
 const CAR_STRIDE := 16
-# A walker's transform, then its custom data (the walk phase and look, then two spare).
+# A walker's transform, then its custom data (the walk phase, the look and the body's two).
 const WALKER_STRIDE := 16
 const DEBUG_LABEL_LIMIT := 96
 const SWARM_PARTS: Array[String] = ["agent_frame", "walker_assign", "car_assign", "headlights"]
@@ -74,50 +77,14 @@ var _casters_attached := false
 
 
 ## The menu's pipeline prewarm template of the walkers (`RENDER-43`): their VAT shader on the
-## walker meshes' vertex format (positions, normals, tangents, UV and UV2, compressed).
+## walker meshes' vertex format (positions, normals, tangents, colours, UV and UV2, compressed).
 static func pipeline_prewarm_surfaces() -> Array:
-	var format := (Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FORMAT_TEX_UV
-		| Mesh.ARRAY_FORMAT_TEX_UV2)
+	var format := (Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FORMAT_COLOR
+		| Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2)
 	return [[PipelineTemplate.format_mesh(format, true), PipelineTemplate.bare(WALK_SHADER)]]
 
 func _ready():
 	# --- Walker MultiMeshes — VAT (Vertex Animation Texture) pipeline ---
-	# Assets baked from .blend source by tools/bake_vat_blend.py.
-	# The GLTF rest mesh has clean Y-up orientation (no FBX rotation offset).
-	var vat_base = "res://assets/models/characters/Quaternius/VAT/"
-	var person_meshes = {
-		0: vat_base + "male_walk_rest.gltf",
-		1: vat_base + "male_walk_rest.gltf",
-		2: vat_base + "female_walk_rest.gltf",
-		3: vat_base + "female_walk_rest.gltf",
-	}
-	var person_vat_tex = {
-		0: vat_base + "male_vat_walk.exr",
-		1: vat_base + "male_vat_walk.exr",
-		2: vat_base + "female_vat_walk.exr",
-		3: vat_base + "female_vat_walk.exr",
-	}
-	var person_palettes = {
-		0: vat_base + "male_palette.png",
-		1: vat_base + "male_palette.png",
-		2: vat_base + "female_palette.png",
-		3: vat_base + "female_palette.png",
-	}
-	# Palette texels the shader recolours per walker: top, trousers (-1: none) and hair. The
-	# female model's top is a dress, so it has no separate trousers.
-	var person_garment_slots = {
-		0: Vector3i(3, 4, 2),
-		1: Vector3i(3, 4, 2),
-		2: Vector3i(3, -1, 2),
-		3: Vector3i(3, -1, 2),
-	}
-	var person_tints = {
-		0: Vector3(1.0, 1.0, 1.0),
-		1: Vector3(0.86, 0.92, 1.0),
-		2: Vector3(1.0, 1.0, 1.0),
-		3: Vector3(1.0, 0.9, 0.92),
-	}
-
 	# Walker fade start and draw distance, then the cars', from the camera in metres.
 	var draw: PackedFloat32Array = SimulationNode.get_agent_draw_distances()
 	_vehicles.draw_fade_m = Vector2(draw[2], draw[3])
@@ -127,31 +94,34 @@ func _ready():
 	# The VAT debug view index is the shader's `debug_mode`.
 	var pedestrian_vat_debug_mode := MetrumDebug.visual_mode_index("pedestrian_vat")
 
-	for p_type in person_meshes:
+	for p_type in CROWD_FIGURES.size():
+		var figure := CROWD_DIR + CROWD_FIGURES[p_type]
+		var mesh_path := figure + "_walk_rest.gltf"
+		var walk_path := figure + "_vat_walk.exr"
 		var gltf_doc   := GLTFDocument.new()
 		var gltf_state := GLTFState.new()
-		var err := gltf_doc.append_from_file(person_meshes[p_type], gltf_state)
+		var err := gltf_doc.append_from_file(mesh_path, gltf_state)
 		if err != OK:
-			push_error("Failed to load VAT mesh: " + person_meshes[p_type])
+			push_error("Failed to load VAT mesh: " + mesh_path)
 			continue
 
 		var node := gltf_doc.generate_scene(gltf_state)
 		if not node:
-			push_error("Could not generate scene from: " + person_meshes[p_type])
+			push_error("Could not generate scene from: " + mesh_path)
 			continue
 
-		# Source .blend is scale=1 rotation=0 → GLTF has no node rotation.
+		# The glTF has no node rotation.
 		# _extract_first_mesh returns the raw mesh resource (no baking needed).
 		var mesh = _extract_first_mesh(node)
 		node.free()
 		if not mesh:
-			push_error("No mesh found in: " + person_meshes[p_type])
+			push_error("No mesh found in: " + mesh_path)
 			continue
 
-		var vat_path  := ProjectSettings.globalize_path(person_vat_tex[p_type])
+		var vat_path  := ProjectSettings.globalize_path(walk_path)
 		var vat_image := Image.load_from_file(vat_path)
 		if not vat_image:
-			push_error("Could not load VAT texture: " + person_vat_tex[p_type])
+			push_error("Could not load VAT texture: " + walk_path)
 			continue
 		var vat_tex := ImageTexture.create_from_image(vat_image)
 		# Note: In Godot 4, the 'filter_nearest' hint in the shader
@@ -161,7 +131,7 @@ func _ready():
 		var mm  := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors       = false
-		mm.use_custom_data  = true   # INSTANCE_CUSTOM.x = walk_phase, .y = look, both [0..1)
+		mm.use_custom_data  = true   # walk phase, look, heavy or old, muscular
 		mm.instance_count   = 0
 		mm.mesh             = mesh
 		mmi.multimesh       = mm
@@ -174,12 +144,11 @@ func _ready():
 		var mat := ShaderMaterial.new()
 		mat.shader = WALK_SHADER
 		mat.set_shader_parameter("vat_texture",    vat_tex)
-		mat.set_shader_parameter("albedo_texture", _load_source_texture(person_palettes[p_type]))
+		mat.set_shader_parameter("shapes_texture", _load_source_texture(figure + "_shapes.exr"))
+		mat.set_shader_parameter("albedo_texture", _load_source_texture(figure + "_palette.png"))
 		mat.set_shader_parameter("num_frames",     WALKER_VAT_FRAMES)
-		mat.set_shader_parameter("albedo_tint",    person_tints[p_type])
-		mat.set_shader_parameter("garment_slots",  person_garment_slots[p_type])
+		mat.set_shader_parameter("garment_slots",  GARMENT_SLOTS)
 		mat.set_shader_parameter("debug_mode",     pedestrian_vat_debug_mode)
-		mat.set_shader_parameter("reverse_phase",  WALKER_VAT_REVERSE_PHASE)
 		mat.set_shader_parameter("draw_fade_m",    Vector2(draw[0], draw[1]))
 		mmi.material_override = mat
 

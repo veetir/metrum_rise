@@ -480,7 +480,7 @@ placeholder cars (`CAR_LENGTH`) in a lane.
 | Kerbside bay | 6.0 m long in a 2.5 m parking lane | `KERB_BAY_LENGTH_M` in `rust/src/simulation/parking/kerb.rs`, `PARKING_LANE_WIDTH_M` in `rust/src/simulation/network/graph/cross_section.rs` |
 | Bays of the bundled lots | 2.5 × 5.0 m | `godot/bootstrap/mods/parking/assets/` |
 | Driving lane | 3.5 m (`LANE_WIDTH`) | `rust/src/config.rs` |
-| Walker | 1.80 m tall | `godot/assets/models/characters/Quaternius/VAT/` |
+| Walker | 1.80 m tall | `godot/assets/models/people/crowd/` |
 
 Which tests read the lengths, and how two bodies of different classes are spaced, is specified
 with car following in [`traffic.md`](traffic.md#car-following); the measured effect is in

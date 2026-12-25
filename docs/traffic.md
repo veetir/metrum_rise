@@ -5269,14 +5269,21 @@ indexed the agents past their end, a panic in the snapshot).
   any size or pace is capped at 1x. Each is offset by a per-walker beat so walkers set off
   together do not step in time. Sizes change nothing in the simulation: lane spacing, speeds
   and queueing never read them (envelope and determinism records equal to the build before).
+- **Figures.** Four, one per `pedestrian_type`: a man in a jacket, a man in a hoodie, a woman in a
+  coat, a woman in a skirt (`tools/people/export_crowd.py`, about 900 points each, the people of
+  `tools/people` thinned). The men are 1.80 m tall and the women 1.67 m before the size above. A walk
+  cycle covers 1.5 m. The shader blends the two baked frames either side of the phase.
 - **Clothes and hair.** The instance custom data's `.y` carries a look in `[0, 1)` from the seed
-  (`.x` the walk phase, `.z` and `.w` spare; rows stay 16 floats). `pedestrian_walk.gdshader`
-  recolours the palette texels `agents.gd` names per model (`garment_slots`): top from 14
-  colours, trousers from 6 (the male model; the female model's top is a dress), hair from 6, each
-  picked by one digit of the look; skin and shoes keep the model's. The shader also blends the
-  two baked animation frames either side of the phase. The lit material keeps the cloud shadow
+  (`.x` is the walk phase; rows stay 16 floats). `pedestrian_walk.gdshader` recolours the palette
+  texels of `GARMENT_SLOTS`: top from 14 colours, trousers from 6, hair from 6, skin from 3 near
+  tones, each picked by one digit of the look. The lit material keeps the cloud shadow
   (`standard_light.gdshaderinc`).
-- **What it does not do.** Children are the adult model scaled down; elders are drawn as adults.
+- **Body.** `.z` is heavy above 0 and bent with age below, `.w` muscular
+  (`walker_gait::walker_build`, from the seed and the age group). The shader adds that much of the
+  figure's body shapes (`<figure>_shapes.exr`, a row each) to the pose. A third of the adults are
+  heavier than the plain figure, one in twelve shows some training, every elder is bent a little,
+  and children are plain.
+- **What it does not do.** Children are the adult model scaled down.
   The palettes are shader constants, not pack data. On a crossing
   (a junction's foot connector) walkers coming the other way do not make room: a connector has
   no opposing lane, so only the walkers on the same connector are read.

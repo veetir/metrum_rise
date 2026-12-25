@@ -22,6 +22,8 @@ const LOOK_SALT: u64 = 0x5741_4C4B_4C4F_4F4B;
 const SIZE_SALT: u64 = 0x5741_4C4B_5349_5A45;
 const SIZE_SALT_2: u64 = 0x5741_4C4B_5349_5A46;
 const BEAT_SALT: u64 = 0x5741_4C4B_4245_4154;
+const BUILD_SALT: u64 = 0x5741_4C4B_4255_494C;
+const BUILD_SALT_2: u64 = 0x5741_4C4B_4255_494D;
 
 /// The widest adult body size difference from the model's, as a fraction: adults span
 /// `1 ± SIZE_SPREAD`, 1.60 to 2.00 m of the 1.8 m model. The agents' shadow casters keep a
@@ -102,6 +104,25 @@ pub(crate) fn walker_size(schedule_seed: u32, child: bool) -> f32 {
     }
 }
 
+/// The walker's body as the walker shader reads it: heavy above 0 or bent with age below, in
+/// `[-1, 1]`, and muscular from 0. A child has neither; every elder is bent a little; a third of
+/// the adults are heavier than the model, few of them much; one in twelve shows some training.
+/// Presentation only.
+#[inline(always)]
+pub(crate) fn walker_build(schedule_seed: u32, child: bool, elder: bool) -> [f32; 2] {
+    if child {
+        return [0.0; 2];
+    }
+    let seed = u64::from(schedule_seed);
+    let shape = stable_unit_f32(seed ^ BUILD_SALT);
+    if elder {
+        return [-(0.35 + 0.65 * shape), 0.0];
+    }
+    let heavy = ((shape - 2.0 / 3.0) * 3.0).max(0.0);
+    let trained = ((stable_unit_f32(seed ^ BUILD_SALT_2) - 11.0 / 12.0) * 12.0).max(0.0);
+    [heavy * heavy.sqrt(), 0.6 * trained]
+}
+
 /// Where in its walk cycle the walker's steps fall, `[0, 1)`: added to its walk phase when drawn,
 /// so walkers set off together do not step in time. Presentation only.
 #[inline(always)]
@@ -112,6 +133,24 @@ pub(crate) fn walker_step_beat(schedule_seed: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn builds_stay_in_range_and_most_adults_are_the_plain_model() {
+        let (n, mut heavy, mut trained) = (20_000_u32, 0_u32, 0_u32);
+        for seed in 0..n {
+            let seed = seed.wrapping_mul(2_654_435_761);
+            let [weight, muscle] = walker_build(seed, false, false);
+            assert!((0.0..=1.0).contains(&weight) && (0.0..=0.6).contains(&muscle));
+            heavy += u32::from(weight > 0.0);
+            trained += u32::from(muscle > 0.0);
+            let [age, muscle] = walker_build(seed, false, true);
+            assert!((-1.0..=-0.35).contains(&age) && muscle == 0.0);
+            assert_eq!(walker_build(seed, true, false), [0.0; 2]);
+        }
+        let share = |count: u32| f64::from(count) / f64::from(n);
+        assert!((share(heavy) - 1.0 / 3.0).abs() < 0.02, "{}", share(heavy));
+        assert!((share(trained) - 1.0 / 12.0).abs() < 0.01, "{}", share(trained));
+    }
 
     #[test]
     fn gaits_stay_in_range_and_average_to_the_shared_pace() {

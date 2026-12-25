@@ -5,11 +5,15 @@
 
     blender -b --factory-startup -P tools/people/export_crowd.py -- godot/assets/models/people/crowd
 """
-import sys, os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); sys.path.insert(1, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-import bpy, json; import numpy as np; import crowd; from people import SI; from pose import poses, skin; from clips import gait; from walker_run import write
+import sys, os; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bpy, json; import numpy as np; import crowd; from people import SI; from pose import poses, skin; from clips import gait
 OUT = sys.argv[sys.argv.index("--")+1]; os.makedirs(OUT, exist_ok=True); FRAMES = 30
 # sRGB: what the game does not recolour keeps these; the top, trousers and hair are each walker's own
 PALETTE = dict(skin=(.86, .69, .60), top=(.36, .42, .52), layer=(.82, .82, .80), trousers=(.24, .28, .36), shoes=(.17, .16, .16), sole=(.72, .71, .68), hair=(.36, .27, .19), white=(.86, .85, .83), iris=(.34, .42, .48), pupil=(.06, .06, .06), band=(.8, .8, .8), trim=(.15, .15, .16))
+def write(path, clip):
+    """Offsets, a row a frame, the first on top."""
+    high, wide, _ = clip.shape; image = bpy.data.images.new("clip", wide, high, float_buffer=True, is_data=True); image.colorspace_settings.name = "Non-Color"
+    px = np.ones((high, wide, 4), "f4"); px[..., :3] = clip[::-1]; image.pixels = px.ravel(); image.filepath_raw = path; image.file_format = "OPEN_EXR"; image.save()
 flip = lambda P: np.stack([P[:, 0], P[:, 2], -P[:, 1]], 1).astype("f4")
 for who, outfit, hair, stride in crowd.WHO:
     name = f"{who}_{outfit}"; bpy.ops.wm.read_factory_settings(use_empty=True); b, P, F, S, C, W = crowd.figure(who, outfit, hair); z = b.size; R, mv = poses(b)["stand"]

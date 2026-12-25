@@ -3121,12 +3121,10 @@ reopening requires a current reproduction, not an assumption that the old geomet
   `home_building`, while freight and immigrant carriers recover to a connected border node with
   traffic-debug evidence preserved. See
   [`roads.md`](roads.md) and [`traffic.md`](traffic.md).
-- Pedestrian runtime characters now use Quaternius-derived VAT bakes for the shipped adult male
-  and adult female archetypes. The bake path selects the explicit walk action from the source
-  `.blend`, normalizes the rest mesh to `1.8 m`, preserves outfit color through vertex colors, and
-  keeps the renderer on the existing GPU VAT MultiMesh path instead of per-agent skeleton playback.
-  Walker MultiMeshes now use the same centralized dynamic shadow-caster policy as vehicles.
-  See [`asset_editor.md`](asset_editor.md).
+- The city's walkers are the project's own people (`tools/people`), thinned to about 900 points and
+  baked to a walk texture, with body shapes in a second one. The renderer stays on the GPU VAT
+  MultiMesh path instead of per-agent skeleton playback, and walkers follow the vehicles' dynamic
+  shadow-caster policy. See [`traffic.md`](traffic.md#walker-drawing-render-71).
 - Terrain/water streaming now smooths remaining activation spikes by keeping speculative prewarm
   local to the resident halo, deferring LOD/prewarm work when earlier render stages have already
   consumed the frame, skipping no-op baked/CDT terrain LOD mesh rebuilds, and running water mesh
