@@ -1735,10 +1735,10 @@ draws, 2048 pixels near and 512 far.
 `building.government.autopesu`, in the bundled pack `upkeep`. A lot of 3 × 3 cells by a street: a hall
 one car wide with the machine in it, a payment post, a vacuum with two parking bays, and the pillar
 PESTE. The player drives in nose first through the open door and backs out. The door is 3.8 m wide
-and 3.6 m high, and the bay in front of the parked machine 5.0 × 8.4 m; under the machine there is
-2.72 m of height, so the estate, the street sweeper, the van and the ambulance fit and the 18 t
-truck does not. A collision reads walls at bumper height only, so nothing but a check of the
-vehicle's size keeps the truck out.
+and 3.6 m high, and the bay in front of the parked machine 5.0 × 8.4 m; the open machine passes
+over a vehicle 2.6 m wide and 2.7 m high, so the estate, the street sweeper, the van and the
+ambulance fit and the 18 t truck does not. A collision reads walls at bumper height only, so nothing
+but a check of the vehicle's size keeps the truck out.
 
 The machine is the asset's second mesh part, `machine`: a gantry with two upright brushes and one
 across, and the roll-up door. The building renderer draws it parked, the door open, as far as 110 m.
@@ -1821,6 +1821,11 @@ nothing else yet.
 metre driven adds to it by the ground (`get_drive_ground`): roads slowly and up to a limit, a meadow in
 seconds, forest, mire and shore almost at once. It never fades. The close-up shader
 (`driven_stuff.gdshaderinc`) draws the dust and, above a quarter, mud that climbs up the body.
+
+Only a car wash cleans it (`car_wash.gd`, the asset's measures in `car_wash_facts.gd`). A vehicle driven
+nose first into the bay is held while the gantry runs to its tail and back, about 3 s, and the camera
+watches from the door. The building's standing machine is hidden meanwhile and its own file's pieces move
+in its place. What does not fit between the gantry's legs is refused with a line. City cars are not washed.
 
 ### Street cleaning
 

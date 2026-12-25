@@ -445,6 +445,41 @@ func _find_parts(chunk: Vector2i) -> void:
 				_parts.get_or_add(Vector2i(x, z), []).append(part)
 
 
+## Where part `index` of every building `asset_id` stands round `at`.
+func poses_of(asset_id: String, index: int, at: Vector2) -> Array[Transform3D]:
+	var poses: Array[Transform3D] = []
+	var mesh_id := _part_id(asset_id, index)
+	if mesh_id < 0:
+		return poses
+	var mesh := _part_mesh(mesh_id)
+	var seen: Dictionary[Part, bool] = {}
+	var key := _key(at)
+	for x in range(key.x - 1, key.x + 2):
+		for z in range(key.y - 1, key.y + 2):
+			for part: Part in _parts.get(Vector2i(x, z), []):
+				if part.mesh == mesh and not seen.has(part):
+					seen[part] = true
+					poses.append(part.pose)
+	return poses
+
+
+## The near mesh of a building's part, which every such building draws, and its file.
+func source_mesh(asset_id: String, index: int) -> Mesh:
+	return _buildings.lod_renderer.get_source_mesh(asset_id, index)
+
+
+func part_file(asset_id: String, index: int) -> String:
+	var id := _part_id(asset_id, index)
+	return "" if id < 0 else str(_buildings.lod_renderer.catalog[id].paths[0])
+
+
+func _part_id(asset_id: String, index: int) -> int:
+	if _buildings == null:
+		return -1
+	var catalog: Array = _buildings.lod_renderer.catalog
+	return catalog.find_custom(func(part: Dictionary) -> bool: return part.asset_id == asset_id and part.part_index == index)
+
+
 # The second tier has the walls of the first in fewer triangles.
 func _part_mesh(id: int) -> ArrayMesh:
 	var tiers: Array = _buildings.lod_renderer.meshes[id]

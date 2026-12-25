@@ -20,6 +20,8 @@ const int STUFF_HOSE = 12;
 // How dirty the car is, 0 to 1, and with what, linear (car_dirt.gd).
 uniform float car_dirt = 0.35;
 uniform vec3 car_dirt_tint = vec3(0.17, 0.145, 0.115);
+// While it is washed: the model's Z that the brushes have cleaned it up to.
+uniform float car_washed_to = -100.0;
 
 float stuff_hash(vec3 p) {
 	p = fract(p * 0.1031);
@@ -63,7 +65,8 @@ void stuff_surface(int kind, vec3 p, vec3 n, vec3 w, vec3 view, inout vec3 albed
 	float mid = stuff_noise(p * 17.0);
 	// Road dirt: thrown up from below, more behind the wheels than elsewhere.
 	float dirt = smoothstep(1.05, 0.30, p.y + 0.45 * (broad - 0.5)) * (0.55 + 0.45 * mid);
-	dirt *= smoothstep(0.0, 0.35, car_dirt);
+	float left = smoothstep(-0.12, 0.12, p.z - car_washed_to + 0.3 * (mid - 0.5));
+	dirt *= smoothstep(0.0, 0.35, car_dirt) * left;
 	vec3 DUST = car_dirt_tint;
 	float height = 0.0;
 	if (kind == STUFF_RUBBER) {
@@ -185,7 +188,7 @@ void stuff_surface(int kind, vec3 p, vec3 n, vec3 w, vec3 view, inout vec3 albed
 		float reach = smoothstep(line + 0.75, line - 0.05, p.y + 0.3 * (broad - 0.5)) * smoothstep(0.0, 0.5, thrown);
 		float drops = smoothstep(0.0, 0.05, fine * 0.45 + finest * 0.55 - mix(0.86, 0.56, reach)) * step(0.01, reach);
 		float haze = 0.35 * reach * reach * (0.6 + 0.4 * mid);
-		float mud = max(max(caked * (0.90 + 0.10 * finest), 0.9 * drops), haze) * smoothstep(0.0, 0.2, thrown);
+		float mud = max(max(caked * (0.90 + 0.10 * finest), 0.9 * drops), haze) * smoothstep(0.0, 0.2, thrown) * left;
 		// Glass and lamps are wiped, more or less.
 		mud *= kind == 0 || kind == STUFF_LENS || kind == STUFF_REFLECTOR ? 0.45 : 0.94;
 		albedo = mix(albedo, DUST * (0.72 + 0.28 * mid + 0.28 * finest), mud);

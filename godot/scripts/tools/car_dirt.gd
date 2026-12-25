@@ -47,10 +47,11 @@ func wash(id: String, share: float) -> void:
 	_levels[id] = level(id) * (1.0 - clampf(share, 0.0, 1.0))
 
 
-## Shows it on the vehicle's own mesh; a model without a close-up takes no notice.
-func show(id: String, mesh: Mesh) -> void:
+## Shows it on the vehicle's own mesh, clean up to its Z `washed_to`; a model without a close-up takes no notice.
+func show(id: String, mesh: Mesh, washed_to := -INF) -> void:
 	for i in mesh.get_surface_count():
 		var material := mesh.surface_get_material(i) as ShaderMaterial
 		if material != null:
 			material.set_shader_parameter("car_dirt", level(id))
 			material.set_shader_parameter("car_dirt_tint", tint(id))
+			material.set_shader_parameter("car_washed_to", clampf(washed_to, -100.0, 100.0))
