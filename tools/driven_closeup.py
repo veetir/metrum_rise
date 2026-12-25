@@ -20,6 +20,10 @@ from PIL import Image
 WHEELS = {"wheel_front_left": 1, "wheel_front_right": 2, "wheel_rear_left": 3, "wheel_rear_right": 4}
 CELL, SIDE = 16, 8
 LIT = {"white": (255, 250, 238), "amber": (255, 150, 24), "red": (255, 28, 20), "blue": (20, 70, 255)}
+# What a material is made of, by the first name its own begins with: driven_stuff.gdshaderinc gives
+# each its grain.
+STUFF = {"tyre": 1, "rim": 2, "alu": 2, "paint_": 3, "trim_black": 4, "seal": 4, "floor": 4, "lining": 4,
+         "seat": 5, "blanket": 5, "cloth": 5, "lamp_bowl": 7, "lamp_": 6, "beacon": 6, "skin": 8}
 TYPES = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 
@@ -118,7 +122,8 @@ def main():
             if flip.any():
                 turned[node["name"]] = turned.get(node["name"], 0) + int(flip.sum())
             glass = material.get("alphaMode") == "BLEND"
-            surfaces[glass].append((points, normals, faces, cell, part, lamp))
+            stuff = next((v for k, v in STUFF.items() if base.startswith(k)), 0)
+            surfaces[glass].append((points, normals, faces, cell, part, lamp, stuff))
         for child in node.get("children", []):
             walk(child, here, part)
 
@@ -158,9 +163,9 @@ def main():
 
     for glass in (False, True):
         rows, faces, count = [], [], 0
-        for points, normals, triangles, cell, part, lamp in surfaces[glass]:
+        for points, normals, triangles, cell, part, lamp, stuff in surfaces[glass]:
             uv = np.full((len(points), 2), ((cell % SIDE + 0.5) / SIDE, (cell // SIDE + 0.5) / SIDE))
-            ids = np.full((len(points), 4), (part, lamp, 0, 255))
+            ids = np.full((len(points), 4), (part, lamp, stuff, 255))
             rows.append(np.hstack([points, normals, uv, ids]))
             faces.append(triangles + count)
             count += len(points)

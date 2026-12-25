@@ -14,6 +14,7 @@ const WindowMaterials := preload("res://scripts/renderers/window_materials.gd")
 const VehicleLamps := preload("res://scripts/renderers/vehicle_lamps.gd")
 const PipelineTemplate := preload("res://scripts/renderers/pipeline_template.gd")
 const BODY_SHADER := preload("res://scripts/shaders/vehicle_body.gdshader")
+const CLOSEUP_SHADER := preload("res://scripts/shaders/driven_closeup.gdshader")
 const GLASS_SHADER := preload("res://scripts/shaders/driven_glass.gdshader")
 const TIERS := 4
 const PALETTE_SIZE := 64
@@ -88,6 +89,7 @@ func driven_mesh(look_index: int) -> ArrayMesh:
 		push_error("A close-up needs a body and its glass: " + str(closeup["mesh"]))
 		return mesh_for_bucket(look_index * TIERS)
 	var body := _body_material(look, closeup, "", false)
+	body.shader = CLOSEUP_SHADER
 	var glass := ShaderMaterial.new()
 	glass.shader = GLASS_SHADER
 	glass.set_shader_parameter("albedo_texture", _texture(closeup["albedo"]))
