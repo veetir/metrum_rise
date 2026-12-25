@@ -331,6 +331,23 @@ func _test_passenger(city: City) -> void:
 	expect(taxi._pay_now() == 0, "for nothing: the job has failed")
 	taxi._pay()
 	expect(taxi.earned == had_earned and taxi.state == DriveTaxi.State.LOOKING and taxi._hud._pop_failed, "so the hospital pays nothing")
+	# Flights and yards start without _set_off().
+	taxi.state = DriveTaxi.State.RIDING
+	expect(taxi._pay_now() > 0, "and a job of another kind does not fail with it")
+	taxi._finish()
+	# Let out beside a house they go in there, and the player reads that the job is off.
+	var told: Array[String] = []
+	taxi.told.connect(func(line: String) -> void: told.append(line))
+	taxi.rider = taxi._make_person(city.fare(1, 40.0), city.fare(1, 40.0)["row"], Vector3(290, 0, 2))
+	var let: DriveTaxi.Person = taxi.rider
+	taxi._set_off("Aino", "Barber", taxi.rider.way[0])
+	taxi._car = Vector3(290, 0, 2)
+	taxi._heading = Vector3(1, 0, 0)
+	expect(taxi.let_out() and told == ["Job cancelled"] and taxi.earned == had_earned, "a ride can be cancelled: %s" % [told])
+	expect(let.way.size() == 2 and let.way[0].x == 300.0, "they make for the nearest door")
+	for i in 400:
+		taxi._process(0.1)
+	expect(taxi._leaving.is_empty(), "and nobody is left on the pavement")
 	taxi.rider = taxi._make_person(city.fare(1, 40.0), city.fare(1, 40.0)["row"], Vector3(40, 0, 5))
 	taxi._set_off("Aino", "Barber", taxi.rider.way[0])
 	expect(taxi._pay_now() > 0, "the next one pays again")

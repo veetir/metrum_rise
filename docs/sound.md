@@ -181,12 +181,11 @@ Drive mode ([`vehicles.md`](vehicles.md#drive-mode)) has its own sounds under `w
 
 ### The helicopter
 
-It plays through the same loops, buses and echo (`fly` in `drive_sounds.gd`): `heli_rotor` is the beat of
-the blades, `heli_slap` the harder beat in a climb or a bend, `heli_turbine` the engines. Pitch and
-level follow the rotor, so it starts and runs down by ear too, and it fades with the camera's
-distance when the player walks away. Walls answer less the higher it flies, not at all from 60 m.
-`tools/sounds/helicopter_sounds.py` computes the three. The engines have no tone of their own and
-the cockpit gives no warnings: either is heard all the flight.
+Only its rotor is heard (`heli_rotor`, `fly` in `drive_sounds.gd`): no engines, wind, warnings, job tunes
+or echo, as anything else beats or ticks all the flight. Pitch and level follow the rotor, so it starts and
+runs down by ear too, and it fades with the camera's distance when the player walks away.
+`tools/sounds/helicopter_sounds.py` computes it, every beat as loud as the others: a grain that stands
+out would come back with each loop.
 
 ## Settings
 

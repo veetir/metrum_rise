@@ -511,6 +511,24 @@ func _run() -> void:
 		mode._look_with_stick([0] as Array[int], STEP)
 	expect(absf(mode._look_yaw) < 0.02, "a released stick looks ahead")
 
+	# Held up, it looks up past the horizon, wider.
+	look.axis = JOY_AXIS_RIGHT_Y
+	look.axis_value = -1.0
+	Input.parse_input_event(look)
+	Input.flush_buffered_events()
+	for i in 240:
+		mode._look_with_stick([0] as Array[int], STEP)
+		mode._follow(STEP)
+	var up: PackedFloat32Array = mode._camera().get_view_state()
+	expect(up[4] > 0.85 and mode._camera().fov > 80.0, "the view goes up (%.2f, %.0f deg)" % [up[4], mode._camera().fov])
+	var eye: Vector3 = mode._camera().global_position
+	expect(eye.y > 0.5 and eye.distance_to(mode.car_position) < 20.0, "from over the ground behind the car %s" % eye)
+	look.axis_value = 0.0
+	Input.parse_input_event(look)
+	Input.flush_buffered_events()
+	for i in 240:
+		mode._look_with_stick([0] as Array[int], STEP)
+
 	# A car placed on the map's very edge can drive in, not out.
 	ground.top = func(_at: Vector2) -> float: return 0.0
 	ground.water = func(_at: Vector2) -> float: return NAN

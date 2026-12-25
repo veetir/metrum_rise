@@ -9,6 +9,11 @@ const FINENESS := 2.0
 const EASE := 3.2
 # Let go, a view that stays where it is stops this fast, 1/s.
 const STOP := 25.0
+# How far up the view tilts in the end, and how much wider it is there, so a tall house fits.
+const MOST_UP := 0.95
+const UP_WIDER_DEG := 24.0
+# Below this pitch the camera swings round what it follows; above it the eye stays and only tilts.
+const TILTS_FROM := -0.1
 
 var _speed := Vector2.ZERO
 
@@ -17,6 +22,27 @@ var _speed := Vector2.ZERO
 static func bend(stick: Vector2) -> Vector2:
 	stick = stick.limit_length(1.0)
 	return stick * pow(stick.length(), FINENESS - 1.0)
+
+
+## The pitch the camera looks at, for a player who asks for `wanted` when the eye behind them can only
+## swing to `orbit` before it meets the ground.
+static func tilted(wanted: float, orbit: float) -> float:
+	return orbit + maxf(wanted - maxf(orbit, TILTS_FROM), 0.0)
+
+
+## How much wider the view is at `pitch`, degrees.
+static func wider(pitch: float) -> float:
+	return UP_WIDER_DEG * smoothstep(0.0, 0.8, pitch)
+
+
+## CameraNode's view from the eye that swings round `pivot` to `orbit`, looking at `pitch` instead.
+static func view(pivot: Vector3, yaw: float, orbit: float, pitch: float, distance: float) -> PackedFloat32Array:
+	var at := pivot + (_back(yaw, orbit) - _back(yaw, pitch)) * distance
+	return PackedFloat32Array([at.x, at.y, at.z, yaw, pitch, distance, 0.0])
+
+
+static func _back(yaw: float, pitch: float) -> Vector3:
+	return Vector3(sin(yaw) * cos(pitch), -sin(pitch), cos(yaw) * cos(pitch))
 
 
 func reset() -> void:

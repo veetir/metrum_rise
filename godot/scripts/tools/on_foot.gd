@@ -17,7 +17,7 @@ const CLOSEST_M := 0.6
 const FAR_M := 12.0
 const START_DISTANCE_M := 4.0
 const START_PITCH := -0.22
-const PITCHES := Vector2(-1.25, 0.5)
+const PITCHES := Vector2(-1.25, StickLook.MOST_UP)
 const VIEW_DEG := 62.0
 const CAMERA_CLEARANCE_M := 0.35
 const CAMERA_RISE_RATE := 10.0
@@ -118,9 +118,10 @@ func _hold_camera(delta: float, stick: Vector2) -> void:
 	room = maxf(room - 0.25, CLOSEST_M) if room < distance else distance
 	# In at once, so no wall shows its back, and out slowly.
 	_view_room = room if room < _view_room or delta <= 0.0 else lerpf(_view_room, room, 1.0 - exp(-4.0 * delta))
-	camera.fov = VIEW_DEG
+	var tilt := StickLook.tilted(view_pitch, pitch)
+	camera.fov = VIEW_DEG + StickLook.wider(tilt)
 	camera.terrain_clearance_enabled = false
-	camera.set_view_state(PackedFloat32Array([pivot.x, pivot.y, pivot.z, view_yaw, pitch, _view_room, 0.0]))
+	camera.set_view_state(StickLook.view(pivot, view_yaw, pitch, tilt, _view_room))
 
 
 func _ground(point: Vector2, from_y: float) -> float:

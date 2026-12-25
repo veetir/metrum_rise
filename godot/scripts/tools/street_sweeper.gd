@@ -89,15 +89,16 @@ func is_sweeping() -> bool:
 	return is_down and lift_m < 0.03
 
 
-## The streets round a player who sweeps nothing.
-func follow(delta: float, at: Vector3) -> void:
+## The streets round `at`, where nobody sweeps; from far off the litter is left as it is.
+func follow(delta: float, at: Vector3, near := true) -> void:
 	_clock += delta
-	_show_round(at)
+	_show_round(at, near)
 
 
-func _show_round(at: Vector3) -> void:
+func _show_round(at: Vector3, near := true) -> void:
 	_centre_on(at)
-	litter.follow(at)
+	if near:
+		litter.follow(at)
 	RenderingServer.global_shader_parameter_set("street_sweep", Vector4(at.x, _clock, at.z, REACH_M))
 
 

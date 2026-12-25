@@ -184,16 +184,17 @@ const MARK_WIDTH_M := 0.22
 # A groove in sand with its pushed-up rims.
 const GROOVE_WIDTH_M := 0.42
 const STICK_DEADZONE := 0.15
-# The right stick held all the way looks this far aside, up and down.
+# The right stick held all the way looks this far aside and down; up it goes to StickLook.MOST_UP.
 const STICK_LOOK := Vector2(1.9, 0.5)
+const MOST_LOOK_UP := StickLook.MOST_UP - CAMERA_PITCH
 # How long what a passenger says stays at the bottom.
 const SAID_S := 7.0
 # Held down this long over a place that takes no landing, the player is told why.
 const HELD_DOWN_S := 0.4
 # The helicopter's paint for flights from the hospital, among HelicopterModel.PAINTS.
 const MEDICAL := 3
-# The left shoulder button let go this soon was a tap, for the phone.
-const TAP_MS := 200
+# Leaves lie in the city view when its camera is nearer than this, and under a helicopter lower than it.
+const LITTER_FROM_M := 110.0
 # A common USB pad (2563:0575, "PS3/PC Gamepad") that the engine doesn't know on macOS. It is read
 # directly only with SDL_JOYSTICK_MFI=0; Apple's controller layer hides its identity.
 const PS3_PC_PAD := "030033dd632500007505000000020000,PS3/PC Gamepad,a:b1,b:b2,x:b0,y:b3," \
@@ -283,7 +284,7 @@ var _beacons: Array[OmniLight3D] = []
 var _has_beacon := false
 var _siren_on := true
 var _has_brushes := false
-# Made the first time one is driven, and kept: it knows what is swept.
+# Made with the first city shown, and kept: it knows what is swept.
 var _sweeper: StreetSweeper
 var _tail_level := 1.0
 # Length, width and height, and the axles' distances ahead of and behind the car's origin.
@@ -311,7 +312,6 @@ var _look_back := false
 var _stick_look := false
 var _look_ease := StickLook.new()
 var _held_down := 0.0
-var _shoulder_ms := 0
 # Shows the hospital's pad while the player chooses where to fly from.
 var _pad_mark: SkyMark
 var _landing_line: Label
@@ -417,6 +417,16 @@ func forget_city() -> void:
 		_sweeper.clear()
 
 
+## The dirt and leaves on the streets the city view looks at, while nobody drives.
+func tend_streets(delta: float) -> void:
+	var camera := _camera()
+	if camera == null or not simulation_node.has_method("get_edge_geometry_3d"):
+		return
+	_make_sweeper()
+	var view := camera.get_view_state()
+	_sweeper.follow(delta, Vector3(view[0], view[1], view[2]), view[5] < LITTER_FROM_M)
+
+
 ## Ends placing or driving; the camera goes back to its earlier height over where the car is.
 func stop() -> void:
 	if state == State.OFF:
@@ -489,10 +499,6 @@ func _driving_input(event: InputEvent) -> void:
 	elif event is InputEventJoypadButton or (event is InputEventJoypadMotion and absf(event.axis_value) > 0.5):
 		_pad = event.device
 	if event is InputEventKey and not event.pressed:
-		return
-	if event is InputEventJoypadButton and event.button_index == JOY_BUTTON_LEFT_SHOULDER and by == By.AIR \
-			and _tap_or_slide(event.pressed):
-		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and (event.meta_pressed or event.keycode in [KEY_COMMA, KEY_PERIOD]):
 		return
@@ -601,19 +607,6 @@ func _menu_input(event: InputEvent) -> bool:
 	return false
 
 
-# In the air the phone's button also slides the machine: held it slides, tapped it is the phone's.
-# Whether the event was that; with the phone up it is the phone's as ever.
-func _tap_or_slide(pressed: bool) -> bool:
-	if pressed:
-		if _taxi.phone_open():
-			return false
-		_shoulder_ms = Time.get_ticks_msec()
-	elif Time.get_ticks_msec() - _shoulder_ms < TAP_MS:
-		_shoulder_ms = -TAP_MS
-		_open_menu(false)
-	return true
-
-
 # Opens the car menu or the phone; only one is up at a time.
 func _open_menu(cars: bool) -> void:
 	if not cars and by == By.FOOT:
@@ -640,7 +633,7 @@ func _indicate(side: int) -> void:
 
 func _look_by(yaw: float, pitch: float) -> void:
 	_look_yaw = wrapf(_look_yaw + yaw, -PI, PI)
-	_look_pitch = clampf(_look_pitch + pitch, -0.9, 0.1)
+	_look_pitch = clampf(_look_pitch + pitch, -0.9, MOST_LOOK_UP)
 
 
 ## The camera's distance from the car against the one a drive starts with, 1 there.
@@ -778,8 +771,6 @@ func _enter(at: Vector3) -> bool:
 	Input.set_default_cursor_shape(Input.CURSOR_ARROW)
 	_build()
 	if state != State.DRIVING:
-		# Streets may have been built since the last drive.
-		_sweeper.litter.clear()
 		_fov_before = camera.fov
 	_view_before = camera.get_view_state()
 	_car_waits = false
@@ -789,6 +780,9 @@ func _enter(at: Vector3) -> bool:
 	state = State.DRIVING
 	_pad_mark.visible = false
 	camera.cancel_motion()
+	# The player may look up; _configure_world_camera_policy() takes it back.
+	camera.terrain_clearance_enabled = false
+	camera.set_debug_under_terrain_enabled(true)
 	camera.set_distance_bounds(OnFoot.CLOSEST_M, input_manager.WORLD_CAMERA_MAX_DISTANCE_M)
 	# The city's windows and warnings.
 	for path in ["../MainUI", "../TopMenu", "../GridlockDisplay", "../StrandedDisplay"]:
@@ -1103,10 +1097,9 @@ func _fly(delta: float, pads: Array[int], steering: bool) -> void:
 				command.ahead += stick.y
 				# Finer near the middle.
 				command.turn -= signf(stick.x) * pow(absf(stick.x), 1.5)
-				command.aside += float(Input.is_joy_button_pressed(pad, JOY_BUTTON_RIGHT_SHOULDER)) \
-					- float(Input.is_joy_button_pressed(pad, JOY_BUTTON_LEFT_SHOULDER))
-			# As the car's pedals.
-			command.climb += _pedal(pads, false)
+				command.aside += _past_deadzone(Input.get_joy_axis(pad, JOY_AXIS_TRIGGER_RIGHT)) \
+					- _past_deadzone(Input.get_joy_axis(pad, JOY_AXIS_TRIGGER_LEFT))
+			command.climb += _lift(pads)
 	command.ahead = clampf(command.ahead, -1.0, 1.0)
 	command.turn = clampf(command.turn, -1.0, 1.0)
 	command.aside = clampf(command.aside, -1.0, 1.0)
@@ -1117,6 +1110,7 @@ func _fly(delta: float, pads: Array[int], steering: bool) -> void:
 	_air.advance(delta, command)
 	_air.body.open_rear(_taxi.rear_open, _taxi.bay_is_empty)
 	_hear_helicopter(delta)
+	_sweeper.follow(delta, _air.body.at, _air.body.height < LITTER_FROM_M)
 	_tell_landing(delta, command.climb)
 	_taxi.advance_flight(delta, _air.body)
 
@@ -1232,7 +1226,7 @@ func _wind_down(delta: float) -> void:
 func _hear_helicopter(delta: float) -> void:
 	var camera := get_viewport().get_camera_3d()
 	var away := camera.global_position.distance_to(_air.body.at) if camera != null else Flying.START_DISTANCE_M
-	_sounds.fly(delta, _air.body, away / Flying.START_DISTANCE_M, _obstacles)
+	_sounds.fly(delta, _air.body, away / Flying.START_DISTANCE_M)
 
 
 # One step on foot from the controls. The mouse turns the view, so it is held while the menu is away.
@@ -1276,7 +1270,7 @@ func _look_with_stick(pads: Array[int], delta: float) -> void:
 	stick = stick.clampf(-1.0, 1.0)
 	var bent := StickLook.bend(stick)
 	var turned := _look_ease.towards(Vector2(_look_yaw, _look_pitch),
-		Vector2(-bent.x * STICK_LOOK.x, clampf(-bent.y * STICK_LOOK.y, -0.9, 0.1)), delta)
+		Vector2(-bent.x * STICK_LOOK.x, -bent.y * (STICK_LOOK.y if bent.y > 0.0 else MOST_LOOK_UP)), delta)
 	_look_yaw = turned.x
 	_look_pitch = turned.y
 	_stick_look = stick != Vector2.ZERO or absf(_look_yaw) + absf(_look_pitch) > 0.01
@@ -1288,9 +1282,9 @@ static func _past_deadzone(value: float) -> float:
 
 
 # 1 accelerates, -1 brakes; a trigger gives any amount between.
-func _pedal(pads: Array[int], keys := true) -> float:
-	var forward := keys and (Input.is_physical_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))
-	var back := keys and (Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN))
+func _pedal(pads: Array[int]) -> float:
+	var forward := Input.is_physical_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)
+	var back := Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)
 	var gas := 1.0 if forward else 0.0
 	var brake := 1.0 if back else 0.0
 	var held := false
@@ -1304,6 +1298,15 @@ func _pedal(pads: Array[int], keys := true) -> float:
 	if held and not _wait_for_release:
 		gas = 1.0
 	return -brake if brake > 0.0 else gas
+
+
+# The helicopter's climb: the bottom button up, the left one down.
+func _lift(pads: Array[int]) -> float:
+	var held := pads.any(func(pad: int) -> bool: return Input.is_joy_button_pressed(pad, JOY_BUTTON_A))
+	_wait_for_release = _wait_for_release and held
+	if pads.any(func(pad: int) -> bool: return Input.is_joy_button_pressed(pad, JOY_BUTTON_X)):
+		return -1.0
+	return 1.0 if held and not _wait_for_release else 0.0
 
 
 func _handbrake_held(pads: Array[int]) -> bool:
@@ -1771,7 +1774,8 @@ func _follow(delta: float) -> void:
 	var rise := 1.0 if delta <= 0.0 else 1.0 - exp(-CAMERA_HEIGHT_RATE * delta)
 	_camera_y = lerpf(_camera_y + speed * sin(_pitch) * delta, car_position.y, rise)
 	var yaw := _camera_yaw + _look_yaw + (PI if _look_back else 0.0)
-	var pitch := clampf(CAMERA_PITCH + _look_pitch, -1.4, -0.1)
+	var wanted := clampf(CAMERA_PITCH + _look_pitch, -1.4, StickLook.MOST_UP)
+	var pitch := minf(wanted, StickLook.TILTS_FROM)
 	var pivot := Vector3(car_position.x, _camera_y + _size.z * AIM_HEIGHT, car_position.z)
 	# Pitched up over ground that would cover the eye.
 	_surge = lerpf(_surge, _lock, 1.0 - exp(-SURGE_RATE * delta))
@@ -1780,7 +1784,8 @@ func _follow(delta: float) -> void:
 	var eye := Vector2(pivot.x + sin(yaw) * reach, pivot.z + cos(yaw) * reach)
 	var need := _ground(eye, pivot.y) + CAMERA_CLEARANCE_M - pivot.y
 	pitch = minf(pitch, -asin(clampf(need / distance, 0.0, 0.95)))
-	var wide := VIEW_DEG + WIDE_DEG * minf(pow(speed / WIDE_AT_MPS, 2.0), 1.0)
+	var tilt := StickLook.tilted(wanted, pitch)
+	var wide := VIEW_DEG + maxf(WIDE_DEG * minf(pow(speed / WIDE_AT_MPS, 2.0), 1.0), StickLook.wider(tilt))
 	camera.fov = wide if delta <= 0.0 else lerpf(camera.fov, wide, 1.0 - exp(-WIDE_RATE * delta))
 	camera.terrain_clearance_enabled = false
 	_watching = move_toward(_watching, 1.0 if _wash.working else 0.0, delta * WATCH_RATE)
@@ -1791,9 +1796,10 @@ func _follow(delta: float) -> void:
 		var back := from[0] - from[1]
 		yaw = lerp_angle(yaw, atan2(back.x, back.z), ease)
 		pitch = lerpf(pitch, -asin(back.normalized().y), ease)
+		tilt = lerpf(tilt, pitch, ease)
 		distance = lerpf(distance, back.length(), ease)
 		camera.fov = lerpf(camera.fov, WATCH_DEG, ease)
-	camera.set_view_state(PackedFloat32Array([pivot.x, pivot.y, pivot.z, yaw, pitch, distance, 0.0]))
+	camera.set_view_state(StickLook.view(pivot, yaw, pitch, tilt, distance))
 
 
 func _camera() -> CameraNode:
@@ -1801,6 +1807,12 @@ func _camera() -> CameraNode:
 
 
 # The car, its headlight and the speed readout: the traffic's own model and materials, one car.
+func _make_sweeper() -> void:
+	if _sweeper == null:
+		_sweeper = StreetSweeper.new(simulation_node)
+		add_child(_sweeper)
+
+
 func _build() -> void:
 	if _car == null:
 		_car = MultiMeshInstance3D.new()
@@ -1828,8 +1840,7 @@ func _build() -> void:
 		_air.body.bumped.connect(_shake)
 		_air.body.bumped.connect(_sounds.hit)
 		add_child(_air)
-		_sweeper = StreetSweeper.new(simulation_node)
-		add_child(_sweeper)
+		_make_sweeper()
 		_taxi.is_swept = func(at: Vector2) -> bool: return _sweeper.dirt_at(at) <= 0.0
 		_pad_mark = SkyMark.new()
 		add_child(_pad_mark)

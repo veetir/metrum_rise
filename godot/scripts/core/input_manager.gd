@@ -258,8 +258,10 @@ func _process(_delta):
 		_cancel_camera_motion()
 		_await_world_ready()
 		return
-	if drive_mode != null and drive_mode.is_driving():
-		return
+	if drive_mode != null:
+		if drive_mode.is_driving():
+			return
+		drive_mode.tend_streets(_delta)
 	if not _camera_window_focused or _ui_captures_keyboard_input():
 		_cancel_camera_motion()
 		return

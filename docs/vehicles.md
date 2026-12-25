@@ -1709,7 +1709,7 @@ last, with its paints. It holds its height and hovers when the controls are let 
 - **Three parts.** `godot/scripts/tools/helicopter_body.gd` is the machine: position, tilt, rotor, what
   stops it. It reads no controls: `advance` takes a `Command` (ahead, turn, aside, climb from -1 to
   1), so the game itself can fly one. `flying.gd` holds the player's view, `helicopter_model.gd` the looks.
-- **Controls.** The left stick flies ahead and back and turns, the shoulder buttons slide sideways,
+- **Controls.** The left stick flies ahead and back and turns, the triggers slide sideways,
   the bottom button climbs and the left one descends, where accelerating and braking are in a car.
   On the keyboard W, S, A, D, then Q and E sideways, Space up and Shift down. The right stick or the
   mouse looks round.
@@ -1869,7 +1869,8 @@ in its place. What does not fit between the gantry's legs is refused with a line
 ### Street cleaning
 
 `godot/scripts/tools/street_sweeper.gd`. The streets round the player are dusty and strewn with leaves
-from the first drive, walk or flight on; the player's street sweeper cleans them. The right shoulder
+from the moment a city is open, driving or not (`tend_streets` in `drive_mode.gd`; round what the
+city view looks at, within 110 m); the player's street sweeper cleans them. The right shoulder
 button or Space lets the brushes down and lifts them; the machine has no handbrake. With them down it
 goes at most 4 m/s. It takes no passengers, so nobody waves at it; its phone offers yards to clean.
 
@@ -1916,6 +1917,8 @@ shows who it is and where they are going, from the moment the car is near them.
   job has failed by then and pays nothing. In a city without a hospital they get out where they are.
 - **A failed job** says "Mission failed" and in a few words why, where the pay would show (`show_failed` in
   `taxi_hud.gd`).
+- **Cancelling.** Stopped, the button for getting out ends any job: "Job cancelled", no pay. A passenger walks
+  into the nearest building on the right within 45 m, or waits at the roadside where there is none.
 - **Getting out.** The car is held while a passenger gets in or out, so nobody is driven off from their goal.
 - **Names.** The simulation has none; each person keeps one by their render ID. The destination is
   its asset's name without size, side and number, "Home", or "A friend's home".
@@ -2026,13 +2029,13 @@ Only the taxi's tips use the points; the screen does not show them.
 | Steer | left stick | A and D, left and right |
 | Handbrake; in the street sweeper its brushes down or up | right shoulder button | Space |
 | Car menu | top button | C |
-| Look round | right stick: the view sets off gently, stays where it is held, up to 109° aside (`stick_look.gd`, the same in the air and on foot) | middle-button drag |
+| Look round | right stick: the view sets off gently, stays where it is held, up to 109° aside and 54° up, where the view widens (`stick_look.gd`, the same in the air and on foot) | middle-button drag |
 | Look back | press the right stick | none |
 | Indicators | pad left and right | Q and E |
 | Horn; in the ambulance its air horn; the police officer's shout | press the left stick | H |
 | The ambulance's siren on or off, remembered | Select | G |
 | Camera distance | pad up and down | wheel |
-| Jobs phone | left shoulder button; in the helicopter a tap, as holding it slides | Tab |
+| Jobs phone | left shoulder button | Tab |
 | Give the job up, let the passenger out | right button | F |
 | Leave | Start | Esc |
 

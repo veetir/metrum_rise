@@ -71,6 +71,9 @@ const LAYERS: Array[Color] = [Color(0.80, 0.79, 0.76), Color(0.30, 0.33, 0.40), 
 const HAIR: Array[Color] = [WalkerFigure.SAND, WalkerFigure.BROWN, WalkerFigure.BLOND, Color(0.12, 0.10, 0.09), Color(0.55, 0.54, 0.52)]
 # Someone walking off is forgotten once the car is this far.
 const LEFT_BEHIND_M := 90.0
+# Someone let out early walks into a building this near, looked for among so many of each kind.
+const LET_OUT_M := 45.0
+const LET_OUT_LOOKS := 12
 # Whoever is with someone ill makes room for the medics by so much, and watches until the machine is so far off.
 const MAKE_ROOM_M := 2.2
 const WATCH_M := 50.0
@@ -474,6 +477,7 @@ func _stop_work() -> void:
 	_helper = null
 	_job = {}
 	_yard.clear()
+	_forget_ride()
 	_hidden.clear()
 	_told = false
 	_clear_path()
@@ -482,8 +486,15 @@ func _stop_work() -> void:
 	state = State.OFF
 
 
-## The job ends here, unpaid, and a passenger gets out. Whether there was one.
+## The player ends the job here, unpaid, and a passenger gets out. Whether there was one.
 func let_out() -> bool:
+	var had := _give_job_up()
+	if had:
+		told.emit("Job cancelled")
+	return had
+
+
+func _give_job_up() -> bool:
 	if state == State.BOARDING and rider == null:
 		_send_loader_home()
 		_dismiss_crew()
@@ -508,11 +519,40 @@ func let_out() -> bool:
 		_finish()
 		return true
 	if rider != null:
-		rider.way = PackedVector3Array()
+		rider.way = PackedVector3Array() if rider.ill else _door_near()
 	if _customer != null:
 		_forget(_customer)
 		_customer = null
 	_drop()
+	return true
+
+
+# The way into the nearest building that someone let out here walks to, straight along the pavement on
+# the car's right; empty when there is none, and they stay where they are.
+func _door_near() -> PackedVector3Array:
+	var places: Variant = simulation_node.get_delivery_places(_car, LET_OUT_M, LET_OUT_LOOKS)
+	var best := PackedVector3Array()
+	if places is bool:
+		return best
+	var right := Vector3(-_heading.z, 0.0, _heading.x)
+	var least := LET_OUT_M
+	for place: Dictionary in places:
+		var way: PackedVector3Array = place["way"]
+		var far := _car.distance_to(way[0])
+		if far < least and (way[0] - _car).dot(right) > 0.0 and _is_clear(_car + right * 3.0, way[0]):
+			least = far
+			best = way
+	return best
+
+
+func _is_clear(from: Vector3, to: Vector3) -> bool:
+	if obstacles == null:
+		return true
+	var steps := maxi(ceili(from.distance_to(to)), 1)
+	for i in range(1, steps + 1):
+		var at := from.lerp(to, float(i) / steps)
+		if not obstacles.hit(Vector2(at.x, at.z), 0.3, at.y).is_empty():
+			return false
 	return true
 
 
@@ -1268,10 +1308,7 @@ func _set_off(who: String, place: String, goal: Vector3) -> void:
 	_drift_points = 0
 	_tip = 0
 	health = 1.0
-	_bumps = 0.0
-	_has_asked = false
-	_has_failed = false
-	_has_remarked = false
+	_forget_ride()
 	_way_m = _call_m + _car.distance_to(_goal) * 1.3
 	_clear_path()
 	state = State.RIDING
@@ -1304,7 +1341,7 @@ func _ask_for_hospital() -> void:
 	if hospital.is_empty():
 		said.emit(ENOUGH_LINE)
 		_hud.show_failed(ENOUGH_WHY)
-		let_out()
+		_give_job_up()
 		return
 	rider.way = hospital["way"]
 	rider.place = place_name(hospital["place"], "")
@@ -1497,6 +1534,14 @@ func _drop() -> void:
 	_finish()
 
 
+# How the ride went, which must not follow the player into the next job, whatever its kind.
+func _forget_ride() -> void:
+	_bumps = 0.0
+	_has_asked = false
+	_has_failed = false
+	_has_remarked = false
+
+
 # Free for the next job.
 func _finish() -> void:
 	_send_helper_in()
@@ -1504,6 +1549,7 @@ func _finish() -> void:
 	_yard.clear()
 	_call_s = 0.0
 	_call_m = 0.0
+	_forget_ride()
 	_clear_path()
 	_hud.show_ride("", "")
 	_look_wait = 2.0
@@ -1773,7 +1819,10 @@ func _round_ambulance() -> Array[FootWay.KeepOff]:
 	return [place]
 
 
+# Nothing in the air: there only the rotor is heard.
 func _play(id: String) -> void:
+	if _work == Work.HELICOPTER:
+		return
 	var sound := get_node_or_null("/root/Sound")
 	if sound != null:
 		sound.play("world.taxi." + id)

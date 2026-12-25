@@ -17,7 +17,7 @@ const HelicopterBody := preload("res://scripts/tools/helicopter_body.gd")
 
 const PREFIX := "world.drive."
 const BEDS: Array[String] = ["screech", "scrub", "dirt", "grass", "forest", "roll", "wind", "scrape",
-	"turbo", "heli_rotor", "heli_slap", "heli_turbine", "siren", "siren_fast",
+	"turbo", "heli_rotor", "siren", "siren_fast",
 	"sweeper_brush", "sweeper_fan", "air_horn", "car_horn", "truck_horn"]
 # These answer the button at once.
 const HORNS: Array[String] = ["air_horn", "car_horn", "truck_horn"]
@@ -53,11 +53,8 @@ const ECHO_SHOTS := 4
 # Wind and tyre noise are heard for minutes on end at speed: the wind's level, and what is left of
 # the road's roar there.
 const WIND := 0.2
-const AIR_WIND := 0.3
 const FAST_ROLL := 0.6
 const GROUND_INTERVAL_S := 0.12
-# Walls answer a helicopter less the higher it is, and from this height not at all.
-const ECHO_UP_M := 60.0
 # Milliseconds to a wall's echo on the left and the right; unequal, so they don't merge.
 const LEFT_ECHO_MS := 68.0
 const RIGHT_ECHO_MS := 109.0
@@ -228,7 +225,7 @@ func follow(delta: float, car: Node3D, gears: DriveGears, obstacles: DriveObstac
 		_paved = simulation.get_hovered_edge(at.x, at.y) >= 0 or simulation.pick_building_at(at.x, at.y) != null
 		if not _paved:
 			_ground = GROUND_BEDS.get(simulation.get_biome_at(at.x, at.y).get("primary_name", ""), "dirt")
-	for name: String in ["heli_rotor", "heli_slap", "heli_turbine", "sweeper_brush", "sweeper_fan"]:
+	for name: String in ["heli_rotor", "sweeper_brush", "sweeper_fan"]:
 		_bed(name, 0.0, 1.0)
 	_boost = move_toward(_boost, gears.load * clampf((gears.rpm / gears.red_line - 0.3) / 0.4, 0.0, 1.0),
 		delta * (1.4 if gears.load > 0.5 else 5.0))
@@ -287,22 +284,19 @@ func warn(delta: float, name: String, held: bool, siren: bool) -> void:
 	_bed("siren_fast", level if fast else 0.0, 1.0)
 
 
-## One frame of a helicopter, flown or running down where it stands. `reach` is the camera's distance
+## One frame of a helicopter, flown or running down where it stands: its rotor and nothing else. `reach` is the camera's distance
 ## as a share of the usual one.
-func fly(delta: float, machine: HelicopterBody, reach: float, obstacles: DriveObstacles) -> void:
+func fly(delta: float, machine: HelicopterBody, reach: float) -> void:
 	if not _running:
 		return
 	_hear_from(delta, reach)
-	_look_round(delta, machine.at, machine.heading, machine.simulation_node, obstacles,
-		1.0 - clampf(machine.height / ECHO_UP_M, 0.0, 1.0))
 	for loop in _loops():
 		loop.target = 0.0
-	var turning := machine.rotor
-	var beat := turning * turning
-	_bed("heli_rotor", beat * lerpf(0.6, 1.0, machine.load), turning)
-	_bed("heli_slap", beat * smoothstep(0.45, 1.0, machine.load), turning)
-	_bed("heli_turbine", smoothstep(0.0, 0.7, turning) * lerpf(0.6, 1.0, machine.load), 0.55 + 0.45 * turning)
-	_bed("wind", AIR_WIND * pow(clampf(machine.velocity.length() / 50.0, 0.0, 1.0), 1.6), 0.7 + machine.velocity.length() / 80.0)
+	# Without an echo, whose second beat would tick.
+	_reverb.wet = 0.0
+	_delay.tap1_level_db = -80.0
+	_delay.tap2_level_db = -80.0
+	_bed("heli_rotor", machine.rotor * machine.rotor * lerpf(0.6, 1.0, machine.load), machine.rotor)
 
 
 func _process(delta: float) -> void:

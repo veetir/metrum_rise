@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## Leaves and grit along the kerbs, and leaves on the sidewalks and the yards' paving, near the player, for the street sweeper to take
+## Leaves and grit along the kerbs, and leaves on the sidewalks and the yards' paving, near the player or what the city view looks at, for the street sweeper to take
 ## (`street_litter.gdshader`). Each street's pieces follow from its number alone, so they lie where
 ## they lay when the player comes back; the shader knows which of them have been swept. A stretch of a
 ## street or a square of yard is filled a frame as they come near, and let go of when far.
@@ -36,6 +36,8 @@ var amount := 0.6
 
 var _city: Object
 var _read := 0
+# The roads as they were read (get_network_render_generation).
+var _roads := -1
 var _all_read := false
 # Every street: its line's box on the ground.
 var _boxes: Array[Rect2] = []
@@ -59,6 +61,11 @@ func _init(simulation_node: Object) -> void:
 
 
 func follow(at: Vector3) -> void:
+	if _city.has_method("get_network_render_generation"):
+		var roads: int = _city.get_network_render_generation()
+		if roads != _roads:
+			clear()
+			_roads = roads
 	if not _all_read:
 		_read_streets()
 	if _at.distance_to(at) > MOVED_M:
@@ -70,7 +77,7 @@ func follow(at: Vector3) -> void:
 		_fill_yard(_yards_waiting.pop_front())
 
 
-## Forgets the streets, which may have changed; they are read again on the next follow().
+## Forgets the streets; they are read again on the next follow(), as after every change of a road.
 func clear() -> void:
 	for pieces: MultiMeshInstance3D in _shown.values() + _yards.values():
 		if pieces != null:

@@ -17,6 +17,16 @@ class Ground extends Node:
 	var kind := "meadow"
 	var top := func(_at: Vector2) -> float: return 0.0
 	var water := func(_at: Vector2) -> float: return NAN
+	# A city without streets.
+	func get_edge_geometry_3d(_edge: int) -> PackedVector3Array:
+		return PackedVector3Array()
+	func get_edge_nodes(_edge: int) -> Vector2i:
+		return Vector2i(-1, -1)
+	func get_paved_lot(points: PackedVector2Array, _beside: float) -> PackedVector2Array:
+		var none := PackedVector2Array()
+		none.resize(points.size())
+		none.fill(Vector2(NAN, 0.0))
+		return none
 	func get_world_surface_height(at: Vector2) -> float: return top.call(at)
 	func get_surface_below(at: Vector2, from_y: float) -> float:
 		return top.call(at) if top.call(at) <= from_y else NAN
@@ -305,19 +315,37 @@ func _play(ground: Node) -> void:
 	expect(absf(view[1] - mode._air.body.at.y - 2.6) < 0.5, "the view climbs with it (%.2f)" % (view[1] - mode._air.body.at.y))
 	_press(mode, JOY_BUTTON_B)
 	expect(mode.by == DriveMode.By.AIR, "nobody gets out in the air")
-	# The phone's button also slides: only a tap is the phone's, and with it up the machine hovers.
+	# The left shoulder is the phone's alone; the triggers slide and do not climb.
 	_press(mode, JOY_BUTTON_LEFT_SHOULDER)
-	expect(not mode._taxi.phone_open(), "pressed, it may still be a slide")
-	mode._shoulder_ms -= 500
+	expect(mode._taxi.phone_open() and mode._taxi._phone.work == "Emergency calls", "the phone comes up at once")
 	_press(mode, JOY_BUTTON_LEFT_SHOULDER, false)
-	expect(not mode._taxi.phone_open(), "held, it was one")
-	_press(mode, JOY_BUTTON_LEFT_SHOULDER)
-	_press(mode, JOY_BUTTON_LEFT_SHOULDER, false)
-	expect(mode._taxi.phone_open() and mode._taxi._phone.work == "Emergency calls", "tapped, the phone comes up")
+	expect(mode._taxi.phone_open(), "and stays")
 	_press(mode, JOY_BUTTON_LEFT_SHOULDER)
 	expect(not mode._taxi.phone_open(), "and goes away")
 	_press(mode, JOY_BUTTON_LEFT_SHOULDER, false)
 	expect(not mode._taxi.phone_open(), "and stays away")
+	var trigger := InputEventJoypadMotion.new()
+	trigger.axis = JOY_AXIS_TRIGGER_RIGHT
+	trigger.axis_value = 1.0
+	Input.parse_input_event(trigger)
+	Input.flush_buffered_events()
+	expect(mode._lift([0] as Array[int]) == 0.0, "a trigger does not climb")
+	for i in 240:
+		mode._air.advance(STEP, _order())
+	var level: float = mode._air.body.at.y
+	for i in 120:
+		mode._fly(STEP, [0] as Array[int], true)
+	var aside: Vector3 = mode._air.body.velocity.rotated(Vector3.UP, -mode._air.body.heading)
+	expect(aside.x > 5.0 and absf(mode._air.body.at.y - level) < 2.0, "it slides (%s)" % aside)
+	trigger.axis_value = 0.0
+	Input.parse_input_event(trigger)
+	Input.flush_buffered_events()
+	mode._air.look.y = 2.0
+	mode._air.advance(STEP, _order())
+	expect(camera.get_view_state()[4] > 0.8, "the view goes up over the horizon (%.2f)" % camera.get_view_state()[4])
+	mode._air.look.y = 0.0
+	for i in 240:
+		mode._air.advance(STEP, _order())
 	mode._menu.move(1)
 	expect(mode.by == DriveMode.By.AIR and mode._menu.look == WalkerBody.PEOPLE.size(), "nor by the menu")
 	for i in 900:
