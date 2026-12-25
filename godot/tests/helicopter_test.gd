@@ -105,10 +105,11 @@ func _run() -> void:
 	expect(rest.y > 20.0 and body.at.distance_to(rest) < 0.5, "it hovers %s" % body.at)
 
 	# Ahead: how it gathers speed, and how it stops by itself.
+	_airborne(body, Vector3(0.0, 0.0, 480.0))
 	var clock := 0.0
 	var half := 0.0
 	var deepest := 0.0
-	while clock < 12.0:
+	while clock < 9.0:
 		body.advance(STEP, _order(1.0))
 		clock += STEP
 		deepest = minf(deepest, body.pitch)
@@ -123,7 +124,21 @@ func _run() -> void:
 		clock += STEP
 	print("cruise: %.0f km/h, half of it in %.1f s, nose down %.2f; stops in %.1f s and %.0f m, %.2f m lower" % [cruise * 3.6, half, -deepest, clock, from - body.at.z, rest.y - body.at.y])
 	expect(clock < 9.0 and body.velocity.z < 1.5, "released, it stops")
-	expect(deepest < -0.3 and deepest > -0.6, "the nose dips (%.2f)" % deepest)
+	expect(deepest < -0.5 and deepest > -0.85, "the nose dips (%.2f)" % deepest)
+
+	# Half a stick flies gently; pulled back at speed the nose comes up and it swoops.
+	_airborne(body)
+	deepest = 0.0
+	for i in 240:
+		body.advance(STEP, _order(0.5))
+		deepest = minf(deepest, body.pitch)
+	expect(deepest > -0.55, "half a stick is gentle (%.2f)" % deepest)
+	_airborne(body, Vector3(0.0, 0.0, 400.0))
+	_fly(body, 6.0, _order(1.0))
+	var before := body.at.y
+	_fly(body, 2.0, _order(-1.0))
+	print("swoop: up %.1f m, nose up %.2f, %.0f km/h left" % [body.at.y - before, body.pitch, -body.velocity.z * 3.6])
+	expect(body.at.y - before > 6.0 and body.pitch > 0.3, "it swoops up (%.1f m)" % (body.at.y - before))
 
 	# A turn on the spot, a banked bend at speed, and sideways.
 	_airborne(body)

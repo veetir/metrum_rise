@@ -30,8 +30,11 @@ const ROUND_M := 60.0
 # Of the places given so many are asked about, the calls standing this far apart.
 const ASKED := 12
 const APART_M := 150.0
-# How much a place that is hard to reach by road counts against one that is not.
+# How much a place that is hard to reach by road counts against one that is not, and the distances
+# from the hospital between which a farther home is the likelier: a leaning, so that calls come from
+# all over the city.
 const OFF_ROAD := 1.7
+const LIKELIER_M := Vector2(250.0, 900.0)
 # What nobody walks through, in the machine's frame, its nose to -y: the cabin, and the tail with its
 # rotor and the open rear doors.
 const CABIN := Rect2(-1.35, -3.2, 2.7, 5.0)
@@ -64,13 +67,14 @@ func _init() -> void:
 
 # --- Where a call can come from --------------------------------------------------------------
 
-## Begins to look for calls among `places` (get_delivery_places), first those that are far from
-## `hospital` or hard to reach by road.
+## Begins to look for calls among `places` (get_delivery_places), drawn by lot; those far from
+## `hospital` or hard to reach by road are the likelier.
 func look_for_calls(places: Array, hospital: Dictionary) -> void:
 	_hospital = hospital
 	_places = places
 	for place: Dictionary in _places:
-		place["weight"] = place["stop"].distance_to(hospital["stop"]) * randf_range(0.7, 1.3)
+		place["weight"] = clampf(place["stop"].distance_to(hospital["stop"]), LIKELIER_M.x, LIKELIER_M.y)
+		place["lot"] = log(maxf(randf(), 1e-6))
 	_sort_places()
 	_places = _places.slice(0, ASKED)
 	_unpriced = _places.size()
@@ -142,7 +146,9 @@ func _next_place() -> void:
 
 
 func _sort_places() -> void:
-	_places.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a["weight"] > b["weight"])
+	# A draw without replacement in which each place's chance goes by its weight.
+	_places.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return a["lot"] / a["weight"] > b["lot"] / b["weight"])
 
 
 func _weigh(place: Dictionary) -> void:

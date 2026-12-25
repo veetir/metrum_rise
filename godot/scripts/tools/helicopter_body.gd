@@ -14,28 +14,38 @@ const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
 const RotorDust := preload("res://scripts/tools/rotor_dust.gd")
 const HelicopterModel := preload("res://scripts/tools/helicopter_model.gd")
 
-const AHEAD_MPS := 42.0
-const BACK_MPS := 14.0
-const SIDE_MPS := 13.0
-const CLIMB_MPS := 9.0
-const SINK_MPS := 16.0
-# How eagerly it goes for the speed asked for, 1/s, and the most it can pull, m/s².
+const AHEAD_MPS := 58.0
+const BACK_MPS := 18.0
+const SIDE_MPS := 20.0
+const CLIMB_MPS := 12.0
+const SINK_MPS := 19.0
+# How eagerly it goes for the speed asked for, 1/s, and the most it pulls, m/s², left alone or flown
+# gently and with a stick pushed past HARD_FROM towards its end.
 const EAGERNESS := 0.85
-const MOST_PULL := 8.5
+const SOFT_PULL := 9.5
+const HARD_PULL := 14.5
+const HARD_FROM := 0.6
+# Flown hard, the nose trades height for speed: the share of the speed along it that dives or rises,
+# at most so much, m/s, and the height over which a dive eases in.
+const DIVE := 0.2
+const SWOOP := 0.35
+const MOST_DIVE_MPS := 5.0
+const MOST_SWOOP_MPS := 14.0
+const DIVE_OVER_M := Vector2(8.0, 25.0)
 const CLIMB_RATE := 2.6
-# The tilt at the most pull and what flying fast adds, radians, and the swing it moves with.
-const PULL_TILT := 0.36
+# The tilt a pull of 1 m/s² takes and what flying fast adds, radians, and the swing it moves with.
+const PULL_TILT := 0.037
 const CRUISE_TILT := 0.1
-const TILT_SWING := 4.2
+const TILT_SWING := 4.8
 const TILT_DAMPING := 0.85
 # Turning, rad/s, at a hover and at full speed, and how fast the turn follows, 1/s.
-const TURN_RATE := 1.5
-const FAST_TURN_RATE := 0.75
+const TURN_RATE := 1.9
+const FAST_TURN_RATE := 0.9
 const TURN_FOLLOW := 3.6
 # The share of its speed that a turn carries round with the nose, and the bank it takes.
 const CARRY := 0.92
-const BANK := 0.5
-const MOST_BANK := 0.55
+const BANK := 0.75
+const MOST_BANK := 0.8
 # It breathes a little at a hover.
 const SWAY := 0.011
 # The rotor's share of its full speed on the ground, and how fast it runs up and down, 1/s.
@@ -129,6 +139,7 @@ var _time := 0.0
 var _spin := 0.0
 var _tail_spin := 0.0
 var _wind_clock := 0.0
+var _lamp_clock := 0.0
 var _model: HelicopterModel
 var _dust: RotorDust
 
@@ -259,7 +270,7 @@ func _run_rotor(delta: float, command: Command) -> void:
 	rotor = move_toward(rotor, wanted, (RUN_UP if wanted > rotor else RUN_DOWN) * delta)
 	var pull := 0.0
 	if not on_ground:
-		pull = clampf(0.5 + 0.35 * command.climb + 0.35 * Vector2(pitch, bank).length() / PULL_TILT, 0.15, 1.0)
+		pull = clampf(0.5 + 0.35 * command.climb + Vector2(pitch, bank).length(), 0.15, 1.0)
 	load = lerpf(load, pull, 1.0 - exp(-4.0 * delta))
 
 
@@ -277,18 +288,24 @@ func _fly(delta: float, command: Command) -> void:
 	var ahead := command.ahead * (AHEAD_MPS if command.ahead > 0.0 else BACK_MPS)
 	var wanted := nose * ahead + right * command.aside * SIDE_MPS
 	wanted = _inside_map(wanted)
-	var pull := ((wanted - flat) * EAGERNESS).limit_length(MOST_PULL)
+	var hard := smoothstep(HARD_FROM, 1.0, maxf(absf(command.ahead), absf(command.aside)))
+	var pull := ((wanted - flat) * EAGERNESS).limit_length(lerpf(SOFT_PULL, HARD_PULL, hard))
 	# Nose down pulls ahead, right side down pulls right.
-	var lean := Vector2(-pull.dot(nose), pull.dot(right)) / MOST_PULL * PULL_TILT
+	var lean := Vector2(-pull.dot(nose), pull.dot(right)) * PULL_TILT
 	var turning := clampf(atan(flat.dot(nose) * -yaw_rate / GRAVITY) * BANK, -MOST_BANK, MOST_BANK)
 	var still := 1.0 - minf(flat.length() / 6.0, 1.0)
 	var sway := Vector2(sin(_time * 1.3) + 0.6 * sin(_time * 2.9), sin(_time * 1.7 + 1.0) + 0.6 * sin(_time * 2.3)) * SWAY * still
 	_swing(delta, lean + Vector2(-CRUISE_TILT * fast, turning) + sway)
 	var tilt := Vector2(pitch + CRUISE_TILT * fast, bank - turning) - sway
-	flat += (nose * -tilt.x + right * tilt.y) / PULL_TILT * MOST_PULL * delta
+	flat += (nose * -tilt.x + right * tilt.y) / PULL_TILT * delta
 	velocity.x = flat.x
 	velocity.z = flat.y
 	var climb := command.climb * (CLIMB_MPS if command.climb > 0.0 else SINK_MPS)
+	var along := maxf(flat.dot(nose), 0.0) * sin(tilt.x) * hard
+	if along < 0.0:
+		climb -= minf(-along * DIVE, MOST_DIVE_MPS) * smoothstep(DIVE_OVER_M.x, DIVE_OVER_M.y, at.y - _floor)
+	else:
+		climb += minf(along * SWOOP, MOST_SWOOP_MPS)
 	climb = minf(climb, (_floor + CEILING_M - at.y) / CEILING_BAND_M * CLIMB_MPS)
 	# The cushion, and the ground rising ahead lifts it in good time.
 	var sink := _soft_sink()
@@ -484,6 +501,8 @@ func _draw(delta: float) -> void:
 	var frame := Basis(Vector3.UP, heading) * Basis(Vector3.RIGHT, pitch) * Basis(Vector3.BACK, -bank)
 	global_transform = Transform3D(frame, at)
 	_model.show_rotors(rotor, _spin, _tail_spin)
+	_lamp_clock = fposmod(_lamp_clock + delta, HelicopterModel.PERIOD_S)
+	_model.show_lamps(running and rotor > 0.1, _lamp_clock)
 	_blow(delta)
 
 

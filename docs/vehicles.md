@@ -1649,9 +1649,14 @@ last, with its paints. It holds its height and hovers when the controls are let 
   the bottom button climbs and the left one descends, where accelerating and braking are in a car.
   On the keyboard W, S, A, D, then Q and E sideways, Space up and Shift down. The right stick or the
   mouse looks round.
-- **Speed.** 151 km/h ahead, half of it within 3 seconds, and 115 m to stop from it. It climbs at
-  9 m/s and stops 320 m above the ground, and turns back softly at the map's edge.
-- **Landing.** It sinks at up to 16 m/s, brakes by itself near the ground and settles at 0.7 m/s (34 m
+- **Speed.** 209 km/h ahead; it climbs at 12 m/s and stops 320 m above the ground, and turns back softly
+  at the map's edge. Flown gently or let go it pulls 9.5 m/s²; a stick pushed past 60 % goes on to
+  14.5 m/s² and a tilt near 35°. Flown that hard the nose trades height for speed: down it dives a
+  little, and pulled back at speed it swoops up.
+- **Lamps** (`LAMPS` in `helicopter_model.gd`, `aircraft_light.gdshader`) burn while the engine runs: red
+  to the left, green to the right, a flashing red beacon on the fin and one under the belly, and a white
+  double flash on the tail. They light nothing round them.
+- **Landing.** It sinks at up to 19 m/s, brakes by itself near the ground and settles at 0.7 m/s (34 m
   in 3.9 s, 150 m in 11 s), on any ground up to 16° and on flat roofs, not on a ridge, water or
   treetops. On the ground the rotor idles and is ready to lift off at once; it winds down after the player gets out, which only works on the ground.
 - **No landing.** Where it cannot stand, holding down says why in one plain line (`no_landing`): too
@@ -1881,7 +1886,7 @@ hinges read from the mesh (`driven_doors.gdshaderinc`). The helicopter's are nod
 
 `godot/scripts/tools/medical_rounds.gd`. While the player does not fly, the medical helicopter stands on
 the hospital's pad. Every two to four minutes of the city's time it flies to a home with open ground beside it,
-waits there with its rotor idling and flies back. `helicopter_pilot.gd` steers it: it writes the
+drawn by lot from all over the city and away from its last four, waits there with its rotor idling and flies back. `helicopter_pilot.gd` steers it: it writes the
 `Command` a player would give, so it flies as the player's machine does. It pauses with the city and
 keeps up with a faster one to three times the speed. It is a view only: nobody falls ill, no money
 moves, and nothing of it is saved. It goes when the player takes a helicopter and is back on the pad

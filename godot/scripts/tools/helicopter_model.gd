@@ -6,6 +6,7 @@
 extends Node3D
 
 const SCENE := preload("res://assets/models/helicopter/helicopter.glb")
+const LightShader := preload("res://scripts/shaders/aircraft_light.gdshader")
 
 ## Upper and lower colour, the line between them, and whether it carries the lettering.
 const PAINTS: Array[Dictionary] = [
@@ -28,6 +29,19 @@ const DISC_ALPHA := 0.13
 # Radians a rear door swings when it is wide open.
 const DOOR_SWING := 1.9
 
+# Its lamps as on a real one: steady red to the left and green to the right, a red beacon on the fin and
+# under the belly that flashes, and a white double flash on the tail. A flash is when it starts and how
+# long it burns, seconds, within the PERIOD_S; a lamp without any burns steadily.
+const PERIOD_S := 1.4
+const LAMPS: Array[Dictionary] = [
+	{"at": Vector3(-1.2, 2.09, 4.86), "colour": Color(1.0, 0.04, 0.02), "energy": 2.5, "flashes": []},
+	{"at": Vector3(1.2, 2.09, 4.86), "colour": Color(0.02, 1.0, 0.25), "energy": 2.5, "flashes": []},
+	{"at": Vector3(0.0, 3.57, 6.5), "colour": Color(1.0, 0.04, 0.02), "energy": 7.0, "flashes": [Vector2(0.0, 0.16)]},
+	{"at": Vector3(0.0, 0.47, 0.6), "colour": Color(1.0, 0.04, 0.02), "energy": 7.0, "flashes": [Vector2(0.7, 0.16)]},
+	{"at": Vector3(0.0, 3.2, 6.82), "colour": Color(1.0, 0.98, 0.94), "energy": 5.0,
+		"flashes": [Vector2(0.3, 0.06), Vector2(0.45, 0.06)]},
+]
+
 # One helicopter's materials, kept from the menu on so their shaders stay compiled.
 static var _warm: Array[Material] = []
 
@@ -40,6 +54,7 @@ var _parts: Dictionary[String, MeshInstance3D] = {}
 var _paint_materials: Dictionary[String, StandardMaterial3D] = {}
 var _blades: Array[StandardMaterial3D] = []
 var _discs: Array[MeshInstance3D] = []
+var _lamps: Array[MeshInstance3D] = []
 var _rotor := Node3D.new()
 var _tail := Node3D.new()
 
@@ -70,6 +85,9 @@ func _init() -> void:
 		part.position = Vector3.ZERO
 		_parts[part.name.replace("letters", "clam")].add_child(part)
 	_discs = [_disc(_rotor, ROTOR_M, Vector3.ZERO), _disc(_tail, TAIL_ROTOR_M, Vector3(0.0, 0.0, PI * 0.5))]
+	for lamp in LAMPS:
+		_lamps.append(_lamp(lamp))
+		add_child(_lamps[-1])
 	_set_levels()
 	wear(0)
 
@@ -144,6 +162,34 @@ func show_rotors(share: float, spin: float, tail_spin: float) -> void:
 	for disc in _discs:
 		disc.visible = blur > 0.0
 		(disc.material_override as StandardMaterial3D).albedo_color.a = DISC_ALPHA * blur
+
+
+## The lamps at `clock` seconds, all dark unless `on`.
+func show_lamps(on: bool, clock: float) -> void:
+	var now := fposmod(clock, PERIOD_S)
+	for i in _lamps.size():
+		var flashes: Array = LAMPS[i]["flashes"]
+		var lit := on and (flashes.is_empty() or flashes.any(func(flash: Vector2) -> bool:
+			return now >= flash.x and now < flash.x + flash.y))
+		_lamps[i].visible = lit
+
+
+static func _lamp(lamp: Dictionary) -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	node.name = "lamp"
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2.0, 2.0)
+	node.mesh = quad
+	node.position = lamp["at"]
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Drawn larger than its quad from afar.
+	node.extra_cull_margin = 30.0
+	var material := ShaderMaterial.new()
+	material.shader = LightShader
+	material.set_shader_parameter("colour", lamp["colour"])
+	material.set_shader_parameter("energy", lamp["energy"])
+	node.material_override = material
+	return node
 
 
 # The glass is the game's own, and what changes gets a material of this helicopter's own.

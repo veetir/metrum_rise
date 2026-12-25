@@ -15,6 +15,9 @@ const OVER_SPOT_M := 9.0
 const SLIDE_M := 25.0
 const DOWN_FROM_M := 2.0
 const BRAKING := 4.0
+# It flies more calmly than a player may, so fast and with this share of the turn and the climb.
+const CRUISE_MPS := 36.0
+const CALM := 0.78
 
 var goal: Vector3
 
@@ -36,13 +39,13 @@ func command(body: HelicopterBody) -> HelicopterBody.Command:
 	var way := Vector2(goal.x - body.at.x, goal.z - body.at.z)
 	var far := way.length()
 	var nose := Vector2(-sin(body.heading), -cos(body.heading))
-	var speed := minf(HelicopterBody.AHEAD_MPS * 0.85, minf(sqrt(2.0 * BRAKING * far), far * 0.55))
+	var speed := minf(CRUISE_MPS, minf(sqrt(2.0 * BRAKING * far), far * 0.55))
 	var wish := way.normalized() * speed
 	# Up over the place it leaves before it goes.
 	wish *= clampf((body.height - 4.0) / 14.0, 0.0, 1.0) if far > SLIDE_M else 1.0
 	if far > SLIDE_M:
 		var off := nose.angle_to(way)
-		out.turn = clampf(-off * 2.0, -1.0, 1.0)
+		out.turn = clampf(-off * 2.0, -1.0, 1.0) * CALM
 		var ahead := wish.dot(nose)
 		out.ahead = clampf(ahead / HelicopterBody.AHEAD_MPS, 0.0, 1.0) if absf(off) < 1.0 else 0.0
 	else:
@@ -55,5 +58,5 @@ func command(body: HelicopterBody) -> HelicopterBody.Command:
 		return out
 	var ground := body.at.y - body.height
 	var high := minf(goal.y + OVER_SPOT_M + maxf(far - 4.0, 0.0) * SLOPE, maxf(ground, goal.y) + CRUISE_M)
-	out.climb = clampf((high - body.at.y) / 6.0, -1.0, 1.0)
+	out.climb = clampf((high - body.at.y) / 6.0, -1.0, 1.0) * CALM
 	return out

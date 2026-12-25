@@ -22,7 +22,10 @@ const WAIT_S := Vector2(18.0, 32.0)
 # How often a city without a pad is asked again, and one with a pad whether it still stands.
 const ASK_S := 5.0
 const HOMES_M := 2500.0
-const HOMES := 24
+const HOMES := 160
+# It does not go back near the homes of its last flights while others are to be had.
+const LAST_FLIGHTS := 4
+const AWAY_M := 400.0
 # It keeps up with a faster city only so far, in steps no longer than this.
 const FASTEST := 3.0
 const STEP_S := 1.0 / 30.0
@@ -43,6 +46,7 @@ var _search: MedicalFlight
 var _pilot: HelicopterPilot
 var _hospital := {}
 var _pad := Vector3.INF
+var _been: Array[Vector3] = []
 var _left := 0.0
 var _until_asked := 0.0
 var _since := 0.0
@@ -155,6 +159,10 @@ func _begin_looking() -> void:
 	if homes.is_empty():
 		_left = randf_range(REST_S.x, REST_S.y)
 		return
+	var elsewhere := homes.filter(func(home: Dictionary) -> bool:
+		return _been.all(func(spot: Vector3) -> bool: return spot.distance_to(home["stop"]) > AWAY_M))
+	if not elsewhere.is_empty():
+		homes = elsewhere
 	# The city may have been built on since the last flight.
 	_obstacles.begin(simulation_node, get_tree(), Vector2(_pad.x, _pad.z))
 	_search.look_for_calls(homes, _hospital)
@@ -167,6 +175,9 @@ func _look() -> void:
 		_search.stop_looking()
 		body.running = true
 		body.seat_pilot(true)
+		_been.append(found["spot"])
+		if _been.size() > LAST_FLIGHTS:
+			_been.pop_front()
 		_fly(Leg.OUT, found["spot"])
 	elif not _search.is_looking():
 		leg = Leg.RESTING
