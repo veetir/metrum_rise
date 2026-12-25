@@ -947,13 +947,15 @@ impl SimulationNode {
 
     /// The surface a car at `from_y` stands on at a position: the visible one, or the road or
     /// open ground below where that is higher (a deck above, a tunnel's hill). NaN inside a hill
-    /// with no road. Read from the published surface (`CODE-26`), never the core lock.
+    /// with no road. Bare bedrock stands on the ground it covers, as it is drawn. Read from the
+    /// published surface (`CODE-26`), never the core lock.
     #[func]
     pub fn get_surface_below(&self, pos: Vector2, from_y: f32) -> f32 {
-        self.frame_queries()
+        let below = self
+            .frame_queries()
             .surface
-            .and_then(|surface| surface.surface_below(pos, from_y))
-            .unwrap_or(f32::NAN)
+            .and_then(|surface| surface.surface_below(pos, from_y));
+        below.map_or(f32::NAN, |y| self.on_bedrock(pos, y))
     }
 
     /// What the driven car at `at` rolls on: `road` (paving too), `verge` (a road's graded side),

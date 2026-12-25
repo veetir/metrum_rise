@@ -178,6 +178,19 @@ impl SimulationNode {
         }
     }
 
+    /// `y`, or the top of the bedrock over it where `y` is the open ground at `p`.
+    pub(crate) fn on_bedrock(&self, p: Vector2, y: f32) -> f32 {
+        let snapshot = self.snapshot.read().unwrap();
+        let (Some(surface), Some(map)) = (&snapshot.queries.surface, &snapshot.biome_map) else {
+            return y;
+        };
+        let height = |q| surface.height_at(q);
+        if map.exposure_at(p.x, p.y) == 0.0 || (height(p) - y).abs() > 0.05 {
+            return y;
+        }
+        top(surface.roadbed(), map, p, height).max(y)
+    }
+
     /// The height of the broad shape of the land within `radius` of `p`: the mean of the middle
     /// part of the heights there, so a pit or a mound on less than about a third of the area
     /// does not count (`TERRAIN-102`). Continuous in `p` and `radius`. O(1): 32 height queries.

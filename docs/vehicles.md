@@ -1542,7 +1542,7 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
   fences, yard props and lamp posts stop the car or scrape along it. Road signs and marker posts
   fall over and stand again when their road chunk is next built. A hedge
   takes the speed softly and its leaves shake round the knock (`hedge_knock` in `hedge.gdshader`).
-  Bushes are driven through. Deep
+  Stumps and fallen trunks stop the car too. Bushes are driven through. Deep
   water and the map's edge stop the car. The forest floor's loose stones are solid from 0.4 m up
   (`solid_stones_at`).
 - **Other cars** are solid where they are drawn, driving and parked, read once a frame from the
@@ -1563,7 +1563,8 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
 - **Motion.** A two-axle model without physics. The four wheels rest on
   `get_world_surface_height`; where that is a deck overhead or the ground above a tunnel, the car
   takes the road or open ground under its own height instead (`get_surface_below`), so it stays
-  on the road it is on. A tunnel's rock has neither: the car scrapes along it and turns with it.
+  on the road it is on. Bare granite is ground too: wheels, feet and skids stand on its top as it is
+  drawn. A tunnel's rock has neither: the car scrapes along it and turns with it.
 - **Handling** is an arcade model that follows the vehicle's length. Up to 6 m it is a car,
   180 km/h at most; a longer one is a truck, 90 km/h at most, slower to gain speed, brake and turn.
 - **Weight.** The turn follows the stick through a damped swing, so the tail comes round a moment

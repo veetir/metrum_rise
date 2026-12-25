@@ -181,6 +181,8 @@ const PS3_PC_PAD := "030033dd632500007505000000020000,PS3/PC Gamepad,a:b1,b:b2,x
 const GRAVITY := 9.81
 const STEP_UP_M := DriveGround.STEP_UP_M
 const DEEP_WATER_M := 0.5
+# The car's floor over the ground.
+const FLOOR_CLEAR_M := 0.12
 # How fast the body settles on the ground under its wheels, and the camera behind the car, 1/s.
 const SETTLE_RATE := 14.0
 const CAMERA_TURN_RATE := 4.5
@@ -1124,7 +1126,7 @@ func _turn(pads: Array[int]) -> float:
 	return clampf(turn, -1.0, 1.0)
 
 
-## One step of the drive: `pedal` 1 accelerates and -1 brakes, `turn` 1 is full left. O(1): five
+## One step of the drive: `pedal` 1 accelerates and -1 brakes, `turn` 1 is full left. O(1): six
 ## ground heights for the car, one for the camera.
 func advance(delta: float, pedal: float, turn: float, handbrake := false) -> void:
 	_handbrake = handbrake
@@ -1416,6 +1418,8 @@ func _settle(delta: float, ahead: Vector2) -> void:
 	var br := _ground(at - rear + side, car_position.y)
 	var weight := 1.0 if delta <= 0.0 else 1.0 - exp(-SETTLE_RATE * delta)
 	var ground := lerpf((bl + br) * 0.5, (fl + fr) * 0.5, _rear_axle / _wheel_base)
+	# Over a hump between the wheels the floor rides on it.
+	ground = maxf(ground, _ground(at, car_position.y) - FLOOR_CLEAR_M)
 	# On the slope the height moves with the car, so only the change of slope is smoothed.
 	var y := car_position.y + speed * sin(_pitch) * delta
 	if ground < y - 0.35:
