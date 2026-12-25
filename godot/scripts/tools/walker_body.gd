@@ -1,25 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## Someone on foot outside the simulation (docs/vehicles.md "On foot"): one of the city's own walker
-## models that goes where `advance` is told, over the ground, round what is solid, its legs in time
+## Someone on foot outside the simulation (docs/vehicles.md "On foot"): a figure
+## (walker_figure.gd) that goes where `advance` is told, over the ground, round what is solid, its legs in time
 ## with the ground it covers. It reads no controls: on_foot.gd steers the player's, and anyone else
 ## can be steered the same way.
 extends Node3D
 
 const DriveGround := preload("res://scripts/tools/drive_ground.gd")
 const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
+const WalkerFigure := preload("res://scripts/tools/walker_figure.gd")
 
-## Who can be walked with: the name in the menu, the key in agents.gd's `walker_mmis`, the look that
-## picks clothes and hair, how far one stride cycle of its walk carries it, metres, and its run;
-## `top` and `trousers` for a uniform, and `shout`, the event of what they call out.
+## Who can be walked with: the name in the menu, the figure, and `shout`, the event of what they call out.
 const PEOPLE: Array[Dictionary] = [
-	{"name": "Man", "type": 0, "look": 0.031, "stride_m": 1.62,
-		"run": "res://assets/models/characters/Quaternius/VAT/male_vat_run.exr"},
-	{"name": "Woman", "type": 2, "look": 0.36, "stride_m": 1.70,
-		"run": "res://assets/models/characters/Quaternius/VAT/female_vat_run.exr"},
-	{"name": "Police officer", "type": 0, "look": 0.031, "stride_m": 1.62,
-		"run": "res://assets/models/characters/Quaternius/VAT/male_vat_run.exr",
-		"top": Color(0.035, 0.05, 0.11), "trousers": Color(0.03, 0.035, 0.06), "shout": "world.police_shout"}]
+	{"name": "Man", "figure": "man"},
+	{"name": "Woman", "figure": "woman"},
+	{"name": "Police officer", "figure": "officer", "shout": "world.police_shout"}]
 
 const WALK_MPS := 2.6
 const JOG_MPS := 5.2
@@ -46,12 +41,10 @@ const GRAVITY := 9.81
 const ON_ROOF_M := 2.0
 # A deck this low, as a helipad's, is stood on from the ground.
 const LOW_DECK_M := 0.2
-# The walk's poses drawn out for a brisk walk and drawn in for a slow one (`pedestrian_walk.gdshader`).
-const SLOW_REACH := 0.35
-const WALK_REACH := 1.1
+# The least share of the whole walk in the poses of someone who moves: a slow walk has short strides.
+const SLOW_REACH := 0.32
 const REACH_RATE := 9.0
-# The ground a cycle of the run covers (tools/walker_run.py), and the paces between which it takes over.
-const RUN_STRIDE_M := 3.1
+# The paces between which the run takes over.
 const RUN_FROM_MPS := 3.0
 const RUN_FULL_MPS := 4.2
 
@@ -59,11 +52,11 @@ const STEP_EVENT := "world.footstep"
 const STEP_HEARD_M := 12.0
 const SHOUT_HEARD_M := 30.0
 const MOUTH_M := 1.6
-# The arm goes up with a shout and comes down over this long, when they stand still.
+# The arm goes up with a shout and comes down over this long, and the mouth opens this often.
 const SHOUT_S := 0.9
+const MOUTH_HZ := 3.3
 
 var simulation_node: Node
-var agents: Node
 var obstacles: DriveObstacles
 
 var at := Vector3.ZERO
@@ -71,6 +64,7 @@ var at := Vector3.ZERO
 var heading := 0.0
 var velocity := Vector2.ZERO
 var phase := 0.0
+## The share of the whole walk in the poses, 0 stands.
 var reach := 0.0
 ## The share of the run in the poses.
 var running := 0.0
@@ -80,13 +74,12 @@ var person := 0
 
 var _fall := 0.0
 var _shout_s := 0.0
-var _figure: MultiMeshInstance3D
-var _materials: Dictionary[int, ShaderMaterial] = {}
+var _figure: WalkerFigure
+var _figures: Dictionary[int, WalkerFigure] = {}
 
 
-func _init(simulation: Node, walkers: Node, solid: DriveObstacles) -> void:
+func _init(simulation: Node, solid: DriveObstacles) -> void:
 	simulation_node = simulation
-	agents = walkers
 	obstacles = solid
 
 
@@ -105,36 +98,13 @@ func stand(where: Vector3, yaw: float, who: int) -> void:
 ## Changes who walks, where they stand.
 func become(who: int) -> void:
 	person = who
-	if _figure == null:
-		_figure = MultiMeshInstance3D.new()
-		_figure.name = "Walker"
-		add_child(_figure)
-	var multimesh := MultiMesh.new()
-	multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	multimesh.use_custom_data = true
-	if agents != null and agents.walker_mmis.has(PEOPLE[who]["type"]):
-		var drawn: MultiMeshInstance3D = agents.walker_mmis[PEOPLE[who]["type"]]
-		multimesh.mesh = drawn.multimesh.mesh
-		_figure.material_override = _own_material(who, drawn.material_override)
-	multimesh.instance_count = 1
-	_figure.multimesh = multimesh
-	_draw()
-
-
-# The city's material with the run added, one for each person.
-func _own_material(who: int, city: ShaderMaterial) -> ShaderMaterial:
-	if not _materials.has(who):
-		var own := city.duplicate() as ShaderMaterial
-		var clip := Image.load_from_file(ProjectSettings.globalize_path(PEOPLE[who]["run"]))
-		if clip == null:
-			push_error("The run is missing: %s" % PEOPLE[who]["run"])
-		else:
-			own.set_shader_parameter("run_texture", ImageTexture.create_from_image(clip))
-		if PEOPLE[who].has("top"):
-			own.set_shader_parameter("uniform_top", PEOPLE[who]["top"])
-			own.set_shader_parameter("uniform_trousers", PEOPLE[who]["trousers"])
-		_materials[who] = own
-	return _materials[who]
+	if not _figures.has(who):
+		_figures[who] = WalkerFigure.new(PEOPLE[who]["figure"])
+		add_child(_figures[who])
+	_figure = _figures[who]
+	for other in _figures:
+		_figures[other].visible = other == who
+	_draw(0.0)
 
 
 ## Calls out what this person calls out, if they do and are done with the last one.
@@ -164,7 +134,7 @@ func advance(delta: float, way: Vector2, pace: float) -> void:
 	_settle(delta)
 	_step(delta, _flat(at).distance_to(before))
 	_shout_s = maxf(_shout_s - delta, 0.0)
-	_draw()
+	_draw(delta)
 
 
 # Along `step` in short moves, past what is in the way.
@@ -238,7 +208,7 @@ func _step(delta: float, moved: float) -> void:
 	var pace := moved / delta if delta > 0.0 else 0.0
 	var wanted := 0.0
 	if pace > 0.1 and _fall <= 0.0:
-		wanted = lerpf(SLOW_REACH, WALK_REACH, minf(pace / WALK_MPS, 1.0))
+		wanted = lerpf(SLOW_REACH, 1.0, minf(pace / WALK_MPS, 1.0))
 	reach = lerpf(reach, wanted, 1.0 - exp(-REACH_RATE * delta))
 	running = lerpf(running, smoothstep(RUN_FROM_MPS, RUN_FULL_MPS, pace), 1.0 - exp(-REACH_RATE * delta))
 	if wanted <= 0.0:
@@ -254,15 +224,15 @@ func _step(delta: float, moved: float) -> void:
 
 ## The ground a cycle of the legs covers now.
 func stride_m() -> float:
-	return lerpf(PEOPLE[person]["stride_m"] * maxf(reach, SLOW_REACH), RUN_STRIDE_M, running)
+	return _figure.stride_m(maxf(reach, SLOW_REACH), running)
 
 
-func _draw() -> void:
-	# The models face +Z.
-	_figure.multimesh.set_instance_transform(0, Transform3D(Basis(Vector3.UP, heading + PI), at))
-	arm = sin(PI * sqrt(_shout_s / SHOUT_S)) if velocity.length() < 0.2 else 0.0
-	_figure.multimesh.set_instance_custom_data(0, Color(phase, PEOPLE[person]["look"], arm,
-		1.0 + running if running > 0.001 else reach - 1.0))
+func _draw(delta: float) -> void:
+	# The figures face +Z.
+	_figure.transform = Transform3D(Basis(Vector3.UP, heading + PI), at)
+	arm = sin(PI * sqrt(_shout_s / SHOUT_S))
+	var mouth := arm * (0.55 + 0.45 * cos(TAU * MOUTH_HZ * _shout_s))
+	_figure.pose(delta, phase, reach, running if running > 0.001 else 0.0, arm, mouth)
 
 
 # The ground, or the roof they were put on: near the ground a building's floor is its yard's.

@@ -363,7 +363,7 @@ func _keeps_clear(taxi: DriveTaxi) -> bool:
 			continue
 		var places := [crew._at]
 		for medic in crew._medics:
-			places.append(medic.multimesh.get_instance_transform(0).origin)
+			places.append(medic.transform.origin)
 		for place: Vector3 in places:
 			var at := taxi._van_here().affine_inverse() * place
 			if absf(at.z) < 2.9 and absf(at.x) < 1.2 and (absf(at.x) > 0.35 or at.z < -0.3):

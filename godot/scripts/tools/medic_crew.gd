@@ -10,6 +10,7 @@ const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
 const FootWay := preload("res://scripts/tools/foot_way.gd")
 const LoadingBay := preload("res://scripts/tools/loading_bay.gd")
 const WalkerBody := preload("res://scripts/tools/walker_body.gd")
+const WalkerFigure := preload("res://scripts/tools/walker_figure.gd")
 const Stretcher := preload("res://assets/models/stretcher/stretcher.glb")
 
 enum Step { AWAY, SEARCHING, OPENING, OUT, LIFTING, WAITING, SEARCHING_BACK, BACK, SHUTTING, ABOARD, SEARCHING_IN, IN, LEFT }
@@ -28,10 +29,7 @@ const TURN_RATE := 5.0
 const AXLE_M := 0.7
 # In the stretcher's frame, its head at +z: the feet of who lies on it.
 const FEET := Vector3(0.0, 0.88, -0.86)
-const PULL := -0.45
-const PUSH := 0.72
-const RED := Color(0.72, 0.07, 0.05)
-const NAVY := Color(0.07, 0.09, 0.15)
+const FIGURES: Array[String] = ["medic_man", "medic_woman"]
 # In and out of the machine.
 const LOADING_MPS := 1.5
 # The bed's frame over its wheels, how far the folded legs keep of that, and how much lower than the
@@ -41,10 +39,6 @@ const FOLDED := 0.4
 const RAISED_M := 0.38
 # How fast a back bends, radians a second.
 const BOW_RATE := 2.2
-# The looks give each medic his hair.
-const LOOKS: Array[float] = [0.231, 0.688]
-
-static var _dress: Dictionary[int, ShaderMaterial] = {}
 
 var step := Step.AWAY
 ## No way was found from the patient to the machine where it stands.
@@ -60,14 +54,12 @@ var bay: LoadingBay
 
 var _simulation: Node
 var _obstacles: DriveObstacles
-var _agents: Node
-var _medics: Array[MultiMeshInstance3D] = []
+var _medics: Array[WalkerFigure] = []
 var _phases: Array[float] = [0.26, 0.26]
 var _facing: Array[float] = [0.0, 0.0]
 var _stretcher: Node3D
 var _blanket: Node3D
 var _legs: Node3D
-var _coats: Array[ShaderMaterial] = []
 var _bows: Array[float] = [0.0, 0.0]
 
 var _doors := PackedVector3Array()
@@ -94,10 +86,9 @@ var _lifted := 0.0
 var _stood := Transform3D.IDENTITY
 
 
-func _init(simulation: Node, obstacles: DriveObstacles, agents: Node) -> void:
+func _init(simulation: Node, obstacles: DriveObstacles) -> void:
 	_simulation = simulation
 	_obstacles = obstacles
-	_agents = agents
 	visible = false
 
 
@@ -106,36 +97,9 @@ func _ready() -> void:
 	add_child(_stretcher)
 	_blanket = _stretcher.find_child("blanket*", true, false)
 	_legs = _stretcher.find_child("legs*", true, false)
-	for i in 2:
-		var figure := MultiMeshInstance3D.new()
-		figure.multimesh = MultiMesh.new()
-		figure.multimesh.transform_format = MultiMesh.TRANSFORM_3D
-		figure.multimesh.use_custom_data = true
-		var type: int = WalkerBody.PEOPLE[0]["type"]
-		if _agents != null and _agents.walker_mmis.has(type):
-			var drawn: MultiMeshInstance3D = _agents.walker_mmis[type]
-			figure.multimesh.mesh = drawn.multimesh.mesh
-			# Each bends his own back.
-			_coats.append(_dressed(type, drawn.material_override).duplicate())
-			figure.material_override = _coats[i]
-		figure.multimesh.instance_count = 1
-		add_child(figure)
-		_medics.append(figure)
-
-
-# The city's walker in the medics' red and navy, with the run.
-static func _dressed(type: int, city: ShaderMaterial) -> ShaderMaterial:
-	if not _dress.has(type):
-		var own := city.duplicate() as ShaderMaterial
-		var clip := Image.load_from_file(ProjectSettings.globalize_path(WalkerBody.PEOPLE[0]["run"]))
-		if clip == null:
-			push_error("The run is missing: %s" % WalkerBody.PEOPLE[0]["run"])
-		else:
-			own.set_shader_parameter("run_texture", ImageTexture.create_from_image(clip))
-		own.set_shader_parameter("uniform_top", RED)
-		own.set_shader_parameter("uniform_trousers", NAVY)
-		_dress[type] = own
-	return _dress[type]
+	for figure in FIGURES:
+		_medics.append(WalkerFigure.new(figure))
+		add_child(_medics[-1])
 
 
 ## The machine stands at its `bay`: the crew fetches `who`. `no_way` is
@@ -466,21 +430,16 @@ func _draw(delta: float) -> void:
 		if bay != null:
 			at.y += bay.step_up(inside)
 		_bows[i] = move_toward(_bows[i], 0.0 if bay == null else bay.bow(inside), BOW_RATE * delta)
-		if i < _coats.size():
-			_coats[i].set_shader_parameter("bow", _bows[i])
 		var to_bed := _yaw + (PI if i == 0 else 0.0)
 		# Against the bulkhead he turns round to the patient.
 		var wanted := _yaw + (PI if _turned else 0.0) if going and inside > (0.9 if bay == null else bay.middle.z) else to_bed
 		_facing[i] = lerp_angle(_facing[i], wanted, 1.0 - exp(-8.0 * delta))
 		var running := smoothstep(WalkerBody.RUN_FROM_MPS, WalkerBody.RUN_FULL_MPS, _pace)
-		var stride: float = lerpf(WalkerBody.PEOPLE[0]["stride_m"] * WalkerBody.WALK_REACH, WalkerBody.RUN_STRIDE_M, running)
-		_phases[i] = fposmod(_phases[i] + _pace * delta / stride, 1.0)
-		var arms := PULL if leads and going else PUSH
-		var reach := minf(_pace / WalkerBody.WALK_MPS, 1.0) * WalkerBody.WALK_REACH - 1.0
-		# The models face +Z.
-		_medics[i].multimesh.set_instance_transform(0, Transform3D(Basis(Vector3.UP, _facing[i] + PI), at))
-		_medics[i].multimesh.set_instance_custom_data(0, Color(_phases[i], LOOKS[i], -1.0 - arms,
-			1.0 + running if running > 0.001 else reach))
+		var walking := minf(_pace / WalkerBody.WALK_MPS, 1.0)
+		_phases[i] = fposmod(_phases[i] + _pace * delta / _medics[i].stride_m(maxf(walking, WalkerBody.SLOW_REACH), running), 1.0)
+		# The figures face +Z.
+		_medics[i].transform = Transform3D(Basis(Vector3.UP, _facing[i] + PI), at)
+		_medics[i].pose(delta, _phases[i], walking, running, 0.0, 0.0, -1 if leads and going else 1, _bows[i])
 		_medics[i].visible = _is_out(REACH_M if leads else -REACH_M)
 	if step >= Step.LIFTING or _lifted >= 1.0:
 		_draw_patient(bed)

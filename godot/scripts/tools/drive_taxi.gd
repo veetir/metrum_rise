@@ -1279,7 +1279,7 @@ func _send_crew(bay: LoadingBay, keep_off: Array[FootWay.KeepOff], detour: float
 		known: FootWay = null) -> void:
 	_stood = _car
 	if _crew == null:
-		_crew = MedicCrew.new(simulation_node, obstacles, agents)
+		_crew = MedicCrew.new(simulation_node, obstacles)
 		add_child(_crew)
 	_crew.bay = bay
 	_crew.fetch(rider, keep_off, detour, known)
@@ -1292,7 +1292,7 @@ func _dismiss_crew() -> void:
 
 
 func _new_crew() -> MedicCrew:
-	var crew := MedicCrew.new(simulation_node, obstacles, agents)
+	var crew := MedicCrew.new(simulation_node, obstacles)
 	add_child(crew)
 	_crews.append(crew)
 	return crew
