@@ -4920,6 +4920,24 @@ The picture would be mapped with depth into the same traced room. `window_rooms.
 it: `room_trace` finds where the view ray meets the room and `room_colour` alone says what is there, so
 the picture takes the place of that one step. Until they are built both keys are refused as unknown.
 
+### Solar panels on level 3 houses — RENDER-120
+
+A level 3 house (`_level_3` at the end of its id) has arrays of four by two solar panels on its roof,
+one to a home: the four detached models and the two rows. The house's model file and the pack stay as
+they are.
+
+- `solar_panels.gd` holds a table by model file name: where each array lies on the roof, which way the
+  roof falls there and its pitch. The places were measured on the models, clear of chimneys and roof
+  windows. A model that is not in the table, such as a block of flats, has no panels.
+- `building_lods.gd` adds the panels to a copy of each tier when it loads the meshes, as one more
+  surface of one shared material. They so share the house's batches, tier switches, shadow, reflection
+  and abandoned look, and cost each batch of such houses one draw and nothing per frame on the CPU.
+  An array has 720, 128 and 10 triangles; the third is used for all farther tiers.
+- When a model's roof changes, its row in the table must follow. `solar_panels_test.gd` checks which
+  houses have panels and that they lie with the roof's pitch, not that the roof is under them.
+
+The panels are looks only: they make no power and cost nothing.
+
 ### Shared LOD policy and automatic inspection — TOOLS-05
 
 `rust/src/assets/lod_policy.rs` owns the allocation-free projection and selection functions;

@@ -12,6 +12,7 @@ const WindowMaterials := preload("res://scripts/renderers/window_materials.gd")
 const SchemeMaterials := preload("res://scripts/renderers/scheme_materials.gd")
 const GameSettings := preload("res://scripts/core/game_settings.gd")
 const PipelineTemplate := preload("res://scripts/renderers/pipeline_template.gd")
+const SolarPanels := preload("res://scripts/renderers/solar_panels.gd")
 
 var simulation_node: Node
 var catalog: Array = []
@@ -37,6 +38,8 @@ var _source_materials: Dictionary = {}
 # converted copy made when another asset reuses that mesh at a different brightness.
 var _mesh_looks: Dictionary = {}
 var _look_variants: Dictionary = {}
+# A mesh to its copy with solar panels (solar_panels.gd).
+var _panelled: Dictionary = {}
 var _scheme_variants: Dictionary = {}
 # Batch keys pack tier/deserted/scheme into one int; the stride is the widest authored
 # scheme table in this catalog, so a key stays unique across every part.
@@ -123,6 +126,7 @@ func reload_resources() -> void:
 		_source_materials.clear()
 		_mesh_looks.clear()
 		_look_variants.clear()
+		_panelled.clear()
 		resources = BuildingMeshes.new()
 		_imported_revision = revision
 	generation = int(description.generation)
@@ -133,10 +137,12 @@ func reload_resources() -> void:
 		var chain: Array[Mesh] = []
 		var loaded := PackedByteArray()
 		for path: String in part.paths:
+			var tier := chain.size()
 			var mesh: Mesh = _placeholder if path.is_empty() else resources.load_mesh(path)
 			if mesh != null:
 				mesh = _converted(mesh, float(part.get("window_brightness", WindowMaterials.DEFAULT_BRIGHTNESS)),
 					str(part.get("interior", "")))
+				mesh = _with_panels(mesh, SolarPanels.poses(str(part.asset_id), path), tier)
 			chain.append(mesh)
 			loaded.append(1 if mesh != null else 0)
 			if mesh == null:
@@ -188,6 +194,15 @@ func _converted(mesh: Mesh, window_brightness: float, interior: String) -> Mesh:
 		_mesh_looks[variant] = [window_brightness, interior]
 		_look_variants[key] = variant
 	return _look_variants[key]
+
+# The mesh with solar panels on its roof, made once per mesh.
+func _with_panels(mesh: Mesh, places: Array[Transform3D], tier: int) -> Mesh:
+	if places.is_empty():
+		return mesh
+	if not _panelled.has(mesh):
+		_panelled[mesh] = SolarPanels.add_to(mesh, places, tier)
+		_source_materials[_panelled[mesh]] = _source_materials[mesh]
+	return _panelled[mesh]
 
 func get_source_mesh(asset_id: String, part_index: int) -> Mesh:
 	return _source_parts.get("%s|part:%d" % [asset_id, part_index])
