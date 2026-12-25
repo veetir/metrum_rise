@@ -858,6 +858,19 @@ fn cosmetic_road_age(edge: &crate::simulation::network::graph::Edge) -> f32 {
     (hash >> 40) as f32 / (1u64 << 24) as f32
 }
 
+// `color` of a sidewalk or footpath split between walking and cycling (`ROAD-150`): blue is 128
+// plus the cycling half's width in decimetres, which tells road_path.gdshader that the UVs are
+// metres from the line between the halves.
+pub(super) fn split_color(
+    color: Color,
+    half: crate::simulation::network::graph::CycleHalf,
+) -> Color {
+    Color {
+        b: (128.0 + (half.width_m * 10.0).round()) / 255.0,
+        ..color
+    }
+}
+
 pub(super) fn concrete_color() -> Color {
     Color::from_rgba(0.75, 0.75, 0.75, 1.0)
 }
