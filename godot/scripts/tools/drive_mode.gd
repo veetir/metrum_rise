@@ -52,6 +52,7 @@ const TyreMarks := preload("res://scripts/tools/tyre_marks.gd")
 const DriveGears := preload("res://scripts/tools/drive_gears.gd")
 const DriveGauge := preload("res://scripts/ui/drive_gauge.gd")
 const GameSettings := preload("res://scripts/core/game_settings.gd")
+const StreetSweeper := preload("res://scripts/tools/street_sweeper.gd")
 const DriveSounds := preload("res://scripts/audio/drive_sounds.gd")
 const DriveTaxi := preload("res://scripts/tools/drive_taxi.gd")
 const SkyMark := preload("res://scripts/tools/sky_mark.gd")
@@ -69,6 +70,10 @@ const CAR_LENGTH_M := 6.0
 const CAR_TOP_SPEED_MPS := 50.0
 const TRUCK_TOP_SPEED_MPS := 25.0
 const REVERSE_SPEED_MPS := 9.0
+# A street sweeper's, driving and with its brushes down.
+const SWEEPER_TOP_SPEED_MPS := 11.0
+const SWEEPING_SPEED_MPS := 4.0
+
 const CAR_ACCELERATION := 8.5
 const TRUCK_ACCELERATION := 2.4
 const CAR_BRAKING := 15.5
@@ -267,6 +272,9 @@ var _glow: ShaderMaterial
 var _beacons: Array[OmniLight3D] = []
 var _has_beacon := false
 var _siren_on := true
+var _has_brushes := false
+# Made the first time one is driven, and kept: it knows what is swept.
+var _sweeper: StreetSweeper
 var _tail_level := 1.0
 # Length, width and height, and the axles' distances ahead of and behind the car's origin.
 var _size := Vector3(4.5, 1.8, 1.45)
@@ -397,6 +405,7 @@ func stop() -> void:
 		if is_instance_valid(node):
 			node.visible = true
 	_hidden.clear()
+	_rest_sweeper()
 	var here := _here()
 	_foot.end()
 	_air.end()
@@ -468,6 +477,7 @@ func _driving_input(event: InputEvent) -> void:
 				KEY_E when by == By.CAR: _indicate(INDICATOR_RIGHT)
 				KEY_F: _step_out_or_in()
 				KEY_G when by == By.CAR and _has_beacon: _toggle_siren()
+				KEY_SPACE when by == By.CAR and _has_brushes: _sweeper.lower(not _sweeper.is_down)
 	elif event is InputEventJoypadButton:
 		if event.button_index == JOY_BUTTON_RIGHT_STICK:
 			_look_back = event.pressed
@@ -477,6 +487,7 @@ func _driving_input(event: InputEvent) -> void:
 				JOY_BUTTON_LEFT_SHOULDER: _open_menu(false)
 				JOY_BUTTON_START: stop()
 				JOY_BUTTON_BACK when by == By.CAR and _has_beacon: _toggle_siren()
+				JOY_BUTTON_RIGHT_SHOULDER when by == By.CAR and _has_brushes: _sweeper.lower(not _sweeper.is_down)
 				JOY_BUTTON_B: _step_out_or_in()
 				JOY_BUTTON_DPAD_LEFT: _indicate(INDICATOR_LEFT)
 				JOY_BUTTON_DPAD_RIGHT: _indicate(INDICATOR_RIGHT)
@@ -882,9 +893,19 @@ func _can_stand(at: Vector2, y: float) -> bool:
 		and not (is_finite(water) and water - _ground(at, y) > WalkerBody.WADE_M)
 
 
+# Whatever the sweeper was doing ends: the player got out, took another car or left.
+func _rest_sweeper() -> void:
+	if _sweeper == null:
+		return
+	_sweeper.rest()
+	if _has_brushes and _car.multimesh != null:
+		VehicleResources.spin_brushes(_car.multimesh.mesh, _sweeper.brush_angle, _sweeper.lift_m)
+
+
 # The car stands with its engine and lamps off.
 func _leave_car() -> void:
 	speed = 0.0
+	_rest_sweeper()
 	_car_waits = true
 	_indicators = 0
 	_braking = false
@@ -1126,7 +1147,7 @@ func _process(delta: float) -> void:
 		if not _menu.visible and not _taxi.phone_open():
 			pedal = _pedal(pads)
 			turn = _turn(pads)
-			handbrake = _handbrake_held(pads)
+			handbrake = _handbrake_held(pads) and not _has_brushes
 		_look_with_stick(pads, delta)
 	elif by == By.FOOT:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -1299,6 +1320,10 @@ func advance(delta: float, pedal: float, turn: float, handbrake := false) -> voi
 	_taxi.van = _car.global_transform
 	_taxi.advance(delta, car_position, speed)
 	_sounds.follow(delta, self, _gears, _obstacles, _is_truck())
+	if _has_brushes:
+		_sweeper.advance(delta, _car.global_transform)
+		_sounds.sweep(absf(speed), _sweeper.turning, _sweeper.is_sweeping())
+		VehicleResources.spin_brushes(_car.multimesh.mesh, _sweeper.brush_angle, _sweeper.lift_m)
 	_sounds.warn(delta, "air_horn" if _has_beacon else "truck_horn" if _is_truck() else "car_horn", _horn_held(),
 		_has_beacon and _siren_on and _taxi.on_the_way())
 	_gauge.show_state(roundi(absf(speed) * 3.6), _gears.gear, _gears.rpm)
@@ -1342,7 +1367,7 @@ func _feel_ground(delta: float) -> void:
 	# The soil is named for the forest it would carry, in the open too.
 	if _ground_kind.ends_with("_forest") and not _obstacles.in_stand(Vector2(car_position.x, car_position.z)):
 		_ground_kind = "meadow"
-	var held := _top_speed
+	var held := SWEEPING_SPEED_MPS if _has_brushes and _sweeper.is_down else _top_speed
 	if GROUND_SPEED_MPS.has(_ground_kind):
 		held = minf(held, GROUND_SPEED_MPS[_ground_kind] * (TRUCK_ON_SOFT if _is_truck() else 1.0))
 	_ground_speed = lerpf(minf(_ground_speed, _top_speed), held, 1.0 - exp(-GROUND_RATE * delta))
@@ -1619,7 +1644,7 @@ func _draw_car() -> void:
 	RenderingServer.global_shader_parameter_set("driven_body", body)
 	var lamps := DRIVEN | _indicators | (0 if _car_waits else LIGHTS_ON)
 	var flashing := _has_beacon and _taxi.on_job()
-	if flashing:
+	if flashing or (_has_brushes and _sweeper.is_down and not _car_waits):
 		lamps |= BEACON
 	if _braking:
 		lamps |= BRAKE
@@ -1768,6 +1793,7 @@ func _show_car(look: int, paint: int) -> void:
 		_fit_tail_lights(mesh)
 	if look < _resources.looks.size():
 		_measure(_resources.looks[look])
+		_rest_sweeper()
 	_distance = clampf(_size.x * CAMERA_LENGTHS, NEAR_M, FAR_M)
 
 
@@ -1789,7 +1815,11 @@ func _fit_tail_lights(mesh: Mesh) -> void:
 # drives by its length.
 func _measure(entry: Dictionary) -> void:
 	_size = entry["size"]
-	_has_beacon = entry["beacon"]
+	_has_brushes = entry["id"] == StreetSweeper.SweeperFacts.LOOK_ID
+	_has_beacon = entry["beacon"] and not _has_brushes
+	if _has_brushes and _sweeper == null:
+		_sweeper = StreetSweeper.new(simulation_node)
+		add_child(_sweeper)
 	_serve()
 	for side in _beacons.size():
 		_beacons[side].position = Vector3((side - 0.5) * (_size.y + 0.6), _size.z + 0.3, -_size.x * 0.25)
@@ -1798,8 +1828,8 @@ func _measure(entry: Dictionary) -> void:
 	_yaw_weight = TRUCK_YAW_RATE if truck else CAR_YAW_RATE
 	_spring = TRUCK_SPRING if truck else CAR_SPRING
 	_gauge.fit(_gears.red_line)
-	_top_speed = TRUCK_TOP_SPEED_MPS if truck else CAR_TOP_SPEED_MPS
-	_acceleration = TRUCK_ACCELERATION if truck else CAR_ACCELERATION
+	_top_speed = SWEEPER_TOP_SPEED_MPS if _has_brushes else TRUCK_TOP_SPEED_MPS if truck else CAR_TOP_SPEED_MPS
+	_acceleration = TRUCK_ACCELERATION if truck or _has_brushes else CAR_ACCELERATION
 	_brake_rate = TRUCK_BRAKING if truck else CAR_BRAKING
 	_grip = TRUCK_GRIP if truck else CAR_GRIP
 	_slide_grip = TRUCK_SLIDE_GRIP if truck else CAR_SLIDE_GRIP

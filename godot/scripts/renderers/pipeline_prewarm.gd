@@ -33,6 +33,8 @@ const RoadSigns := preload("res://scripts/renderers/road_signs.gd")
 const HelicopterModel := preload("res://scripts/tools/helicopter_model.gd")
 const TyreMarks := preload("res://scripts/tools/tyre_marks.gd")
 const RotorDust := preload("res://scripts/tools/rotor_dust.gd")
+const StreetLitter := preload("res://scripts/tools/street_litter.gd")
+const StreetSpray := preload("res://scripts/tools/street_spray.gd")
 
 ## A group's name, its pairs' builder (a Callable answering `[Mesh, Material or null]` pairs) and
 ## whether the water mirror draws it (its pipelines are also wanted at the mirror's MSAA).
@@ -134,6 +136,8 @@ static func groups() -> Array[Dictionary]:
 		var pairs := HelicopterModel.pipeline_prewarm_surfaces()
 		pairs.append_array(TyreMarks.pipeline_prewarm_surfaces())
 		pairs.append_array(RotorDust.pipeline_prewarm_surfaces())
+		pairs.append_array(StreetSpray.pipeline_prewarm_surfaces())
+		pairs.append_array(StreetLitter.pipeline_prewarm_surfaces())
 		return pairs))
 	return out
 

@@ -1,0 +1,190 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+## The work of the driven street sweeper (docs/vehicles.md "Street sweeper"): remembers where its
+## brushes have been, for the road's sand and water (`street_sweep.gdshaderinc`) and for the litter
+## lying about (`street_litter.gd`). The ground is kept in tiles for as long as the city is open; the
+## square of tiles round the machine is on the graphics card, and only the tiles under the brushes are
+## sent again. O(texels under the brushes) a step. Nothing saves it.
+extends Node3D
+
+const StreetLitter := preload("res://scripts/tools/street_litter.gd")
+const SweeperFacts := preload("res://scripts/tools/sweeper_facts.gd")
+const StreetSpray := preload("res://scripts/tools/street_spray.gd")
+
+const TILE_M := 32.0
+const TEXELS := 128
+const TEXEL_M := TILE_M / TEXELS
+const SIDE := 8
+# Whole tiles round the machine that are surely there, wherever in its own it stands.
+const REACH_M := TILE_M * (SIDE / 2 - 1)
+# The brushes are laid down at least this often along the way.
+const STEP_M := 0.2
+
+# The bristles flick dirt from a little outside their reach.
+const BRUSH_M := SweeperFacts.BRUSH_RADIUS_M + 0.1
+# The brushes' turning, rad/s, and how fast they come up to it and are let down, 1/s.
+const TURN_RATE := 11.0
+const SPIN_UP := 3.0
+const LOWER_RATE := 2.5
+
+var litter: StreetLitter
+var spray: StreetSpray
+## Whether the brushes are let down. They sweep once they touch the ground.
+var is_down := false
+## How fast the brushes turn, 0 to 1.
+var turning := 0.0
+## For VehicleResources.spin_brushes().
+var brush_angle := 0.0
+var lift_m := SweeperFacts.BRUSH_LIFT_M
+## How dirty the streets are, 0 to 1 (the shaders' `street_dirt`).
+var dirt := 0.8:
+	set(value):
+		dirt = value
+		RenderingServer.global_shader_parameter_set("street_dirt", dirt)
+## Ground swept for the first time, m2.
+var swept_m2 := 0.0
+
+var _tiles: Dictionary[Vector2i, Image] = {}
+var _map: Texture2DArray
+var _blank: Image
+var _in_layer: Array[Vector2i] = []
+var _middle := Vector2i.MAX
+var _clock := 1.0
+var _was := Vector2.INF
+var _at := Vector3.INF
+
+
+func _init(simulation_node: Object) -> void:
+	name = "StreetSweeper"
+	litter = StreetLitter.new(simulation_node)
+	add_child(litter)
+	spray = StreetSpray.new()
+	add_child(spray)
+	dirt = dirt
+
+
+func lower(down: bool) -> void:
+	is_down = down
+
+
+## Lifts the brushes at once, for a machine nobody drives any more.
+func rest() -> void:
+	is_down = false
+	turning = 0.0
+	lift_m = SweeperFacts.BRUSH_LIFT_M
+	_was = Vector2.INF
+	_at = Vector3.INF
+	spray.stop()
+
+
+## Whether the brushes are on the ground.
+func is_sweeping() -> bool:
+	return is_down and lift_m < 0.03
+
+
+## Moves the machine to `at`.
+func advance(delta: float, at: Transform3D) -> void:
+	_clock += delta
+	turning = move_toward(turning, 1.0 if is_down else 0.0, SPIN_UP * delta)
+	brush_angle = fposmod(brush_angle + TURN_RATE * turning * delta, TAU)
+	lift_m = lerpf(lift_m, 0.0 if is_down else SweeperFacts.BRUSH_LIFT_M, 1.0 - exp(-LOWER_RATE * 2.0 * delta))
+	var sweeping := is_sweeping()
+	_centre_on(at.origin)
+	litter.follow(at.origin)
+	var here := Vector2(at.origin.x, at.origin.z)
+	var had := swept_m2
+	var gone := 0.0
+	if sweeping:
+		var from := here if _was == Vector2.INF or _was.distance_to(here) > 5.0 else _was
+		var steps := maxi(ceili(from.distance_to(here) / STEP_M), 1)
+		if from != here or _was == Vector2.INF:
+			gone = from.distance_to(here)
+			var touched: Dictionary[Vector2i, bool] = {}
+			for i in steps:
+				var middle := from.lerp(here, float(i + 1) / steps)
+				for brush: Vector3 in SweeperFacts.BRUSHES:
+					var off := at.basis * Vector3(brush.x, 0.0, brush.z)
+					_sweep(middle + Vector2(off.x, off.z), touched)
+			for tile in touched:
+				_send(tile)
+	_was = here if sweeping else Vector2.INF
+	if delta > 0.0:
+		# Both brushes on dirty ground sweep this much anew.
+		var fresh := (swept_m2 - had) / maxf(gone * 4.0 * BRUSH_M * 0.8, 0.02)
+		spray.follow(delta, at, (at.origin - _at) / delta if _at.is_finite() else Vector3.ZERO,
+			minf(fresh, 1.0) * minf(dirt * 2.2, 1.0), sweeping)
+	_at = at.origin
+	var to := at * (SweeperFacts.MOUTH + Vector3.UP * 0.11)
+	RenderingServer.global_shader_parameter_set("street_sweeper_mouth", Vector4(to.x, to.y, to.z, 1.0))
+	RenderingServer.global_shader_parameter_set("street_sweep", Vector4(at.origin.x, _clock, at.origin.z, REACH_M))
+
+
+## Forgets the city.
+func clear() -> void:
+	_tiles.clear()
+	_middle = Vector2i.MAX
+	_was = Vector2.INF
+	RenderingServer.global_shader_parameter_set("street_sweep", Vector4.ZERO)
+
+
+func _exit_tree() -> void:
+	RenderingServer.global_shader_parameter_set("street_dirt", 0.0)
+	RenderingServer.global_shader_parameter_set("street_sweep", Vector4.ZERO)
+
+
+static func _slot(tile: Vector2i) -> int:
+	return posmod(tile.y, SIDE) * SIDE + posmod(tile.x, SIDE)
+
+
+# Puts the tiles round `at` on the card.
+func _centre_on(at: Vector3) -> void:
+	var tile := Vector2i((Vector2(at.x, at.z) / TILE_M).floor())
+	if tile == _middle:
+		return
+	if _map == null:
+		_blank = Image.create_empty(TEXELS, TEXELS, false, Image.FORMAT_RGF)
+		var layers: Array[Image] = []
+		for i in SIDE * SIDE:
+			layers.append(_blank)
+			_in_layer.append(Vector2i.MAX)
+		_map = Texture2DArray.new()
+		_map.create_from_images(layers)
+		RenderingServer.global_shader_parameter_set("street_sweep_map", _map)
+	_middle = tile
+	for y in SIDE:
+		for x in SIDE:
+			var near := tile + Vector2i(x, y) - Vector2i.ONE * (SIDE / 2)
+			var slot := _slot(near)
+			var had := _in_layer[slot]
+			if had == near:
+				continue
+			_in_layer[slot] = near
+			if _tiles.has(near) or _tiles.has(had):
+				_map.update_layer(_tiles.get(near, _blank), slot)
+
+
+func _send(tile: Vector2i) -> void:
+	var slot := _slot(tile)
+	if _in_layer[slot] == tile:
+		_map.update_layer(_tiles[tile], slot)
+
+
+# One brush, standing at `at`.
+func _sweep(at: Vector2, touched: Dictionary[Vector2i, bool]) -> void:
+	var middle := at / TEXEL_M - Vector2(0.5, 0.5)
+	var reach := BRUSH_M / TEXEL_M
+	for y in range(ceili(middle.y - reach), floori(middle.y + reach) + 1):
+		for x in range(ceili(middle.x - reach), floori(middle.x + reach) + 1):
+			if Vector2(x, y).distance_squared_to(middle) > reach * reach:
+				continue
+			var tile := Vector2i(x >> 7, y >> 7)
+			var ground: Image = _tiles.get(tile)
+			if ground == null:
+				ground = _blank.duplicate()
+				_tiles[tile] = ground
+			var first := ground.get_pixel(x & 127, y & 127).r
+			if first <= 0.0:
+				first = _clock
+				swept_m2 += TEXEL_M * TEXEL_M
+			ground.set_pixel(x & 127, y & 127, Color(first, _clock, 0.0))
+			touched[tile] = true

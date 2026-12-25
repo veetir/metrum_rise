@@ -8,6 +8,8 @@ render_mode cull_back, depth_draw_opaque;
 #include "res://scripts/shaders/ground_paving.gdshaderinc"
 #include "res://scripts/shaders/weather_clouds.gdshaderinc"
 #include "res://scripts/shaders/road_surface_finnish.gdshaderinc"
+#include "res://scripts/shaders/street_sweep.gdshaderinc"
+#include "res://scripts/shaders/weather_rain.gdshaderinc"
 
 uniform sampler2D grain_texture : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float wetness : hint_range(0.0, 1.0) = 0.0;
@@ -70,9 +72,13 @@ void fragment() {
 	float height_m;
 	vec2 micro_slope;
 	float water;
+	// Bristles leave a ragged edge.
+	vec2 swept = street_swept(world_pos.xz + 0.16 * (vec2(fr_noise2(world_pos.xz * 9.0), fr_noise2(world_pos.zx * 9.0 + 7.0)) - 0.5));
 	fr_asphalt(grain_texture, world_pos.xz, road_m, lane_space, half_width,
 		lane_space ? lane_l : 0.0, lanes, lane_width_m, traffic, town, bare, condition,
-		stone_hue, wetness, fwidth(road_m), crossing, albedo, roughness, height_m, micro_slope, water);
+		stone_hue, max(max(wetness, swept.y), clamp(weather_rain.x, 0.0, 1.0)), street_dirt, swept.x, fwidth(road_m), crossing, albedo, roughness, height_m, micro_slope, water);
+	// Washed asphalt is dark and neutral.
+	albedo = mix(albedo, dot(albedo, vec3(0.3, 0.6, 0.1)) * vec3(1.03, 1.0, 0.95), 0.85 * swept.y);
 	vec3 relief = fr_relief_normal(road_m, height_m, micro_slope, water);
 
 	// Tangent frame along road_m from screen derivatives, so relief follows the road's direction.

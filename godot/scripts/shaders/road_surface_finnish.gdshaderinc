@@ -166,10 +166,11 @@ float fr_band(float d, float radius_m, float footprint_m) {
 // in 0..1 scales the studded-tyre ruts, town in 0..1 what only streets have: covers, drains and
 // trenches. bare is 1 where the near side ends in a gravel shoulder, 0 at a kerb; stone_hue turns the
 // stones from warm (-1) to cool (1). footprint_m is a pixel's size along and across the road.
+// dirt in 0..1 is the winter's sand lying about, swept in 0..1 how far a sweeper has taken it here.
 // height_m is optical relief for fr_relief_normal, not geometry.
 void fr_asphalt(sampler2D grain_map, vec2 world_xz, vec2 road_m, bool road_space,
 		float half_width, float lane_l, float lanes, float lane_width, float traffic, float town,
-		float bare, float condition, float stone_hue, float wetness, vec2 footprint_m, vec4 crossing,
+		float bare, float condition, float stone_hue, float wetness, float dirt, float swept, vec2 footprint_m, vec4 crossing,
 		out vec3 albedo, out float roughness, out float height_m, out vec2 micro_slope,
 		out float water) {
 	float s = road_m.x;
@@ -199,6 +200,8 @@ void fr_asphalt(sampler2D grain_map, vec2 world_xz, vec2 road_m, bool road_space
 	float seal = 0.0;
 	float grit = 0.0;
 	float edge = 0.0;
+	// Where sand gathers: everywhere a little, along kerbs and between the wheel tracks a lot.
+	float lies = 0.30;
 	if (road_space) {
 		// Tyres scour the binder off the stones in two broad tracks per lane, all along the road; oil
 		// darkens the strip between them.
@@ -258,7 +261,10 @@ void fr_asphalt(sampler2D grain_map, vec2 world_xz, vec2 road_m, bool road_space
 		// Spring leaves the winter's grit along the kerb: pale, uneven, thin. Without a kerb the
 		// asphalt's edge breaks off into the shoulder's gravel, short of the edge line.
 		float from_edge = half_width - abs(l);
-		grit = (0.16 + 0.34 * a) * (1.0 - smoothstep(0.0, mix(0.55, 0.24, bare), from_edge + tone * mix(0.35, 0.10, bare)));
+		grit = (0.16 + 0.34 * a) * (1.0 - smoothstep(0.0, mix(0.55, 0.24, bare), from_edge + tone * mix(0.35, 0.10, bare))) * (1.0 - swept);
+		lies = 0.16 + 0.95 * (1.0 - smoothstep(0.1, 1.5, from_edge + 1.6 * tone))
+			+ 0.34 * on_lanes * (1.0 - smoothstep(0.15, 0.75, abs(lc)))
+			+ 0.30 * on_lanes * smoothstep(1.2, 1.7, abs(lc));
 		edge = bare * (1.0 - smoothstep(-0.02, 0.06, from_edge + (tone + 0.6 * (grain.a - 0.5)) * 0.16));
 	}
 	// Slightly cool: the game's sun is warm, and dry asphalt reads neutral beside grass and granite.
@@ -278,6 +284,17 @@ void fr_asphalt(sampler2D grain_map, vec2 world_xz, vec2 road_m, bool road_space
 		fr_zebra_paint(crossing, world_xz, lane_width, max(0.002, min(length(px) * 0.5, 0.10)),
 			vec4(0.37 + 0.4 * (grain.r - 0.5)), vec4(0.37 + 0.3 * tone), crack,
 			albedo, roughness, micro_slope);
+	}
+	if (dirt > 0.0) {
+		// Dry sand: single grains near by, a pale film from afar.
+		float drift = 0.55 * fr_noise2(world_xz * 0.9) + 0.45 * fr_noise2(world_xz * 3.7 + 19.0);
+		float amount = clamp(dirt * lies * (0.35 + 1.3 * drift), 0.0, 1.0) * (1.0 - swept);
+		float speck = 0.45 * grain.r + 0.55 * fr_noise2(world_xz * 71.0);
+		float cover = mix(smoothstep(0.86 - amount, 1.10 - amount, speck), amount * 0.75,
+			smoothstep(0.004, 0.02, finer));
+		albedo = mix(albedo, vec3(0.300, 0.250, 0.180) * (0.6 + 0.8 * grain.r), cover);
+		roughness = mix(roughness, 0.98, cover);
+		height_m += 0.003 * cover;
 	}
 	albedo = mix(albedo, vec3(0.200, 0.186, 0.160) * (0.4 + 1.2 * grain.r), edge);
 	roughness = mix(roughness, 0.97, edge);

@@ -1765,6 +1765,21 @@ roof, 27 m up. The deck is a mesh part of its own (`tools/helipad_models.py`), a
 is where the [ambulance](#emergency-calls) stops. The hospital costs and does
 nothing else yet.
 
+### Street cleaning
+
+`godot/scripts/tools/street_sweeper.gd`, while the player drives the street sweeper. The right shoulder
+button or Space lets the brushes down and lifts them; the machine has no handbrake. With them down it
+goes at most 4 m/s.
+
+- **What is swept** is a map of texels of 0.25 m round the machine, with when each was first and last
+  swept. `street_sweep.gdshaderinc` reads it in the road's shader, so sand goes and the asphalt behind
+  is wet, then dries in 75 s. The map lives as long as the city is open; it is not saved.
+- **Leaves and stones** (`street_litter.gd`) lie along the kerbs within 85 m, the same ones every time.
+  Each flies to the suction mouth when the ground under it is swept.
+- **Grit, dust and water** (`street_spray.gd`) fly off the brushes, as much as there is dirt under them.
+
+Nothing of it is simulated: every piece follows from its numbers and the sweeper's clock.
+
 ### Jobs
 
 `godot/scripts/tools/drive_taxi.gd`, while the player drives. Someone walking to a place at least
@@ -1881,7 +1896,7 @@ Only the taxi's tips use the points; the screen does not show them.
 | Accelerate | bottom button, right trigger | W, up |
 | Brake, then reverse | left button, left trigger | S, down |
 | Steer | left stick | A and D, left and right |
-| Handbrake | right shoulder button | Space |
+| Handbrake; in the street sweeper its brushes down or up | right shoulder button | Space |
 | Car menu | top button | C |
 | Look round | right stick: the view sets off gently, stays where it is held, up to 109° aside (`stick_look.gd`, the same in the air and on foot) | middle-button drag |
 | Look back | press the right stick | none |
