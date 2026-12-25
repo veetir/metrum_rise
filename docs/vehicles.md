@@ -1634,6 +1634,25 @@ woman and a police officer after the cars, so the player can change to either at
 - **Solid things** are the car's (`drive_obstacles.gd`): buildings, fences, hedges, rocks, trunks,
   lamp posts and cars. The view shortens in front of a building or a tunnel's rock.
 
+### Bicycles
+
+Residents who cycle ([traffic](traffic.md#cycling-road-150)) ride one of two bicycles, built by
+`tools/bicycles.py`: `city`, a step-through with 28 inch wheels and a basket, and `small`, a one-size
+bike with 24 inch wheels and a low main tube.
+
+- **Two details.** `<name>_far` has under 400 vertices, for the crowd; `<name>_near` about 2,400, within
+  25 m of the camera.
+- **Drawing.** Riders are the city's walkers in buckets of their own (`walker_bucket`: the figure, 4
+  more on a bicycle, 8 more on a near one), the same mesh and shader with a riding clip. The bicycle
+  is a second instanced draw from the same rows (`bicycle.gdshader`), so there is no node a cyclist and
+  the figure can be changed without the bicycle.
+- **Motion.** One phase, a turn of the cranks every 5.7 m, picks the rider's pose and turns cranks,
+  pedals and wheels. The vertex
+  colour, moved to `CUSTOM0` on loading, says in its alpha what moves a vertex and `UV2` holds its pivot.
+- **Pose.** `tools/people/export_crowd.py` bakes `<figure>_vat_ride.exr` with the walk. Both bicycles have
+  the saddle, cranks and grips in the same places (`RIDER`), so any figure rides either.
+- **Paint.** The rider's look picks one of eight frame colours.
+
 ### People from near
 
 The player on foot and the medics are `godot/scripts/tools/walker_figure.gd`, one skinned mesh each

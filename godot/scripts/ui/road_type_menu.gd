@@ -187,15 +187,16 @@ func _on_custom_item(item_id: int) -> void:
 	var id: String = custom_ids[item_id - 1]
 	type_picked.emit(id, _is_walkway(_types[id]))
 
-## Cross-section attributes for Road Properties. A walkway carries its own width and no sidewalk.
+## Cross-section attributes for Road Properties. A walkway carries its own width and no sidewalk;
+## the last is Rust's cycling side code (`ROAD-150`).
 static func tool_attributes(type: Dictionary, speeds: Dictionary) -> Array:
 	var zoning := bool(type.get("zoning", true))
 	var lights := bool(type.get("street_lights", true))
 	if _is_walkway(type):
 		return [int(speeds.get("default_kmh", 50)), 0, zoning, lights, PackedFloat32Array(),
-			PackedFloat32Array([type["footpath_width_m"]])]
+			PackedFloat32Array([type["footpath_width_m"]]), int(type.get("cycling", 0))]
 	return [int(type.get("speed_kmh", 0)), int(type.get("sidewalks", SIDEWALKS_BOTH)), zoning, lights,
-		sidewalk_width_pair(type)]
+		sidewalk_width_pair(type), PackedFloat32Array(), int(type.get("cycling", 0))]
 
 ## Widths including the kerb, in the Rust bridge's left/right order.
 static func sidewalk_width_pair(section: Dictionary) -> PackedFloat32Array:
@@ -206,6 +207,8 @@ static func _is_walkway(type: Dictionary) -> bool:
 
 # Kerbside parking (`PARK-05`) by Rust's code: bit 0 the left kerb, bit 1 the right.
 const PARKING_TEXT: Array[String] = ["", ", parking left", ", parking right", ", parking both sides"]
+# Sidewalks with a cycling half (`ROAD-150`), by the same bits.
+const CYCLING_TEXT: Array[String] = ["", ", cycling left", ", cycling right", ", cycling both sides"]
 
 ## "2 + 2 lanes, Grass 3.0 m, parking both sides, 100 km/h, no sidewalks, no street lights,
 ## 17.0 m wide" ("sidewalk on the left" or "... right" for a road with one; or "Footpath, 2.0 m
@@ -215,7 +218,9 @@ const PARKING_TEXT: Array[String] = ["", ", parking left", ", parking right", ",
 static func describe(type: Dictionary, with_width: bool = true, with_speed: bool = true) -> String:
 	var fwd := int(type.get("fwd_lanes", 0))
 	var bkw := int(type.get("bkw_lanes", 0))
-	var text := "Footpath" if fwd + bkw == 0 else "%d + %d lanes" % [fwd, bkw]
+	var cycling := int(type.get("cycling", 0)) & 3
+	var path := "Walking and cycling path" if cycling > 0 else "Footpath"
+	var text := path if fwd + bkw == 0 else "%d + %d lanes" % [fwd, bkw]
 	var style := int(type.get("median_style", 0))
 	if style > 0 and style < MedianControls.MEDIAN_STYLE_NAMES.size():
 		text += ", %s %.1f m" % [MedianControls.MEDIAN_STYLE_NAMES[style], float(type.get("median_width", 0.0))]
@@ -227,7 +232,7 @@ static func describe(type: Dictionary, with_width: bool = true, with_speed: bool
 	if fwd + bkw > 0:
 		if with_speed and int(type.get("speed_kmh", 0)) > 0:
 			text += ", %d km/h" % int(type.get("speed_kmh", 0))
-		text += _sidewalk_text(int(type.get("sidewalks", SIDEWALKS_BOTH)))
+		text += _sidewalk_text(int(type.get("sidewalks", SIDEWALKS_BOTH))) + CYCLING_TEXT[cycling]
 	if not bool(type.get("street_lights", true)):
 		text += ", no street lights"
 	if with_width:

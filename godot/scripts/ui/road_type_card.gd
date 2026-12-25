@@ -95,7 +95,8 @@ static func _chips(type: Dictionary) -> Array[Control]:
 	var fwd := int(type.get("fwd_lanes", 0))
 	var bkw := int(type.get("bkw_lanes", 0))
 	if fwd + bkw == 0:
-		chips.append(_chip(_parts_icon([{"kind": "footpath"}]), "Footpath"))
+		var path := {"kind": "footpath", "cycling": int(type.get("cycling", 0)) > 0}
+		chips.append(_chip(_parts_icon([path]), Glyph.part_name(path)))
 	else:
 		# The arrows are the count; a count past MAX_ARROWS is written out.
 		var count := "%d + %d" % [fwd, bkw] if maxi(fwd, bkw) > MAX_ARROWS else ""
@@ -129,6 +130,9 @@ static func _chips(type: Dictionary) -> Array[Control]:
 				chips.append(_chip(_parts_icon([{"kind": "sidewalk"}]), "Left only"))
 			2:
 				chips.append(_chip(_parts_icon([{"kind": "sidewalk"}]), "Right only"))
+		var cycling := int(type.get("cycling", 0)) & 3
+		if cycling > 0:
+			chips.append(_chip(_parts_icon([{"kind": "sidewalk", "cycling": true}]), ["", "Left", "Right", "Both"][cycling]))
 	if not bool(type.get("street_lights", true)):
 		chips.append(_chip(_icon(load(ICON_DIR + "street_light.svg")), "Off", true))
 	if not bool(type.get("zoning", true)):
