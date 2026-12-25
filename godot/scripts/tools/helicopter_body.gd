@@ -11,13 +11,14 @@ extends Node3D
 
 const DriveGround := preload("res://scripts/tools/drive_ground.gd")
 const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
+const RotorDust := preload("res://scripts/tools/rotor_dust.gd")
 const HelicopterModel := preload("res://scripts/tools/helicopter_model.gd")
 
 const AHEAD_MPS := 42.0
 const BACK_MPS := 14.0
 const SIDE_MPS := 13.0
 const CLIMB_MPS := 9.0
-const SINK_MPS := 7.5
+const SINK_MPS := 16.0
 # How eagerly it goes for the speed asked for, 1/s, and the most it can pull, m/s².
 const EAGERNESS := 0.85
 const MOST_PULL := 8.5
@@ -47,9 +48,9 @@ const TAIL_RAD_S := 210.0
 # It flies this high over what is below at most, eased in over the band below.
 const CEILING_M := 320.0
 const CEILING_BAND_M := 45.0
-# The sinking speed the ground's cushion leaves: this at the ground and so much more a metre up.
+# It touches down this fast at most, and brakes this hard, m/s², to come to it.
 const TOUCH_MPS := 0.7
-const CUSHION := 0.95
+const FLARE := 6.5
 # Skids on ground steeper than this do not hold.
 const STEEPEST := 0.28
 # Nor a ridge or a step that stands this much out of the plane between them.
@@ -71,6 +72,11 @@ const RAYS := 8
 const LOW_M := 4.0
 const MOVE_M := 1.5
 const GRAVITY := 9.81
+# No plant or water feels the rotor from higher than this, and no sand flies from the second. The
+# clock of rotor_wind.gdshaderinc wraps after a hundred turns.
+const WIND_M := 34.0
+const DUST_M := 11.0
+const ROTOR_WIND_PERIOD := 100.0 * TAU
 const EDGE_BAND_M := 60.0
 
 
@@ -112,11 +118,14 @@ var _tilt_speed := Vector2.ZERO
 var _roof := INF
 var _floor := 0.0
 var _can_land := true
+var _why_not := ""
 var _slope := Vector2.ZERO
 var _time := 0.0
 var _spin := 0.0
 var _tail_spin := 0.0
+var _wind_clock := 0.0
 var _model: HelicopterModel
+var _dust: RotorDust
 
 
 func _init(simulation: Node, solid: DriveObstacles) -> void:
@@ -124,6 +133,9 @@ func _init(simulation: Node, solid: DriveObstacles) -> void:
 	obstacles = solid
 	_model = HelicopterModel.new()
 	add_child(_model)
+	_dust = RotorDust.new(simulation)
+	add_child(_dust)
+	visibility_changed.connect(_still_air)
 
 
 ## Stands it at `where`, nose to `yaw`, its rotor still or turning.
@@ -179,6 +191,11 @@ func find_room() -> void:
 			if _contacts(at).is_empty() and at.y > _floor + 2.0:
 				break
 	_draw(0.0)
+
+
+## Why it stays in the air here though it is as low as it goes, one plain line; empty where it lands.
+func no_landing() -> String:
+	return "" if on_ground or _can_land or at.y > _floor + 0.5 else _why_not
 
 
 ## Whether it stands on a building.
@@ -251,12 +268,13 @@ func _fly(delta: float, command: Command) -> void:
 	var climb := command.climb * (CLIMB_MPS if command.climb > 0.0 else SINK_MPS)
 	climb = minf(climb, (_floor + CEILING_M - at.y) / CEILING_BAND_M * CLIMB_MPS)
 	# The cushion, and the ground rising ahead lifts it in good time.
-	climb = maxf(climb, -(TOUCH_MPS + CUSHION * (at.y - _floor)))
+	var sink := _soft_sink()
+	climb = maxf(climb, -sink)
 	var ahead_floor := _ahead_floor()
 	if ahead_floor > _floor + 0.3:
 		climb = maxf(climb, (ahead_floor + 1.0 - at.y) * 1.2)
 	velocity.y = lerpf(velocity.y, climb, 1.0 - exp(-CLIMB_RATE * delta))
-	velocity.y = maxf(velocity.y, -(TOUCH_MPS + CUSHION * maxf(at.y - _floor, 0.0)))
+	velocity.y = maxf(velocity.y, -sink)
 	var moves := maxi(ceili(velocity.length() * delta / MOVE_M), 1)
 	for i in moves:
 		_move(velocity * delta / moves)
@@ -267,6 +285,12 @@ func _fly(delta: float, command: Command) -> void:
 			on_ground = true
 			velocity = Vector3.ZERO
 		velocity.y = maxf(velocity.y, 0.0)
+
+
+# The fastest sink from here that still settles softly. The last metre and a half goes gentler yet.
+func _soft_sink() -> float:
+	var over := maxf(at.y - _floor, 0.0)
+	return sqrt(TOUCH_MPS * TOUCH_MPS + 2.0 * FLARE * over * minf(over / 1.5, 1.0))
 
 
 # The speed fades out towards the map's edge.
@@ -367,6 +391,7 @@ func _feel() -> void:
 	var twist := absf(ends[0] + ends[3] - ends[1] - ends[2]) * 0.25
 	_floor = maxf(middle, middle + ridge - 0.1)
 	_can_land = _slope.length() < STEEPEST and maxf(ridge, twist) < MOST_RIDGE_M
+	_why_not = "" if _can_land else "Too steep to land" if _slope.length() >= STEEPEST else "Too uneven to land"
 	if not _can_land:
 		_slope = Vector2.ZERO
 		_floor = maxf(maxf(maxf(ends[0], ends[1]), maxf(ends[2], ends[3])), middle + ridge) + 0.3
@@ -374,11 +399,13 @@ func _feel() -> void:
 	if is_finite(water) and water + OVER_WATER_M > _floor and _floor < water + 0.1:
 		_floor = water + OVER_WATER_M
 		_can_land = false
+		_why_not = "Can't land on water"
 	for tree: DriveObstacles.Shape in obstacles.trees_round(here, TREE_REACH_M):
 		var top: float = tree.base_y + tree.tall - INTO_CROWNS_M
 		if top > _floor and at.y > top - 0.4:
 			_floor = top
 			_can_land = false
+			_why_not = "Can't land on trees"
 
 
 # The ground or roof at `point`, the nearest below the machine.
@@ -426,3 +453,29 @@ func _draw(delta: float) -> void:
 	var frame := Basis(Vector3.UP, heading) * Basis(Vector3.RIGHT, pitch) * Basis(Vector3.BACK, -bank)
 	global_transform = Transform3D(frame, at)
 	_model.show_rotors(rotor, _spin, _tail_spin)
+	_blow(delta)
+
+
+# The wind under the rotor (rotor_wind.gdshaderinc): little of it at flat pitch on the ground.
+func _blow(delta: float) -> void:
+	if not is_inside_tree() or not is_visible_in_tree():
+		return
+	_wind_clock = fposmod(_wind_clock + delta, ROTOR_WIND_PERIOD)
+	var over := maxf(at.y - _floor, 0.0)
+	var blows := clampf((rotor - 0.2) / 0.8, 0.0, 1.0)
+	blows *= blows * lerpf(0.25, 1.0, minf(load * 2.0, 1.0))
+	if over > WIND_M:
+		blows = 0.0
+	var hub := global_transform * Vector3(0.0, ROTOR_UP_M, 0.0)
+	RenderingServer.global_shader_parameter_set("rotor_wind", Vector4(hub.x, hub.y, hub.z, blows))
+	RenderingServer.global_shader_parameter_set("rotor_wind_clock", _wind_clock)
+	_dust.follow(at, blows > 0.05 and over < DUST_M, delta)
+
+
+func _exit_tree() -> void:
+	RenderingServer.global_shader_parameter_set("rotor_wind", Vector4.ZERO)
+
+
+func _still_air() -> void:
+	if not is_inside_tree() or not is_visible_in_tree():
+		RenderingServer.global_shader_parameter_set("rotor_wind", Vector4.ZERO)

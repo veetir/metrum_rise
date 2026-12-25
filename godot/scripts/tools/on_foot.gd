@@ -7,6 +7,7 @@
 extends Node3D
 
 const DriveGround := preload("res://scripts/tools/drive_ground.gd")
+const StickLook := preload("res://scripts/tools/stick_look.gd")
 const WalkerBody := preload("res://scripts/tools/walker_body.gd")
 
 const EYE_M := 1.45
@@ -20,7 +21,7 @@ const PITCHES := Vector2(-1.25, 0.5)
 const VIEW_DEG := 62.0
 const CAMERA_CLEARANCE_M := 0.35
 const CAMERA_RISE_RATE := 10.0
-# How fast a held right stick turns the view, rad/s.
+# How fast a held right stick turns the view in the end, rad/s.
 const LOOK_RATE := Vector2(2.9, 1.8)
 # Left alone this long, the view comes round behind a walker who turns, at most this fast, rad/s.
 const LOOK_REST_S := 1.2
@@ -33,6 +34,7 @@ var view_yaw := 0.0
 var view_pitch := START_PITCH
 var distance := START_DISTANCE_M
 
+var _look_ease := StickLook.new()
 var _rest_s := 0.0
 var _view_y := 0.0
 var _view_room := START_DISTANCE_M
@@ -50,6 +52,7 @@ func begin(where: Vector3, yaw: float, who: int) -> void:
 	body.stand(where, yaw, who)
 	view_yaw = yaw
 	view_pitch = START_PITCH
+	_look_ease.reset()
 	_rest_s = 0.0
 	_view_y = body.at.y
 	_view_room = distance
@@ -75,7 +78,9 @@ func zoom(notches: float) -> void:
 ## One step: `stick` is x to the right and y ahead as the camera sees it, up to 1 long; `look` the
 ## same for the view. O(1) ground reads and the obstacles in the squares round the walker.
 func advance(delta: float, stick: Vector2, jog: bool, look := Vector2.ZERO) -> void:
-	look_by(-look.x * LOOK_RATE.x * delta, look.y * LOOK_RATE.y * delta)
+	var turned := _look_ease.turning(look, LOOK_RATE, delta)
+	if turned.length() > 1e-6:
+		look_by(-turned.x, turned.y)
 	stick = stick.limit_length(1.0)
 	obstacles.see_cars(body.at, delta)
 	obstacles.follow(Vector2(body.at.x, body.at.z), body.velocity)

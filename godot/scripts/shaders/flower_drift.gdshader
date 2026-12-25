@@ -88,6 +88,9 @@ void vertex() {
 		if (kind == KIND_BLADE) VERTEX.y = foot.y + (VERTEX.y - foot.y) * grown;
 		float gust;
 		VERTEX += vegetation_wind_offset(origin.xz, COLOR.a, weather_wind.x, distance_m, VIEWPORT_SIZE, gust);
+		if (rotor_wind.w > 0.0) {
+			VERTEX += rotor_wind_push(VERTEX, COLOR.a);
+		}
 		VERTEX = driven_pressed(VERTEX, foot.y);
 	}
 	ground_mix = smoothstep(30.0, 220.0, distance_m);

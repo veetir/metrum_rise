@@ -32,6 +32,9 @@ void vertex() {
 	float gust;
 	VERTEX += vegetation_wind_offset(MODEL_MATRIX[3].xz, COLOR.a, weather_wind.x, view_distance_m,
 		VIEWPORT_SIZE, gust);
+	if (rotor_wind.w > 0.0) {
+		VERTEX += rotor_wind_push(VERTEX, hands_over > 0.5 ? COLOR.a - 0.16 : COLOR.a);
+	}
 	// Understory is ground cover rather than a trunk under a crown, so it takes no base shade.
 	crown_height = (VERTEX.y - MODEL_MATRIX[3].y) / length(MODEL_MATRIX[1].xyz);
 	stand_closure = hands_over > 0.5 ? INSTANCE_CUSTOM.x : 0.0;

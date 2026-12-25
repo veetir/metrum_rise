@@ -291,20 +291,28 @@ vec3 vegetation_wind_offset(vec2 instance_xz, float weight, float clock, float d
 // `y_m` above the root of a plant `height_m` tall. Only the root participates, so the plant
 // bends whole. Gated as the trees' sway is (vegetation_wind_visibility) by the tip's fair-weather
 // lean, FLOOR_WIND_TIP_LEAN of the plant's height, so distant reeds hold still instead of
-// flipping pixels. O(1) per vertex: one gust lookup and four sines.
+// flipping pixels. A helicopter's wind (rotor_wind.gdshaderinc) is far stronger and passes the gate.
+// O(1) per vertex: one gust lookup and four sines.
 const float FLOOR_WIND_TIP_LEAN = 0.2;
 
-vec3 floor_wind_bend(vec2 root_xz, float y_m, float height_m, float distance_m, vec2 viewport) {
+vec3 floor_wind_bend(vec3 root, float y_m, float height_m, float distance_m, vec2 viewport) {
 	if (height_m <= 0.0 || y_m <= 0.0) {
 		return vec3(0.0);
 	}
 	float visible = vegetation_wind_visibility(distance_m, viewport, FLOOR_WIND_TIP_LEAN * height_m);
-	if (visible <= 0.0) {
+	if (visible <= 0.0 && rotor_wind.w <= 0.0) {
 		return vec3(0.0);
 	}
 	float wave;
-	float bend = min(grass_wind_lean(root_xz, wave), 1.15) * visible * min(y_m / height_m, 1.0);
+	float lean = min(grass_wind_lean(root.xz, wave), 1.15) * visible;
 	vec2 downwind = vegetation_wind_direction();
+	if (rotor_wind.w > 0.0) {
+		vec2 wash = rotor_wind_at(root);
+		vec2 pushed = rotor_wind_lean(downwind * lean, wash, root);
+		lean = length(pushed);
+		downwind = pushed / max(lean, 0.0001);
+	}
+	float bend = lean * min(y_m / height_m, 1.0);
 	return vec3(downwind.x * sin(bend) * y_m, (cos(bend) - 1.0) * y_m, downwind.y * sin(bend) * y_m);
 }
 

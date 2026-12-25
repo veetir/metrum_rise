@@ -9,6 +9,8 @@
 #ifndef GRASS_WIND_INCLUDED
 #define GRASS_WIND_INCLUDED
 
+#include "res://scripts/shaders/rotor_wind.gdshaderinc"
+
 // Band cells, short along the wind and long across it, for a wind along the world x axis; a wind
 // along z swaps them. Laid on world axes, not the wind's, so the air drift's wrap (32768 m) is a
 // whole number of the gust lattice's periods on both axes and the bands are continuous through

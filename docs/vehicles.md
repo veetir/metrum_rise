@@ -1641,9 +1641,17 @@ last, with its paints. It holds its height and hovers when the controls are let 
   mouse looks round.
 - **Speed.** 151 km/h ahead, half of it within 3 seconds, and 115 m to stop from it. It climbs at
   9 m/s and stops 320 m above the ground, and turns back softly at the map's edge.
-- **Landing.** It slows by itself near the ground and settles at 0.7 m/s, on any ground up to 16°
-  and on flat roofs, not on a ridge, water or treetops. On the ground the rotor idles and is ready to lift off
-  at once; it winds down after the player gets out, which only works on the ground.
+- **Landing.** It sinks at up to 16 m/s, brakes by itself near the ground and settles at 0.7 m/s (34 m
+  in 3.9 s, 150 m in 11 s), on any ground up to 16° and on flat roofs, not on a ridge, water or
+  treetops. On the ground the rotor idles and is ready to lift off at once; it winds down after the player gets out, which only works on the ground.
+- **No landing.** Where it cannot stand, holding down says why in one plain line (`no_landing`): too
+  steep, too uneven, water or trees. Let go and the line goes.
+- **The rotor's wind** is one shader input, the hub and how hard it blows (`rotor_wind.gdshaderinc`,
+  set by `helicopter_body.gd`). It runs outward along the ground, strongest at a low hover and gone
+  about 34 m up. Grass, reeds, sedge and floor plants lean from it, shrubs, hedges, flowers and the
+  branches of trees shake by their own sway weight, water takes outward ripples, and dry sand gives a
+  little low dust (`rotor_dust.gd`). Measured on an M2 Pro, a low hover
+  costs 0.3 to 0.7 ms a frame; with no helicopter the shaders test one uniform, 0.1 to 0.2 ms.
 - **Solid things** are the car's, with roofs and treetops added. Hitting one is a bump that turns
   it away; nothing breaks.
 - **The model** is built by `tools/helicopter_model.py` in Blender, with nothing taken from elsewhere:
@@ -1736,7 +1744,7 @@ Only the taxi's tips use the points; the screen does not show them.
 | Steer | left stick | A and D, left and right |
 | Handbrake | right shoulder button | Space |
 | Car menu | top button | C |
-| Look round | right stick: the view stays where it is held, up to 109° aside | middle-button drag |
+| Look round | right stick: the view sets off gently, stays where it is held, up to 109° aside (`stick_look.gd`, the same in the air and on foot) | middle-button drag |
 | Look back | press the right stick | none |
 | Indicators | pad left and right | Q and E |
 | Camera distance | pad up and down | wheel |

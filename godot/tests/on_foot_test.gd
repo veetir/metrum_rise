@@ -103,8 +103,11 @@ func _run() -> void:
 
 	# The view turns by hand, and the stick follows it.
 	body = _begin(mode)
-	_walk(mode, 0.5, Vector2.ZERO, false, Vector2(1.0, 0.0))
-	expect(mode._foot.view_yaw < -1.0, "the stick right looks right")
+	_walk(mode, 0.1, Vector2.ZERO, false, Vector2(1.0, 0.0))
+	expect(mode._foot.view_yaw < 0.0 and mode._foot.view_yaw > -0.08, "a flick turns a little (%.3f)" % mode._foot.view_yaw)
+	_walk(mode, 0.9, Vector2.ZERO, false, Vector2(1.0, 0.0))
+	expect(mode._foot.view_yaw < -1.5, "the stick right looks right")
+	_walk(mode, 0.5, Vector2.ZERO)
 	mode._foot.view_yaw = -PI / 2.0
 	_walk(mode, 1.0, Vector2(0.0, 1.0))
 	expect(body.at.x > 2.0 and absf(body.at.z) < 0.05, "ahead is where the view points %s" % body.at)

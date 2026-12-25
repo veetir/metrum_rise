@@ -96,6 +96,9 @@ void vertex() {
 		VERTEX = origin + row * along + vec3(side.x, 0.0, side.y) * across + vec3(0.0, height, 0.0);
 		float gust;
 		VERTEX += vegetation_wind_offset(origin.xz, COLOR.a, weather_wind.x, distance_m, VIEWPORT_SIZE, gust);
+		if (rotor_wind.w > 0.0) {
+			VERTEX += rotor_wind_push(VERTEX, 1.7 * COLOR.a);
+		}
 		vec2 from_knock = (VERTEX.xz - hedge_knock.xy) / KNOCK_REACH_M;
 		float shaken = exp(-dot(from_knock, from_knock)) * min(height, 2.0);
 		// Each leaf cluster a little behind the next, so the hedge shivers and does not just tilt.
