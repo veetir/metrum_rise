@@ -20,6 +20,8 @@ const SPOTS_M := 6.0
 # Ways that fail before a door is given up.
 const WAYS_AT_MOST := 5
 const SEARCH_US := 1000
+# With the machine landed the player waits for it.
+const LANDED_SEARCH_US := 4000
 # Once it has landed they go a longer way round, along a hedge to its gap.
 const ROUND_M := 60.0
 # Of the places given so many are asked about, the calls standing this far apart.
@@ -49,6 +51,8 @@ var _asked := false
 var _spot := Vector3.ZERO
 var _way: FootWay
 var _ways := 0
+# The ground known round whoever is waiting.
+var _ground: FootWay
 
 
 func _init() -> void:
@@ -75,6 +79,7 @@ func look_for_calls(places: Array, hospital: Dictionary) -> void:
 
 func stop_looking() -> void:
 	_places = []
+	_ground = null
 
 
 func is_looking() -> bool:
@@ -163,9 +168,19 @@ static func _spots_round(door: Vector3) -> PackedVector3Array:
 
 # --- On foot ---------------------------------------------------------------------------------
 
+## A step, once a frame on the way there, of getting to know the ground round `from`, so that
+## way_aboard() is found soon after landing.
+func survey(from: Vector3) -> void:
+	if _ground == null or _ground._start != from:
+		_ground = FootWay.survey(simulation_node, obstacles, from, WALK_M)
+	_ground.search(SEARCH_US)
+
+
 ## The search for a way from `from` to the machine's nearer door.
 func way_aboard(from: Vector3) -> FootWay:
-	return FootWay.new(simulation_node, obstacles, from, doors(), _keep_off(), ROUND_M)
+	var way := FootWay.new(simulation_node, obstacles, from, doors(), _keep_off(), ROUND_M)
+	way.know(_ground)
+	return way
 
 
 ## The search for a way from the machine's door at `from` to `to`.

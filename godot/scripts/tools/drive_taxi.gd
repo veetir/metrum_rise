@@ -1055,6 +1055,7 @@ func _has_landed(delta: float, machine: Node3D, at: Vector3, reach: float) -> bo
 func _fly_there(delta: float, machine: Node3D) -> void:
 	_ride_s += delta
 	_show_flight("Pick up", _job["title"])
+	_flight.survey(_goal)
 	if not machine.on_ground:
 		_no_way = false
 	if _no_way or not _has_landed(delta, machine, _goal, MedicalFlight.WALK_M):
@@ -1073,7 +1074,7 @@ func _walk_aboard(delta: float, machine: Node3D) -> void:
 		_wait_again()
 		return
 	if _foot_way != null:
-		if not _foot_way.search(MedicalFlight.SEARCH_US):
+		if not _foot_way.search(MedicalFlight.LANDED_SEARCH_US):
 			return
 		var way := _foot_way.points
 		_foot_way = null

@@ -1785,9 +1785,10 @@ and whoever called walk to the machine, and it takes them to the hospital's heli
   colour of the finish line, with its checks, on the pad. The card at the top has an arrow beside the distance.
 - **Boarding.** Once the machine has stood within 40 m of them for half a second, they look for a
   way (`foot_way.gd`: a search over squares of 0.7 m that tests the car's obstacles, water and
-  steps), walk round to the nearer side door and climb in. Nobody passes through a hedge, fence or
-  wall, or under the tail. If there is no way, one line says so and they stay. If the machine lifts
-  off, they wait where they are.
+  steps), walk round to the nearer side door and climb in. The ground round them is tested during
+  the flight there, about 1 ms a frame, so that they soon set off. Nobody passes through a hedge,
+  fence or wall, or under the tail. If there is no way, one line says so and they stay. If the
+  machine lifts off, they wait where they are.
 - **The end.** Standing on a pad of that hospital pays, as the ambulance does. They climb out and
   walk to the roof's door.
 - **The time** for three times the pay is 30 s and one more for every 28 m of the straight way there

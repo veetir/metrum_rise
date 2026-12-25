@@ -53,8 +53,11 @@ var _y: Dictionary[Vector2i, float] = {}
 # The floor of every square tested; INF where nobody can stand.
 var _floors: Dictionary[Vector2i, float] = {}
 var _closed: Dictionary[Vector2i, bool] = {}
-# The way found, square by square, and how far it is straightened.
+# Whether _floors came from an earlier search, so that a way over them is tested again.
+var _is_known := false
+# The way found, square by square, and how far it is tested again and straightened.
 var _raw := PackedVector3Array()
+var _tested := 1
 var _next := 1
 var _step := 0
 var _here := Vector3.ZERO
@@ -73,12 +76,27 @@ func _init(simulation: Node, obstacles: DriveObstacles, from: Vector3, goals: Pa
 	_push(Vector2i.ZERO, _guess(from))
 
 
+## The search that only gets to know the ground within `reach` of `from`, for know().
+static func survey(simulation: Node, obstacles: DriveObstacles, from: Vector3, reach: float) -> RefCounted:
+	# Its goal is overhead, never reached and nowhere nearer than here.
+	return new(simulation, obstacles, from, PackedVector3Array([from + Vector3.UP * 1000.0]), [], reach * 2.0)
+
+
+## Starts with the ground that `other`, from the same place, has tested.
+func know(other: RefCounted) -> void:
+	if other != null and other._start == _start:
+		_floors = other._floors.duplicate()
+		_is_known = true
+
+
 ## Goes on for about so many microseconds; whether it is done.
 func search(budget_us: int) -> bool:
 	var until := Time.get_ticks_usec() + budget_us
 	while not done and Time.get_ticks_usec() < until:
 		if _raw.is_empty():
 			_look()
+		elif _is_known and _tested < _raw.size() - 1:
+			_test_again()
 		else:
 			_straighten()
 	return done
@@ -131,6 +149,8 @@ func _look() -> void:
 				there.y = floor_at(there)
 				_floors[beside] = there.y if _can_stand(there) else INF
 			var y := _floors[beside]
+			if _is_kept_off(Vector2(there.x, there.z)):
+				continue
 			if not _can_climb(here, Vector3(there.x, y, there.z)):
 				continue
 			_length[beside] = length
@@ -147,6 +167,25 @@ func _trace(square: Vector2i, goal: Vector3) -> void:
 	_raw.append(_start)
 	_raw.reverse()
 	points.append(_start)
+
+
+# One square of the way: what lies loose on the ground is only there from near by. When nobody can
+# stand on it any more, the search starts over and tests everything itself.
+func _test_again() -> void:
+	var at := _raw[_tested]
+	_tested += 1
+	if _can_stand(at):
+		return
+	_is_known = false
+	for kept: Dictionary in [_floors, _length, _from, _y, _closed]:
+		kept.clear()
+	_raw.clear()
+	points.clear()
+	_open.clear()
+	_at = 0
+	_length[Vector2i.ZERO] = 0.0
+	_y[Vector2i.ZERO] = _start.y
+	_push(Vector2i.ZERO, _guess(_start))
 
 
 # One step along the straight line from the last corner to the square after the next: the next is
@@ -179,11 +218,17 @@ func floor_at(at: Vector3) -> float:
 		_obstacles.roof_below(at + Vector3.UP * DriveGround.STEP_UP_M))
 
 
+func _is_kept_off(at: Vector2) -> bool:
+	for place in _keep_off:
+		if place.holds(at):
+			return true
+	return false
+
+
 func _can_stand(at: Vector3) -> bool:
 	var flat := Vector2(at.x, at.z)
-	for place in _keep_off:
-		if place.holds(flat):
-			return false
+	if _is_kept_off(flat):
+		return false
 	var contact := _obstacles.hit(flat, SHOULDER_M, at.y)
 	if not contact.is_empty() and not contact.shape.is_car:
 		return false

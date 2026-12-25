@@ -184,6 +184,24 @@ func _test_way_on_foot(city: City) -> void:
 		for k in 40:
 			var at := way.points[i].lerp(way.points[i + 1], k / 40.0)
 			expect(obstacles.hit(Vector2(at.x, at.z), 0.25, 0.0).is_empty(), "never through it")
+	# With the ground known beforehand it is found sooner, and still not through what came since.
+	var ground := FootWay.survey(city, obstacles, Vector3.ZERO, 20.0)
+	while not ground.search(1000):
+		pass
+	expect(ground.points.is_empty() and ground._floors.size() > 1500, "the ground round someone is tested")
+	for blocked in [false, true]:
+		if blocked:
+			obstacles._add(obstacles._circle(Vector2(way.points[1].x, way.points[1].z), 0.5, 0.0),
+				obstacles._key(Vector2(way.points[1].x, way.points[1].z)))
+		var again := FootWay.new(city, obstacles, Vector3.ZERO, PackedVector3Array([Vector3(0, 0, 10)]))
+		again.know(ground)
+		while not again.search(1000):
+			pass
+		expect(again.points.size() > 2, "a way over known ground")
+		for i in again.points.size() - 1:
+			for k in 40:
+				var at := again.points[i].lerp(again.points[i + 1], k / 40.0)
+				expect(obstacles.hit(Vector2(at.x, at.z), 0.25, 0.0).is_empty(), "never through a thing on known ground")
 	for wall: Array in [[Vector2(-12, 5), Vector2(-12, 20)], [Vector2(6, 5), Vector2(6, 20)], [Vector2(-12, 20), Vector2(6, 20)]]:
 		_hedge(obstacles, wall[0], wall[1])
 	way = FootWay.new(city, obstacles, Vector3.ZERO, PackedVector3Array([Vector3(0, 0, 10)]))
