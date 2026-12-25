@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Turns a close-up vehicle GLB with named parts and plain materials into the two-surface mesh and
+the maps of `[vehicle.closeup]` (docs/vehicles.md "Close-up of the driven vehicle"). Needs numpy
+and Pillow.
+
+    tools/driven_closeup.py <closeup.glb> <asset folder> <name>
+
+A material's colour, roughness and metal become one square of three small maps, and its lamp id is
+the number its name ends in (`lamp_red_3`). Parts named `wheel_*` get the wheel ids 1 to 4."""
+import json
+import os
+import re
+import struct
+import sys
+
+import numpy as np
+from PIL import Image
+
+WHEELS = {"wheel_front_left": 1, "wheel_front_right": 2, "wheel_rear_left": 3, "wheel_rear_right": 4}
+CELL, SIDE = 16, 8
+LIT = {"white": (255, 250, 238), "amber": (255, 150, 24), "red": (255, 28, 20), "blue": (20, 70, 255)}
+TYPES = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
+WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
+
+
+def srgb(c):
+    c = min(max(c, 0.0), 1.0)
+    return round(255 * (12.92 * c if c <= 0.0031308 else 1.055 * c ** (1 / 2.4) - 0.055))
+
+
+def read(path):
+    raw = open(path, "rb").read()
+    size = struct.unpack_from("<I", raw, 12)[0]
+    return json.loads(raw[20:20 + size]), raw[28 + size:]
+
+
+def accessor(doc, data, index):
+    a = doc["accessors"][index]
+    view = doc["bufferViews"][a["bufferView"]]
+    kind, width = np.dtype(TYPES[a["componentType"]]), WIDTH[a["type"]]
+    start = view.get("byteOffset", 0) + a.get("byteOffset", 0)
+    step = view.get("byteStride", kind.itemsize * width)
+    return np.ndarray((a["count"], width), kind, data, start, (step, kind.itemsize)).copy()
+
+
+def matrix(node):
+    if "matrix" in node:
+        return np.array(node["matrix"], float).reshape(4, 4).T
+    x, y, z, w = node.get("rotation", (0, 0, 0, 1))
+    turn = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+    out = np.eye(4)
+    out[:3, :3] = turn * np.array(node.get("scale", (1, 1, 1)))
+    out[:3, 3] = node.get("translation", (0, 0, 0))
+    return out
+
+
+def inside_out(chunks):
+    """Which faces belong to a closed part whose faces look inward, for the (points, faces) `chunks`
+    of one mesh. The game draws only the fronts; Blender shows both and hides the mistake."""
+    points = np.vstack([p for p, _ in chunks])
+    starts = np.cumsum([0] + [len(p) for p, _ in chunks])
+    _, weld = np.unique(np.round(points, 4), axis=0, return_inverse=True)
+    faces = np.vstack([f.astype(np.int64) + start for (_, f), start in zip(chunks, starts)])
+    corners = weld.reshape(-1)[faces]
+    root = np.arange(corners.max() + 1)
+    while True:
+        low = root[corners].min(1)
+        after = root.copy()
+        np.minimum.at(after, corners.reshape(-1), np.repeat(low, 3))
+        if (after == root).all():
+            break
+        root = after
+    part = root[corners[:, 0]]
+    middle = points.mean(0)
+    a, b, c = (points[faces[:, k]] - middle for k in range(3))
+    volume = np.bincount(part, (np.cross(a, b) * c).sum(1), len(root))
+    edges = np.sort(np.vstack([corners[:, [0, 1]], corners[:, [1, 2]], corners[:, [2, 0]]]), 1)
+    _, index, uses = np.unique(edges, axis=0, return_inverse=True, return_counts=True)
+    open_edges = np.bincount(np.tile(part, 3), uses[index.reshape(-1)] % 2, len(root))
+    flip = ((volume < 0) & (open_edges == 0))[part]
+    return np.split(flip, np.cumsum([len(f) for _, f in chunks])[:-1])
+
+
+def main():
+    source, folder, name = sys.argv[1:4]
+    doc, data = read(source)
+    kinds = {}
+    surfaces = {False: [], True: []}
+    turned = {}
+
+    def walk(index, parent, part):
+        node = doc["nodes"][index]
+        here = parent @ matrix(node)
+        part = WHEELS.get(node["name"], part)
+        chunks = doc["meshes"][node["mesh"]]["primitives"] if "mesh" in node else []
+        flips = inside_out([(accessor(doc, data, p["attributes"]["POSITION"]).astype(float),
+                             accessor(doc, data, p["indices"]).reshape(-1, 3)) for p in chunks]) if chunks else []
+        for primitive, flip in zip(chunks, flips):
+            material = doc["materials"][primitive["material"]]
+            base = re.sub(r"\.\d+$", "", material["name"])
+            cell = kinds.setdefault(base, (len(kinds), material))[0]
+            number = re.search(r"_(\d+)$", base)
+            lamp = int(number[1]) if number and not base.startswith("glass") else 0
+            at = primitive["attributes"]
+            points = accessor(doc, data, at["POSITION"]).astype(float) @ here[:3, :3].T + here[:3, 3]
+            normals = accessor(doc, data, at["NORMAL"]).astype(float) @ np.linalg.inv(here[:3, :3])
+            normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-9)
+            faces = accessor(doc, data, primitive["indices"]).reshape(-1, 3).astype(np.uint32)
+            # A turned face takes its own corners, for their normals turn with it.
+            own = np.unique(faces[flip])
+            swap = np.arange(len(points), dtype=np.uint32)
+            swap[own] = len(points) + np.arange(len(own), dtype=np.uint32)
+            points, normals = np.vstack([points, points[own]]), np.vstack([normals, -normals[own]])
+            faces[flip] = swap[faces[flip]][:, ::-1]
+            if flip.any():
+                turned[node["name"]] = turned.get(node["name"], 0) + int(flip.sum())
+            glass = material.get("alphaMode") == "BLEND"
+            surfaces[glass].append((points, normals, faces, cell, part, lamp))
+        for child in node.get("children", []):
+            walk(child, here, part)
+
+    for root in doc["scenes"][doc.get("scene", 0)]["nodes"]:
+        walk(root, np.eye(4), 0)
+    print("turned right side out:", turned or "nothing")
+    assert len(kinds) <= SIDE * SIDE, "too many materials"
+
+    maps = {k: np.zeros((SIDE * CELL, SIDE * CELL, 4 if k == "albedo" else 3), np.uint8)
+            for k in ("albedo", "orm", "emission")}
+    for base, (cell, material) in kinds.items():
+        pbr = material.get("pbrMetallicRoughness", {})
+        colour = pbr.get("baseColorFactor", (1, 1, 1, 1))
+        lit = next((v for k, v in LIT.items() if k in base.split("_")), (0, 0, 0))
+        square = np.s_[cell // SIDE * CELL:(cell // SIDE + 1) * CELL, cell % SIDE * CELL:(cell % SIDE + 1) * CELL]
+        maps["albedo"][square] = [*map(srgb, colour[:3]), round(255 * colour[3])]
+        maps["orm"][square] = [255, round(255 * pbr.get("roughnessFactor", 1)), round(255 * pbr.get("metallicFactor", 1))]
+        maps["emission"][square] = lit if re.search(r"_\d+$", base) else (0, 0, 0)
+    for kind, pixels in maps.items():
+        Image.fromarray(pixels).save(os.path.join(folder, f"{name}_closeup_{kind}.png"), optimize=True)
+
+    out, views, accessors, primitives = bytearray(), [], [], []
+
+    def put(array, kind, normalized=False):
+        array = np.ascontiguousarray(array)
+        views.append({"buffer": 0, "byteOffset": len(out), "byteLength": array.nbytes})
+        entry = {"bufferView": len(views) - 1, "type": kind, "count": len(array),
+                 "componentType": next(k for k, v in TYPES.items() if v == array.dtype.type)}
+        if normalized:
+            entry["normalized"] = True
+        if kind == "VEC3":
+            entry["min"], entry["max"] = array.min(0).tolist(), array.max(0).tolist()
+        accessors.append(entry)
+        out.extend(array.tobytes())
+        out.extend(b"\0" * (-len(out) % 4))
+        return len(accessors) - 1
+
+    for glass in (False, True):
+        rows, faces, count = [], [], 0
+        for points, normals, triangles, cell, part, lamp in surfaces[glass]:
+            uv = np.full((len(points), 2), ((cell % SIDE + 0.5) / SIDE, (cell // SIDE + 0.5) / SIDE))
+            ids = np.full((len(points), 4), (part, lamp, 0, 255))
+            rows.append(np.hstack([points, normals, uv, ids]))
+            faces.append(triangles + count)
+            count += len(points)
+        # Corners that are now alike are shared.
+        rows, index = np.unique(np.round(np.vstack(rows), 5), axis=0, return_inverse=True)
+        faces = index.reshape(-1)[np.vstack(faces)].astype(np.uint32)
+        normals = rows[:, 3:6]
+        side = np.where(np.abs(normals[:, 1:2]) < 0.9, [[0.0, 1.0, 0.0]], [[1.0, 0.0, 0.0]])
+        tangents = np.cross(side, normals)
+        tangents /= np.maximum(np.linalg.norm(tangents, axis=1, keepdims=True), 1e-9)
+        primitives.append({
+            "attributes": {
+                "POSITION": put(rows[:, :3].astype(np.float32), "VEC3"),
+                "NORMAL": put(normals.astype(np.float32), "VEC3"),
+                "TANGENT": put(np.hstack([tangents, np.ones((len(rows), 1))]).astype(np.float32), "VEC4"),
+                "TEXCOORD_0": put(rows[:, 6:8].astype(np.float32), "VEC2"),
+                "COLOR_0": put(rows[:, 8:].astype(np.uint8), "VEC4", True),
+            },
+            "indices": put(faces.reshape(-1), "SCALAR"), "material": int(glass)})
+        print("glass" if glass else "body", len(faces), "triangles", len(rows), "vertices")
+    text = json.dumps({
+        "asset": {"version": "2.0", "generator": "tools/driven_closeup.py"}, "scene": 0,
+        "scenes": [{"nodes": [0]}], "nodes": [{"name": name, "mesh": 0}],
+        "meshes": [{"name": name, "primitives": primitives}],
+        "materials": [{"name": "body"}, {"name": "glass", "alphaMode": "BLEND"}],
+        "buffers": [{"byteLength": len(out)}], "bufferViews": views, "accessors": accessors,
+    }, separators=(",", ":")).encode()
+    text += b" " * (-len(text) % 4)
+    with open(os.path.join(folder, f"{name}_closeup.glb"), "wb") as f:
+        f.write(struct.pack("<III", 0x46546C67, 2, 28 + len(text) + len(out)))
+        f.write(struct.pack("<II", len(text), 0x4E4F534A) + text)
+        f.write(struct.pack("<II", len(out), 0x004E4942) + out)
+
+
+main()

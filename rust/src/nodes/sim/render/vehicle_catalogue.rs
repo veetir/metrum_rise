@@ -4,7 +4,7 @@
 //! the loaded packs as the renderer draws them. Presentation only: the simulation never reads it,
 //! and nothing of it is saved.
 //!
-//! - **Models** are sorted by qualified asset id, and each **look** is one model in one albedo
+//! - **Models** are sorted by qualified asset id, those outside ordinary traffic last, and each **look** is one model in one albedo
 //!   variant. A car's drawn bucket is `look * 4 + tier`, so a `u8` key holds [`MAX_LOOKS`].
 //! - **Which look and paint a vehicle gets** is a stable hash of its identity inside its body
 //!   class ([`VehicleCatalogue::pick`]): the simulation's vehicle type says only car, delivery
@@ -211,7 +211,11 @@ impl VehicleCatalogue {
             .qualified_ids()
             .filter(|id| registry.get(id).is_some_and(|e| e.manifest.vehicle.is_some()))
             .collect();
-        ids.sort_unstable();
+        // Those that never drive by themselves come last, so the first look is an ordinary car.
+        ids.sort_unstable_by_key(|id| {
+            let vehicle = registry.get(id).and_then(|e| e.manifest.vehicle.as_ref());
+            (vehicle.is_some_and(|v| v.spawn_weight == 0.0), *id)
+        });
         let mut catalogue = Self::default();
         for id in ids {
             let entry = registry.get(id).expect("listed above");
@@ -236,9 +240,11 @@ impl VehicleCatalogue {
             } else {
                 data.paints.iter().map(|p| (p.colour, p.weight)).collect()
             };
-            let class = &mut catalogue.classes[data.body_class as usize];
-            class.weights.push(data.spawn_weight);
-            class.models.push(model);
+            if data.spawn_weight > 0.0 {
+                let class = &mut catalogue.classes[data.body_class as usize];
+                class.weights.push(data.spawn_weight);
+                class.models.push(model);
+            }
             let mut paint = Weights::default();
             palette.iter().for_each(|&(_, weight)| paint.push(weight));
             catalogue.models.push(CatalogueModel {

@@ -19,7 +19,7 @@ fn bundled() -> VehicleCatalogue {
 }
 
 #[test]
-fn the_bundled_pack_gives_the_estate_the_van_and_the_truck_in_four_looks() {
+fn the_bundled_packs_give_the_estate_the_van_the_truck_and_last_the_ambulance() {
     let catalogue = bundled();
     let ids: Vec<_> = catalogue.models.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(
@@ -28,13 +28,18 @@ fn the_bundled_pack_gives_the_estate_the_van_and_the_truck_in_four_looks() {
             "vehicles:vehicle.civil.estate_compact",
             "vehicles:vehicle.utility.panel_van_large",
             "vehicles:vehicle.utility.rigid_box_18t",
+            "healthcare:vehicle.ambulance.ambulanssi_ela",
         ]
     );
     let looks: Vec<_> = catalogue.looks.iter().map(|l| (l.model, l.variant)).collect();
-    assert_eq!(looks, [(0, 0), (1, 0), (2, 0), (2, 1)]);
+    assert_eq!(looks, [(0, 0), (1, 0), (2, 0), (2, 1), (3, 0)]);
     assert_eq!(catalogue.models[2].data.variants[1].name, "haulier");
     assert!(!catalogue.models[2].data.variants[1].paint);
     assert_eq!(catalogue.models[0].tier_starts_m, [0.0, 30.0, 100.0, 398.0]);
+    // No ordinary van trip is drawn as the ambulance.
+    let ambulance = &catalogue.models[3].data;
+    assert_eq!(ambulance.spawn_weight, 0.0);
+    assert!(catalogue.classes.iter().all(|class| !class.models.contains(&3)));
 }
 
 #[test]
@@ -128,7 +133,7 @@ fn tiers_switch_at_the_asset_starts_and_lamps_sit_in_the_turned_frame() {
     assert_eq!(tail, Vector3::from_array(turned(lens(LampGroup::TailBrake))));
     assert!(tail.x > 0.0 && tail.z > 1.5, "{tail:?}");
     let supports = catalogue.ground_supports();
-    assert_eq!(supports.len(), 3);
+    assert_eq!(supports.len(), 4);
     // The nine plan-box samples and nine contact-patch points a wheel.
     assert_eq!(supports[0].contacts().len(), 9 + 36);
     assert!(supports[2].contacts().iter().any(|c| (c.z - (1.95 + 0.13)).abs() < 1e-5));

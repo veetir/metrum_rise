@@ -795,7 +795,7 @@ length_m = 4.48
 width_m = 1.79
 height_m = 1.468
 seats = 5                      # a pack value, not a model fact
-spawn_weight = 1.0             # optional, default 1: the share among its class's models
+spawn_weight = 1.0             # optional, default 1: the share among its class's models; 0 keeps it out of traffic
 orm = "estate_compact_orm.png"
 emission = "estate_compact_emission.png"
 normal = "estate_compact_normal.png"   # optional
@@ -804,6 +804,12 @@ normal = "estate_compact_normal.png"   # optional
 name = "plain"
 albedo = "estate_compact_albedo_plain.png"
 paint = true                   # false: a livery, painted faces stay white
+
+[vehicle.closeup]              # optional: the model the player drives, see "Close-up of the driven vehicle"
+file = "estate_compact_closeup.glb"
+albedo = "estate_compact_closeup_albedo.png"
+orm = "estate_compact_closeup_orm.png"
+emission = "estate_compact_closeup_emission.png"
 
 [[vehicle.paints]]             # optional, at most 64; none takes the class's default palette
 colour = [0.92, 0.92, 0.91]    # sRGB
@@ -968,7 +974,7 @@ A row is the MultiMesh transform (12 floats) and one custom-data vector:
 | `custom.w` | the look word, a whole number: bits 0-5 paint index, 6-9 blink phase | the snapshot |
 
 Lamp bits: 0 lights on (driving), 1 brake, 2 indicator left, 3 indicator right, 4 reverse,
-5 high beam, 6 beacon, 7 spare. The snapshot writes the vector per posed car
+5 high beam, 6 beacon (only the driven ambulance sets it so far), 7 spare. The snapshot writes the vector per posed car
 (`RenderSnapshot::car_custom`, aligned with `car_transforms`); the smoothing carries it unchanged
 into the drawn rows and compares it in its untouched-bucket test, so a car at rest uploads
 nothing and a changed word uploads once. Parked rows carry the paint with every lamp bit zero.
@@ -1679,6 +1685,24 @@ under the deck keeps the grass off it.
   (`walker_body.gd` can be steered and paced by the game; it has no carrying pose, and finds no way
   round obstacles). The model has a sliding door, but it does not open yet, and a stretcher part.
 
+### Close-up of the driven vehicle
+
+A vehicle asset may name a second model in `[vehicle.closeup]`, drawn only for the vehicle the
+player drives, because the camera is always a few metres behind it. Traffic and parked vehicles
+never use it, so it may cost far more than the nearest tier. It has two surfaces: the body with
+the contract's vertex ids, and the window glass, which is really transparent
+(`driven_glass.gdshader`). `tools/driven_closeup.py <closeup.glb> <asset folder> <name>` makes it
+from a model of named parts and writes its three small palette maps. Both surfaces move on the
+springs together (`driven_body.gdshaderinc`). A vehicle without one is driven as its nearest tier.
+
+### Ambulance
+
+`vehicle.ambulance.ambulanssi_ela`, in the bundled pack `healthcare`: 5.97 × 2.05 × 2.63 m, one
+livery, a close-up of 75,000 triangles. Its `spawn_weight` is 0, so it is in the car menu but not
+in the traffic. Its blue lenses flash alternately by day and night while it is driven (lamp bit 6),
+and after dark each throws blue light on what is around it. The jobs phone offers it
+[emergency calls](#emergency-calls).
+
 ### Hospital
 
 `building.healthcare.sairaala_ela`, in the bundled pack `healthcare`, under Services > Healthcare. A lot
@@ -1723,6 +1747,16 @@ shows who it is and where they are going, from the moment the car is near them.
 
 The controller, when the player drives with one, shakes at a knock by its speed, and twice softly when
 a job is paid.
+
+#### Emergency calls
+
+In an [ambulance](#ambulance) nobody waves and the phone lists up to three emergency calls instead of
+taxi rides and deliveries. Someone ill stands at the kerb of their building with whoever called, who
+waves. They get in, and the way leads to the hospital nearest to the player (`get_nearest_hospital`).
+The time for the multiplier runs from the moment the call is taken, over both drives, so a city whose
+hospital is far from its homes pays its driver less. Without a hospital the phone says so. Changing to
+another vehicle ends the call. The ill are made up from the buildings standing; nobody in the
+simulation falls ill.
 
 #### Drifts
 

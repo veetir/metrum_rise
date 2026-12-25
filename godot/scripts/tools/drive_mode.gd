@@ -220,6 +220,12 @@ const TAIL_ANGLE_DEG := 88.0
 const TAIL_ANGLE_ATTENUATION := 0.4
 const TAIL_DIP_DEG := 8.0
 const TAIL_HALO_SCALE := 4.0
+# An ambulance's blue lights on the street round it, in step with the lenses (BEACON_RATE and
+# beacon_flash in vehicle_body.gdshader).
+const BEACON_COLOR := Color(0.12, 0.3, 1.0)
+const BEACON_ENERGY := 5.0
+const BEACON_RANGE_M := 26.0
+const BEACON_RATE := 1.5
 
 # INSTANCE_CUSTOM.z (vehicle_body.gdshader).
 const LIGHTS_ON := 1
@@ -227,6 +233,7 @@ const BRAKE := 2
 const INDICATOR_LEFT := 4
 const INDICATOR_RIGHT := 8
 const REVERSE := 16
+const BEACON := 64
 const DRIVEN := 512
 
 var simulation_node: Node
@@ -249,6 +256,8 @@ var _light: SpotLight3D
 # The left and right tail lights, and the halo round their lenses.
 var _tails: Array[SpotLight3D] = []
 var _glow: ShaderMaterial
+var _beacons: Array[OmniLight3D] = []
+var _has_beacon := false
 var _tail_level := 1.0
 # Length, width and height, and the axles' distances ahead of and behind the car's origin.
 var _size := Vector3(4.5, 1.8, 1.45)
@@ -1497,6 +1506,8 @@ func _draw_car() -> void:
 	var body := _body - Vector3(car_position.y, _pitch, _lean)
 	RenderingServer.global_shader_parameter_set("driven_body", body)
 	var lamps := DRIVEN | _indicators | (0 if _car_waits else LIGHTS_ON)
+	if _has_beacon:
+		lamps |= BEACON
 	if _braking:
 		lamps |= BRAKE
 	if speed < -0.1:
@@ -1511,6 +1522,11 @@ func _draw_car() -> void:
 	for tail in _tails:
 		tail.visible = night > 0.0
 		tail.light_energy = TAIL_ENERGY * level * night
+	for side in _beacons.size():
+		var turn := fposmod(SceneLighting.current_wind_clock_s * BEACON_RATE + 0.5 * side, 1.0)
+		_beacons[side].visible = _has_beacon and night > 0.0
+		_beacons[side].light_energy = BEACON_ENERGY * night \
+			* smoothstep(0.0, 0.06, turn) * (1.0 - smoothstep(0.2, 0.42, turn))
 	if level != _tail_level and _glow != null:
 		_glow.set_shader_parameter("tail_gain", level)
 	_tail_level = level
@@ -1593,6 +1609,15 @@ func _build() -> void:
 			tail.rotation = Vector3(-deg_to_rad(TAIL_DIP_DEG), PI, 0.0)
 			_car.add_child(tail)
 			_tails.append(tail)
+			var beacon := OmniLight3D.new()
+			beacon.shadow_enabled = false
+			beacon.light_volumetric_fog_energy = 0.0
+			beacon.light_color = BEACON_COLOR
+			beacon.light_specular = 0.4
+			beacon.omni_range = BEACON_RANGE_M
+			beacon.omni_attenuation = TAIL_DECAY
+			_car.add_child(beacon)
+			_beacons.append(beacon)
 		_build_hud()
 	# The packs can change between drives.
 	_resources.refresh(simulation_node)
@@ -1614,7 +1639,7 @@ func _show_car(look: int, paint: int) -> void:
 	if same:
 		return
 	_built_revision = _resources.revision
-	var mesh := _resources.mesh_for_bucket(look * VehicleResources.TIERS)
+	var mesh := _resources.driven_mesh(look)
 	var multimesh := MultiMesh.new()
 	multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	multimesh.use_custom_data = true
@@ -1649,6 +1674,10 @@ func _fit_tail_lights(mesh: Mesh) -> void:
 # drives by its length.
 func _measure(entry: Dictionary) -> void:
 	_size = entry["size"]
+	_has_beacon = entry["beacon"]
+	_taxi.serve(_has_beacon)
+	for side in _beacons.size():
+		_beacons[side].position = Vector3((side - 0.5) * (_size.y + 0.6), _size.z + 0.3, -_size.x * 0.25)
 	var truck := _is_truck()
 	_gears.fit(truck)
 	_yaw_weight = TRUCK_YAW_RATE if truck else CAR_YAW_RATE
