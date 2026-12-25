@@ -12616,6 +12616,30 @@ failures. The isolated Godot builder, lane edit, cross-section, types, walkway p
 mixed-junction, render publication and rejection tests passed. The rendered junction
 reference reported the same terrain-pinhole count on both builds.
 
+#### Walking and cycling paths (ROAD-150)
+
+A walkway or a road's sidewalk can be split in two: walking on one side, cycling on the other. It
+is an option of the part in the road builder and of a built road in Road Properties, not a road
+type of its own; a walkway without it stays for walking only. With it on the walkway is called
+"Walking and cycling path" and a sidewalk "Sidewalk with cycling".
+
+- **Width.** A split path is at least 3.5 m wide (`CYCLING_MIN_WIDTH_M`): the cycling half takes half
+  the width within 2.0 to 2.5 m, walking the rest. A narrower one is refused with "Cycling needs a
+  width of at least 3.5 m", also when a split path is made narrower. Walkways reach 5.0 m as before.
+- **Side.** On a sidewalk cycling is always the half by the carriageway. A walkway has it on its left
+  or right, as chosen. Cyclists keep right within their half and ride both ways.
+- **Data.** `Edge::cycle_half` gives the half's line, width and direction in constant time from two
+  bits of the packed sidewalk widths. They are saved in bits 2 and 3 of `network_edges.sidewalks`,
+  which were always 0: older saves load as walking only and the save version is unchanged.
+- **Look.** The cycling half is darker asphalt with a white line beside it and a painted bicycle every
+  24 m in each direction (`cycle_path.gdshaderinc`, no textures). A split span passes metres along and
+  from the line as its UVs (`Uvs::Split`), and blue from 128 in its colour marks it (`split_color`).
+  Junction and joint pieces stay plain, so the line stops at the mouth; zebras are unchanged.
+- **Cost.** A split path costs what a plain one of its width does.
+
+Who cycles and how is in [traffic](traffic.md#cycling-road-150), the bicycles in
+[vehicles](vehicles.md#bicycles).
+
 #### Walkways merge record (2026-11-28)
 
 The fork's `feat/walkways` (`ROAD-135`, `ROAD-136`, `ROAD-137`) merged onto `dev` `f5dd07bed`
