@@ -147,6 +147,7 @@ func _test_ambulance(taxi: DriveTaxi, city: City) -> void:
 		return offer["kind"] == "patient"), "only emergency calls")
 	var before := taxi.earned
 	var call: Dictionary = phone.offers[0]
+	call["care"] = MedicCrew.Care.STRETCHER
 	taxi._take(call)
 	expect(taxi._waving.size() == 1 and taxi._waving[0].ill and taxi._helper != null, "the patient waits with someone")
 	taxi.advance(1.0, call["from"], 0.0)
@@ -184,10 +185,83 @@ func _test_ambulance(taxi: DriveTaxi, city: City) -> void:
 		clear = clear and _keeps_clear(taxi)
 	expect(clear, "clear of the ambulance there too")
 	expect(taxi._crews.is_empty(), "and are gone behind the door")
+	_test_on_foot(taxi, call)
+	_test_well(taxi, call)
 	taxi._take(call)
 	taxi.serve(DriveTaxi.Work.TAXI)
 	expect(taxi.state == DriveTaxi.State.LOOKING and taxi._waving.is_empty() and taxi._helper == null,
 		"another vehicle ends the call")
+
+
+# Takes `call` and stops at its kerb.
+func _answer(taxi: DriveTaxi, call: Dictionary) -> void:
+	taxi._take(call)
+	taxi.advance(1.0, call["from"], 0.0)
+	taxi._path = PackedVector3Array([call["from"], call["from"] + Vector3.RIGHT * 0.1])
+	taxi._along = PackedFloat32Array([0.0, 0.1])
+	taxi.advance(1.0, call["from"], 0.0)
+	expect(taxi.state == DriveTaxi.State.BOARDING, "the medics set out")
+
+
+# A patient who walks in between the medics, and what a hard drive does to them.
+func _test_on_foot(taxi: DriveTaxi, call: Dictionary) -> void:
+	call["care"] = MedicCrew.Care.WALKS
+	_answer(taxi, call)
+	var closest := INF
+	var clear := true
+	var stays := true
+	for i in 1600:
+		taxi.advance(0.05, call["from"], 0.0)
+		taxi._process(0.05)
+		clear = clear and _keeps_clear(taxi)
+		if taxi._crew != null and taxi._crew.holds(taxi.rider):
+			stays = stays and not taxi._crew._stretcher.visible and not taxi.bay_is_empty
+			for medic in taxi._crew._medics:
+				closest = minf(closest, medic.position.distance_to(taxi.rider.figure.position))
+		if taxi.state == DriveTaxi.State.RIDING:
+			break
+	expect(taxi.state == DriveTaxi.State.RIDING and clear, "a patient walks in")
+	expect(stays, "the stretcher stays in the ambulance")
+	expect(closest > 0.45, "between the medics, not through one (%.2f m)" % closest)
+	expect(taxi.health == 1.0, "and is no worse for it")
+	var full := taxi._pay_now()
+	taxi.knocked(1.5)
+	expect(taxi.health == 1.0, "a touch does no harm")
+	taxi.knocked(10.0)
+	var after := taxi.health
+	expect(after < 0.9 and after > 0.6, "a crash does (%.2f)" % after)
+	taxi._speed = 14.0
+	taxi.shaken(2.0, true)
+	expect(taxi.health < after, "and so do the woods")
+	for i in 20:
+		taxi.knocked(30.0)
+	expect(taxi.health == 0.0 and taxi._pay_now() * 2 >= full, "at worst half the pay")
+	taxi._stop_work()
+	taxi._start()
+
+
+# One who is well stays at home; the medics come back alone, also to an ambulance that drove off.
+func _test_well(taxi: DriveTaxi, call: Dictionary) -> void:
+	call["care"] = MedicCrew.Care.WELL
+	_answer(taxi, call)
+	var before := taxi.earned
+	for i in 1600:
+		taxi.advance(0.05, call["from"], 0.0)
+		taxi._process(0.05)
+		if taxi.rider == null:
+			break
+	expect(taxi.rider == null and taxi._crew != null and not taxi._leaving.is_empty(), "one who is well goes back in")
+	var away: Vector3 = call["from"] + Vector3(60, 0, 0)
+	for i in 100:
+		taxi.advance(0.05, away, 0.0)
+		taxi._process(0.05)
+	expect(taxi.state == DriveTaxi.State.BOARDING and taxi._crew_waits and taxi.earned == before, "the medics wait for it")
+	for i in 1600:
+		taxi.advance(0.05, call["from"], 0.0)
+		taxi._process(0.05)
+		if taxi.state == DriveTaxi.State.LOOKING:
+			break
+	expect(taxi.state == DriveTaxi.State.LOOKING and taxi._crew == null and taxi.earned > before, "and the visit pays")
 
 
 # The medics come out only where nothing stands behind the machine, on the side that is clear.

@@ -1889,7 +1889,21 @@ patient in. The road beside it does not count. A hospital whose asset has no `am
 reached at its kerb.
 The time for the multiplier runs from the moment the call is taken, over both drives, so a city whose
 hospital is far from its homes pays its driver less. Without a hospital the phone says so. Changing to
-another vehicle ends the call. The ill are made up from the buildings standing; nobody in the
+another vehicle ends the call.
+
+Not everyone goes on the stretcher (`MedicCrew.Care`), and the phone does not tell beforehand:
+
+- Half of those with something like a cut or a sting **walk in** between the medics, slowly, and walk into
+  the hospital the same way. The stretcher stays in the ambulance.
+- A quarter of those with something like a dizzy spell turn out to be **well**. The medics look them over,
+  they go back in, and the visit pays for the drive there. If the ambulance has driven off, the medics
+  wait to be picked up.
+
+**The patient's health** shows beside the way left during the ride (`health` in `drive_taxi.gd`). A knock
+over 2 m/s costs 2.8 % for each m/s more, at most 40 %; so does landing hard. At full tilt the woods
+cost 7 % a second and other open ground 1.8 %. The pay falls with it, to half at worst; nobody dies.
+
+The ill are made up from the buildings standing; nobody in the
 simulation falls ill.
 
 #### Medical flights

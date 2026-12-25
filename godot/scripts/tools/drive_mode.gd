@@ -1392,6 +1392,8 @@ func _feel_ground(delta: float) -> void:
 	# The soil is named for the forest it would carry, in the open too.
 	if _ground_kind.ends_with("_forest") and not _obstacles.in_stand(Vector2(car_position.x, car_position.z)):
 		_ground_kind = "meadow"
+	if _ground_kind != "road":
+		_taxi.shaken(delta, _ground_kind.ends_with("_forest"))
 	var held := SWEEPING_SPEED_MPS if _has_brushes and _sweeper.is_down else _top_speed
 	if GROUND_SPEED_MPS.has(_ground_kind):
 		held = minf(held, GROUND_SPEED_MPS[_ground_kind] * (TRUCK_ON_SOFT if _is_truck() else 1.0))
@@ -1479,6 +1481,7 @@ func _move(step: Vector2) -> bool:
 		_sounds.hit(into)
 		_sounds.scrape(absf(speed) - into)
 		_shake(into)
+		_taxi.knocked(into)
 		# It scrapes along the wall and turns with it.
 		travel = wrapf(travel - turned, -PI, PI)
 		heading = lerp_angle(heading, travel if speed >= 0.0 else heading, 0.5)
@@ -1515,6 +1518,7 @@ func _collide(delta: float) -> bool:
 		if not contact.shape.sign_at.is_empty():
 			_obstacles.knock_over(contact.shape, velocity if absf(speed) > 0.5 else -contact.normal)
 			_sounds.sign_hit()
+			_taxi.knocked(absf(speed) * 0.4)
 			_shake(absf(speed) * 0.4)
 			speed *= 1.0 - SIGN_SPEED_LOSS
 			velocity *= 1.0 - SIGN_SPEED_LOSS
@@ -1533,6 +1537,7 @@ func _collide(delta: float) -> bool:
 		if contact.shape.is_hedge:
 			_sounds.hedge_hit(-into)
 			_shake(-into * 0.5)
+			_taxi.knocked(-into * 0.5)
 			if -into > 0.5:
 				_hedge_at = at - normal * radius
 				_hedge_push = -normal * minf(-into * HEDGE_SWAY_M, HEDGE_MOST_M)
@@ -1543,6 +1548,7 @@ func _collide(delta: float) -> bool:
 			else:
 				_sounds.hit(-into)
 			_shake(-into)
+			_taxi.knocked(-into)
 			if -into > SPOILING_MPS:
 				_drift.spoil()
 			_sounds.scrape((velocity - normal * into).length())
@@ -1612,6 +1618,8 @@ func _settle(delta: float, ahead: Vector2) -> void:
 		_fall += GRAVITY * delta
 		y = maxf(y - _fall * delta, ground)
 	else:
+		if _fall > 0.0:
+			_taxi.knocked(_fall)
 		_fall = 0.0
 		y = lerpf(y, ground, weight)
 		_pitch = lerpf(_pitch, atan2((fl + fr - bl - br) * 0.5, _wheel_base), weight)
