@@ -15,8 +15,9 @@ const float CYCLE_SYMBOL_SPACING_M = 24.0;
 // The symbol's half length along the path, stretched as road paint is, and half width across.
 const vec2 CYCLE_SYMBOL_HALF_M = vec2(0.70, 0.46);
 const vec3 CYCLE_PAINT = vec3(0.72, 0.72, 0.70);
-const vec3 CYCLE_RED = vec3(0.205, 0.070, 0.044);
-const vec3 CYCLE_STONE = vec3(0.200, 0.150, 0.125);
+// Dark asphalt with a brownish red in it, no brighter than the grey beside it, as real ones wear.
+const vec3 CYCLE_RED = vec3(0.158, 0.114, 0.102);
+const vec3 CYCLE_STONE = vec3(0.195, 0.175, 0.162);
 
 float cycle_segment(vec2 p, vec2 a, vec2 b) {
 	vec2 ab = b - a;
