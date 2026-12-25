@@ -359,6 +359,11 @@ func is_driving() -> bool:
 	return state == State.DRIVING
 
 
+## Whether the player flies, has a helicopter standing about or is about to place one.
+func wants_sky() -> bool:
+	return state != State.OFF and (by == By.AIR or _heli_waits)
+
+
 ## Waits for the click that places the car or the walker.
 func begin(what := By.CAR) -> void:
 	if state == State.OFF:

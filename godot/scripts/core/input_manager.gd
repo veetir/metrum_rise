@@ -66,6 +66,8 @@ var undo_notice: CanvasLayer
 ## Drive mode: a car the player drives from behind (docs/vehicles.md "Drive mode").
 const DriveMode := preload("res://scripts/tools/drive_mode.gd")
 var drive_mode: DriveMode
+const MedicalRounds := preload("res://scripts/tools/medical_rounds.gd")
+var medical_rounds: MedicalRounds
 
 enum Tool { NONE, ROAD, WALKWAY, ZONING, SERVICES, INDUSTRY, AGENT, SCULPT, SELECT, BULLDOZE, VEGETATION, FIELD_EDIT, ROUNDABOUT, ZEBRA, BIOME }
 var current_tool: Tool = Tool.NONE:
@@ -192,6 +194,12 @@ func _ready():
 		drive_mode.simulation_node = simulation_node
 		drive_mode.input_manager = self
 		add_child(drive_mode)
+		medical_rounds = MedicalRounds.new()
+		medical_rounds.name = "MedicalRounds"
+		medical_rounds.simulation_node = simulation_node
+		medical_rounds.drive_mode = drive_mode
+		medical_rounds.city_speed = func() -> float: return _simulation_speed if _world_ready else 0.0
+		add_child(medical_rounds)
 
 	if has_node("../BuildingInspector"):
 		building_inspector = get_node("../BuildingInspector")
@@ -770,6 +778,7 @@ func _refresh_after_world_load(preload_terrain := false):
 	_load_fraction = 0.0
 	if drive_mode != null:
 		drive_mode.stop()
+		medical_rounds.end()
 	if road_tool and road_tool.is_drawing():
 		road_tool.cancel_road()
 	_cancel_active_tool()

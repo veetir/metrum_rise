@@ -1688,8 +1688,8 @@ under the deck keeps the grass off it.
 **Later, not built.** What each would need:
 
 - *Helicopter transport between helipads:* which pads are linked, and helicopters flown by the game
-  along those links (`helicopter_body.gd` takes a `Command` from anyone; a route follower that writes
-  it is missing, and so is keeping two machines apart). Passengers and fares belong to the
+  along those links (`helicopter_pilot.gd` flies one from place to place; keeping two machines apart is
+  missing). Passengers and fares belong to the
   simulation's transit, not to this mode.
 - *Deliveries by helicopter:* jobs of the phone (`drive_taxi.gd`) whose ends are helipads or level
   ground near industry, and loading while the rotor idles.
@@ -1794,6 +1794,16 @@ and whoever called walk to the machine, and it takes them to the hospital's heli
 - **The time** for three times the pay is 30 s and one more for every 28 m of the straight way there
   and back; twice the pay lasts 1.6 times as long. It runs from the moment the call is taken, the walk
   included, so landing close is worth it. A clean flight of 1.7 km takes 67 of its 91 s.
+
+#### Flights of their own
+
+`godot/scripts/tools/medical_rounds.gd`. While the player does not fly, the medical helicopter stands on
+the hospital's pad. Every two to four minutes of the city's time it flies to a home with open ground beside it,
+waits there with its rotor idling and flies back. `helicopter_pilot.gd` steers it: it writes the
+`Command` a player would give, so it flies as the player's machine does. It pauses with the city and
+keeps up with a faster one to three times the speed. It is a view only: nobody falls ill, no money
+moves, and nothing of it is saved. It goes when the player takes a helicopter and is back on the pad
+after. Nobody is seen boarding yet.
 
 #### Drifts
 
