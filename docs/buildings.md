@@ -785,6 +785,14 @@ use them.
   editor's "Move whole site" keeps it there); bays that face the street need an aisle behind them
   once set back.
 
+### Parking lot paving
+
+A building of service class `parking` that says `asphalt` in its site surfaces gets the lot's own
+asphalt (`SiteSurfaceMaterial::LotAsphalt`, material class 3) in the game: the carriageway's stones
+with frost cracks, sealed cracks, patches, oil and blown sand (`lot_asphalt.gdshaderinc`). Other
+yards keep the asphalt of the sidewalks. The manifest is unchanged, and the asset editor's preview
+still shows the plain asphalt.
+
 ## Setback parking (`BUILD-07`)
 
 **The rule (the user, 2026-12-02, after play).** No parking place, dock or paving of a Kuopio asset

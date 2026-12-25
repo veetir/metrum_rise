@@ -377,6 +377,7 @@ fn class_of(material: Option<SiteSurfaceMaterial>) -> u8 {
         None => 0,
         Some(SiteSurfaceMaterial::Asphalt) => 1,
         Some(SiteSurfaceMaterial::Concrete) => 2,
+        Some(SiteSurfaceMaterial::LotAsphalt) => 3,
     }
 }
 

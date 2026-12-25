@@ -4903,7 +4903,7 @@ lattice sample:
 - B: the nearest road seam's index in the tile's seam row when `|sdf| < B`, else `-1`; the row
   lists the named mouth rows after the named road seams, in key order and the wall seams' order.
 - A: `16 × (e + 1) + class`, integer-valued: `class` the material class (0 none, 1 asphalt,
-  2 concrete), `e` the nearest material edge's index in the tile's edge row within `B`, else `-1`.
+  2 concrete, 3 a parking lot's asphalt), `e` the nearest material edge's index in the tile's edge row within `B`, else `-1`.
   The nearest edge takes the seams' total order (distance, then the larger distance to its line,
   then the smaller key).
 

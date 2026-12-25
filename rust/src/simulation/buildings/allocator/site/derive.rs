@@ -6,7 +6,9 @@ use super::geometry::{
     SITE_POINT_EPS_SQUARED_M2, convex_hull_from_sorted_points, signed_polygon_area, site_radius_m,
 };
 use super::model::{BuildingSiteClient, BuildingSiteSurfaceClient};
-use crate::assets::{Anchor, AnchorType, AssetManifest, MeshPart, SiteSurface};
+use crate::assets::{
+    Anchor, AnchorType, AssetManifest, MeshPart, SiteSurface, SiteSurfaceMaterial,
+};
 use crate::simulation::buildings::allocator::entrance::{
     building_local_xz_basis, building_local_xz_pos,
 };
@@ -271,10 +273,15 @@ impl BuildingAllocator {
                 let world_front =
                     site.world_front(zone_cell_m, center, building.facing_dir);
                 let (lot_front, lot_half_width) = (world_front.front, world_front.half_width);
+                let parking = site.asset.manifest.building.as_ref()
+                    .is_some_and(|b| b.service_class.as_deref().map(str::trim) == Some("parking"));
                 site.surfaces
                     .iter()
                     .map(|surface| BuildingSiteSurfaceClient {
-                        material: surface.material,
+                        material: match surface.material {
+                            SiteSurfaceMaterial::Asphalt if parking => SiteSurfaceMaterial::LotAsphalt,
+                            material => material,
+                        },
                         setback: surface.setback,
                         name: surface.name.clone(),
                         vertices_world: surface
