@@ -54,6 +54,7 @@ const TyreMarks := preload("res://scripts/tools/tyre_marks.gd")
 const DriveGears := preload("res://scripts/tools/drive_gears.gd")
 const DriveGauge := preload("res://scripts/ui/drive_gauge.gd")
 const GameSettings := preload("res://scripts/core/game_settings.gd")
+const CarDirt := preload("res://scripts/tools/car_dirt.gd")
 const StreetSweeper := preload("res://scripts/tools/street_sweeper.gd")
 const DriveSounds := preload("res://scripts/audio/drive_sounds.gd")
 const DriveTaxi := preload("res://scripts/tools/drive_taxi.gd")
@@ -317,6 +318,7 @@ var _braking := false
 var _drifting := false
 var _drift := DriftMeter.new()
 var _handbrake := false
+var _dirt := CarDirt.new()
 var _lock := 0.0 # how far the brake has locked the tyres, 0 to 1
 var _surge := 0.0 # how far the view has followed it
 var _yaw_push := 0.0
@@ -1312,6 +1314,9 @@ func advance(delta: float, pedal: float, turn: float, handbrake := false) -> voi
 	for i in moves:
 		if _move(moved / moves) or _collide(delta / moves):
 			break
+	if _fall <= 0.0 and _look < _resources.looks.size():
+		_dirt.roll(_resources.looks[_look]["id"], _ground_kind, speed * delta)
+		_dirt.show(_resources.looks[_look]["id"], _car.multimesh.mesh)
 	_settle(delta, Vector2(-sin(heading), -cos(heading)))
 	_swing_body(delta, 0.0 if delta <= 0.0 else (speed - speed_before) / delta, sideways)
 	_draw_car()
@@ -1801,6 +1806,7 @@ func _show_car(look: int, paint: int) -> void:
 	if look < _resources.looks.size():
 		_measure(_resources.looks[look])
 		_rest_sweeper()
+		_dirt.show(_resources.looks[look]["id"], mesh)
 	_distance = clampf(_size.x * CAMERA_LENGTHS, NEAR_M, FAR_M)
 
 

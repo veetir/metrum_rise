@@ -1730,6 +1730,23 @@ draws, 2048 pixels near and 512 far.
 - *Deliveries by helicopter:* jobs of the phone (`drive_taxi.gd`) whose ends are helipads or level
   ground near industry, and loading while the rotor idles.
 
+### Car wash
+
+`building.government.autopesu`, in the bundled pack `upkeep`. A lot of 3 × 3 cells by a street: a hall
+one car wide with the machine in it, a payment post, a vacuum with two parking bays, and the pillar
+PESTE. The player drives in nose first through the open door and backs out. The door is 3.8 m wide
+and 3.6 m high, and the bay in front of the parked machine 5.0 × 8.4 m; under the machine there is
+2.72 m of height, so the estate, the street sweeper, the van and the ambulance fit and the 18 t
+truck does not. A collision reads walls at bumper height only, so nothing but a check of the
+vehicle's size keeps the truck out.
+
+The machine is the asset's second mesh part, `machine`: a gantry with two upright brushes and one
+across, and the roll-up door. The building renderer draws it parked, the door open, as far as 110 m.
+Its file keeps every piece as a node about its own axis, so code can load the file and move them;
+`godot/scripts/tools/car_wash_facts.gd` states the axes, reaches, nozzles and where the car stops,
+and how to hide the parked one meanwhile. The hall's own mesh has a second surface, its glass, which
+is really transparent up to 110 m and a painted window beyond.
+
 ### Close-up of the driven vehicle
 
 A vehicle asset may name a second model in `[vehicle.closeup]`, drawn only for the vehicle the
@@ -1797,6 +1814,13 @@ roof, 27 m up. The deck is a mesh part of its own (`tools/helipad_models.py`), a
 `helipad` anchor makes it the end of [medical flights](#medical-flights), and its `ambulance_bay` anchor
 is where the [ambulance](#emergency-calls) stops. The hospital costs and does
 nothing else yet.
+
+### Dirt on the driven vehicle
+
+`car_dirt.gd` keeps a level from 0 to 1 and a colour for each vehicle while the city is open. Each
+metre driven adds to it by the ground (`get_drive_ground`): roads slowly and up to a limit, a meadow in
+seconds, forest, mire and shore almost at once. It never fades. The close-up shader
+(`driven_stuff.gdshaderinc`) draws the dust and, above a quarter, mud that climbs up the body.
 
 ### Street cleaning
 
