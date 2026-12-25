@@ -8,7 +8,13 @@ and Pillow.
 
 A material's colour, roughness and metal become one square of three small maps, and its lamp id is
 the number its name ends in (`lamp_red_3`). Parts named `wheel_*` get the wheel ids 1 to 4,
-the rear doors 9 and 10, and a stretcher that the medics can take out 11."""
+the rear doors 9 and 10, and a stretcher that the medics can take out 11. A sweeper's disc brushes
+get 12 and 13, the arms that carry them 14 and 15 and the arms' hoses 16 and 17, left first.
+
+A material whose colour is a picture keeps its own texture coordinates. All such materials share one
+square picture, with its roughness and metal beside it, and the squares of the plain ones take its
+lower right corner, which must be free (128 px)."""
+import io
 import json
 import os
 import re
@@ -19,13 +25,16 @@ import numpy as np
 from PIL import Image
 
 PARTS = {"wheel_front_left": 1, "wheel_front_right": 2, "wheel_rear_left": 3, "wheel_rear_right": 4,
-         "door_rear_left": 9, "door_rear_right": 10, "stretcher_inside": 11}
+         "door_rear_left": 9, "door_rear_right": 10, "stretcher_inside": 11,
+         "brush_left": 12, "brush_bristles_left": 12, "brush_right": 13, "brush_bristles_right": 13,
+         "brush_arm_left": 14, "brush_arm_right": 15, "brush_hoses_left": 16, "brush_hoses_right": 17}
 CELL, SIDE = 16, 8
 LIT = {"white": (255, 250, 238), "amber": (255, 150, 24), "red": (255, 28, 20), "blue": (20, 70, 255)}
 # What a material is made of, by the first name its own begins with: driven_stuff.gdshaderinc gives
 # each its grain.
 STUFF = {"tyre": 1, "rim": 2, "alu": 2, "paint_": 3, "trim_black": 4, "seal": 4, "floor": 4, "lining": 4,
-         "seat": 5, "blanket": 5, "cloth": 5, "lamp_bowl": 7, "lamp_": 6, "beacon": 6, "skin": 8}
+         "seat": 5, "blanket": 5, "cloth": 5, "lamp_bowl": 7, "lamp_": 6, "beacon": 6, "skin": 8,
+         "work_": 9, "steel_": 10, "bristle": 11, "hose": 12}
 TYPES = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
 WIDTH = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}
 
@@ -48,6 +57,15 @@ def accessor(doc, data, index):
     start = view.get("byteOffset", 0) + a.get("byteOffset", 0)
     step = view.get("byteStride", kind.itemsize * width)
     return np.ndarray((a["count"], width), kind, data, start, (step, kind.itemsize)).copy()
+
+
+def picture(doc, data, texture):
+    """The picture of a material's texture slot, or None."""
+    if texture is None:
+        return None
+    view = doc["bufferViews"][doc["images"][doc["textures"][texture["index"]]["source"]]["bufferView"]]
+    start = view.get("byteOffset", 0)
+    return np.asarray(Image.open(io.BytesIO(data[start:start + view["byteLength"]])).convert("RGB"))
 
 
 def matrix(node):
@@ -96,6 +114,7 @@ def main():
     kinds = {}
     surfaces = {False: [], True: []}
     turned = {}
+    pictures = {}
 
     def walk(index, parent, part):
         node = doc["nodes"][index]
@@ -123,9 +142,16 @@ def main():
             faces[flip] = swap[faces[flip]][:, ::-1]
             if flip.any():
                 turned[node["name"]] = turned.get(node["name"], 0) + int(flip.sum())
+            own_uv = None
+            pbr = material.get("pbrMetallicRoughness", {})
+            if "baseColorTexture" in pbr:
+                own_uv = accessor(doc, data, at["TEXCOORD_0"]).astype(float)
+                own_uv = np.vstack([own_uv, own_uv[own]])
+                pictures["albedo"] = picture(doc, data, pbr["baseColorTexture"])
+                pictures["orm"] = picture(doc, data, pbr["metallicRoughnessTexture"])
             glass = material.get("alphaMode") == "BLEND"
             stuff = next((v for k, v in STUFF.items() if base.startswith(k)), 0)
-            surfaces[glass].append((points, normals, faces, cell, part, lamp, stuff))
+            surfaces[glass].append((points, normals, faces, cell, part, lamp, stuff, own_uv))
         for child in node.get("children", []):
             walk(child, here, part)
 
@@ -134,13 +160,18 @@ def main():
     print("turned right side out:", turned or "nothing")
     assert len(kinds) <= SIDE * SIDE, "too many materials"
 
-    maps = {k: np.zeros((SIDE * CELL, SIDE * CELL, 4 if k == "albedo" else 3), np.uint8)
-            for k in ("albedo", "orm", "emission")}
+    size = len(pictures["albedo"]) if pictures else SIDE * CELL
+    corner = size - SIDE * CELL
+    maps = {k: np.zeros((size, size, 4 if k == "albedo" else 3), np.uint8) for k in ("albedo", "orm", "emission")}
+    for kind, pixels in pictures.items():
+        maps[kind][:, :, :3] = pixels
+        maps[kind][:, :, 3:] = 255
     for base, (cell, material) in kinds.items():
         pbr = material.get("pbrMetallicRoughness", {})
         colour = pbr.get("baseColorFactor", (1, 1, 1, 1))
         lit = next((v for k, v in LIT.items() if k in base.split("_")), (0, 0, 0))
-        square = np.s_[cell // SIDE * CELL:(cell // SIDE + 1) * CELL, cell % SIDE * CELL:(cell % SIDE + 1) * CELL]
+        top, left = corner + cell // SIDE * CELL, corner + cell % SIDE * CELL
+        square = np.s_[top:top + CELL, left:left + CELL]
         maps["albedo"][square] = [*map(srgb, colour[:3]), round(255 * colour[3])]
         maps["orm"][square] = [255, round(255 * pbr.get("roughnessFactor", 1)), round(255 * pbr.get("metallicFactor", 1))]
         maps["emission"][square] = lit if re.search(r"_\d+$", base) else (0, 0, 0)
@@ -165,8 +196,11 @@ def main():
 
     for glass in (False, True):
         rows, faces, count = [], [], 0
-        for points, normals, triangles, cell, part, lamp, stuff in surfaces[glass]:
-            uv = np.full((len(points), 2), ((cell % SIDE + 0.5) / SIDE, (cell // SIDE + 0.5) / SIDE))
+        for points, normals, triangles, cell, part, lamp, stuff, own_uv in surfaces[glass]:
+            uv = own_uv
+            if uv is None:
+                uv = np.full((len(points), 2), ((corner + (cell % SIDE + 0.5) * CELL) / size,
+                                                (corner + (cell // SIDE + 0.5) * CELL) / size))
             ids = np.full((len(points), 4), (part, lamp, stuff, 255))
             rows.append(np.hstack([points, normals, uv, ids]))
             faces.append(triangles + count)
