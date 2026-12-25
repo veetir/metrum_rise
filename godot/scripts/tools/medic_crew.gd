@@ -15,10 +15,22 @@ const Stretcher := preload("res://assets/models/stretcher/stretcher.glb")
 
 enum Step { AWAY, SEARCHING, OPENING, OUT, LIFTING, WAITING, SEARCHING_BACK, BACK, SHUTTING, ABOARD, SEARCHING_IN, IN, LEFT }
 
+## How whoever is ill leaves: on the stretcher, on their own feet between the medics, or not at all.
+enum Care { STRETCHER, WALKS, WELL }
+
 const SEARCH_US := 4000
 const RUN_MPS := 4.2
 const WHEEL_MPS := 3.0
 const LIFT_S := 4.4
+# How long until a patient on foot stands between the medics, and until one is found well.
+const JOIN_S := 2.6
+const LOOK_OVER_S := 6.0
+# A patient on foot, and medics with nobody to bring.
+const AMBLE_MPS := 1.15
+const RETURN_MPS := 1.9
+# How far round the first medic a patient on foot walks, and how far that medic bends to look.
+const ROUND_M := 1.7
+const LOOK_BOW := 0.28
 # The shares of the lift by which the patient stands at the stretcher's side, and lies on it.
 const STEP_UP := 0.26
 const LYING := 0.82
@@ -41,8 +53,12 @@ const RAISED_M := 0.38
 const BOW_RATE := 2.2
 # How far the medics bend to a lowered stretcher.
 const LOW_BOW := 0.5
+# How far in from the rear edge someone without the stretcher is seen, and how a patient on foot bends.
+const DOORWAY_M := 0.3
+const ACHE_BOW := 0.35
 
 var step := Step.AWAY
+var care := Care.STRETCHER
 ## No way was found from the patient to the machine where it stands.
 var no_way := false
 ## Whether that is because something stands right behind the machine.
@@ -88,6 +104,9 @@ var _turned := false
 var _pace := 0.0
 var _lifted := 0.0
 var _stood := Transform3D.IDENTITY
+# A patient on foot: which way they face, and their stride.
+var _patient_yaw := 0.0
+var _patient_phase := 0.0
 
 
 func _init(simulation: Node, obstacles: DriveObstacles) -> void:
@@ -113,6 +132,8 @@ func _ready() -> void:
 func fetch(who: RefCounted, keep_off: Array[FootWay.KeepOff],
 		detour: float, known: FootWay = null) -> void:
 	patient = who
+	if who != null:
+		care = _care_of(who)
 	_doors = bay.doors()
 	_keep_off = keep_off
 	_detour = detour
@@ -156,6 +177,7 @@ func leave() -> void:
 ## `onward` from its end, and in by the door there. Without `search` they stay beside the machine.
 func bring_by(who: RefCounted, search: FootWay, onward := PackedVector3Array()) -> void:
 	patient = who
+	care = _care_of(who)
 	_lifted = 1.0
 	_onward = onward
 	_way = search
@@ -167,9 +189,26 @@ func bring_by(who: RefCounted, search: FootWay, onward := PackedVector3Array()) 
 		step = Step.SEARCHING_IN
 
 
+static func _care_of(who: RefCounted) -> Care:
+	var set_to: Variant = who.get("care")
+	return Care.STRETCHER if set_to == null else set_to
+
+
+## Whether whoever they looked at can stay at home.
+func has_found_well() -> bool:
+	return care == Care.WELL and patient != null and step == Step.WAITING
+
+
+## Lets go of the patient, who is well, where they stand.
+func release() -> void:
+	patient.at = _stood.origin
+	patient.facing = _patient_yaw
+	patient = null
+
+
 ## Whether the crew has the patient, who is drawn here from then on.
 func holds(who: RefCounted) -> bool:
-	return who == patient and (step >= Step.LIFTING or _lifted >= 1.0)
+	return who != null and who == patient and (step >= Step.LIFTING or _lifted >= 1.0)
 
 
 ## Whether they have gone in.
@@ -229,12 +268,15 @@ func advance(delta: float) -> void:
 				_begin_lift()
 		Step.LIFTING:
 			_pace = 0.0
-			_lifted = minf(_lifted + delta / LIFT_S, 1.0)
+			_lifted = minf(_lifted + delta / [LIFT_S, JOIN_S, LOOK_OVER_S][care], 1.0)
 			if _lifted >= 1.0:
 				step = Step.WAITING
 		Step.WAITING:
 			_pace = 0.0
-			patient.at = _at
+			if has_found_well():
+				_draw(delta)
+				return
+			_carry()
 			if _same_place:
 				_line.reverse()
 				_go_back(_line, _along[-1] - _far)
@@ -250,9 +292,13 @@ func advance(delta: float) -> void:
 				else:
 					_go_back(line, 0.0)
 		Step.BACK:
-			_travel(delta, _pace_here(WHEEL_MPS), _along[-1])
-			patient.at = _at
-			if _far >= _along[-1] - 0.01:
+			# On foot the last is in the doorway while the first has room before the bulkhead.
+			var end := _along[-1]
+			if care != Care.STRETCHER:
+				end -= maxf(bay.lip_z - DOORWAY_M - 0.1 - bay.middle.z - REACH_M, 0.0)
+			_travel(delta, _pace_here(_going_mps()), end)
+			_carry()
+			if _far >= end - 0.01:
 				step = Step.SHUTTING
 		Step.SHUTTING:
 			_pace = 0.0
@@ -265,11 +311,20 @@ func advance(delta: float) -> void:
 				_way = null
 				_set_out(line, Step.LEFT if stay else Step.IN)
 		Step.IN:
-			_travel(delta, _pace_here(WHEEL_MPS), INF)
+			_travel(delta, _pace_here(_going_mps()), INF)
 		Step.LEFT:
-			_travel(delta, _pace_here(WHEEL_MPS), _along[-1] - REACH_M)
+			_travel(delta, _pace_here(_going_mps()), _along[-1] - REACH_M)
 	if step > Step.SEARCHING and step not in [Step.ABOARD, Step.SEARCHING_IN]:
 		_draw(delta)
+
+
+func _going_mps() -> float:
+	return [WHEEL_MPS, AMBLE_MPS, RETURN_MPS][care]
+
+
+func _carry() -> void:
+	if patient != null:
+		patient.at = _at
 
 
 # The way found, on into the machine; empty where there is none.
@@ -308,7 +363,8 @@ func _set_out(line: PackedVector3Array, how: Step) -> void:
 func _go_aboard() -> void:
 	step = Step.ABOARD
 	_show_all(false)
-	patient.figure.visible = false
+	if patient != null:
+		patient.figure.visible = false
 
 
 # Slower through the doorway.
@@ -332,6 +388,11 @@ func _go(line: PackedVector3Array, how: Step) -> void:
 	_at = _on_line(0.0)
 	_yaw = _yaw_of(_ahead())
 	_facing = [_yaw, _yaw]
+	_patient_yaw = _yaw + PI
+	if care != Care.STRETCHER:
+		# The first is in the doorway already: the stretcher stands behind them.
+		_far = maxf(bay.lip_z - DOORWAY_M - bay.middle.z - REACH_M, 0.0)
+		_at = _on_line(_far)
 
 
 func _go_back(line: PackedVector3Array, from: float) -> void:
@@ -391,17 +452,19 @@ func _begin_lift() -> void:
 	step = Step.LIFTING
 	_lifted = 0.0
 	_stood = Transform3D(Basis(Vector3.UP, patient.facing), patient.at)
+	_patient_yaw = patient.facing
 
 
 # --- Drawing ---------------------------------------------------------------------------------
 
 func _show_all(on: bool) -> void:
-	_stretcher.visible = on
+	_stretcher.visible = on and care == Care.STRETCHER
 	for medic in _medics:
 		medic.visible = on
 
 
 func _draw(delta: float) -> void:
+	var on_foot := care != Care.STRETCHER
 	var feet := Vector3(-sin(_yaw), 0.0, -cos(_yaw))
 	# On the slope between its axles.
 	var fore := _at + feet * AXLE_M
@@ -417,14 +480,14 @@ func _draw(delta: float) -> void:
 	if fold > 0.0:
 		bed.origin.y += (bay.deck_m - RAISED_M) * fold
 	# Lowered for the patient, while they step up and lie down.
-	var low := smoothstep(0.0, STEP_UP * 0.9, _lifted) * (1.0 - smoothstep(LYING, 1.0, _lifted)) if step == Step.LIFTING else 0.0
+	var low := smoothstep(0.0, STEP_UP * 0.9, _lifted) * (1.0 - smoothstep(LYING, 1.0, _lifted)) if step == Step.LIFTING and not on_foot else 0.0
 	bed.origin.y -= RAISED_M * low
 	if _legs != null:
 		var left := lerpf(1.0, FOLDED, maxf(fold, low))
 		_legs.scale.y = left
 		_legs.position.y = FRAME_M * (1.0 - left)
 	_stretcher.transform = bed
-	_stretcher.visible = true
+	_stretcher.visible = not on_foot
 	if _blanket != null:
 		# Drawn up from the feet.
 		var drawn := smoothstep(LYING, 0.97, _lifted)
@@ -432,7 +495,7 @@ func _draw(delta: float) -> void:
 		_blanket.scale.z = maxf(drawn, 0.02)
 		_blanket.position.z = _blanket_feet * (1.0 - _blanket.scale.z)
 	var going := step in [Step.OUT, Step.BACK, Step.IN, Step.LEFT] and _pace > 0.05
-	var reach_m := REACH_M if bay == null else lerpf(bay.reach_m, REACH_M, smoothstep(bay.middle.z, bay.lip_z - 0.3, behind))
+	var reach_m := REACH_M if bay == null or on_foot else lerpf(bay.reach_m, REACH_M, smoothstep(bay.middle.z, bay.lip_z - 0.3, behind))
 	for i in 2:
 		# The first at the feet end.
 		var end := 1.0 if i == 0 else -1.0
@@ -442,20 +505,78 @@ func _draw(delta: float) -> void:
 		var inside := _behind(at)
 		if bay != null:
 			at.y += bay.step_up(inside)
-		_bows[i] = move_toward(_bows[i], maxf(LOW_BOW * low, 0.0 if bay == null else bay.bow(inside)), BOW_RATE * delta)
 		var to_bed := _yaw + (PI if i == 0 else 0.0)
+		var bend := LOW_BOW * low
+		if on_foot and step in [Step.LIFTING, Step.WAITING]:
+			var to: Vector3 = (patient.figure.position if patient != null else _stood.origin) - at
+			to_bed = atan2(-to.x, -to.z)
+			if care == Care.WELL and i == 0 and step == Step.LIFTING:
+				bend = LOOK_BOW * smoothstep(0.1, 0.25, _lifted) * (1.0 - smoothstep(0.75, 0.9, _lifted))
+		_bows[i] = move_toward(_bows[i], maxf(bend, 0.0 if bay == null else bay.bow(inside)), BOW_RATE * delta)
 		# Against the bulkhead he turns round to the patient.
-		var wanted := _yaw + (PI if _turned else 0.0) if going and inside > (0.9 if bay == null else bay.middle.z) else to_bed
+		var wanted := _yaw + (PI if _turned else 0.0) if going and (on_foot or inside > (0.9 if bay == null else bay.middle.z)) else to_bed
 		_facing[i] = lerp_angle(_facing[i], wanted, 1.0 - exp(-8.0 * delta))
 		var running := smoothstep(WalkerBody.RUN_FROM_MPS, WalkerBody.RUN_FULL_MPS, _pace)
 		var walking := minf(_pace / WalkerBody.WALK_MPS, 1.0)
 		_phases[i] = fposmod(_phases[i] + _pace * delta / _medics[i].stride_m(maxf(walking, WalkerBody.SLOW_REACH), running), 1.0)
 		# The figures face +Z.
 		_medics[i].transform = Transform3D(Basis(Vector3.UP, _facing[i] + PI), at)
-		_medics[i].pose(delta, _phases[i], walking, running, 0.0, 0.0, -1 if leads and going else 1, _bows[i])
-		_medics[i].visible = _is_out(REACH_M if leads else -REACH_M)
-	if step >= Step.LIFTING or _lifted >= 1.0:
+		_medics[i].pose(delta, _phases[i], walking, running, 0.0, 0.0,
+			0 if on_foot else -1 if leads and going else 1, _bows[i])
+		_medics[i].visible = _is_out(REACH_M if leads else -REACH_M) and not (on_foot and _is_inside(inside))
+	if patient == null or not (step >= Step.LIFTING or _lifted >= 1.0):
+		return
+	if on_foot:
+		_draw_on_foot(delta)
+	else:
 		_draw_patient(bed)
+
+
+# Farther in than the doorway, where the stretcher stands.
+func _is_inside(behind: float) -> bool:
+	return bay != null and behind < bay.lip_z - DOORWAY_M - 0.05
+
+
+# Round the first medic to between the two, and along with them; or looked at where they stand.
+func _draw_on_foot(delta: float) -> void:
+	var figure: WalkerFigure = patient.figure
+	var at := _at
+	var pace := _pace
+	var wanted := _yaw + (0.0 if _turned else PI)
+	var ache := 1.0
+	if care == Care.WELL:
+		at = _stood.origin
+		pace = 0.0
+		wanted = atan2(_at.x - at.x, _at.z - at.z)
+		ache = 1.0 - smoothstep(0.55, 0.85, _lifted)
+	elif step == Step.LIFTING:
+		var aside := (_at - _stood.origin).cross(Vector3.UP).normalized() * ROUND_M
+		# On the side where that medic does not stand.
+		if aside.dot(_medics[0].position - _stood.origin) > 0.0:
+			aside = -aside
+		var bend := (_stood.origin + _at) * 0.5 + aside
+		var share := smoothstep(0.0, 1.0, _lifted)
+		var on := _stood.origin.lerp(bend, share).lerp(bend.lerp(_at, share), share)
+		pace = 0.0 if delta <= 0.0 else Vector2(on.x - figure.position.x, on.z - figure.position.z).length() / delta
+		if _lifted <= delta / JOIN_S:
+			pace = 0.0
+		at = on
+		var ahead := (bend - _stood.origin).lerp(_at - bend, share)
+		wanted = atan2(ahead.x, ahead.z)
+	elif step == Step.WAITING:
+		wanted = _patient_yaw
+	at.y = _floor(at, _at.y)
+	var inside := _behind(at)
+	var bow := ACHE_BOW * ache
+	if bay != null:
+		at.y += bay.step_up(inside)
+		bow = maxf(bow, bay.bow(inside))
+	_patient_yaw = lerp_angle(_patient_yaw, wanted, 1.0 - exp(-7.0 * delta))
+	var walking := minf(pace / WalkerBody.WALK_MPS, 1.0)
+	_patient_phase = fposmod(_patient_phase + pace * delta / figure.stride_m(maxf(walking, WalkerBody.SLOW_REACH), 0.0), 1.0)
+	figure.transform = Transform3D(Basis(Vector3.UP, _patient_yaw), at)
+	figure.pose(delta, _patient_phase, walking, 0.0, 0.0, 0.0, 0, bow, ache)
+	figure.visible = _is_out(0.0) and not _is_inside(inside)
 
 
 # Whether what is `ahead` of the stretcher's middle has not gone in by the door yet.

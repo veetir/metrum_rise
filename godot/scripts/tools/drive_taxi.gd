@@ -113,6 +113,20 @@ const WOMEN: Array[String] = ["Aila", "Aino", "Anneli", "Eeva", "Elina", "Emilia
 # Short enough for a row of the phone.
 const AILMENTS: Array[String] = ["Chest pain", "High fever", "Broken arm", "Bad cut", "Dizzy spell",
 	"Bee sting", "Stomach pain", "Sauna burn", "Ladder fall", "Short of breath"]
+# Those who may walk to the ambulance themselves, and those who may turn out to be well; how often.
+const CAN_WALK: Array[String] = ["High fever", "Broken arm", "Bad cut", "Bee sting", "Stomach pain", "Sauna burn"]
+const CAN_BE_WELL: Array[String] = ["Chest pain", "Dizzy spell", "Bee sting", "Stomach pain", "Short of breath"]
+const WALK_SHARE := 0.5
+const WELL_SHARE := 0.25
+# What a patient's health loses: for each m/s of a knock over the first few, at most at once, and each
+# second at full tilt between trees and over other open ground. An empty bar halves the pay.
+const KNOCK_FROM_MPS := 2.0
+const KNOCK_HARM := 0.028
+const KNOCK_MOST := 0.4
+const WOODS_HARM := 0.07
+const ROUGH_HARM := 0.018
+const ROUGH_FULL_MPS := 12.0
+const HURT_PAY := 0.5
 const CALLS := 3
 # The helicopter's calls: from this far, made anew after so far.
 const AIR_OFFER_M := 3000.0
@@ -133,6 +147,8 @@ const CLOSE_TIP := 4
 const AMBULANCE := Rect2(-1.5, -3.2, 3.0, 7.2)
 const DOORS_S := 0.8
 const ROLLED_M := 0.5
+# So near the medics the ambulance stops for them.
+const CREW_M := 25.0
 
 ## Someone who waves, rides or walks off.
 class Person:
@@ -142,6 +158,8 @@ class Person:
 	var likes_drifts := false
 	# Too ill to wave.
 	var ill := false
+	# How the medics take them, a MedicCrew.Care.
+	var care := MedicCrew.Care.STRETCHER
 	# From the kerb at their destination to its door, and how far along it they are.
 	var way := PackedVector3Array()
 	var on_way := 0
@@ -164,6 +182,8 @@ var state := State.OFF
 ## Earned since the game began. The city's treasury does not get it.
 var earned := 0
 var rider: Person
+## How well the patient in the ambulance is, 1 at the start of the ride.
+var health := 1.0
 ## What knows the hedges and fences, for someone let out away from a door.
 var obstacles: RefCounted
 
@@ -223,6 +243,8 @@ var bay_is_empty := false
 ## The passenger's place in the car, once they are at its door.
 var seat := TaxiSeat.new()
 var _stood := Vector3.INF
+# The ambulance drove off from medics who bring nobody.
+var _crew_waits := false
 var _hospital := {}
 # The helipads that serve the hospital: each its middle and its door; and the door landed at.
 var _pads := PackedVector3Array()
@@ -411,6 +433,10 @@ func _stop_work() -> void:
 
 ## The job ends here, unpaid, and a passenger gets out. Whether there was one.
 func let_out() -> bool:
+	if state == State.BOARDING and rider == null:
+		_dismiss_crew()
+		_finish()
+		return true
 	if state == State.BOARDING and rider.ill:
 		_wait_again()
 	if state == State.FETCHING:
@@ -687,11 +713,24 @@ func _accept(person: Person) -> void:
 
 
 func _board(delta: float) -> void:
+	if rider == null:
+		_take_back()
+		return
 	if rider.ill:
 		if _car.distance_to(_stood) > ROLLED_M and not _crew.in_doorway():
 			_wait_again()
 		elif _crew.no_way:
 			_give_up("ambulance")
+		elif _crew.has_found_well():
+			_crew.release()
+			rider.ill = false
+			rider.stance = -1.0
+			rider.way = _job["door"]["way"]
+			_leaving.append(rider)
+			rider = null
+			_crew_waits = false
+			_hud.show_ride("", "")
+			told.emit("Nothing serious, no need for the hospital")
 		elif _crew.step == MedicCrew.Step.ABOARD:
 			_dismiss_crew()
 			var yard: PackedVector3Array = _job["to"].get("yard", PackedVector3Array())
@@ -709,6 +748,30 @@ func _board(delta: float) -> void:
 		return
 	rider.figure.visible = false
 	_set_off(rider.name, rider.place, rider.way[0])
+
+
+# The medics come back with nobody; that visit pays by itself.
+func _take_back() -> void:
+	if _crew.step == MedicCrew.Step.ABOARD:
+		_dismiss_crew()
+		_send_helper_in()
+		_fare = _job["visit"]
+		_ride_s = _call_s
+		_tip = 0
+		_pay()
+	elif _crew_waits:
+		_hud.show_ride("Pick up", "The medics", _car.distance_to(_crew.position_now()))
+		if _speed < STOP_MPS and _car.distance_to(_stood) > ROLLED_M and _car.distance_to(_crew.position_now()) < CREW_M:
+			_crew_waits = false
+			_send_crew(LoadingBay.ambulance(_van_here()), _round_ambulance(), 15.0)
+	elif (_car.distance_to(_stood) > ROLLED_M and not _crew.in_doorway()) or _crew.no_way:
+		if _crew.no_way:
+			told.emit("No room behind the ambulance for the medics" if _crew.no_room else "No way through to the ambulance")
+			_stood = _car
+		else:
+			_stood = Vector3.INF
+		_crew.leave()
+		_crew_waits = true
 
 
 # To the door, which `seat` opens, and in by it.
@@ -868,9 +931,16 @@ func _call_from(from: Dictionary, hospital: Dictionary, detour: float) -> Dictio
 	var where := place_name(from["place"], "")
 	if from["zone"] == "residential":
 		where = name_of(id, id % 4) + "'s home"
-	return {"kind": "patient", "title": _ailments.pop_back(), "detail": where,
-		"way": distance_text(there), "fare": _job_fare(there + ride), "from": from["stop"],
-		"door": from, "to": hospital}
+	var ailment: String = _ailments.pop_back()
+	var care := MedicCrew.Care.STRETCHER
+	if _work == Work.AMBULANCE:
+		if ailment in CAN_BE_WELL and randf() < WELL_SHARE:
+			care = MedicCrew.Care.WELL
+		elif ailment in CAN_WALK and randf() < WALK_SHARE:
+			care = MedicCrew.Care.WALKS
+	return {"kind": "patient", "title": ailment, "detail": where,
+		"way": distance_text(there), "fare": _job_fare(there + ride), "visit": _job_fare(there), "from": from["stop"],
+		"door": from, "to": hospital, "care": care}
 
 
 # Someone ill and whoever called wait at the kerb of the offer's door.
@@ -884,6 +954,7 @@ func _put_out_patient(offer: Dictionary) -> void:
 	var patient := _make_person({"id": id, "type": id % 4, "way": to["way"], "stop": door["stop"],
 		"kerb": kerb, "place": to["place"], "home": ""}, _standing_row(id, kerb), kerb)
 	patient.ill = true
+	patient.care = offer.get("care", MedicCrew.Care.STRETCHER)
 	_waving.append(patient)
 	var beside := kerb - along * 0.9
 	_send_helper_in()
@@ -1012,6 +1083,7 @@ func _set_off(who: String, place: String, goal: Vector3) -> void:
 	_ask_wait = 0.0
 	_drift_points = 0
 	_tip = 0
+	health = 1.0
 	_way_m = _call_m + _car.distance_to(_goal) * 1.3
 	_clear_path()
 	state = State.RIDING
@@ -1021,7 +1093,7 @@ func _set_off(who: String, place: String, goal: Vector3) -> void:
 func _ride(delta: float) -> Vector3:
 	_ride_s += delta
 	var left := _follow(delta)
-	_hud.show_ride(_who, _place, left, _pay_now(), _times(), _hold())
+	_hud.show_ride(_who, _place, left, _pay_now(), _times(), _hold(), INF, health if _has_patient() else -1.0)
 	return _path[-1] if _path.size() > 1 else _goal
 
 
@@ -1073,7 +1145,24 @@ func _hold() -> float:
 
 
 func _pay_now() -> int:
-	return _fare * _times() + _tip
+	var pay := _fare * _times() + _tip
+	return maxi(roundi(pay * lerpf(HURT_PAY, 1.0, health)), 1) if _has_patient() else pay
+
+
+func _has_patient() -> bool:
+	return state == State.RIDING and _work == Work.AMBULANCE and rider != null and rider.ill
+
+
+## The vehicle was knocked at `mps`, or came down so fast.
+func knocked(mps: float) -> void:
+	if _has_patient():
+		health = maxf(health - minf(maxf(mps - KNOCK_FROM_MPS, 0.0) * KNOCK_HARM, KNOCK_MOST), 0.0)
+
+
+## It goes off the road for `delta` s, between trees or in the open.
+func shaken(delta: float, in_woods: bool) -> void:
+	if _has_patient():
+		health = maxf(health - (WOODS_HARM if in_woods else ROUGH_HARM) * minf(_speed / ROUGH_FULL_MPS, 1.0) * delta, 0.0)
 
 
 ## A drift of `points` was driven: a passenger who likes that tips for it. Nobody pays less for one.
@@ -1394,7 +1483,7 @@ func _move_crews(delta: float) -> void:
 	bay_is_empty = false
 	for crew in _all_crews():
 		open = open or (crew.wants_doors() and _car.distance_to(_stood) < ROLLED_M)
-		bay_is_empty = bay_is_empty or crew.visible
+		bay_is_empty = bay_is_empty or (crew.visible and crew.care == MedicCrew.Care.STRETCHER)
 	rear_open = move_toward(rear_open, 1.0 if open else 0.0, delta / DOORS_S)
 	for crew in _all_crews():
 		crew.doors_open = rear_open

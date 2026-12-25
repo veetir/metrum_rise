@@ -18,6 +18,9 @@ const CARD_HEIGHT := 66.0
 const PAD := 26.0
 const GAP := 34.0
 const ARROW := 26.0
+const HEART := 24.0
+const HEALTH := Vector2(96.0, 9.0)
+const WELL := Color(0.45, 0.80, 0.42)
 
 var _name := ""
 var _place := ""
@@ -26,6 +29,7 @@ var _pay := 0
 var _times := 1
 var _hold := 0.0
 var _bearing := INF
+var _health := -1.0
 var _total := 0
 var _pop := ""
 var _pop_note := ""
@@ -39,15 +43,18 @@ func _init() -> void:
 
 ## Who rides or waves and where to, the metres left (negative: not riding yet), the pay now (0:
 ## none yet), its multiplier and the share left of the time that holds, and in the air which way it
-## is, clockwise from straight ahead. An empty name hides the card.
+## is, clockwise from straight ahead, and a patient's health, 1 for full (negative: no patient). An
+## empty name hides the card.
 func show_ride(person: String, place: String, left_m := -1.0, pay := 0, times := 1, hold := 0.0,
-		bearing := INF) -> void:
+		bearing := INF, health := -1.0) -> void:
+	var well := snappedf(health, 0.01)
 	var shown := -1.0 if left_m < 0.0 else snappedf(left_m, 10.0)
 	var held := snappedf(hold, 0.005)
 	var turned := snappedf(bearing, 0.03) if is_finite(bearing) else INF
-	if [person, place, shown, pay, times, held, turned] == [_name, _place, _left_m, _pay, _times, _hold, _bearing]:
+	if [person, place, shown, pay, times, held, turned, well] == [_name, _place, _left_m, _pay, _times, _hold, _bearing, _health]:
 		return
 	_bearing = turned
+	_health = well
 	_name = person
 	_place = place
 	_left_m = shown
@@ -117,6 +124,8 @@ func _card(middle: float) -> void:
 		width += GAP + arrow + _width("000 m", 27)
 	if _pay > 0:
 		width += GAP + 34.0 + _width(str(_pay), 27) + 14.0 + _width("×0", 27)
+	if _health >= 0.0:
+		width += GAP + HEART + 10.0 + HEALTH.x
 	var box := Rect2(middle - width * 0.5, EDGE, width, CARD_HEIGHT)
 	_shell(box, 1.0)
 	var x := box.position.x + PAD
@@ -132,6 +141,9 @@ func _card(middle: float) -> void:
 	if _pay == 0:
 		return
 	x += _width("000 m", 27) + GAP
+	if _health >= 0.0:
+		_draw_health(Vector2(x, EDGE + CARD_HEIGHT * 0.5))
+		x += HEART + 10.0 + HEALTH.x + GAP
 	var pay_x := x
 	_coin(Vector2(x, EDGE + CARD_HEIGHT * 0.5), 25.0, 1.0)
 	x += 34.0
@@ -143,6 +155,21 @@ func _card(middle: float) -> void:
 		var bar := Rect2(pay_x, EDGE + 52.0, x + _width("×0", 27) - pay_x, 4.0)
 		draw_rect(bar, Color(UIStyle.TEXT_DIM, 0.25))
 		draw_rect(Rect2(bar.position, Vector2(bar.size.x * _hold, bar.size.y)), UIStyle.SIGN_YELLOW)
+
+
+# A heart and how full it still is, from `at`, its left middle.
+func _draw_health(at: Vector2) -> void:
+	var colour := UIStyle.SIGN_RED.lerp(UIStyle.SIGN_YELLOW, clampf(_health * 2.0, 0.0, 1.0)).lerp(
+		WELL, clampf(_health * 2.0 - 1.0, 0.0, 1.0))
+	var points := PackedVector2Array()
+	for i in 28:
+		var turn := TAU * i / 28.0
+		points.append(at + Vector2(HEART * 0.5, -1.0) + HEART / 34.0 * Vector2(16.0 * pow(sin(turn), 3.0),
+			-(13.0 * cos(turn) - 5.0 * cos(2.0 * turn) - 2.0 * cos(3.0 * turn) - cos(4.0 * turn))))
+	draw_colored_polygon(points, colour)
+	var bar := Rect2(at + Vector2(HEART + 10.0, -HEALTH.y * 0.5), HEALTH)
+	draw_rect(bar, Color(UIStyle.TEXT_DIM, 0.25))
+	draw_rect(Rect2(bar.position, Vector2(bar.size.x * _health, bar.size.y)), colour)
 
 
 func _arrow(middle: Vector2) -> void:
