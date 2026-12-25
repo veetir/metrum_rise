@@ -16,7 +16,7 @@ const PEOPLE: Array[Dictionary] = [
 	{"name": "Woman", "figure": "woman"},
 	{"name": "Police officer", "figure": "officer", "shout": "world.police_shout"}]
 
-const WALK_MPS := 2.6
+const WALK_MPS := 1.8
 const JOG_MPS := 5.2
 # How fast the pace and the way follow the stick, 1/s.
 const PACE_RATE := 9.0
@@ -45,8 +45,8 @@ const LOW_DECK_M := 0.2
 const SLOW_REACH := 0.32
 const REACH_RATE := 9.0
 # The paces between which the run takes over.
-const RUN_FROM_MPS := 3.0
-const RUN_FULL_MPS := 4.2
+const RUN_FROM_MPS := 2.0
+const RUN_FULL_MPS := 3.6
 
 const STEP_EVENT := "world.footstep"
 const STEP_HEARD_M := 12.0

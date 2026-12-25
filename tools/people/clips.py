@@ -7,7 +7,6 @@ def cyc(ph, keys):
     k = sorted(keys); x = A([a for a, _ in k]); y = A([v for _, v in k]); n = len(x); X_ = np.concatenate([x-1, x, x+1]); Y_ = np.tile(y, 3); m = np.gradient(Y_, X_); i = np.searchsorted(X_, ph, "right")-1; h = X_[i+1]-X_[i]; t = (ph-X_[i])/h
     return (2*t**3-3*t**2+1)*Y_[i]+(t**3-2*t**2+t)*h*m[i]+(-2*t**3+3*t**2)*Y_[i+1]+(t**3-t**2)*h*m[i+1]
 GAITS = dict(
-    walk=dict(stance=.56, fore=.47, land=18, off=46, lift=.115, tuck=0., drop=.010, sink=.020, lean=5, twist=8, arm=(27, 24), elbow=(14, 34), out=9, bob=.6),
     run=dict(stance=.30, fore=.44, land=6, off=52, lift=.20, tuck=.34, drop=.055, sink=.0, lean=11, twist=11, arm=(44, 26), elbow=(82, 100), out=11, bob=1.))
 def foot(b, g, ph, stride, sd):
     """The ankle's place and the sole's pitch (toe up positive) at this foot's own phase; the ground under it goes back (+y) by `stride` a cycle."""
@@ -30,7 +29,39 @@ def leg(b, Rh, hip_at, ankle, pitch, sd):
     def turn(r, t, pole):
         f0 = unit(A([0, -1., 0])-unit(r)*(-unit(r)[1])); f1 = unit(pole-unit(t)*(pole@unit(t))); B0 = np.stack([unit(r), f0, np.cross(unit(r), f0)], 1); B1 = np.stack([unit(t), f1, np.cross(unit(t), f1)], 1); return B1@B0.T
     return turn(u, k, fw), turn(v, s, fw), rot(Z, sd*5)@rot(X, -pitch)
+# A person's normal walk, by gait analysis: the hip's and the knee's bend and the foot's pitch (toe up) in degrees over a leg's cycle from its landing.
+HIP = [(0, 26), (.10, 21), (.20, 11.5), (.30, 1.5), (.40, -8.5), (.51, -16), (.60, -10), (.70, 8), (.80, 21), (.90, 27), (.96, 27)]
+KNEE = [(0, 4), (.07, 12), (.14, 17), (.22, 15), (.30, 9), (.40, 5), (.50, 11), (.60, 36), (.66, 52), (.72, 61), (.79, 55), (.87, 28), (.94, 6)]
+PITCH = [(0, 20), (.05, 9), (.10, 0), (.20, 0), (.36, 0), (.43, -3), (.49, -12), (.55, -32), (.60, -53), (.67, -53), (.76, -27), (.84, 0), (.92, 17), (.97, 21)]
+LEAVES, FORE, LIST, SWAY, CLEAR = .60, .405, 3.0, .014, .010
+def walk(b, stride, n=32):
+    """The normal walk's angles, with the standing foot held to the ground: it rolls over heel and toe, and the swing leads from where it left to where it lands."""
+    l1, l2 = np.linalg.norm(b.KN-b.HIP), np.linalg.norm(b.AN-b.KN); base = joints(b)["hips"]; ph = np.arange(n)/n; S = LEAVES; big = stride/(1.78*(l1+l2))    # the angles' own stride
+    reach = lambda q: (lambda h, k: A([-(l1*np.sin(h)+l2*np.sin(h-k)), -(l1*np.cos(h)+l2*np.cos(h-k))]))(np.radians(cyc(q % 1., HIP))*big, np.radians(cyc(q % 1., KNEE)))
+    heel, tip = A([.060*b.size_shoe, -b.AN[2]]), A([-.183*b.size_shoe, -b.AN[2]+.004])
+    def stands(q):                                                                        # the ankle over a foot that goes back with the ground
+        pt = float(cyc(q, PITCH)); r = np.radians(pt); pv = heel if pt > 0 else tip; turned = A([pv[0]*np.cos(r)+pv[1]*-np.sin(-r), pv[0]*np.sin(-r)+pv[1]*np.cos(r)]); return A([-stride*S*FORE+stride*q, b.AN[2]+(.037*np.sin(r)**2 if pt < 0 else 0)])+pv-turned     # the toe cap is rounder than one point
+    def load(q): return float(np.clip(min(q/(S-.5), (S-q)/(S-.5)), 0, 1)) if q < S else 0.
+    knee = lambda q: np.sqrt(l1*l1+l2*l2+2*l1*l2*np.cos(np.radians(cyc(q % 1., KNEE)))); z = []; most = []
+    def pelvis(f): tw = 5*np.cos(2*np.pi*f); up = np.sin(2*np.pi*(f-.03)); return tw, up, rot(Z, -tw)@rot(Y, -LIST*up)     # the left hip ahead at 0, and the swinging side lower
+    for f in ph:                                                                          # as high as the loaded legs' knees say
+        w = [(load(q), stands(q), knee(q), pelvis(f)[2]@(b.HIP*A([sd, 1, 1])-base)) for q, sd in ((f, 1), ((f+.5) % 1., -1)) if q < S]; z.append(sum(k*(p[1]-r[2]+np.sqrt(max(d*d-(p[0]-base[1]-r[1])**2, 0))) for k, p, d, r in w)/sum(k for k, *_ in w)-.003); most.append(min(p[1]-r[2]+np.sqrt(((l1+l2)*.998)**2-(p[0]-base[1]-r[1])**2) for _, p, _, r in w))
+    hip = A(z)
+    for _ in range(40): F = np.fft.rfft(np.minimum(hip, most)); F[7:] = 0; hip = np.fft.irfft(F, n)      # smooth, and never higher than a standing leg is long
+    hip = hip-max((hip-most).max(), 0)-base[2]+b.HIP[2]; at = lambda q: np.interp(q % 1., np.append(ph, 1), np.append(hip, hip[0])); off = lambda q, o: stands(q)-A([0, at(q+o)])-reach(q); out = []
+    for f, h in zip(ph, hip):
+        tw, up, Rh = pelvis(f); mv = A([SWAY*up, 0, h-b.HIP[2]]); hips = base+mv; R = {"hips": Rh}
+        for sd, o, s in ((1, 0., ".L"), (-1, .5, ".R")):
+            q = (f+o) % 1.
+            if q <= S: p = stands(q)
+            else: u = (q-S)/(1-S); k = u*u*(3-2*u); p = reach(q)+A([0, h])+(1-k)*off(S, o)+k*off(0, o)+A([0, CLEAR*np.exp(-((u-.68)/.17)**2)])
+            T, S_, Q = leg(b, Rh, hips+Rh@(b.HIP*A([sd, 1, 1])-base), A([sd*b.AN[0]*.70, p[0], p[1]]), float(cyc(q, PITCH)), sd); R["thigh"+s] = Rh.T@T; R["shin"+s] = T.T@S_; R["foot"+s] = S_.T@Q
+            sw = -np.cos(2*np.pi*(f+o-.03)); late = .5-.5*np.cos(2*np.pi*(f+o-.09))
+            R["clav"+s] = rot(Y, 6*sd)@rot(Z, -sd*2*sw); R["arm"+s] = rot(X, -(1+19*sw))@rot(Y, 22*sd); R["fore"+s] = rot(Z, -sd*8)@rot(X, -(13+20*late)); R["hand"+s] = rot(X, -4*late)
+        R["spine"] = rot(Z, tw*.9)@rot(Y, LIST*.7*up)@rot(X, 1.5); R["chest"] = rot(Z, tw*.8)@rot(Y, LIST*.5*up)@rot(X, 1.5); R["neck"] = rot(X, -1)@rot(Z, -tw*.35); R["head"] = rot(X, -1)@rot(Z, -tw*.35)@rot(Y, -LIST*.2*up); out.append((R, mv))
+    return out
 def gait(b, name, stride, n=32):
+    if name == "walk": return walk(b, stride, n)
     g = GAITS[name]; out = []; m = A([1, 1, 1]); L = np.linalg.norm(b.KN-b.HIP)+np.linalg.norm(b.AN-b.KN); J = joints(b); base = J["hips"]; top = []
     ph = np.arange(n)/n
     def body(f): tw = g["twist"]*np.cos(2*np.pi*f); return tw, rot(Z, -tw*.75)@rot(X, g["lean"]*.35)     # left foot ahead at 0: the left hip goes forward
@@ -42,14 +73,13 @@ def gait(b, name, stride, n=32):
                 p, _ = foot(b, g, q, stride, sd); r = Rh@(b.HIP*A([sd, 1, 1])-base); h = base+r; z = min(z, p[2]+np.sqrt(max((L*.992)**2-(p[0]-h[0])**2-(p[1]-h[1])**2, 0))-r[2]-base[2])
         top.append(z)
     top = A(top); rest = -g["drop"]
-    if name == "walk": raw = np.minimum(top, rest); k = np.exp(-(np.minimum(ph, 1-ph)/.075)**2); k /= k.sum(); dz = np.real(np.fft.ifft(np.fft.fft(raw)*np.fft.fft(k)))
-    else: mid = g["stance"]/2; dz = rest+.034*(1-np.cos(4*np.pi*(ph-mid)))/1.-.012; dz = np.minimum(dz, np.where(top < 5, top, 9)); k = np.exp(-(np.minimum(ph, 1-ph)/.045)**2); k /= k.sum(); dz = np.real(np.fft.ifft(np.fft.fft(dz)*np.fft.fft(k)))
+    mid = g["stance"]/2; dz = rest+.034*(1-np.cos(4*np.pi*(ph-mid)))/1.-.012; dz = np.minimum(dz, np.where(top < 5, top, 9)); k = np.exp(-(np.minimum(ph, 1-ph)/.045)**2); k /= k.sum(); dz = np.real(np.fft.ifft(np.fft.fft(dz)*np.fft.fft(k)))
     for f, z in zip(ph, dz):
         tw, Rh = body(f); hips = base+A([0, 0, z]); R = {"hips": Rh}; G = {}
         for sd, o, s in ((1, 0., ".L"), (-1, .5, ".R")):
             p, pt = foot(b, g, f+o, stride, sd); T, S_, F = leg(b, Rh, hips+Rh@(b.HIP*A([sd, 1, 1])-base), p, pt, sd); R["thigh"+s] = Rh.T@T; R["shin"+s] = T.T@S_; R["foot"+s] = S_.T@F
             sw = -np.cos(2*np.pi*(f+o-.02)); fw = g["arm"][0] if sw > 0 else g["arm"][1]; el = g["elbow"][0]+(g["elbow"][1]-g["elbow"][0])*(.5+.5*sw)     # opposite to its own leg
-            R["clav"+s] = rot(Y, 6*sd)@rot(Z, -sd*3*sw); R["arm"+s] = rot(X, -(sw*g["arm"][0] if sw < 0 else sw*g["arm"][1])-(0 if name == "walk" else -8))@rot(Y, (33-g["out"])*sd); R["fore"+s] = rot(Z, -sd*(6 if name == "walk" else 24))@rot(X, -el); R["fing"+s] = rot(Y, sd*0)
+            R["clav"+s] = rot(Y, 6*sd)@rot(Z, -sd*3*sw); R["arm"+s] = rot(X, -(sw*g["arm"][0] if sw < 0 else sw*g["arm"][1])+8)@rot(Y, (33-g["out"])*sd); R["fore"+s] = rot(Z, -sd*24)@rot(X, -el); R["fing"+s] = rot(Y, sd*0)
         ln = g["lean"]*.65; R["spine"] = rot(Z, tw*.75)@rot(X, ln*.6); R["chest"] = rot(Z, tw*.85)@rot(X, ln*.4); R["neck"] = rot(X, -ln*.5)@rot(Z, -tw*.4); R["head"] = rot(X, -ln*.5)@rot(Z, -tw*.45); out.append((R, A([0, 0, z])))
     return out
 def through(t, keys):

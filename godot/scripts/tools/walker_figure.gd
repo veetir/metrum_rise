@@ -23,14 +23,14 @@ const PIECES: Dictionary[String, Color] = {
 	"pupil": Color(0.03, 0.03, 0.03), "band": Color(0.78, 0.80, 0.74), "trim": Color(0.10, 0.10, 0.11)}
 ## The models, what they wear, and the ground a cycle of the whole walk and of the run covers, metres.
 const FIGURES: Dictionary[String, Dictionary] = {
-	"man": {"walk_m": 1.782, "run_m": 3.1, "wears": {"top": Color(0.27, 0.34, 0.30)}},
-	"woman": {"walk_m": 1.672, "run_m": 2.9, "wears": {"top": Color(0.60, 0.50, 0.38),
+	"man": {"walk_m": 1.5, "run_m": 3.1, "wears": {"top": Color(0.27, 0.34, 0.30)}},
+	"woman": {"walk_m": 1.41, "run_m": 2.9, "wears": {"top": Color(0.60, 0.50, 0.38),
 		"trousers": Color(0.13, 0.17, 0.25), "layer": Color(0.30, 0.33, 0.40), "hair": BLOND}},
-	"officer": {"walk_m": 1.782, "run_m": 3.1, "wears": {"top": Color(0.13, 0.16, 0.23),
+	"officer": {"walk_m": 1.5, "run_m": 3.1, "wears": {"top": Color(0.13, 0.16, 0.23),
 		"trousers": Color(0.10, 0.12, 0.17), "shoes": Color(0.09, 0.09, 0.09), "sole": Color(0.08, 0.08, 0.08),
 		"band": Color(0.90, 0.91, 0.88), "trim": Color(0.09, 0.10, 0.13)}},
-	"medic_man": {"walk_m": 1.782, "run_m": 3.1, "wears": {"top": RED, "trousers": NAVY, "hair": BROWN}},
-	"medic_woman": {"walk_m": 1.672, "run_m": 2.9, "wears": {"top": RED, "trousers": NAVY}}}
+	"medic_man": {"walk_m": 1.5, "run_m": 3.1, "wears": {"top": RED, "trousers": NAVY, "hair": BROWN}},
+	"medic_woman": {"walk_m": 1.41, "run_m": 2.9, "wears": {"top": RED, "trousers": NAVY}}}
 const ARM_R: Array[String] = ["clav_R", "arm_R", "fore_R", "hand_R", "fing_R"]
 const ARM_L: Array[String] = ["clav_L", "arm_L", "fore_L", "hand_L", "fing_L"]
 # A bent back's share in the loins; the rest is in the chest.

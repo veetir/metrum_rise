@@ -12,6 +12,14 @@ var failures := 0
 
 
 class Ground extends Node:
+	# A city without streets.
+	func get_edge_geometry_3d(_edge: int) -> PackedVector3Array: return PackedVector3Array()
+	func get_edge_nodes(_edge: int) -> Vector2i: return Vector2i(-1, -1)
+	func get_paved_lot(points: PackedVector2Array, _beside: float) -> PackedVector2Array:
+		var none := PackedVector2Array()
+		none.resize(points.size())
+		none.fill(Vector2(NAN, 0.0))
+		return none
 	var top := func(_at: Vector2) -> float: return 0.0
 	var water := func(_at: Vector2) -> float: return NAN
 	# Rock on both sides of a tunnel this wide along z; none while infinite.
@@ -110,12 +118,12 @@ func _run() -> void:
 	_walk(mode, 0.5, Vector2.ZERO)
 	mode._foot.view_yaw = -PI / 2.0
 	_walk(mode, 1.0, Vector2(0.0, 1.0))
-	expect(body.at.x > 2.0 and absf(body.at.z) < 0.05, "ahead is where the view points %s" % body.at)
+	expect(body.at.x > 1.4 and absf(body.at.z) < 0.05, "ahead is where the view points %s" % body.at)
 
 	# Stairs are climbed, a bank too steep is not, and a drop is a fall.
 	ground.top = func(at: Vector2) -> float: return clampf(ceilf((-at.y - 3.0) / 0.3) * 0.17, 0.0, 3.4)
 	body = _begin(mode)
-	_walk(mode, 8.0, Vector2(0.0, 1.0))
+	_walk(mode, 12.0, Vector2(0.0, 1.0))
 	expect(body.at.z < -10.0 and absf(body.at.y - 3.4) < 0.05, "stairs are climbed %s" % body.at)
 	ground.top = func(at: Vector2) -> float: return 0.8 if at.y < -5.0 else 0.0
 	body = _begin(mode)
@@ -123,7 +131,7 @@ func _run() -> void:
 	expect(body.at.z > -5.0 and body.at.y < 0.01, "a wall is not climbed %s" % body.at)
 	ground.top = func(at: Vector2) -> float: return 0.0 if at.y > -5.0 else -4.0
 	body = _begin(mode)
-	_walk(mode, 2.3, Vector2(0.0, 1.0))
+	_walk(mode, 3.2, Vector2(0.0, 1.0))
 	expect(body.at.y < -0.05 and body.at.y > -4.0, "a drop takes its time (%.2f)" % body.at.y)
 	_walk(mode, 2.0, Vector2(0.0, 1.0))
 	expect(absf(body.at.y + 4.0) < 0.05, "they land (%.2f)" % body.at.y)

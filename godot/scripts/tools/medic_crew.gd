@@ -20,7 +20,7 @@ enum Care { STRETCHER, WALKS, WELL }
 
 const SEARCH_US := 4000
 const RUN_MPS := 4.2
-const WHEEL_MPS := 3.0
+const WHEEL_MPS := 2.6
 const LIFT_S := 4.4
 # How long until a patient on foot stands between the medics, and until one is found well.
 const JOIN_S := 2.6
