@@ -18,17 +18,17 @@ enum Step { AWAY, SEARCHING, OPENING, OUT, LIFTING, WAITING, SEARCHING_BACK, BAC
 const SEARCH_US := 4000
 const RUN_MPS := 4.2
 const WHEEL_MPS := 3.0
-const LIFT_S := 2.8
-# The share of the lift in which the patient steps up to the stretcher's side.
-const STEP_UP := 0.4
+const LIFT_S := 4.4
+# The shares of the lift by which the patient stands at the stretcher's side, and lies on it.
+const STEP_UP := 0.26
+const LYING := 0.82
 # The medics' places before and behind the middle of the stretcher, and where it stops short of the patient.
 const REACH_M := 1.42
 const SHORT_M := 2.2
-const BESIDE_M := 0.62
+# Where the clip that lies them down begins, in the stretcher's frame: its right side and its head's end.
+const BESIDE := Vector2(0.60, 0.0)
 const TURN_RATE := 5.0
 const AXLE_M := 0.7
-# In the stretcher's frame, its head at +z: the feet of who lies on it.
-const FEET := Vector3(0.0, 0.88, -0.86)
 const FIGURES: Array[String] = ["medic_man", "medic_woman"]
 # In and out of the machine.
 const LOADING_MPS := 1.5
@@ -39,6 +39,8 @@ const FOLDED := 0.4
 const RAISED_M := 0.38
 # How fast a back bends, radians a second.
 const BOW_RATE := 2.2
+# How far the medics bend to a lowered stretcher.
+const LOW_BOW := 0.5
 
 var step := Step.AWAY
 ## No way was found from the patient to the machine where it stands.
@@ -60,6 +62,8 @@ var _facing: Array[float] = [0.0, 0.0]
 var _stretcher: Node3D
 var _blanket: Node3D
 var _legs: Node3D
+# The end of the blanket at the feet, z in the stretcher's frame.
+var _blanket_feet := 0.0
 var _bows: Array[float] = [0.0, 0.0]
 
 var _doors := PackedVector3Array()
@@ -97,6 +101,8 @@ func _ready() -> void:
 	add_child(_stretcher)
 	_blanket = _stretcher.find_child("blanket*", true, false)
 	_legs = _stretcher.find_child("legs*", true, false)
+	if _blanket is MeshInstance3D:
+		_blanket_feet = (_blanket as MeshInstance3D).get_aabb().position.z
 	for figure in FIGURES:
 		_medics.append(WalkerFigure.new(figure))
 		add_child(_medics[-1])
@@ -410,14 +416,21 @@ func _draw(delta: float) -> void:
 	var fold := 0.0 if bay == null else 1.0 - smoothstep(bay.lip_z + 1.05, bay.lip_z + 1.9, behind)
 	if fold > 0.0:
 		bed.origin.y += (bay.deck_m - RAISED_M) * fold
+	# Lowered for the patient, while they step up and lie down.
+	var low := smoothstep(0.0, STEP_UP * 0.9, _lifted) * (1.0 - smoothstep(LYING, 1.0, _lifted)) if step == Step.LIFTING else 0.0
+	bed.origin.y -= RAISED_M * low
 	if _legs != null:
-		var left := lerpf(1.0, FOLDED, fold)
+		var left := lerpf(1.0, FOLDED, maxf(fold, low))
 		_legs.scale.y = left
 		_legs.position.y = FRAME_M * (1.0 - left)
 	_stretcher.transform = bed
 	_stretcher.visible = true
 	if _blanket != null:
-		_blanket.visible = _lifted > 0.85
+		# Drawn up from the feet.
+		var drawn := smoothstep(LYING, 0.97, _lifted)
+		_blanket.visible = drawn > 0.02
+		_blanket.scale.z = maxf(drawn, 0.02)
+		_blanket.position.z = _blanket_feet * (1.0 - _blanket.scale.z)
 	var going := step in [Step.OUT, Step.BACK, Step.IN, Step.LEFT] and _pace > 0.05
 	var reach_m := REACH_M if bay == null else lerpf(bay.reach_m, REACH_M, smoothstep(bay.middle.z, bay.lip_z - 0.3, behind))
 	for i in 2:
@@ -429,7 +442,7 @@ func _draw(delta: float) -> void:
 		var inside := _behind(at)
 		if bay != null:
 			at.y += bay.step_up(inside)
-		_bows[i] = move_toward(_bows[i], 0.0 if bay == null else bay.bow(inside), BOW_RATE * delta)
+		_bows[i] = move_toward(_bows[i], maxf(LOW_BOW * low, 0.0 if bay == null else bay.bow(inside)), BOW_RATE * delta)
 		var to_bed := _yaw + (PI if i == 0 else 0.0)
 		# Against the bulkhead he turns round to the patient.
 		var wanted := _yaw + (PI if _turned else 0.0) if going and inside > (0.9 if bay == null else bay.middle.z) else to_bed
@@ -450,29 +463,23 @@ func _is_out(ahead: float) -> bool:
 	return step != Step.IN or _far + ahead <= _along[-1]
 
 
-# First on foot to the stretcher's side, then down onto it.
+# First on foot to the lowered stretcher's side, then down onto it, and up with it.
 func _draw_patient(bed: Transform3D) -> void:
-	var lying := bed * Transform3D(Basis(Vector3.LEFT, Vector3.BACK, Vector3.UP), FEET)
-	var pose := lying
-	var phase := 0.26
-	var stands := -1.0
-	if _lifted < 1.0:
-		var side := 1.0 if bed.basis.x.dot(_stood.origin - bed.origin) >= 0.0 else -1.0
-		var beside := bed.origin + bed.basis.x * side * BESIDE_M + bed.basis.z * 0.1
+	var figure: WalkerFigure = patient.figure
+	figure.visible = _is_out(0.0)
+	var side := 1.0 if bed.basis.x.dot(_stood.origin - bed.origin) >= 0.0 else -1.0
+	if _lifted < STEP_UP:
+		var beside := bed * Vector3(side * BESIDE.x, 0.0, BESIDE.y)
 		beside.y = _floor(beside, bed.origin.y)
 		var way := beside - _stood.origin
-		if _lifted < STEP_UP:
-			var share := smoothstep(0.0, 1.0, _lifted / STEP_UP)
-			pose = Transform3D(Basis(Vector3.UP, atan2(way.x, way.z)), _stood.origin + way * share)
-			phase = fposmod(way.length() * share / 1.4, 1.0)
-			stands = -0.4
-		else:
-			var share := smoothstep(0.0, 1.0, (_lifted - STEP_UP) / (1.0 - STEP_UP))
-			# Their back to the stretcher.
-			var up := Transform3D(Basis(Vector3.UP, atan2(bed.basis.x.x * side, bed.basis.x.z * side)), beside)
-			pose = up.interpolate_with(lying, share)
-			pose.origin.y += 0.25 * sin(share * PI)
-	pose.basis = pose.basis.orthonormalized().scaled_local(Vector3.ONE * patient.size)
-	patient.figure.visible = _is_out(0.0)
-	patient.figure.multimesh.set_instance_transform(0, pose)
-	patient.figure.multimesh.set_instance_custom_data(0, Color(phase, patient.look, 0.0, stands))
+		var share := smoothstep(0.0, 1.0, _lifted / STEP_UP)
+		# Their back to the stretcher at the end.
+		var ahead := atan2(way.x, way.z)
+		var off := atan2(bed.basis.x.x * side, bed.basis.x.z * side)
+		var facing := lerp_angle(lerp_angle(_stood.basis.get_euler().y, ahead, smoothstep(0.0, 0.25, share)), off, smoothstep(0.65, 1.0, share))
+		figure.transform = Transform3D(Basis(Vector3.UP, facing), _stood.origin + way * share)
+		var pace := sin(PI * share)
+		figure.pose(0.0, fposmod(way.length() * share / figure.stride_m(0.6, 0.0), 1.0), 0.6 * pace, 0.0, 0.0, 0.0, 0, 0.4, 1.0)
+		return
+	figure.transform = bed * Transform3D(Basis(Vector3.UP, PI), Vector3(0.0, RAISED_M, 0.0))
+	figure.act("lie" if side > 0.0 else "lie_left", clampf((_lifted - STEP_UP) / (LYING - STEP_UP), 0.0, 1.0))

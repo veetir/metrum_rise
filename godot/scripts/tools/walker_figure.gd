@@ -3,7 +3,8 @@
 ## A person seen from near (docs/vehicles.md "People from near"): the player on foot and the medics.
 ## One skinned mesh whose bones `pose` sets from the model's own clips, mixed by how they move. The
 ## clips: `stand`, `walk` and `run`, which begin as the left foot lands, `wave`, and the arms that
-## `push` or `pull` a stretcher.
+## `push` or `pull` a stretcher. `act` plays the ones that lead somewhere: `board` into a car's back seat
+## and `lie` down on a stretcher, each also from the other side (`_left`).
 extends Node3D
 
 const PersonShader := preload("res://scripts/shaders/person_near.gdshader")
@@ -81,7 +82,8 @@ var _pushes := true
 var _rested := 0.0
 
 
-func _init(which: String) -> void:
+## `wears` replaces colours of `FIGURES`.
+func _init(which: String, wears: Dictionary = {}) -> void:
 	figure = which
 	_model = (load("res://assets/models/people/%s.glb" % which) as PackedScene).instantiate()
 	add_child(_model)
@@ -103,7 +105,7 @@ func _init(which: String) -> void:
 	_hips = _skeleton.find_bone("hips")
 	var colours := PackedColorArray()
 	for piece in PIECES:
-		colours.append(FIGURES[which]["wears"].get(piece, PIECES[piece]))
+		colours.append(wears.get(piece, FIGURES[which]["wears"].get(piece, PIECES[piece])))
 	var material := ShaderMaterial.new()
 	material.shader = PersonShader
 	material.set_shader_parameter("colours", colours)
@@ -118,9 +120,9 @@ func stride_m(walking: float, running: float) -> float:
 ## The pose after `delta` seconds: `phase` of the legs' cycle, the share of the whole walk in it
 ## (0 stands) and of the run, and how far the right arm is up and the mouth open, each 0 to 1.
 ## `hold` is 1 for hands that push a stretcher, -1 for hands that pull it behind and 0 for free ones;
-## `bow` how far the back is bent, radians. O(bones).
+## `bow` how far the back is bent, radians; `ache` how far the hands are on the stomach. O(bones).
 func pose(delta: float, phase: float, walking: float, running: float, arm := 0.0, mouth := 0.0,
-		hold := 0, bow := 0.0) -> void:
+		hold := 0, bow := 0.0, ache := 0.0) -> void:
 	_rested = fposmod(_rested + delta, 60.0)
 	var stand := _clips["stand"]
 	var breath := fposmod(_rested / 5.0, 1.0)
@@ -138,6 +140,8 @@ func pose(delta: float, phase: float, walking: float, running: float, arm := 0.0
 		steps[0].lift(phase, hips), walking).lerp(steps[1].lift(phase, hips), running))
 	if arm > 0.0:
 		_mix(_right, _clips["wave"], fposmod(_rested / 0.45, 1.0), arm)
+	if ache > 0.0:
+		_mix(_arms, _clips["ache"], 0.0, ache)
 	if hold != 0:
 		_pushes = hold > 0
 	_grip = move_toward(_grip, float(hold != 0), GRIP_RATE * delta)
@@ -148,6 +152,17 @@ func pose(delta: float, phase: float, walking: float, running: float, arm := 0.0
 		_bend(_chest, bow * (1.0 - LOINS))
 	if _mouth >= 0:
 		_mesh.set_blend_shape_value(_mouth, mouth)
+
+
+## The pose at `share` of the clip `which`, whose own frame is the seat's or the stretcher's. Its first
+## moments grow out of the pose there was. O(bones).
+func act(which: String, share: float) -> void:
+	var clip := _clips[which]
+	var full := smoothstep(0.0, 0.1, share)
+	for bone in _skeleton.get_bone_count():
+		var turn := clip.turn(bone, share, _skeleton.get_bone_rest(bone).basis.get_rotation_quaternion())
+		_skeleton.set_bone_pose_rotation(bone, _skeleton.get_bone_pose_rotation(bone).slerp(turn, full) if full < 1.0 else turn)
+	_skeleton.set_bone_pose_position(_hips, clip.lift(share, _skeleton.get_bone_rest(_hips).origin))
 
 
 func _mix(bones: Array[int], clip: Clip, share: float, amount: float) -> void:

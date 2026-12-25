@@ -1640,6 +1640,13 @@ func _in_rock(at: Vector2) -> bool:
 	return DriveGround.in_rock(simulation_node, at, car_position.y, _track * 0.5 + 0.2)
 
 
+# Where the body sits over its wheels, as `driven_body_place` of driven_body.gdshaderinc.
+static func _on_springs(body: Vector3) -> Transform3D:
+	var axis := Vector3(0.0, 0.35, 0.0)
+	var turn := Basis(Vector3.RIGHT, body.y) * Basis(Vector3.BACK, -body.z)
+	return Transform3D(turn, axis + Vector3(0.0, body.x, 0.0) - turn * axis)
+
+
 func _draw_car() -> void:
 	var frame := Basis(Vector3.UP, heading) * Basis(Vector3.RIGHT, _pitch) * Basis(Vector3.BACK, -_lean)
 	_car.global_transform = Transform3D(frame, car_position)
@@ -1647,6 +1654,9 @@ func _draw_car() -> void:
 		VehicleResources.open_rear(_car.multimesh.mesh, _taxi.rear_open, _taxi.bay_is_empty)
 	var body := _body - Vector3(car_position.y, _pitch, _lean)
 	RenderingServer.global_shader_parameter_set("driven_body", body)
+	if _taxi.seat.has_doors():
+		VehicleResources.open_back(_car.multimesh.mesh, _taxi.seat.open)
+		_taxi.seat.draw(_car.global_transform * _on_springs(body))
 	var lamps := DRIVEN | _indicators | (0 if _car_waits else LIGHTS_ON)
 	var flashing := _has_beacon and _taxi.on_job()
 	if flashing or (_has_brushes and _sweeper.is_down and not _car_waits):
@@ -1718,7 +1728,6 @@ func _build() -> void:
 		add_child(_sounds)
 		_taxi = DriveTaxi.new()
 		_taxi.simulation_node = simulation_node
-		_taxi.agents = input_manager.get("agents_node")
 		add_child(_taxi)
 		_gears.shifted.connect(_sounds.shifted)
 		_foot = OnFoot.new(simulation_node, _obstacles)
@@ -1784,6 +1793,7 @@ func _show_car(look: int, paint: int) -> void:
 	multimesh.instance_count = 1
 	multimesh.set_instance_transform(0, Transform3D.IDENTITY)
 	_car.multimesh = multimesh
+	_taxi.change_car(mesh.get_meta(VehicleResources.BACK_HINGES, Vector4.ZERO))
 	if mesh.has_meta(VehicleLamps.HEAD_LAMP_META):
 		var lamp: Vector3 = mesh.get_meta(VehicleLamps.HEAD_LAMP_META)
 		_light.position = Vector3(0.0, lamp.y, lamp.z - 0.15)

@@ -15,6 +15,8 @@ const DriveGround := preload("res://scripts/tools/drive_ground.gd")
 const TaxiBay := preload("res://scripts/shaders/taxi_bay.gdshader")
 const TaxiMark := preload("res://scripts/shaders/taxi_mark.gdshader")
 const TaxiHud := preload("res://scripts/ui/taxi_hud.gd")
+const TaxiSeat := preload("res://scripts/tools/taxi_seat.gd")
+const WalkerFigure := preload("res://scripts/tools/walker_figure.gd")
 const JobPhone := preload("res://scripts/ui/job_phone.gd")
 const MedicalFlight := preload("res://scripts/tools/medical_flight.gd")
 const MedicCrew := preload("res://scripts/tools/medic_crew.gd")
@@ -51,6 +53,19 @@ const STOP_MPS := 1.5
 const STOP_S := 0.2
 const WALK_MPS := 1.7
 const BOARD_S := 0.9
+# To the car's door, how long that may take before they are there anyway, and how far a car that drives
+# on leaves them.
+const BOARD_MPS := 2.3
+const BOARD_AT_MOST_S := 9.0
+const LEAVES_THEM_M := 18.0
+const KERB_MPS := 0.9
+# How far someone in pain is bent over, radians.
+const ACHE_BOW := 0.4
+const TOPS: Array[Color] = [Color(0.27, 0.34, 0.30), Color(0.60, 0.50, 0.38), Color(0.16, 0.20, 0.29), Color(0.44, 0.16, 0.15),
+	Color(0.36, 0.38, 0.41), Color(0.70, 0.52, 0.20), Color(0.20, 0.36, 0.42), Color(0.12, 0.12, 0.13)]
+const TROUSERS: Array[Color] = [Color(0.25, 0.30, 0.38), Color(0.13, 0.17, 0.25), Color(0.16, 0.16, 0.17), Color(0.42, 0.37, 0.29)]
+const LAYERS: Array[Color] = [Color(0.80, 0.79, 0.76), Color(0.30, 0.33, 0.40), Color(0.52, 0.26, 0.22), Color(0.55, 0.60, 0.62)]
+const HAIR: Array[Color] = [WalkerFigure.SAND, WalkerFigure.BROWN, WalkerFigure.BLOND, Color(0.12, 0.10, 0.09), Color(0.55, 0.54, 0.52)]
 # Someone walking off is forgotten once the car is this far.
 const LEFT_BEHIND_M := 90.0
 # Whoever is with someone ill makes room for the medics by so much, and watches until the machine is so far off.
@@ -66,9 +81,6 @@ const PLACES := 14
 const JOB_FARE := 4
 const METRES_A_COIN := 220.0
 const FOOD_WORDS: Array[String] = ["grocery", "kiosk", "grill", "pizz", "kebab", "restaurant", "cafe", "bakery", "food"]
-# How long one stride cycle carries a walker, metres.
-const STRIDE_M := 1.4
-const STAND_PHASE := 0.26
 const PATH_WIDTH_M := 1.7
 const PATH_STEP_M := 1.5
 const LIFT_M := 0.14
@@ -133,21 +145,21 @@ class Person:
 	# From the kerb at their destination to its door, and how far along it they are.
 	var way := PackedVector3Array()
 	var on_way := 0
+	# Round the car they got out of, before the rest.
+	var detour := PackedVector3Array()
 	var stop := Vector3.ZERO
 	var at := Vector3.ZERO
 	var size := 1.0
 	var facing := 0.0
-	var look := 0.0
-	var phase := STAND_PHASE
+	var phase := 0.0
 	var wave := 0.0
 	# From mid-step at 0 to standing at -1, and on to bent over in pain at -2.
 	var stance := -1.0
-	var figure: MultiMeshInstance3D
+	var figure: WalkerFigure
 	var marker: MeshInstance3D
 	var bay: MeshInstance3D
 
 var simulation_node: Node
-var agents: Node
 var state := State.OFF
 ## Earned since the game began. The city's treasury does not get it.
 var earned := 0
@@ -182,6 +194,7 @@ var _hidden: Array[int] = []
 var _told := true
 var _look_wait := 0.0
 var _ask_wait := 0.0
+var _speed := 0.0
 var _stopped_s := 0.0
 var _board_s := 0.0
 var _ride_s := 0.0
@@ -207,6 +220,8 @@ var _crews: Array[MedicCrew] = []
 var van := Transform3D.IDENTITY
 var rear_open := 0.0
 var bay_is_empty := false
+## The passenger's place in the car, once they are at its door.
+var seat := TaxiSeat.new()
 var _stood := Vector3.INF
 var _hospital := {}
 # The helipads that serve the hospital: each its middle and its door; and the door landed at.
@@ -365,7 +380,7 @@ func end() -> void:
 func _stop_work() -> void:
 	if state == State.OFF:
 		return
-	for person: Person in _waving + _leaving + [rider, _customer, _helper]:
+	for person: Person in _waving + _leaving + [rider, _customer, _helper] + ([seat.who] if seat.who != rider else []):
 		if person != null:
 			_forget(person)
 	_waving.clear()
@@ -375,6 +390,8 @@ func _stop_work() -> void:
 		_forget(crew.patient)
 		crew.queue_free()
 	_crews.clear()
+	seat.clear()
+	seat.open = Vector2.ZERO
 	rear_open = 0.0
 	bay_is_empty = false
 	_flight.stop_looking()
@@ -427,6 +444,9 @@ func advance(delta: float, car: Vector3, speed: float) -> void:
 	if car.distance_to(_car) > 0.05 and speed > 1.0:
 		_heading = _car.direction_to(car)
 	_car = car
+	_speed = absf(speed)
+	if seat.has_doors():
+		_move_seat(delta)
 	_offers_s += delta
 	if state == State.LOOKING and _work != Work.NONE:
 		_make_offers()
@@ -454,7 +474,9 @@ func advance(delta: float, car: Vector3, speed: float) -> void:
 		return
 	_stopped_s = 0.0
 	if state == State.LOOKING:
-		_accept(nearest)
+		# Whoever is getting out does so first.
+		if seat.who == null:
+			_accept(nearest)
 	elif state == State.FETCHING:
 		_load_up()
 	elif rider != null and rider.ill and LoadingBay.ambulance(_van_here()).open_doors(obstacles).is_empty():
@@ -492,7 +514,7 @@ func _process(delta: float) -> void:
 		if _walk_in(person, WALK_MPS * delta) or person.at.distance_to(_car) > LEFT_BEHIND_M:
 			_forget(person)
 			_leaving.erase(person)
-	if state == State.BOARDING and rider != null and not rider.ill:
+	if state == State.BOARDING and rider != null and not rider.ill and not (seat.who == rider and seat.is_inside()):
 		_draw(rider)
 
 
@@ -537,18 +559,9 @@ func _make_person(fare: Dictionary, row: PackedFloat32Array, at: Vector3) -> Per
 	person.way = fare["way"]
 	person.stop = fare["stop"]
 	person.at = at
-	person.size = Vector3(row[1], row[5], row[9]).length()
-	person.look = row[13]
+	person.size = 1.0 + 0.02 * float((chance / 700) % 3 - 1)
 	person.facing = atan2(row[2], row[10])
-	person.figure = MultiMeshInstance3D.new()
-	person.figure.multimesh = MultiMesh.new()
-	person.figure.multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	person.figure.multimesh.use_custom_data = true
-	if agents != null and agents.walker_mmis.has(int(fare["type"])):
-		var drawn: MultiMeshInstance3D = agents.walker_mmis[int(fare["type"])]
-		person.figure.multimesh.mesh = drawn.multimesh.mesh
-		person.figure.material_override = drawn.material_override
-	person.figure.multimesh.instance_count = 1
+	person.figure = WalkerFigure.new("woman" if int(fare["type"]) >= 2 else "man", _clothes(chance))
 	add_child(person.figure)
 	person.marker = MeshInstance3D.new()
 	var gem := SphereMesh.new()
@@ -572,6 +585,12 @@ func _make_person(fare: Dictionary, row: PackedFloat32Array, at: Vector3) -> Per
 	return person
 
 
+# What someone wears, by chance.
+static func _clothes(chance: int) -> Dictionary:
+	return {"top": TOPS[chance % TOPS.size()], "trousers": TROUSERS[(chance / 11) % TROUSERS.size()],
+		"layer": LAYERS[(chance / 53) % LAYERS.size()], "hair": HAIR[(chance / 211) % HAIR.size()]}
+
+
 func _turn_to(person: Person, to: Vector3) -> void:
 	person.stance = move_toward(person.stance, -2.0 if person.ill else -1.0, get_process_delta_time() * 3.0)
 	person.facing = lerp_angle(person.facing, atan2(to.x - person.at.x, to.z - person.at.z), 0.15)
@@ -582,15 +601,28 @@ func _walk(person: Person, to: Vector3, step: float) -> float:
 	_turn_to(person, to)
 	person.stance = 0.0
 	person.at = person.at.move_toward(to, step)
-	person.phase = fposmod(person.phase + step / STRIDE_M, 1.0)
+	person.phase = fposmod(person.phase + step / person.figure.stride_m(1.0, 0.0), 1.0)
 	person.wave = 0.0
 	_draw(person)
 	return Vector2(to.x - person.at.x, to.z - person.at.z).length()
 
 
+# Down a kerb and up it, to the ground under them.
+func _tread(person: Person, delta: float) -> void:
+	var ground := DriveGround.height(simulation_node, Vector2(person.at.x, person.at.z), person.at.y)
+	if absf(ground - person.at.y) < 1.0:
+		person.at.y = move_toward(person.at.y, ground, KERB_MPS * delta)
+
+
 # One step along the way to the door; whether they are in. Someone let out elsewhere goes to the
 # roadside and stays there, this side of any hedge or fence.
 func _walk_in(person: Person, step: float) -> bool:
+	if not person.detour.is_empty():
+		var left := _walk(person, person.detour[0], step)
+		_tread(person, step / WALK_MPS)
+		if left < 0.15:
+			person.detour.remove_at(0)
+		return false
 	if person.on_way < person.way.size():
 		if _walk(person, person.way[person.on_way], step) < 0.15:
 			person.on_way += 1
@@ -601,16 +633,16 @@ func _walk_in(person: Person, step: float) -> bool:
 			and not obstacles.hit(Vector2(next.x, next.z), 0.3, next.y).is_empty()
 		if blocked or _walk(person, person.stop, step) < 0.15:
 			person.stop = Vector3.INF
-			person.phase = STAND_PHASE
-			person.stance = -1.0
+			person.stance = -0.99
 			_draw(person)
 	return false
 
 
 func _draw(person: Person) -> void:
-	var pose := Basis(Vector3.UP, person.facing).scaled(Vector3.ONE * person.size)
-	person.figure.multimesh.set_instance_transform(0, Transform3D(pose, person.at))
-	person.figure.multimesh.set_instance_custom_data(0, Color(person.phase, person.look, person.wave, person.stance))
+	person.figure.transform = Transform3D(Basis(Vector3.UP, person.facing).scaled(Vector3.ONE * person.size), person.at)
+	var ache := clampf(-1.0 - person.stance, 0.0, 1.0)
+	person.figure.pose(get_process_delta_time(), person.phase, 1.0 + maxf(person.stance, -1.0), 0.0, person.wave,
+		0.0, 0, ACHE_BOW * ache, ache)
 
 
 func _forget(person: Person) -> void:
@@ -669,11 +701,65 @@ func _board(delta: float) -> void:
 				rider.way = yard.slice(2)
 		return
 	_board_s += delta
+	if seat.has_doors():
+		_seat_rider(delta)
+		return
 	var left := _walk(rider, Vector3(_car.x, rider.at.y, _car.z), WALK_MPS * 2.0 * delta)
 	if left > 1.3 and _board_s < BOARD_S * 2.5:
 		return
 	rider.figure.visible = false
 	_set_off(rider.name, rider.place, rider.way[0])
+
+
+# To the door, which `seat` opens, and in by it.
+func _seat_rider(delta: float) -> void:
+	if seat.who != rider:
+		seat.take(rider)
+	if seat.phase == TaxiSeat.Phase.COMING:
+		if rider.at.distance_to(_car) > LEAVES_THEM_M:
+			# It drove on without them.
+			seat.clear()
+			rider.stop = rider.at
+			rider.way = PackedVector3Array()
+			_leaving.append(rider)
+			rider = null
+			_finish()
+			return
+		var to := seat.next_point()
+		if to != Vector3.INF:
+			_walk(rider, to, BOARD_MPS * delta)
+			_tread(rider, delta)
+			if _board_s > BOARD_AT_MOST_S:
+				seat.hurry()
+		else:
+			rider.facing = lerp_angle(rider.facing, atan2(_heading.x, _heading.z), 1.0 - exp(-12.0 * delta))
+			rider.stance = move_toward(rider.stance, -1.0, delta * 6.0)
+	elif seat.phase == TaxiSeat.Phase.SEATED:
+		_set_off(rider.name, rider.place, rider.way[0])
+
+
+# The passenger who gets out walks off from the door.
+func _move_seat(delta: float) -> void:
+	var person: Person = seat.who
+	if not seat.advance(delta, _speed > STOP_MPS):
+		return
+	seat.clear()
+	person.detour = seat.way_off(person)
+	_leaving.append(person)
+
+
+## The car that is driven from now on has its back doors' hinges at `hinges`, zero for none.
+func change_car(hinges: Vector4) -> void:
+	seat.hinges = hinges
+	seat.open = Vector2.ZERO
+	var person: Person = seat.who
+	seat.clear()
+	if person != null and person != rider:
+		_forget(person)
+	elif person != null and state == State.RIDING:
+		person.figure.visible = false
+	if state == State.RIDING and rider != null and not rider.ill and seat.has_doors() and _work == Work.TAXI:
+		seat.seat(rider)
 
 
 # Whoever waits with someone ill waves the machine in, makes room for the medics, and watches them
@@ -692,7 +778,6 @@ func _stand_by(delta: float) -> void:
 		_walk(_helper, room, WALK_MPS * delta)
 		_helper.on_way = 1
 		return
-	_helper.phase = STAND_PHASE
 	_helper.wave = move_toward(_helper.wave, 0.0, delta * 3.0)
 	_turn_to(_helper, _crew.position_now() if _crew != null and _crew.visible else _car)
 	_draw(_helper)
@@ -1046,6 +1131,12 @@ func _drop() -> void:
 		var crew := _new_crew()
 		crew.bay = bay
 		crew.bring_by(rider, FootWay.new(simulation_node, obstacles, bay.doors()[0], PackedVector3Array([way[0]]), _round_ambulance()), way)
+		rider = null
+	if rider != null and seat.who == rider and seat.is_inside():
+		rider.stop = Vector3.INF if not rider.way.is_empty() else rider.stop
+		if rider.way.is_empty():
+			rider.stop = _car + Vector3(-_heading.z, 0.0, _heading.x) * 5.0
+		seat.leave()
 		rider = null
 	if rider != null:
 		var out := Vector3.ZERO

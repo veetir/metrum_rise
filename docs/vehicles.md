@@ -1648,6 +1648,21 @@ their models (`agents.gd`).
 - **Source.** `tools/people/` builds them in Blender, with nothing taken from elsewhere:
   `blender -b --factory-startup -P tools/people/export.py -- godot/assets/models/people`.
 
+### Getting in
+
+A taxi's passenger is a figure as above in clothes picked by chance, and `taxi_seat.gd` owns their place.
+They walk round the car to the back door on their side, which opens for them, get in, sit there on
+the ride and get out the same way. The clips `board` and `lie` are made in the seat's and the stretcher's own
+frame, metres, so the figure is placed once and the clip does the rest; `_left` is the same to the other side.
+
+- The estate's close-up has its back doors as parts of their own (18 and 19, with glass and trim), and
+  `_back_hinges` in `vehicle_resources.gd` finds where they hang. A vehicle without them takes a passenger
+  as before: they walk up to it and are in.
+- A car that drives off before they are in leaves them behind; one that moves before they are out
+  takes them along until it stops. The next passenger waits until the last is out.
+- For a patient the medics lower the stretcher; the patient sits down on its edge, swings the legs up and
+  lies back, and it is raised with the blanket drawn up (`_draw_patient` in `medic_crew.gd`).
+
 ### Flying
 
 Tools > Fly puts a helicopter on level open ground where the click falls, and the car menu lists it

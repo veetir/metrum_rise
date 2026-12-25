@@ -24,6 +24,10 @@ const PALETTE_SIZE := 64
 const IDS_CUSTOM := Mesh.ARRAY_CUSTOM_R_FLOAT
 const WHEEL_SLOTS := 8
 # The left disc brush among the parts, and what bristles are among the stuffs (tools/driven_closeup.py).
+const BACK_DOOR_PART := 18
+const HINGE_IN_M := 0.06
+## The name driven_mesh() keeps the back doors' hinges under.
+const BACK_HINGES := &"back_hinges"
 const BRUSH_PART := 12
 const BRISTLE_STUFF := 11
 
@@ -98,8 +102,10 @@ func driven_mesh(look_index: int) -> ArrayMesh:
 	glass.set_shader_parameter("albedo_texture", _texture(closeup["albedo"]))
 	glass.set_shader_parameter("orm_texture", _texture(closeup["orm"]))
 	var hinges := _rear_hinges(surfaces[0])
+	var back_hinges := _back_hinges(surfaces[0])
 	for material: ShaderMaterial in [body, glass]:
 		material.set_shader_parameter("rear_hinges", hinges)
+		material.set_shader_parameter("back_hinges", back_hinges)
 	var brushes := _brush_frames(surfaces[0])
 	for key: StringName in brushes:
 		body.set_shader_parameter(key, brushes[key])
@@ -109,6 +115,7 @@ func driven_mesh(look_index: int) -> ArrayMesh:
 			IDS_CUSTOM << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
 	mesh.surface_set_material(0, body)
 	mesh.surface_set_material(1, glass)
+	mesh.set_meta(BACK_HINGES, back_hinges)
 	if lamps_enabled:
 		VehicleLamps.add_surfaces(mesh, "closeup%d" % look["model"], look["head_lamp"], look["tail_lamp"],
 			_lamp_materials, draw_fade_m)
@@ -127,6 +134,31 @@ static func _rear_hinges(arrays: Array) -> Vector4:
 		elif part == 10 and points[i].x > out.z:
 			out = Vector4(out.x, out.y, points[i].x, points[i].z)
 	return out
+
+
+# The front edge of each back door, x and z, the left one first; zero without them. A handle may stand
+# out further than the skin the hinge is in.
+static func _back_hinges(arrays: Array) -> Vector4:
+	var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var ids: PackedFloat32Array = arrays[Mesh.ARRAY_CUSTOM0]
+	var ahead := Vector2(INF, INF)
+	var wide := Vector2.ZERO
+	for i in points.size():
+		var side := (int(ids[i] + 0.5) & 255) - BACK_DOOR_PART
+		if side == 0 or side == 1:
+			ahead[side] = minf(ahead[side], points[i].z)
+			wide[side] = maxf(wide[side], absf(points[i].x))
+	if not ahead.is_finite():
+		return Vector4.ZERO
+	return Vector4(-wide.x + HINGE_IN_M, ahead.x, wide.y - HINGE_IN_M, ahead.y)
+
+
+## Opens the back doors of `mesh`, from driven_mesh(), each by a share of 1, the left one first.
+static func open_back(mesh: Mesh, shares: Vector2) -> void:
+	for i in mini(mesh.get_surface_count(), 2):
+		var material := mesh.surface_get_material(i) as ShaderMaterial
+		if material != null:
+			material.set_shader_parameter("back_open", shares)
 
 
 ## Opens the rear doors of `mesh`, from driven_mesh(), by a share of 1; `is_empty` once the medics have
