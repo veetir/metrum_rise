@@ -244,6 +244,15 @@ impl AssetManifest {
                         "length_m",
                         anchor.length_m,
                     )?,
+                    AnchorType::AmbulanceBay => {
+                        let has = |kind| self.anchors.iter().any(|a| a.anchor_type == kind);
+                        if !has(AnchorType::Driveway) || !has(AnchorType::ServiceDoor) {
+                            return Err(ManifestError::Validation(format!(
+                                "asset_id '{}': ambulance_bay anchor '{}' needs a driveway to come in by and a service_door to unload at",
+                                self.asset_id, anchor.name
+                            )));
+                        }
+                    }
                     AnchorType::Driveway => {
                         validate_positive_anchor_field(
                             &self.asset_id,

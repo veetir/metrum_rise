@@ -163,6 +163,7 @@ fn anchor_kind(anchor: &Anchor) -> &'static str {
         AnchorType::LoadingDoor => "loading_door",
         AnchorType::ServiceDoor => "service_door",
         AnchorType::Helipad => "helipad",
+        AnchorType::AmbulanceBay => "ambulance_bay",
     }
 }
 

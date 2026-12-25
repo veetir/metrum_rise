@@ -40,6 +40,20 @@ distance_max_m = 260
 file = "sairaala_ela_lod3.glb"
 distance_min_m = 260
 
+[[mesh_parts]]
+name = "roof deck"
+position = [-25, 26.98, -11]
+scale = 1
+
+[[mesh_parts.lods]]
+file = "hospital_deck.glb"
+distance_min_m = 0
+distance_max_m = 120
+
+[[mesh_parts.lods]]
+file = "hospital_deck_far.glb"
+distance_min_m = 120
+
 [[anchors]]
 type = "entrance"
 name = "main"
@@ -49,9 +63,15 @@ forward = [0, 0, 1]
 [[anchors]]
 type = "helipad"
 name = "roof"
-position = [-25, 27, -11]
+position = [-25, 27.05, -11]
 forward = [1, 0, 0]
 length_m = 18
+
+[[anchors]]
+type = "ambulance_bay"
+name = "emergency"
+position = [22.5, 0, -11]
+forward = [0, 0, -1]
 
 [[anchors]]
 type = "parking"

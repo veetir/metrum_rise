@@ -4,7 +4,8 @@
     blender -b --factory-startup -P tools/helipad_models.py -- OUT_FOLDER [STILL.png]
 
 `helipad_deck.glb` is a round deck, its worn asphalt and marking one picture, with its edge lights: it lies on
-the ground or on a roof alike. `helipad_windsock.glb` stands beside it. Blender's +Z is up.
+the ground or on a roof alike. `helipad_windsock.glb` stands beside it. `hospital_deck.glb` is the
+coated metal deck on the roof of Hospital ELÄ. Blender's +Z is up.
 """
 import math
 import os
@@ -22,10 +23,14 @@ LIGHT_R = 8.55
 SIDES = 96
 SHEET_M = 18.4  # The picture of the deck covers this square.
 SHEET_PX = (2048, 512)  # Near and far.
+# The hospital's deck covers the 11 m one of the building, and its housings that one's lights.
+ROOF_R, ROOF_M, ROOF_SHEET_M = 11.03, 0.07, 22.5
+ROOF_RING, ROOF_LIGHTS, ROOF_LIGHT_R = (9.85, 10.25), 12, 10.8
 
 COLOURS = {
     # name: (colour, roughness, metallic, glow)
     "deck": ((0.12, 0.12, 0.115), 0.9, 0.0, 0.0),
+    "roof": ((0.12, 0.13, 0.12), 0.9, 0.0, 0.0),
     "foot": ((0.30, 0.30, 0.29), 0.9, 0.0, 0.0),
     "housing": ((0.75, 0.52, 0.05), 0.6, 0.0, 0.0),
     "lens": ((0.02, 0.85, 0.28), 0.3, 0.0, 1.0),
@@ -36,14 +41,17 @@ COLOURS = {
 }
 
 
-def surface(n):
-    """The whole deck from above, SHEET_M across and `n` pixels a side: worn asphalt with its paving
-    joints, sealed cracks, oil and the scuffs of skids, under paint that has started to flake.
-    Returns its colour and its roughness."""
-    rng = np.random.default_rng(11)
-    line = (np.arange(n) + 0.5) / n * SHEET_M - SHEET_M / 2
+def step(low, high, v):
+    t = np.clip((v - low) / (high - low), 0, 1)
+    return t ** 2 * (3 - 2 * t)
+
+
+def field_of(n, sheet, seed):
+    """The metres of every pixel of a square `sheet` across, and its noise."""
+    rng = np.random.default_rng(seed)
+    line = (np.arange(n) + 0.5) / n * sheet - sheet / 2
     x, y = np.meshgrid(line, line)
-    freq = np.fft.fftfreq(n, SHEET_M / n)
+    freq = np.fft.fftfreq(n, sheet / n)
     radius = np.hypot(freq[:, None], freq[None, :])
 
     def cloud(low, high, power=1.0):
@@ -52,7 +60,14 @@ def surface(n):
         field = np.fft.ifft2(np.fft.fft2(rng.standard_normal((n, n))) * wide).real
         return field / field.std()
 
-    step = lambda low, high, v: np.clip((v - low) / (high - low), 0, 1) ** 2 * (3 - 2 * np.clip((v - low) / (high - low), 0, 1))
+    return x, y, cloud
+
+
+def surface(n):
+    """The whole deck from above, SHEET_M across and `n` pixels a side: worn asphalt with its paving
+    joints, sealed cracks, oil and the scuffs of skids, under paint that has started to flake.
+    Returns its colour and its roughness."""
+    x, y, cloud = field_of(n, SHEET_M, 11)
     pixel = SHEET_M / n
     stones = cloud(max(0.016, 2 * pixel), 0.06, 0.3)
     patches = cloud(0.8, 9.0, 1.4)
@@ -100,6 +115,79 @@ def surface(n):
     return np.clip(colour, 0.0, 1.0), np.clip(rough, 0.0, 1.0)
 
 
+def roof_surface(n):
+    """The hospital's deck: metal planks under a gritty grey-green coat, with a white cross, a red H
+    and the hospital's name. Colour, roughness and metal."""
+    x, y, cloud = field_of(n, ROOF_SHEET_M, 23)
+    pixel = ROOF_SHEET_M / n
+    away = np.hypot(x, y)
+    soft = max(pixel * 0.8, 0.006)
+    inside = lambda far: 1 - step(-soft, soft, far)  # `far`: metres outside a shape.
+    box = lambda cx, cy, w, h: np.maximum(np.abs(x - cx) - w / 2, np.abs(y - cy) - h / 2)
+    grit, patches, blotches = cloud(max(0.022, 2 * pixel), 0.07, 0.2), cloud(1.0, 10.0, 1.4), cloud(0.12, 1.0, 1.0)
+    plank = np.floor(x / 0.5)
+    shade = np.modf(np.abs(np.sin(plank * 12.9898)) * 43758.5)[0] - 0.5
+    value = 1 + 0.13 * grit + 0.05 * patches + 0.04 * blotches + 0.09 * shade
+    colour = value[..., None] * np.array([0.105, 0.125, 0.118])
+    rough = 0.86 + 0.03 * grit
+    # The markings, laid over the coat and worn first where the skids stand.
+    white = np.maximum(inside(np.minimum(box(0, 0, 3.0, 9.0), box(0, 0, 9.0, 3.0))),
+                       inside(np.maximum(ROOF_RING[0] - away, away - ROOF_RING[1])))
+    name = np.full((n, n), 9.0)
+    for cx, cy, w, h in ((-1.62, 0, .24, 1.4), (-1.27, .58, .94, .24), (-1.31, 0, .86, .24), (-1.27, -.58, .94, .24),
+                         (-.36, 0, .24, 1.4), (0, -.58, .96, .24), (1.32, -.26, .86, .22), (1.08, .98, .24, .22), (1.56, .98, .24, .22)):
+        name = np.minimum(name, box(cx, cy - 7.0, w, h))
+    for side in (-1, 1):  # The A's legs.
+        lean = np.abs((x - 1.32) * side - (0.70 - (y + 7.0)) * 0.36 - 0.03) * 0.94 - 0.125
+        name = np.minimum(name, np.maximum(lean, np.abs(y + 7.0) - 0.70))
+    white = np.maximum(white, inside(name))
+    red = inside(np.minimum(np.minimum(box(-0.7, 0, 0.42, 3.0), box(0.7, 0, 0.42, 3.0)), box(0, 0, 1.8, 0.42)))
+    wear = 0.8 * grit + 0.8 * blotches + 0.5 * patches + 0.9 * np.exp(-(away / 2.8) ** 2)
+    left = 1 - 0.75 * step(1.5, 2.5, wear)
+    for mask, paint in ((white, (0.66, 0.655, 0.62)), (red, (0.46, 0.030, 0.026))):
+        share = (mask * left)[..., None]
+        colour = colour * (1 - share) + (np.array(paint) * (1 + 0.05 * grit + 0.04 * blotches)[..., None]) * share
+        rough = rough * (1 - share[..., 0]) + 0.62 * share[..., 0]
+    metal = np.zeros((n, n))
+
+    def lay(mask, tint, much, shine, metallic=0.0):
+        nonlocal colour, rough, metal
+        share = much * mask
+        colour = colour * (1 - share[..., None]) + np.array(tint) * share[..., None]
+        rough = rough * (1 - share) + shine * share
+        metal = metal * (1 - share) + metallic * share
+
+    # Rain leaves dust along the seams and by the gutter; soot under the engines.
+    seam = np.abs((x + 0.25) % 0.5 - 0.25)
+    lay(np.exp(-((0.25 - seam) / 0.05) ** 2) * step(-1.2, 1.6, blotches), (0.075, 0.07, 0.055), 0.45, 0.92)
+    lay(step(8.6, 10.4, away + 0.4 * patches) * step(-0.8, 1.5, blotches), (0.10, 0.095, 0.07), 0.40, 0.93)
+    lay(step(1.2, 3.2, cloud(0.2, 1.8, 1.6) + 1.6 * np.exp(-(np.hypot(x, y - 1.6) / 1.8) ** 2)), (0.035, 0.034, 0.032), 0.55, 0.7)
+    scuff = np.zeros((n, n))
+    for turn, cx, cy, long in ((0.0, 0.05, -0.1, 1.5), (0.11, -0.2, 0.3, 1.3), (1.57, 0.1, 0.1, 1.4), (1.46, -0.3, -0.2, 1.2), (-0.35, 0.3, 0.2, 1.0)):
+        u, v = (x - cx) * math.cos(turn) + (y - cy) * math.sin(turn), -(x - cx) * math.sin(turn) + (y - cy) * math.cos(turn)
+        for side in (-1.02, 1.02):
+            scuff = np.maximum(scuff, np.exp(-((u - side) / 0.04) ** 2) * (1 - step(long * 0.6, long, np.abs(v))))
+    lay(scuff * step(-0.8, 0.8, cloud(0.04, 0.5, 0.6)), (0.03, 0.03, 0.031), 0.7, 0.7)
+    lay(1 - step(0.004, 0.004 + pixel, 0.25 - seam), (0.02, 0.021, 0.02), 0.85, 0.9)
+    across = np.abs((y + 1.9 + 2.0 * (plank % 2)) % 4.0 - 2.0)
+    lay(1 - step(0.004, 0.004 + pixel, across), (0.02, 0.021, 0.02), 0.8, 0.9)
+    # Tie-downs: a steel dish with a bar, on two circles.
+    for ring, count in ((3.4, 8), (6.2, 8)):
+        for k in range(count):
+            a = math.tau * (k + 0.5) / count
+            dx, dy = x - ring * math.cos(a), y - ring * math.sin(a)
+            far = np.hypot(dx, dy)
+            lay(inside(far - 0.085), (0.42, 0.43, 0.43), 1.0, 0.42, 0.9)
+            lay(inside(far - 0.062), (0.03, 0.03, 0.03), 0.9, 0.8)
+            lay(inside(np.maximum(np.abs(dy) - 0.012, far - 0.07)), (0.40, 0.41, 0.41), 1.0, 0.4, 0.9)
+    # The gutter's grate, and bare metal outside it.
+    grate = inside(np.maximum(10.36 - away, away - 10.56))
+    lay(grate, (0.34, 0.35, 0.35), 1.0, 0.5, 0.85)
+    bars = np.abs((np.arctan2(y, x) * 10.46) % 0.05 - 0.025)
+    lay(grate * inside(np.abs(away - 10.46) - 0.08) * step(0.010, 0.014, bars), (0.015, 0.015, 0.015), 0.95, 0.9)
+    return np.clip(colour, 0.0, 1.0), np.clip(rough, 0.0, 1.0), np.clip(metal, 0.0, 1.0)
+
+
 def picture(name, pixels, colour):
     n = len(pixels)
     image = bpy.data.images.new(name, n, n)
@@ -124,7 +212,7 @@ def material(name, maps):
     shader.inputs["Roughness"].default_value = rough
     shader.inputs["Metallic"].default_value = metal
     shader.inputs["Base Color"].default_value = (*colour, 1.0)
-    if name == "deck":
+    if name in ("deck", "roof"):
         top = tree.nodes.new("ShaderNodeTexImage")
         top.image = maps[0]
         tree.links.new(top.outputs["Color"], shader.inputs["Base Color"])
@@ -184,7 +272,8 @@ class Builder:
                 p = mesh.vertices[mesh.loops[loop].vertex_index].co
                 # An edge takes the asphalt just inside it.
                 k = 1.0 if flat else 0.97 - p.z
-                uv.data[loop].uv = (p.x * k / SHEET_M + 0.5, p.y * k / SHEET_M + 0.5)
+                sheet = ROOF_SHEET_M if kind == "roof" else SHEET_M
+                uv.data[loop].uv = (p.x * k / sheet + 0.5, p.y * k / sheet + 0.5)
         node = bpy.data.objects.new(name, mesh)
         bpy.context.scene.collection.objects.link(node)
         bpy.context.view_layer.objects.active = node
@@ -197,29 +286,34 @@ class Builder:
         return node
 
 
-def deck(materials, detail):
+def deck(materials, detail, kind="deck", radius=DECK_R, high=DECK_M, lights=LIGHTS, light_r=LIGHT_R):
     """A flat round slab; its marking is in the picture, so it wears with the asphalt."""
     b = Builder()
     sides = SIDES if detail == 0 else 40
 
-    def ring(r, z=DECK_M):
+    def ring(r, z=high):
         return [(r * math.cos(math.tau * k / sides), r * math.sin(math.tau * k / sides), z) for k in range(sides)]
 
     bevel = 0.03
-    loops = [ring(DECK_R - bevel), ring(DECK_R, DECK_M - bevel), ring(DECK_R, 0.0)]
-    b.face(loops[0], "deck")
-    for low, high in zip(loops, loops[1:]):
+    loops = [ring(radius - bevel), ring(radius, high - bevel), ring(radius, 0.0)]
+    b.face(loops[0], kind)
+    for low, top in zip(loops, loops[1:]):
         for k in range(sides):
-            b.face([low[k], high[k], high[(k + 1) % sides], low[(k + 1) % sides]], "deck")
-    for k in range(LIGHTS):
-        a = math.tau * (k + 0.5) / LIGHTS
-        x, y = LIGHT_R * math.cos(a), LIGHT_R * math.sin(a)
+            b.face([low[k], top[k], top[(k + 1) % sides], low[(k + 1) % sides]], kind)
+    for k in range(lights):
+        # The roof's stand where the building's own did.
+        a = math.tau * (k + (0.5 if kind == "deck" else 0.0)) / lights
+        x, y = light_r * math.cos(a), light_r * math.sin(a)
         if detail == 0:
-            b.post(x, y, DECK_M, DECK_M + 0.05, 0.13, 0.11, "housing", 14)
-            b.post(x, y, DECK_M + 0.05, DECK_M + 0.10, 0.075, 0.055, "lens", 12)
+            b.post(x, y, high, high + 0.05, 0.13, 0.11, "housing", 14)
+            b.post(x, y, high + 0.05, high + 0.10, 0.075, 0.055, "lens", 12)
         else:
-            b.post(x, y, DECK_M, DECK_M + 0.10, 0.11, 0.07, "lens", 5)
-    return b.made("deck", materials)
+            b.post(x, y, high, high + 0.10, 0.11, 0.07, "lens", 5)
+    return b.made(kind, materials)
+
+
+def roof_deck(materials, detail):
+    return deck(materials, detail, "roof", ROOF_R, ROOF_M, ROOF_LIGHTS, ROOF_LIGHT_R)
 
 
 def windsock(materials, detail):
@@ -258,11 +352,14 @@ def main():
     sheets = []
     for n in SHEET_PX:
         colour, rough = surface(n)
-        orm = np.stack([np.ones_like(rough), rough, np.zeros_like(rough)], -1)
-        maps = (picture("deck_%d" % n, colour, True), picture("deck_orm_%d" % n, orm, False))
-        sheets.append({name: material(name, maps) for name in COLOURS})
+        roof_colour, roof_rough, roof_metal = roof_surface(n)
+        maps = {}
+        for name, top, r, m in (("deck", colour, rough, np.zeros_like(rough)), ("roof", roof_colour, roof_rough, roof_metal)):
+            orm = np.stack([np.ones_like(r), r, m], -1)
+            maps[name] = (picture("%s_%d" % (name, n), top, True), picture("%s_orm_%d" % (name, n), orm, False))
+        sheets.append({name: material(name, maps.get(name)) for name in COLOURS})
     materials = sheets[0]
-    for name, build in (("helipad_deck", deck), ("helipad_windsock", windsock)):
+    for name, build in (("helipad_deck", deck), ("helipad_windsock", windsock), ("hospital_deck", roof_deck)):
         for detail in (0, 1):
             materials = sheets[detail]
             node = build(materials, detail)
@@ -274,7 +371,7 @@ def main():
             clear()
     if len(args) > 1:
         materials = sheets[0]
-        deck(materials, 0)
+        (roof_deck if "--roof" in args else deck)(materials, 0)
         windsock(materials, 0).location = (10.5, 10.5, 0)
         scene = bpy.context.scene
         world = bpy.data.worlds.new("w")

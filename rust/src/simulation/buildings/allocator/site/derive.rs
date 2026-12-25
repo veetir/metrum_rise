@@ -555,7 +555,8 @@ fn append_anchor_support_points(anchor: &Anchor, lot: LocalLotSupport, points: &
         | AnchorType::LoadingBay
         | AnchorType::LoadingDoor
         | AnchorType::ServiceDoor
-        | AnchorType::Helipad => {}
+        | AnchorType::Helipad
+        | AnchorType::AmbulanceBay => {}
     }
 }
 

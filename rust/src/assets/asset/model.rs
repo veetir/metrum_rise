@@ -262,6 +262,11 @@ pub enum AnchorType {
     /// "Medical flights"): the deck's middle at its height, `forward` and `length_m` the way
     /// from there to the door people leave it by. Read by the helicopter's jobs only.
     Helipad,
+    /// Where an ambulance stops to unload, inside the lot (`docs/vehicles.md` "Medical flights"):
+    /// the middle of the vehicle on the ground, `forward` the way its nose points. It drives in by
+    /// the driveway behind it and the patient goes in by the service door nearest its rear. Read by
+    /// the ambulance's jobs only.
+    AmbulanceBay,
 }
 
 /// Material for an authored building yard surface.

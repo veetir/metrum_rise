@@ -7,7 +7,7 @@
 //! Every call answers `false` while the simulation thread holds the core, so a frame never waits.
 
 use super::*;
-use crate::assets::{AnchorType, AssetManifest};
+use crate::assets::{Anchor, AnchorType, AssetManifest};
 use crate::simulation::buildings::allocator::{Building, building_local_xz_pos};
 use crate::simulation::economy::agents::{
     MODE_WALK, TRANSIT_IN_BUILDING, TRANSIT_NETWORK, transit_is_visible,
@@ -173,9 +173,10 @@ impl SimulationNode {
     }
 
     /// The hospital nearest `near`, as [`Self::get_delivery_places`] gives a place, with `zone`
-    /// `healthcare` and `pads`; empty in a city without one that can be driven to. The pads are
+    /// `healthcare`, `pads` and `yard`; empty in a city without one that can be driven to. The pads are
     /// where a helicopter can bring someone: its own decks, then those of buildings within
-    /// `PAD_REACH_M`, nearest first, each its middle and the door people leave it by. `O(buildings
+    /// `PAD_REACH_M`, nearest first, each its middle and the door people leave it by. `yard` is the way of
+    /// an ambulance in its yard, as [`ambulance_yard`] gives it, or empty. `O(buildings
     /// log buildings)`, for when the player asks.
     #[func]
     pub fn get_nearest_hospital(&self, near: Vector3) -> Variant {
@@ -203,6 +204,11 @@ impl SimulationNode {
             .find_map(|(_, i)| {
                 let mut place = place_by_road(&core, i, "healthcare")?;
                 place.set("pads", pads_of(&core, i));
+                let hospital = &core.allocator.buildings[i];
+                let entry = core.allocator.registry.get(&hospital.asset_id);
+                let yard = entry.and_then(|entry| ambulance_yard(hospital, &entry.manifest));
+                let yard = yard.as_ref().map_or(&[][..], |yard| &yard[..]);
+                place.set("yard", PackedVector3Array::from(yard));
                 Some(place)
             })
             .unwrap_or_default()
@@ -345,6 +351,34 @@ fn landing_decks<'a>(
             let door = [0, 1, 2].map(|axis| anchor.position[axis] + anchor.forward[axis] * way);
             (world(anchor.position), world(door))
         })
+}
+
+/// The way of an ambulance in `building`'s yard, in the world: the driveway's gate, where it stops,
+/// and the door, first from before it and then on its sill. None without a bay, a driveway and a
+/// service door.
+fn ambulance_yard(building: &Building, manifest: &AssetManifest) -> Option<[Vector3; 4]> {
+    let of = |kind: AnchorType| (manifest.anchors.iter()).filter(move |a| a.anchor_type == kind);
+    let bay = of(AnchorType::AmbulanceBay).next()?;
+    let flat = |at: [f32; 3]| Vector2::new(at[0], at[2]);
+    let (stop, nose) = (flat(bay.position), flat(bay.forward).normalized_or_zero());
+    // Behind it, and most nearly in line.
+    let gate = of(AnchorType::Driveway)
+        .map(|gate| (gate, flat(gate.position) - stop))
+        .filter(|(_, way)| way.dot(nose) < 0.0)
+        .min_by(|a, b| nose.cross(a.1).abs().total_cmp(&nose.cross(b.1).abs()))?
+        .0;
+    let rear = stop - nose * 5.0;
+    let door = of(AnchorType::ServiceDoor).min_by(|a, b| {
+        let far = |door: &Anchor| flat(door.position).distance_to(rear);
+        far(a).total_cmp(&far(b))
+    })?;
+    let front = manifest.building_frontage_forward();
+    let world = |local: [f32; 3]| {
+        let at = building_local_xz_pos(building, local, front);
+        Vector3::new(at.x, building.support_height_m + local[1], at.y)
+    };
+    let before = [0, 1, 2].map(|axis| door.position[axis] + door.forward[axis] * 1.5);
+    Some([gate.position, bay.position, before, door.position].map(world))
 }
 
 fn place_of<'a>(core: &'a SimCore, building: &Building) -> &'a str {
@@ -609,22 +643,33 @@ mod tests {
         let ahead = decks(&hospital);
         assert_eq!(ahead.len(), 1);
         assert!(
-            near(ahead[0].0, Vector3::new(475.0, 39.0, 289.0)),
+            near(ahead[0].0, Vector3::new(475.0, 39.05, 289.0)),
             "{ahead:?}"
         );
         assert!(
-            near(ahead[0].1, Vector3::new(493.0, 39.0, 289.0)),
+            near(ahead[0].1, Vector3::new(493.0, 39.05, 289.0)),
             "{ahead:?}"
         );
         hospital.facing_dir = Vector2::new(0.0, -1.0);
         let back = decks(&hospital);
         assert!(
-            near(back[0].0, Vector3::new(525.0, 39.0, 311.0)),
+            near(back[0].0, Vector3::new(525.0, 39.05, 311.0)),
             "{back:?}"
         );
         assert!(
-            near(back[0].1, Vector3::new(507.0, 39.0, 311.0)),
+            near(back[0].1, Vector3::new(507.0, 39.05, 311.0)),
             "{back:?}"
         );
+        // The ambulance comes in by the gate behind its bay and unloads at the emergency door.
+        let yard = ambulance_yard(&hospital, &manifest).unwrap();
+        let places = [
+            (478.0, 270.0),
+            (477.5, 311.0),
+            (481.5, 304.6),
+            (483.0, 304.6),
+        ];
+        for (at, (x, z)) in yard.into_iter().zip(places) {
+            assert!(near(at, Vector3::new(x, 12.0, z)), "{yard:?}");
+        }
     }
 }
