@@ -13,7 +13,7 @@ const REACH_UP_M := 1.2
 const COLUMN_M := 0.5
 const COLUMN_PER_M := 0.005
 const NEAR_M := Vector2(25.0, 90.0)
-const STRENGTH := 0.8
+const STRENGTH := 0.95
 # The stone over it, and the distance from which it keeps its size on the screen.
 const STONE_M := Vector2(0.22, 0.62)
 const STONE_FROM_M := 22.0
