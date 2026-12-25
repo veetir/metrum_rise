@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## The player on foot (docs/vehicles.md "On foot"): a walker of the city's own models, seen from
+## The player on foot (docs/vehicles.md "On foot"): a person seen from
 ## behind. DriveMode owns the entry, the controls and the vehicles, walker_body.gd the person; this
 ## steers them and holds the camera. A view only, as the driven car: the simulation does not know of
 ## them. The stick walks relative to the camera, and the camera is the player's to turn.
@@ -40,10 +40,10 @@ var _view_y := 0.0
 var _view_room := START_DISTANCE_M
 
 
-func _init(simulation: Node, walkers: Node, solid: WalkerBody.DriveObstacles) -> void:
+func _init(simulation: Node, solid: WalkerBody.DriveObstacles) -> void:
 	simulation_node = simulation
 	obstacles = solid
-	body = WalkerBody.new(simulation, walkers, solid)
+	body = WalkerBody.new(simulation, solid)
 	add_child(body)
 
 

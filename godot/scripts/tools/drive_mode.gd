@@ -1719,7 +1719,7 @@ func _build() -> void:
 		_taxi.agents = input_manager.get("agents_node")
 		add_child(_taxi)
 		_gears.shifted.connect(_sounds.shifted)
-		_foot = OnFoot.new(simulation_node, input_manager.get("agents_node"), _obstacles)
+		_foot = OnFoot.new(simulation_node, _obstacles)
 		_foot.visible = false
 		add_child(_foot)
 		_air = Flying.new(simulation_node, _obstacles)

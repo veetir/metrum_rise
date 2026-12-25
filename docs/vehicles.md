@@ -1621,21 +1621,32 @@ woman and a police officer after the cars, so the player can change to either at
 - **Controls.** The left stick walks as the camera looks (2.6 m/s), the bottom button or Shift jogs
   (5.2 m/s), the right stick or the mouse turns the view, up and down on the pad or the wheel set its
   distance. After 1.2 seconds without a turn by hand the view comes round behind a walker who turns.
-- **The police officer** calls out with the horn's button (`world.police_shout`), an arm up when
-  standing still. Nobody in the city takes notice yet.
+- **The police officer** calls out with the horn's button (`world.police_shout`), an arm up
+  and the mouth opening. Nobody in the city takes notice yet.
 - **Out of the car and in.** The right button or F stops the car and lets the player out by the left
   door, or by another side when that one is blocked. The car stays, solid, with its lamps off; the
   same button within 1.6 m of it gets in. Jobs wait meanwhile.
-- **Legs.** The model and walk are the city's walkers' (`pedestrian_walk.gdshader`). A stride covers
-  the ground its legs do (`stride_m`), so no foot slides; a slow walk has shorter strides, and
-  standing brings the legs together. From 3.0 to 4.2 m/s a run takes over: 3.1 m a cycle, 1.7 cycles
-  a second at full pace. Only the player's walker has it (`<who>_vat_run.exr`, `INSTANCE_CUSTOM.w`
-  over 1). `tools/walker_run.py` makes it from the walk alone: it finds the skeleton in the baked
-  walk again and poses a run on it.
+- **Legs.** A stride covers the ground its legs do (`stride_m`), so no foot slides; a slow walk has
+  shorter strides, and standing brings the legs together. From 3.0 to 4.2 m/s a run takes over:
+  3.1 m a cycle for a man and 2.9 m for a woman.
 - **Ground** (`drive_ground.gd`, shared with the car). They step up what the ground does within a
   step, slide along walls and rock, fall off an edge, wade to 0.75 m and swim back if they fall in.
 - **Solid things** are the car's (`drive_obstacles.gd`): buildings, fences, hedges, rocks, trunks,
   lamp posts and cars. The view shortens in front of a building or a tunnel's rock.
+
+### People from near
+
+The player on foot and the medics are `godot/scripts/tools/walker_figure.gd`, one skinned mesh each
+(`godot/assets/models/people/`, 11,000 to 13,500 triangles, one draw). The city's own walkers keep
+their models (`agents.gd`).
+
+- **Colours.** A vertex says which piece it belongs to (`PIECES`: skin, top, trousers, hair and so
+  on); `FIGURES` gives each figure its colours, so a new outfit colour needs no new model.
+- **Clips.** `stand`, `walk` and `run`, which begin as the left foot lands, `wave`, and the arms that
+  `push` and `pull` the stretcher. `pose` mixes them by pace on the script's own clock and bends the
+  back. The strides in `FIGURES` are those the clips were made with.
+- **Source.** `tools/people/` builds them in Blender, with nothing taken from elsewhere:
+  `blender -b --factory-startup -P tools/people/export.py -- godot/assets/models/people`.
 
 ### Flying
 
