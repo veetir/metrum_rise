@@ -52,8 +52,9 @@ const OLD_APPLE_PRESET: i64 = 27;
 // position's own; hedge models from variant 26; it was `0x0eece4e301a8d329`), and by the one hedge
 // (`VEG-50`: a module names one of three models and says which of its ends are free; it was
 // `0x231c4bc71f4423b3`), and by the canopy height table that follows the rebuilt tree models (it
-// was `0xf9571fc952f999fa`).
-const TOWN_WITHOUT_GARDENS: u64 = 0xd263_13b3_6a92_2bad;
+// was `0xf9571fc952f999fa`), and by the small trees' shorter near reach (`VEG-62`; it was
+// `0xd26313b36a922bad`).
+const TOWN_WITHOUT_GARDENS: u64 = 0x9f1a_400a_2cea_4f7c;
 
 // The game's catalogue for the garden members as `vegetation.gd` packs it: a unit box per canopy
 // variant and no impostor layer (the forest's own lanes are the product goldens' business), then
