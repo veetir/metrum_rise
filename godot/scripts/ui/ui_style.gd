@@ -437,17 +437,11 @@ static func thousands(value: int) -> String:
 static func window_body_style() -> StyleBoxFlat:
 	return panel_style(BG_DARK, CORNER_WINDOW)
 
-static func submenu_style() -> StyleBoxFlat:
-	return panel_style(BG_SUBMENU, CORNER_SUB)
-
 static func hud_shell_style() -> StyleBoxFlat:
 	return panel_style(BG_HUD_SHELL, HUD_SHELL_CORNER, BORDER_ACCENT, 0)
 
 static func hud_group_style() -> StyleBoxFlat:
 	return panel_style(BG_HUD_GROUP, HUD_SHELL_CORNER, BORDER_ACCENT, 0)
-
-static func hud_clear_style() -> StyleBoxFlat:
-	return panel_style(Color(0.0, 0.0, 0.0, 0.0), HUD_SHELL_CORNER, BORDER_ACCENT, 0)
 
 ## A menu entry drawn as plain uppercase text (main menu, pause menu, Options tabs and
 ## footer): dim at rest, white under the mouse, with an accent bar at the left edge when `bar`.

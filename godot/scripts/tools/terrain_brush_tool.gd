@@ -165,19 +165,6 @@ func select_mode(next: int) -> void:
 	_settings_left = SETTINGS_SHOWN_S
 	mode_changed.emit()
 
-## Whether Escape has a level to back out of before it closes the tool.
-func can_step_back() -> bool:
-	return mode > Mode.LOWER
-
-# Escape outside Raise/Lower backs out one level: placed ramp anchors first, then the mode
-# itself, returning to the plain Raise brush.
-func step_back() -> void:
-	end_stroke()
-	if mode == Mode.RAMP and _anchor_count > 0:
-		reset_ramp()
-	else:
-		select_mode(Mode.RAISE)
-
 func reset_ramp() -> void:
 	_anchor_count = 0
 	RenderingServer.global_shader_parameter_set(RAMP_COUNT, 0)

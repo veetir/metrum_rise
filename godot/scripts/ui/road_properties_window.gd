@@ -31,7 +31,7 @@ extends Node
 
 const UIStyle = preload("res://scripts/ui/ui_style.gd")
 const HudIcons = preload("res://scripts/ui/hud_icons.gd")
-const RoadTypeMenu = preload("res://scripts/ui/road_type_menu.gd")
+const RoadTypeText = preload("res://scripts/ui/road_type_text.gd")
 const RoadReasonText = preload("res://scripts/ui/road_reason_text.gd")
 const Card = preload("res://scripts/ui/inspector_card.gd")
 const RoadWidthStepper = preload("res://scripts/ui/road_width_stepper.gd")
@@ -458,13 +458,13 @@ func _refresh_type() -> void:
 	for type: Dictionary in library.get("types", []):
 		if not bool(type.get("usable", false)):
 			continue
-		_type_picker.add_item(RoadTypeMenu.picker_text(type))
+		_type_picker.add_item(RoadTypeText.picker_text(type))
 		_type_picker.set_item_metadata(_type_picker.item_count - 1, type)
 		var index := _type_picker.item_count - 1
 		if String(type.get("id", "")) == current:
 			_type_picker.select(index)
 			continue
-		var tile := HudIcons.road_tile(type, RoadTypeMenu.tooltip(type))
+		var tile := HudIcons.road_tile(type, RoadTypeText.tooltip(type))
 		tile.pressed.connect(func():
 			_type_picker.select(index)
 			_type_picker.item_selected.emit(index))
@@ -478,7 +478,7 @@ func _refresh_type() -> void:
 	_name_label.text = String(current_type.get("name", SPLIT_PATH if split else CUSTOM_LAYOUT))
 	HudIcons.set_road(_current_tile, current_type)
 	# The speed is the sign row's.
-	_layout_label.text = RoadTypeMenu.describe(first, false, false)
+	_layout_label.text = RoadTypeText.describe(first, false, false)
 	_change_button.set_pressed_no_signal(false)
 	_show_change(false)
 	_verdict_label.text = ""
@@ -515,7 +515,7 @@ func _refresh_widths() -> void:
 	if not bool(section.get("editable", false)):
 		return
 	var sides := int(section.get("sidewalks", 0))
-	var widths := RoadTypeMenu.sidewalk_width_pair(section)
+	var widths := RoadTypeText.sidewalk_width_pair(section)
 	_sidewalk_row.show()
 	for side in range(2):
 		_sidewalk_steppers[side].set_width_no_signal(widths[side] if (sides & (1 << side)) != 0 else 0.0)
@@ -599,10 +599,10 @@ func _picked_type() -> Dictionary:
 	return _type_picker.get_item_metadata(index) if index >= 0 else {}
 
 # The in-place arguments for `type`: lanes, median, kerbside parking, then speed, sidewalks, zoning
-# and street lights (`RoadTypeMenu.tool_attributes`: a walkway sends the built-ins').
+# and street lights (`RoadTypeText.tool_attributes`: a walkway sends the built-ins').
 func _type_arguments(type: Dictionary) -> Array:
 	return [int(type.get("fwd_lanes", 0)), int(type.get("bkw_lanes", 0)), int(type.get("median_style", 0)),
-		float(type.get("median_width", 0.0)), int(type.get("parking", 0))] + RoadTypeMenu.tool_attributes(type, _speeds)
+		float(type.get("median_width", 0.0)), int(type.get("parking", 0))] + RoadTypeText.tool_attributes(type, _speeds)
 
 func _mark_type_tiles() -> void:
 	for index in _type_tiles:
@@ -625,7 +625,7 @@ func show_verdict(verdict: Dictionary) -> void:
 	var cost := roundi(float(verdict.get("cost_delta", 0.0))) if ready else 0
 	_apply_button.text = "Apply (+%s)" % UIStyle.thousands(cost) if cost > 0 else "Apply"
 	_verdict_label.add_theme_color_override("font_color", VERDICT_READY if ready else VERDICT_REFUSED)
-	_verdict_label.text = RoadTypeMenu.describe(_picked_type(), false) if ready \
+	_verdict_label.text = RoadTypeText.describe(_picked_type(), false) if ready \
 		else RoadReasonText.text(verdict, "This road cannot change its type")
 
 ## The confirmation Apply asks for, or "" when the change demolishes nothing.

@@ -3838,8 +3838,8 @@ step the radius geometrically, because no fixed step serves both a one-tree curs
 clear-cut, and stepping down clamps on the minimum so the point dispatch stays reachable. The
 camera must not zoom on that combination, so `_handle_zoom_wheel` refuses a ctrl-held wheel.
 Shift and the wheel cycle the tool-owned ordered brush options, wrapping in both directions; the
-Terrain palette (`terrain_panel.gd`) opens the option's category and marks its picture tile. Each
-option maps a display label, a menu category and a tooltip line for a mix to a native preset
+Terrain menu (`build_menu/terrain_page.gd`) follows and shows the option on its strip. Each
+option maps a display label and a menu list to a native preset
 ordinal; adding an option requires only extending that list (its picture comes from Rust's
 `get_vegetation_preset_sample` for the preset). Ctrl takes priority when both modifiers are held,
 and Shift also suppresses camera zoom. `E` toggles planting/erasing while the

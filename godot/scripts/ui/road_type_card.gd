@@ -49,7 +49,7 @@ class Sign extends Control:
 		SpeedSignPicker.paint_sign(self, font, size * 0.5, size.y * 0.46, kmh)
 
 ## The card's content for `type`, with `cost` Rust's build cost per metre and upkeep per metre
-## and day as shown ("15", "0.10"; `RoadTypeMenu.cost_values`).
+## and day as shown ("15", "0.10"; `RoadTypeText.cost_values`).
 static func build(type: Dictionary, cost: PackedStringArray) -> Control:
 	var column := VBoxContainer.new()
 	column.mouse_filter = Control.MOUSE_FILTER_IGNORE

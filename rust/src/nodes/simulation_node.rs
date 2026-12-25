@@ -48,7 +48,7 @@
 //! | | `get_biome_map_revision` | `terrain.gd`, `terrain_biome_debug.gd` |
 //! | | `get_biome_edit_generation`, `get_biome_patch_generation` | `terrain.gd`, `terrain_biome_debug.gd` (live painting) |
 //! | | `paint_biome`, `end_biome_stroke`, `get_biome_brush_max_radius` | `biome_brush_tool.gd` |
-//! | | `get_biome_debug_colors` | `biome_brush_tool.gd`, `terrain_panel.gd` |
+//! | | `get_biome_debug_colors` | `biome_brush_tool.gd` |
 //! | **Environment** | `get_pollution_image_data` | `overlay_manager.gd` |
 //! | | `get_noise_image_data` | `overlay_manager.gd` |
 //! | | `get_desirability_image_data` | `overlay_manager.gd` |
@@ -97,7 +97,7 @@
 //! | | `place_service_building` | `service_building_tool.gd` |
 //! | **Zoning** | `get_zone_profiles` | `zoning_tool.gd`, `asset_editor.gd` |
 //! | **Parcel paint** | `paint_begin`, `paint_move`, `paint_commit`, `paint_cancel` | `paint_tool.gd` |
-//! | | `paint_values` | `paint_controls.gd` |
+//! | | `paint_values` | `build_menu/zoning_page.gd` |
 //! | **Agents** | `advance_agent_frame` | `agents.gd` (installs the frame a background job prepared, starts the next; `RENDER-47`) |
 //! | | `get_agent_draw_distances` | `agents.gd` (the fade bands of the agents' shaders) |
 //! | | `get_car_render_data` | `agents.gd` |

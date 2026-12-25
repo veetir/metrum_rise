@@ -20,6 +20,9 @@ merge form, level with `dev` ([timing](ui.md#landing-timing-of-the-icon-ui-merge
 pocket type's hover and commit, and the HUD's 0.02-0.03 ms a frame; the select tool's hover is not measured. The user
 played the merged branch on 2026-11-19 and accepted the UI's look ([HUD](ui.md#2-bottom-toolbar)); the
 [pockets](roads.md#turn-pockets-road-95) and the speed signs still await the user's play test.
+
+The bottom menu is rebuilt (`UI-21`): named tiles with pictures and prices in one panel for roads, zoning, buildings
+and terrain, and a strip in its place while the player builds ([bottom toolbar](ui.md#2-bottom-toolbar)).
 The five main menu buttons play [`ui.move`](sound.md) when the pointer enters each row.
 [Vehicle audio](sound.md#traffic) uses a separate engine loop for truck models when available.
 A successful service or industry placement plays [`world.building_place`](sound.md) at the site.

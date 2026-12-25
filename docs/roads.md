@@ -12294,13 +12294,10 @@ controls (Tool mode, Snapping and Structure stay), and the lane and median keys 
   of the session's type (tests). `MainUI.refresh_road_types()` lists the library again and
   re-picks the tool's type (`road_tool_reload_road_type`), so an edited type draws its new
   layout from the next stroke on.
-- **Roads menu** (`ui/road_type_menu.gd`): the five built-ins as buttons, then one fixed-width
-  "Custom roads" drop-down listing every usable custom type, a separator and "Road builder...".
-  The tool's current type is marked: its built-in button
-  pressed, or the drop-down showing the custom type's name (trimmed with an ellipsis) in the
-  pressed style with the item checked. However many types the library holds, the row fits a
-  1280 x 720 screen (RB2; RB1b's row of up to ten type buttons ran off it with two custom
-  types).
+- **Roads menu** (`ui/build_menu/roads_page.gd`): every usable type as a tile, the built-ins
+  first, and the player's own again in a list of their own, which also opens the road builder
+  ([`ui.md`](ui.md)). The tool's current type is marked. The panel scrolls, so it fits a
+  1280 x 720 screen however many types the library holds.
 - **Road Properties**: a road-type picker (below); it relists the types after a library edit.
 
 #### Road-type attributes and costs (ROAD-101, rounds RB3a-RB3c)

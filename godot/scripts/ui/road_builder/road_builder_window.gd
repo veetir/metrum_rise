@@ -34,16 +34,13 @@ extends Node
 ## The library changed (created, saved or deleted); `created_id` is the new type's id after a
 ## create, else empty. The host refreshes the Roads row and the road tool.
 signal road_types_changed(created_id: String)
-## Digit `digit` (1-9) was pressed while the builder had focus but no text field did: the host's
-## Roads palette numbers apply, so 6 closes the builder again.
-signal number_key(digit: int)
 
 const PocketControls = preload("res://scripts/ui/road_builder/pocket_controls.gd")
 const SpeedSignPicker = preload("res://scripts/ui/speed_sign_picker.gd")
 const UIStyle = preload("res://scripts/ui/ui_style.gd")
 const WindowResizeHandles = preload("res://scripts/ui/window_resize_handles.gd")
 const RoadReasonText = preload("res://scripts/ui/road_reason_text.gd")
-const RoadTypeMenu = preload("res://scripts/ui/road_type_menu.gd")
+const RoadTypeText = preload("res://scripts/ui/road_type_text.gd")
 const RoadPartGlyph = preload("res://scripts/ui/road_builder/road_part_glyph.gd")
 const RoadPartTile = preload("res://scripts/ui/road_builder/road_part_tile.gd")
 const RoadBuilderStrip = preload("res://scripts/ui/road_builder/road_builder_strip.gd")
@@ -399,8 +396,9 @@ func _build_bottom_row() -> Control:
 	row.add_child(create_button)
 	return row
 
-## Opens the builder on a new layout (or brings it forward when it is open).
-func open() -> void:
+## Opens the builder on a new layout (or brings it forward when it is open), starting from the
+## parts of `layout` when given.
+func open(layout: Array = NEW_LAYOUT) -> void:
 	if window.visible:
 		window.grab_focus()
 		return
@@ -414,7 +412,7 @@ func open() -> void:
 	for tile in tiles:
 		if String(tile.part.get("kind", "")) == "median":
 			tile.part["width_m"] = float(_median_styles[int(tile.part.style)].default_m)
-	_start(NEW_LAYOUT, "", "")
+	_start(layout, "", "")
 	if not window.has_meta("opened_once"):
 		UIStyle.popup_persistent_window(window, true)
 		window.set_meta("opened_once", true)
@@ -655,7 +653,7 @@ func _layout_changed() -> void:
 
 # Rust's build cost per metre and upkeep per metre and day, the money sign before each.
 func _cost_bbcode() -> String:
-	var values := RoadTypeMenu.cost_values(check)
+	var values := RoadTypeText.cost_values(check)
 	var money := "[img=%dx%d]res://assets/ui/icons/money.svg[/img]" % [MONEY_PX, MONEY_PX]
 	return "[center]%s %s / m%s%s %s / m / day[/center]" % [money, values[0], COST_GAP, money, values[1]]
 
@@ -682,7 +680,7 @@ func _update_actions() -> void:
 		_status(RoadReasonText.text({"invalid_reason": name_reason}), STATUS_NAME)
 	else:
 		_status("", UIStyle.TEXT_DIM)
-	name_edit.tooltip_text = RoadTypeMenu.describe(check) if valid else ""
+	name_edit.tooltip_text = RoadTypeText.describe(check) if valid else ""
 
 
 # The warning for the side or sides that take no buildings (`ROAD-109`), or "".
@@ -789,10 +787,6 @@ func _on_window_input(event: InputEvent) -> void:
 		return
 	if key.keycode == KEY_ESCAPE:
 		close()
-	elif key.keycode >= KEY_1 and key.keycode <= KEY_9 and not _typing() \
-			and not (key.ctrl_pressed or key.alt_pressed or key.meta_pressed or key.shift_pressed):
-		window.set_input_as_handled()
-		number_key.emit(key.keycode - KEY_0)
 	elif (key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER) and window.gui_get_focus_owner() != name_edit:
 		create()
 	elif (key.keycode == KEY_BACKSPACE or key.keycode == KEY_DELETE) and _popup_index >= 0 and not _typing():

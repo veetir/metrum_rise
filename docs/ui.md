@@ -394,24 +394,32 @@ collision calculation lifts the bottom toolbar.
 
 The toolbar is the primary tool-selection surface. It is always visible during gameplay.
 
-The category row's tiles are 50 px (`HudIcons.dock_button`), their icons filling 74 % of the
-face: painted full-colour pictures for Roads, Zoning, Services (a wrench), Industry (a mine
-cart) and Terrain (`assets/ui/icons/dock/`, never tinted, so selection shows in the tile fill
-and underline only), and Bulldoze as the line bulldozer in the alert red the road builder's
-remove button uses. The `u01` demo slice uses hand-authored white SVG tool icons elsewhere, one
-`UIStyle.HUD_ACCENT`, 72 px road tiles and names on hover. `hud_icons.gd` owns the icon/tile factories and 0.12 s
-ease-out hover/press feedback; `hud_tooltip.gd` shows wrapped name/detail/cost cards after
-150 ms. `hud_road_thumbnail.gd` paints Rust's `parts` and `part_widths_m` through the existing
-road-part glyphs. Built-ins occupy a five-column grid; a `+` tile opens the builder and the
-fixed-width custom menu tile previews the selected custom layout. Round `u02` extends the same
-helpers to zoning family/profile tiles, segmented workflow/shape choices and the parcel gear,
-plus service class and asset tiles (`zoning_panel.gd`, `asset_panel.gd`). Unknown pack classes
-use a generic building glyph. Tooltips show available asset metadata; the asset bridge does
-not currently expose cost/upkeep. `road_options_view.gd` owns the road toggle layout. InputManager emits
-tool transitions for persistent marks; no new per-frame callback is added. Accessibility
-refreshes the fonts and icon ink size; tile footprints remain bounded at 1280×720.
-Godot parse-only checks passed for the changed scripts and affected tests; runtime regressions
-and in-game visual review remain pending. Zoning control sync uses signals instead of polling.
+It is the bottom menu, `scripts/ui/build_menu/` (`UI-21`):
+
+- `build_menu.gd` is the controller. It follows the tools (`InputManager.tool_changed` and each
+  tool's own signals), so a key, the wheel and a click end in the same place, and it draws once
+  after everything a tool change does.
+- `build_bar.gd` is the bar: Roads, Zoning, Buildings and Terrain, then Bulldoze.
+- `build_panel.gd` is the open category: its lists at the left, the open list's tiles beside them.
+- `build_strip.gd` takes the panel's place while something is picked, so the city stays in view:
+  the picked item, its options, "Show all" and a cross.
+- `build_page.gd` is a category's base; `roads_page.gd`, `zoning_page.gd`, `buildings_page.gd` and
+  `terrain_page.gd` list the items and pick them. `road_options.gd` is the strip's road options.
+- `build_look.gd` has the colours (light by day, dark when the sun is under 2 degrees), the sizes
+  at the player's UI scale and the drawing helpers; the buttons and tiles draw themselves.
+
+A category opens on its panel with nothing picked. Picking leaves the strip; "Show all" or the
+category again brings the panel back with the pick still in hand; the category once more, or the
+cross, closes the menu and puts the tool away. Esc and a right click put the pick down and bring
+the panel back; Esc again closes it. R and Y start on the last road type or terrain tool at once.
+Digits 1 to 9 pick the open list's tiles; with the menu closed, 1 and 2 open Zoning on Street and
+Block. The menu steps aside while the road builder is open. A price the city cannot pay is red.
+
+Nothing in the menu needs art or text for one asset: a building's tile is its pack's thumbnail,
+name, price and lot, a class no list names gets its id as its title and a plain icon, and an asset
+without a thumbnail shows its manifest `icon` or its class's. The menu's icons are
+`assets/ui/icons/menu/`. `hud_icons.gd` still makes the icon buttons of the windows and the
+status bar, and `hud_tooltip.gd` every hover card.
 
 Road guiding lines and the G shortcut are removed. The road-options icon toggle controls
 zoning-grid snapping; road-connection snapping remains available. Distance and angle
@@ -420,14 +428,13 @@ measurements appear only during a placement. See [road interaction](roads.md).
 
 | Button  | Activates |
 |---------|-----------|
-| Roads   | Road sub-menu: the usable road types from Rust (`ROAD-101`, `scripts/ui/road_type_menu.gd`: built-ins Walkway, 2-Lane Road, 4-Lane Road, One-Way 1L, One-Way 2L, then one "Custom roads" drop-down listing the player's custom types, a separator and "Road builder..." (opens the Road Builder window); the active type marked; a tile's hover card (`scripts/ui/road_type_card.gd`) gives the name beside its speed limit sign, symbol chips for the lanes (arrows), width, median swatch, parking sign, turn pockets (arrows and length, accented) and only the unusual sidewalk, street light and zoning cases, then Rust's cost with the money sign; key 7 cycling the custom types flashes the card of the type it lands on; a type with turn pockets shows a turn-arrow badge at its tile's top right; the drop-down items keep a text tooltip with the layout, speed, sidewalk side, street lights, zoning, pockets and Rust's cost), then the Roundabout tile (key O, `ROAD-62`) and Edit roads (`SelectTool`, V: click a built road for Road Properties, a junction for the Junction window; a building opens the Building Inspector); with a left-side icon options panel (`scripts/ui/road_options_view.gd`): Tool mode (Straight / Curve, the simple curve's three clicks / S-curve, four clicks / Freeform, clicked nodes then an edit phase: drag nodes and handles, Ctrl breaks a joint, Enter or a click elsewhere builds, `ROAD-112` round N; then Continuous: each road starts in the direction the last one ended, round CT), Snapping (roads, guide lines, zoning grid), Structure (Straight grade, T: bridges and tunnels where the grade leaves the ground), Steps (angle lock and length step, Shift draws free) and, while the roundabout tool is on, Diameter (a slider in 1 m steps over the range Rust gives for the site, with the size and lanes read-only, "36 m, 1 lane"; the two keys right of P, `[` `]` on a US layout and Å ¨ on a Nordic one, step 2 m, held at the ends). O opens the Roads menu when it is closed. The tool's outline is blue when it would build, red with the reason when not; see [`roads.md`](roads.md#roundabouts-road-62) |
-| Zoning  | Zoning sub-menu in one row: the cell/parcel tool options on the left, then Residential / Commercial / Industrial family tiles; a family's profiles (low, medium and high density each with its own silhouette) open to their right after clicking the family, which also selects its first profile |
-| Services | Service-building asset palette for explicit civic / utility placement (class tiles, then the open class's asset tiles, each with the asset's manifest `icon` or else the class icon; see [`asset_editor.md`](asset_editor.md#v1-common-assettoml-fields)); beside a road side without a sidewalk the preview turns red and the click is refused with "buildings need a sidewalk on their side of the road" (`ROAD-109`), as in Industry |
-| Industry | Explicit resource-extractor asset palette; selecting an extractor temporarily shows the Deposits overlay through building placement and extraction-polygon drawing; placing a mine switches to extraction-polygon drawing with a pale-blue cursor sphere under the mouse and a live filled preview of the current polygon; the first vertex must start within 10 m of the building footprint and becomes a stronger light-blue close marker, edges may not cross, closing only happens by clicking that first vertex again, the committed polygon is still validated against the building link distance, and committed coal pits render as a terrain-shader coal-texture mask |
-| Terrain | `scripts/ui/terrain_panel.gd`, laid out like Services: one row of category tiles, Raise and lower (the sculpt tool), Trees, Shrubs, Flowers, Hedges and Rocks, then Remove (E, in red, an uprooted sapling so it does not read as the bulldozer), and beside them the open category's planting options as picture tiles. Each picture is a file, `assets/ui/vegetation/<name>.png`, baked offline by `tests/bake_vegetation_pictures.gd` (run headful: `godot --path godot --script res://tests/bake_vegetation_pictures.gd`) from Rust's `get_vegetation_preset_sample` (one plant, a stand of seven for a mix, or a four-module hedge row) drawn with the game's meshes in a private world with fixed light, so weather and wind never show in it; re-bake when a preset or a plant mesh changes, and `vegetation_edit_test` fails on a missing file. A category tile shows one of its options' pictures. Names, and what a mix plants, are in the tooltips. Opening a category plants its first option (or the current one if it is in it); Shift + wheel steps through every option and opens the category it lands in. See [`terrain.md`](terrain.md) |
+| Roads   | The usable road types from Rust (`ROAD-101`), all together or the player's own with "New road type" and "New walking and cycling path" (both open the road builder, the second on a 3.5 m path with cycling on), and "Junctions and edits": Roundabout (O, `ROAD-62`), Zebra crossing and Edit roads (`SelectTool`, V: click a built road for Road Properties, a junction for the Junction window; a building opens the Building Inspector). A type's tile has its cross-section, width and price; its hover card (`road_type_card.gd`) gives the speed limit sign, symbol chips for the lanes, median, parking and turn pockets, the unusual sidewalk, street light and zoning cases, and Rust's cost. The strip has the drawing options: Straight, Curve (three clicks), S-curve (four) or Freeform (clicked nodes, then an edit phase, `ROAD-112` round N), Continuous, Bridges and tunnels (T), Snap to roads, Guide lines, the angle step and the length step (Shift draws free); for a roundabout its diameter over the range Rust gives for the site (the two keys right of P step 2 m). The tool's outline is blue when it would build, red with the reason when not; see [`roads.md`](roads.md#roundabouts-road-62) |
+| Zoning  | Street or Block, the seven land uses by group, Keep empty and Erase. The parcels show while the category is open; nothing is zoned until a land use is picked. The strip has Street and Block again and Rust's line on what is under the pointer. A land use no enabled pack has a building for is grey, and the strip says so once picked |
+| Buildings | Every service building, farm and mine of the enabled packs, all together and by class (only classes with buildings). Beside a road side without a sidewalk the preview turns red and the click is refused with "buildings need a sidewalk on their side of the road" (`ROAD-109`). A mine temporarily shows the Deposits overlay through building placement and extraction-polygon drawing; placing it switches to that drawing with a pale-blue cursor sphere under the mouse and a live filled preview of the current polygon; the first vertex must start within 10 m of the building footprint and becomes a stronger light-blue close marker, edges may not cross, closing only happens by clicking that first vertex again, the committed polygon is still validated against the building link distance, and committed coal pits render as a terrain-shader coal-texture mask |
+| Terrain | Ground (Raise, Lower, Flatten, Smooth and Ramp, bedrock, land types), Trees, Shrubs, Flowers, Hedges, Rocks and dead wood, and Remove plants (E). A plant's picture is a file, `assets/ui/vegetation/<name>.png`, baked offline by `tests/bake_vegetation_pictures.gd` (run headful: `godot --path godot --script res://tests/bake_vegetation_pictures.gd`) from Rust's `get_vegetation_preset_sample` (one plant, a stand of seven for a mix, or a four-module hedge row) drawn with the game's meshes in a private world with fixed light, so weather and wind never show in it; re-bake when a preset or a plant mesh changes, and `vegetation_edit_test` fails on a missing file. Shift + wheel steps through every plant, and the strip follows. See [`terrain.md`](terrain.md) |
 
-Bulldoze sits after a separator at the right end of the category row. Its icon button
-activates `BulldozeTool`. Hover asks Rust for exactly one target, prioritizing building
+Bulldoze sits after a separator at the right end of the bar and activates `BulldozeTool`; again
+puts it away. Hover asks Rust for exactly one target, prioritizing building
 footprints before road edges; left click deletes one target; right click or Esc exits the tool.
 A ring is one target (`ROAD-62`): the hover shows the whole ring and names it beside the pointer,
 "Roundabout, 4 arms".

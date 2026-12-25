@@ -61,6 +61,7 @@ var agent_inspector: Node3D
 ## The parcel paint tool and its drawing (round X0); made in _ready beside the other tools.
 var paint_tool: Node3D
 var parcel_outlines: Node3D
+var _parcels_shown := false
 ## The line shown when an undo or a redo is refused (round X1).
 var undo_notice: CanvasLayer
 ## Drive mode: a car the player drives from behind (docs/vehicles.md "Drive mode").
@@ -504,7 +505,7 @@ func _unhandled_input(event):
 					if undo_notice: undo_notice.watch()
 					get_viewport().set_input_as_handled()
 				else:
-					if main_ui: main_ui._on_zoning_main_pressed()
+					if main_ui: main_ui.build_menu.press("zoning")
 			KEY_S:
 				if event.ctrl_pressed:
 					_handle_save_game()
@@ -608,12 +609,8 @@ func _handle_escape():
 		building_inspector.close_window()
 		get_viewport().set_input_as_handled()
 		return
-	if current_tool == Tool.SCULPT and terrain_brush.can_step_back():
-		# Escape backs out of Flatten, Smooth or Ramp to Raise before it closes the brush.
-		terrain_brush.step_back()
-		get_viewport().set_input_as_handled()
-	elif current_tool != Tool.NONE:
-		_cancel_active_tool()
+	if current_tool != Tool.NONE:
+		_put_down_tool()
 	elif agent_inspector and agent_inspector.end_inspection():
 		get_viewport().set_input_as_handled()
 	elif junction_debug_overlay and junction_debug_overlay.unfocus():
@@ -652,6 +649,13 @@ func _toggle_tool(tool_type: Tool):
 		current_tool = tool_type
 		_activate_tool_logic(current_tool, true)
 		print("Tool Switched to: ", Tool.keys()[current_tool])
+
+# Esc or a right click: the tool is put down and the menu shows what else its category has.
+func _put_down_tool() -> void:
+	if main_ui and main_ui.get("build_menu") != null:
+		main_ui.build_menu.put_down()
+	else:
+		_cancel_active_tool()
 
 func _cancel_active_tool():
 	if current_tool != Tool.NONE:
@@ -750,7 +754,12 @@ func is_land_paint() -> bool:
 # The paint tool with its drawing on or off (the cells' overlay fades out while it runs).
 func _show_land_paint(enabled: bool) -> void:
 	paint_tool.active = enabled
-	parcel_outlines.shown = enabled
+	parcel_outlines.shown = enabled or _parcels_shown
+
+## Draws the parcels with no zoning tool in hand, while the menu's Zoning is open.
+func show_parcels(shown: bool) -> void:
+	_parcels_shown = shown
+	parcel_outlines.shown = shown or is_land_paint()
 
 func _handle_undo():
 	# The paint tool cancels its pending gesture before the shared Rust undo is queued.
@@ -933,8 +942,8 @@ func _handle_zoning_selection(keycode):
 	if main_ui == null:
 		return
 	match keycode:
-		KEY_1: main_ui.choose_zoning_control(PaintToolScript.DragControl.STREET)
-		KEY_2: main_ui.choose_zoning_control(PaintToolScript.DragControl.BLOCK)
+		KEY_1: main_ui.build_menu.zoning.pick("control:%d" % PaintToolScript.DragControl.STREET)
+		KEY_2: main_ui.build_menu.zoning.pick("control:%d" % PaintToolScript.DragControl.BLOCK)
 
 func select_service_asset(asset_id: String) -> void:
 	if current_tool != Tool.SERVICES:
@@ -992,7 +1001,7 @@ func _handle_right_click():
 	if (current_tool == Tool.ROAD or current_tool == Tool.WALKWAY) and road_tool.is_drawing():
 		road_tool.cancel_road()
 	elif current_tool != Tool.SCULPT:
-		_cancel_active_tool()
+		_put_down_tool()
 
 func _handle_confirm() -> void:
 	if (current_tool == Tool.ROAD or current_tool == Tool.WALKWAY) and road_tool and road_tool.is_drawing():

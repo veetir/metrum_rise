@@ -36,7 +36,7 @@
 ## waits for a busy core: the hover then keeps the last road and asks again the next frame.
 extends Node3D
 
-const RoadTypeMenu := preload("res://scripts/ui/road_type_menu.gd")
+const RoadTypeText := preload("res://scripts/ui/road_type_text.gd")
 const HighlightMesh := preload("res://scripts/renderers/highlight_mesh.gd")
 const RoadHighlightShader := preload("res://assets/materials/road_highlight.gdshader")
 # The highlight runs this far past each kerb, in metres, so the outline frames the road.
@@ -570,7 +570,7 @@ func set_selected_edge_parking_side(side_bit: int, enabled: bool) -> Dictionary:
 		var args := [idx, int(section.get("fwd_lanes", 0)), int(section.get("bkw_lanes", 0)),
 			int(section.get("median_style", 0)), float(section.get("median_width", 0.0)), wanted,
 			int(section.get("speed_kmh", 50)), int(section.get("sidewalks", 3)), bool(section.get("zoning", true)),
-			bool(section.get("street_lights", true)), RoadTypeMenu.sidewalk_width_pair(section)]
+			bool(section.get("street_lights", true)), RoadTypeText.sidewalk_width_pair(section)]
 		var verdict: Dictionary = simulation_node.callv("preview_edge_cross_section", args)
 		if not bool(verdict.get("is_valid", false)) or not simulation_node.callv("set_edge_cross_section", args):
 			refused += 1
@@ -593,7 +593,7 @@ func set_selected_edge_speed(speed_kmh: int) -> Dictionary:
 		var args := [idx, int(section.get("fwd_lanes", 0)), int(section.get("bkw_lanes", 0)),
 			int(section.get("median_style", 0)), float(section.get("median_width", 0.0)),
 			int(section.get("parking", 0)), speed_kmh, int(section.get("sidewalks", 3)),
-			bool(section.get("zoning", true)), bool(section.get("street_lights", true)), RoadTypeMenu.sidewalk_width_pair(section)]
+			bool(section.get("zoning", true)), bool(section.get("street_lights", true)), RoadTypeText.sidewalk_width_pair(section)]
 		var verdict: Dictionary = simulation_node.callv("preview_edge_cross_section", args)
 		if not bool(verdict.get("is_valid", false)) or not simulation_node.callv("set_edge_cross_section", args):
 			refused += 1

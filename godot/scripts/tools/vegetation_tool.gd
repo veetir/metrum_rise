@@ -38,7 +38,7 @@ const POINT_REFUSALS := {
 #
 # Preset 2, the scattered juniper and sapling, is absent too: the forest plants those itself.
 #
-# "group" is the terrain menu's category the option is listed under (`terrain_panel.gd`), and
+# "group" is the Terrain page's list the option is in (`build_menu/terrain_page.gd`), and
 # "detail" the tooltip line a mix gets, saying what it plants.
 #
 # "ground" marks the presets Rust bounds to a 64 m brush. "line" marks the hedges: a press sets

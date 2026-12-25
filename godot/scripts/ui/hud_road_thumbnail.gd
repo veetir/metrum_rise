@@ -36,12 +36,17 @@ func setup(type: Dictionary) -> void:
 	_pockets = [bool(pockets.get("left", false)), bool(pockets.get("right", false))]
 	_parking = int(type.get("parking", 0)) & 3 != 0
 
-## Draws each surface and directional glyph inside the supplied square.
-func paint(canvas: CanvasItem, rect: Rect2) -> void:
+## Whether this is a walkway or a path rather than a road for cars.
+func is_path() -> bool:
+	return _parts.size() == 1 and String(_parts[0].get("kind", "")) == "footpath"
+
+## Draws each surface and directional glyph inside `rect`, at most `most_px_per_m` to the metre:
+## the cap keeps the footpath from looking as wide as a four-lane road, and one cap for a row of
+## pictures shows their widths to one scale.
+func paint(canvas: CanvasItem, rect: Rect2, most_px_per_m := 7.0) -> void:
 	if _total <= 0.0 or _parts.size() != _widths.size():
 		return
-	# Cap pixels/metre so the footpath does not look as wide as a four-lane road.
-	var px_per_m := minf(rect.size.x / _total, 7.0)
+	var px_per_m := minf(rect.size.x / _total, most_px_per_m)
 	var x := rect.get_center().x - _total * px_per_m * 0.5
 	for index in _parts.size():
 		var band := Rect2(x, rect.position.y, _widths[index] * px_per_m, rect.size.y)
@@ -53,7 +58,7 @@ func paint(canvas: CanvasItem, rect: Rect2) -> void:
 				var box := Rect2(band.get_center() - Vector2.ONE * side * 0.5, Vector2.ONE * side)
 				Glyph.draw_glyph(canvas, box, _parts[index])
 		x = band.end.x
-	var side := roundf(rect.size.x * 0.26)
+	var side := roundf(minf(rect.size.x, rect.size.y) * 0.26)
 	if _parking:
 		var badge := _paint_badge(canvas, rect, side, 1, false)
 		var sign := Rect2(badge.position + Vector2.ONE * 2.0, Vector2.ONE * side)
