@@ -8,7 +8,8 @@
 ## It stands on springs: they give at kerbs, to the brake and to the rider's weight.
 ##
 ## What it feels comes from the ground under its front wheel, read every few centimetres: a lowered
-## kerb is a slope, a full one a step that takes most of its pace, a higher one a wall.
+## kerb is a slope, a full one a bump that slows it a little and a higher one a wall. A full kerb met too
+## fast, or something solid, throws the rider off (scooter_fall.gd); a hop clears the kerb.
 ##
 ## Rust methods called: get_drive_ground(), get_camera_water_surface_at()
 extends Node3D
@@ -17,6 +18,7 @@ const DriveGround := preload("res://scripts/tools/drive_ground.gd")
 const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
 const WalkerFigure := preload("res://scripts/tools/walker_figure.gd")
 const WindowMaterials := preload("res://scripts/renderers/window_materials.gd")
+const ScooterFall := preload("res://scripts/tools/scooter_fall.gd")
 const SceneLighting := preload("res://scripts/core/scene_lighting.gd")
 
 const MODEL := "res://assets/models/scooter/skuut.glb"
@@ -66,8 +68,24 @@ const STEEP := 0.4
 # Up to here a kerb is not felt; over the most it is a wall.
 const KERB_FELT_M := 0.045
 const KERB_MOST_M := 0.21
-# How much of its pace each metre of a kerb over the felt part costs (exponential).
-const KERB_COST := 12.0
+# How much of its pace each metre of a kerb over the felt part costs (exponential), and how soon, 1/s.
+const KERB_COST := 4.5
+const COST_RATE := 7.0
+# A kerb from this high throws the rider off above the first pace met squarely and the second met askew,
+# by how far off the way it goes the ground is still flat.
+const TRIP_M := 0.07
+const TRIP_MPS := Vector2(4.4, 2.6)
+const ASKEW := 0.85
+# So does something solid met this fast, and a sign, which falls.
+const CRASH_MPS := 3.6
+const SIGN_CRASH_MPS := 1.8
+# A hop: how high for a tap and held for a whole `HOP_FULL_S`, and how far the rider crouches for it and
+# tucks the knees in the air.
+const HOP_M := Vector2(0.15, 0.55)
+const HOP_FULL_S := 1.0
+const CROUCH_M := 0.21
+const TUCK_M := 0.13
+const NOSE_UP := 0.07
 const WADE_M := 0.3
 const FALL_M := 0.4
 const GRAVITY := 9.81
@@ -91,10 +109,17 @@ const PULL_WEIGHT := 0.09
 
 const FOLDED := deg_to_rad(88.0)
 const PARKED_LEAN := 0.09
+# On its side, resting on the deck's edge and an end of the bars.
+const LYING := 1.33
+const LYING_M := 0.06
 const LAMP_IN_STEER := Vector3(0.0, 0.60, 0.07)
 
-## A kerb gone over, up or down, so high.
+## A kerb gone over, up or down, or a landing, so high.
 signal kerb(height_m: float)
+## The rider is thrown off; `by_sign` when it was a sign, which falls too.
+signal fell(by_sign: bool)
+## A sign fell and the rider did not.
+signal fell_sign
 
 var simulation_node: Node
 var obstacles: DriveObstacles
@@ -121,7 +146,18 @@ var _front_y := 0.0
 var _rear_y := 0.0
 var _kerb := 0.0
 var _knee_speed := 0.0
-var _fall := 0.0
+# Up through the air, m/s.
+var _rise := 0.0
+var _airborne := false
+var _charge := 0.0
+var _crouch := 0.0
+var _hop_was_held := false
+# What the kerbs behind it have yet to cost, as the exponent.
+var _cost := 0.0
+var _fall: ScooterFall
+var _is_down := false
+var _down_side := 1.0
+var _delta := 0.0
 # Of the front and the rear: how far the springs are pressed, how fast, the wheels' height and its rate.
 var _dips := Vector2.ZERO
 var _dip_speeds := Vector2.ZERO
@@ -145,6 +181,7 @@ func _init(simulation: Node, solid: DriveObstacles) -> void:
 	obstacles = solid
 	visible = false
 	add_child(_root)
+	_fall = ScooterFall.new(simulation, solid)
 
 
 ## Stands it at `where`, pointing to `yaw`, with someone about to ride it.
@@ -156,7 +193,7 @@ func begin(where: Vector3, yaw: float) -> void:
 	knees = 0.0
 	_knee_speed = 0.0
 	_turning = 0.0
-	_fall = 0.0
+	_rest()
 	_feel_wheels(at.y)
 	at.y = (_front_y + _rear_y) * 0.5
 	_pitch = atan2(_front_y - _rear_y, BASE_M)
@@ -177,6 +214,7 @@ func park() -> void:
 	is_ridden = false
 	speed = 0.0
 	_turning = 0.0
+	_rest()
 	knees = 0.0
 	slide = 0.0
 	weight = 0.0
@@ -184,15 +222,48 @@ func park() -> void:
 	_draw()
 
 
+func _rest() -> void:
+	_rise = 0.0
+	_airborne = false
+	_charge = 0.0
+	_crouch = 0.0
+	_hop_was_held = false
+	_cost = 0.0
+	_is_down = false
+
+
+## Whether its rider was thrown off and is not back on it yet.
+func is_down() -> bool:
+	return _is_down
+
+
+## Whether both wheels are off the ground.
+func is_airborne() -> bool:
+	return _airborne
+
+
 ## One step: `pedal` 1 goes and -1 brakes, then pushes back; `turn` 1 is full left; `leaning` 1 puts the
-## rider's weight forward and -1 back. A ground height per wheel and the obstacles near it for every
+## rider's weight forward and -1 back; `hop` crouches while held and hops when let go. A ground height per wheel and the obstacles near it for every
 ## `MOVE_M` it goes.
-func advance(delta: float, pedal: float, turn: float, leaning := 0.0, handbrake := false, boost := false) -> void:
+func advance(delta: float, pedal: float, turn: float, leaning := 0.0, handbrake := false, boost := false,
+		hop := false) -> void:
+	_delta = delta
 	obstacles.see_cars(at, delta)
 	obstacles.follow(Vector2(at.x, at.z), _way() * speed)
+	if _is_down:
+		_lie(delta)
+		return
+	_hop(delta, hop)
 	var before := speed
-	_pace(delta, pedal, boost)
-	_slip(delta, turn, handbrake)
+	if _airborne:
+		# Nothing to push on or to brake with.
+		turn *= 0.35
+	else:
+		_pace(delta, pedal, boost)
+		_slip(delta, turn, handbrake)
+	var paid := _cost * (1.0 - exp(-COST_RATE * delta))
+	_cost -= paid
+	speed *= exp(-paid)
 	var pull := clampf((speed - before) / maxf(delta, 0.001), -BRAKING, BRAKING)
 	weight = lerpf(weight, clampf(leaning + pull * PULL_WEIGHT, -1.0, 1.0), 1.0 - exp(-WEIGHT_RATE * delta))
 	var tightest := minf(absf(speed) / TIGHTEST_M, BEND_GRIP / maxf(absf(speed), 0.5))
@@ -211,8 +282,13 @@ func lean() -> float:
 
 ## Puts `figure` on it with the hands on the bars.
 func seat(figure: WalkerFigure) -> void:
+	figure.blow(absf(speed))
+	if _is_down:
+		var upright := Transform3D(Basis(Vector3.UP, heading + PI), at)
+		_fall.place(figure, upright, _delta, func() -> void: figure.ride(_steer.transform, 0.0))
+		return
 	figure.global_transform = _root.global_transform
-	figure.ride(_steer.transform, knees, weight)
+	figure.ride(_steer.transform, clampf(knees + _crouch, 0.0, CROUCH_M + 0.04), weight)
 
 
 func _ahead() -> Vector2:
@@ -222,6 +298,60 @@ func _ahead() -> Vector2:
 # The way it goes.
 func _way() -> Vector2:
 	return Vector2(-sin(heading - slide), -cos(heading - slide))
+
+
+# Crouches while `held`, and off the ground when let go.
+func _hop(delta: float, held: bool) -> void:
+	if held and not _airborne:
+		_charge = minf(_charge + delta / HOP_FULL_S, 1.0)
+	elif _hop_was_held and not held:
+		if not _airborne:
+			_rise = sqrt(2.0 * GRAVITY * lerpf(HOP_M.x, HOP_M.y, _charge))
+			_airborne = true
+		_charge = 0.0
+	_hop_was_held = held
+	var wanted := TUCK_M if _airborne else CROUCH_M * sqrt(_charge)
+	# Straightens as it leaves, then pulls the scooter up under them, and lands on straighter legs.
+	if _airborne:
+		wanted *= smoothstep(-2.6, 0.4, _rise)
+	_crouch = lerpf(_crouch, wanted, 1.0 - exp(-14.0 * delta))
+
+
+# Throws the rider off, on along `way`.
+func _crash(way: Vector2, by_sign := false) -> void:
+	_down_side = -1.0 if _turning < 0.0 else 1.0
+	_fall.begin(at, way, speed)
+	speed *= 0.35
+	_airborne = false
+	_rise = 0.0
+	_cost = 0.0
+	_kerb = 0.0
+	_charge = 0.0
+	_is_down = true
+	fell.emit(by_sign)
+
+
+# On its side: it slides to a stop, and is ridden again once they are back.
+func _lie(delta: float) -> void:
+	speed = move_toward(speed, 0.0, 6.0 * delta)
+	slide = 0.0
+	weight = lerpf(weight, 0.0, 1.0 - exp(-WEIGHT_RATE * delta))
+	_turning = 0.0
+	_crouch = 0.0
+	_locked = false
+	if speed > 0.0:
+		var step := _way() * speed * delta
+		var from := Vector2(at.x, at.z)
+		var up := _ground(from + step + _way() * AXLE_M * signf(speed), at.y) - at.y
+		if up < KERB_MOST_M and _is_free(from, step) and obstacles.hit(from + step, RADIUS_M, at.y).is_empty():
+			at.x += step.x
+			at.z += step.y
+	if _fall.advance(delta):
+		_is_down = false
+		speed = 0.0
+	_settle(delta)
+	_spring(delta, 0.0)
+	_draw()
 
 
 # The locked rear wheel swings out the way the bars point, and it goes on the way it went until the tyre
@@ -280,22 +410,27 @@ func _roll(way: float) -> void:
 			return
 		var lead := from + step + _way() * AXLE_M * signf(part)
 		var was := _front_y if part > 0.0 else _rear_y
+		if _airborne:
+			was = maxf(at.y, was)
 		var y := _ground(lead, was)
 		var rise := y - was
 		if rise > absf(part) * STEEP:
 			var before := maxf(_kerb - KERB_FELT_M, 0.0)
 			_kerb += rise
+			if _kerb > TRIP_M and absf(speed) > _trip_mps(lead, was):
+				_crash(_way() * signf(part))
+				return
 			if _kerb > KERB_MOST_M:
 				_kerb = 0.0
 				_stop_at(0.8)
 				return
-			speed *= exp(-KERB_COST * (maxf(_kerb - KERB_FELT_M, 0.0) - before))
+			_cost += KERB_COST * (maxf(_kerb - KERB_FELT_M, 0.0) - before)
 		else:
 			if _kerb > KERB_FELT_M:
 				_jolt(_kerb)
 				kerb.emit(_kerb)
 			_kerb = 0.0
-			if rise < -KERB_FELT_M:
+			if rise < -KERB_FELT_M and not _airborne:
 				_jolt(-rise)
 				kerb.emit(-rise)
 		at.x += step.x
@@ -305,6 +440,17 @@ func _roll(way: float) -> void:
 			_rear_rolled = fposmod(_rear_rolled + part / WHEEL_M, TAU)
 		_feel_wheels(maxf(at.y, y))
 		_push_out()
+		if _is_down:
+			return
+
+
+# The pace over which the kerb under `lead`, up from `low`, throws the rider off: less when it is met
+# askew, where the ground a little to one side is still flat.
+func _trip_mps(lead: Vector2, low: float) -> float:
+	for turned: float in [ASKEW, -ASKEW]:
+		if _ground(lead + _way().rotated(turned) * 0.22, low + KERB_MOST_M) < low + KERB_FELT_M:
+			return TRIP_MPS.y
+	return TRIP_MPS.x
 
 
 # Out of what it runs into; straight into it, it stops.
@@ -314,7 +460,21 @@ func _push_out() -> void:
 		var contact := obstacles.hit(here, RADIUS_M, at.y)
 		if contact.is_empty():
 			return
+		if not contact.shape.sign_at.is_empty():
+			var fast := absf(speed) > SIGN_CRASH_MPS
+			obstacles.knock_over(contact.shape, _way() * speed if absf(speed) > 0.5 else -contact.normal)
+			if fast:
+				_crash(_way() * signf(speed), true)
+				return
+			fell_sign.emit()
+			continue
 		var into := -_way().dot(contact.normal) * signf(speed)
+		if into * absf(speed) > CRASH_MPS and into > 0.6:
+			at.x += contact.normal.x * contact.depth
+			at.z += contact.normal.y * contact.depth
+			_crash(_way() * signf(speed))
+			speed = 0.0
+			return
 		if into > 0.0:
 			if into > 0.5 and absf(speed) > 1.5:
 				_jolt(0.12)
@@ -359,23 +519,31 @@ func _jolt(height: float) -> void:
 	_knee_speed += minf(height, KERB_MOST_M) * 9.0
 
 
-# On its wheels, or down through the air to them.
+# On its wheels, or through the air to them.
 func _settle(delta: float) -> void:
 	_feel_wheels(at.y)
 	var floor_y := (_front_y + _rear_y) * 0.5
-	if floor_y < at.y - FALL_M or (_fall > 0.0 and floor_y < at.y):
-		_fall += GRAVITY * delta
-		at.y = maxf(at.y - _fall * delta, floor_y)
+	if not _airborne and floor_y < at.y - FALL_M:
+		_airborne = true
+		_rise = 0.0
+	if _airborne:
+		_rise -= GRAVITY * delta
+		at.y += _rise * delta
 		if at.y <= floor_y:
-			_jolt(_fall * 0.04)
-			_fall = 0.0
+			at.y = floor_y
+			if _rise <= 0.0:
+				_airborne = false
+				_jolt(-_rise * 0.04)
+				kerb.emit(minf(-_rise * 0.05, KERB_MOST_M))
+				_rise = 0.0
 	else:
-		_fall = 0.0
 		at.y = lerpf(at.y, floor_y, 1.0 - exp(-SETTLE_RATE * delta))
-	var slope := clampf((_front_y - _rear_y) / BASE_M, -0.6, 0.6)
+	# The nose up as it leaves the ground, and down again to land.
+	var slope: float = clampf(_rise * NOSE_UP, -0.12, 0.2) if _airborne else clampf((_front_y - _rear_y) / BASE_M, -0.6, 0.6)
 	_pitch = lerpf(_pitch, atan(slope), 1.0 - exp(-SETTLE_RATE * delta))
 	# A hill, not the kerb under one wheel.
-	_grade = lerpf(_grade, slope, 1.0 - exp(-2.5 * delta))
+	if not _airborne:
+		_grade = lerpf(_grade, slope, 1.0 - exp(-2.5 * delta))
 	var left := delta
 	while left > 0.0:
 		var step := minf(left, 0.02)
@@ -390,7 +558,7 @@ func _wheels_now() -> Vector2:
 	# Lawns and forest floors are never even.
 	var along := Vector2(at.x + at.z, at.x - at.z)
 	var uneven := Vector2(sin(along.x * 4.1) + sin(along.y * 5.3), sin(along.x * 4.7 + 1.9) + sin(along.y * 3.9 + 0.8)) \
-		* 0.5 * UNEVEN_M * _soft
+		* 0.5 * UNEVEN_M * (0.0 if _airborne else _soft)
 	return Vector2(at.y + up, at.y - up) + uneven
 
 
@@ -421,9 +589,11 @@ func _spring(delta: float, pull: float) -> void:
 func _draw() -> void:
 	# The model faces +Z.
 	var roll := -lean() if is_ridden else -PARKED_LEAN
+	var lying := _fall.lying() if _is_down else 0.0
+	roll = lerpf(roll, LYING * _down_side, lying)
 	var pitch := _pitch - (_dips.x - _dips.y) / BASE_M
 	_root.transform = Transform3D(Basis(Vector3.UP, heading + PI) * Basis(Vector3.RIGHT, -pitch)
-		* Basis(Vector3.BACK, roll), at - Vector3.UP * (_dips.x + _dips.y) * 0.5)
+		* Basis(Vector3.BACK, roll), at + Vector3.UP * (lying * LYING_M - (_dips.x + _dips.y) * 0.5))
 	# Into the slide, as a rider holds them.
 	var bars := atan(_turning * BASE_M / maxf(absf(speed), 0.8)) * signf(speed) - slide * 0.6 if is_ridden else 0.35
 	_steer.basis = _steer_rest * Basis(Vector3.UP, clampf(bars, -0.7, 0.7))

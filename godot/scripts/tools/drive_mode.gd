@@ -241,6 +241,7 @@ const DOOR_M := 0.5
 const GET_IN_M := 1.6
 # How far the view draws back from the scooter at its top speed.
 const SCOOTER_REACH_M := 1.0
+const HOP_TRIGGER := 0.3
 const SCOOTER_BACK := Vector2(1.1, 1.5)
 const VIEW_EASE_S := 0.7
 # The view turned by the mouse, radians a pixel.
@@ -1229,15 +1230,18 @@ func _drop_scooter() -> void:
 
 
 func _ride(delta: float, pedal: float, turn: float, look := Vector2.ZERO, leaning := 0.0, handbrake := false,
-		boost := false) -> void:
+		boost := false, hop := false) -> void:
 	if _stepping_off:
 		pedal = -1.0 if _scooter.speed > 0.0 else 0.0
-		if absf(_scooter.speed) < 0.4:
+		hop = false
+		if absf(_scooter.speed) < 0.4 and not _scooter.is_down() and not _scooter.is_airborne():
 			_step_off()
 			return
 	var before := _scooter.heading
-	_scooter.advance(delta, pedal, turn, leaning, handbrake, boost and pedal > 0.0)
-	_sounds.ride(delta, _scooter.speed, pedal, _scooter.slide, _horn_held())
+	_scooter.advance(delta, pedal, turn, leaning, handbrake, boost and pedal > 0.0, hop)
+	# In the air the wheels are not heard rolling, and a scooter on its side is silent.
+	_sounds.ride(delta, 0.0 if _scooter.is_down() or _scooter.is_airborne() else _scooter.speed, pedal, _scooter.slide,
+		_horn_held())
 	var body := _foot.body
 	body.at = _scooter.at
 	body.heading = _scooter.heading
@@ -1537,7 +1541,7 @@ func _walk(delta: float, pads: Array[int]) -> void:
 			_ride(delta, 0.0, 0.0, look.limit_length(1.0))
 		else:
 			_ride(delta, _pedal(pads), _turn(pads), look.limit_length(1.0), clampf(leaning, -1.0, 1.0),
-				_handbrake_held(pads), _boost_held(pads))
+				_handbrake_held(pads), _boost_held(pads), _hop_held(pads))
 		return
 	_wait_for_release = _wait_for_release and held
 	var jog := Input.is_key_pressed(KEY_SHIFT) or (held and not _wait_for_release)
@@ -1590,7 +1594,7 @@ static func _past_deadzone(value: float) -> float:
 	return signf(value) * maxf(absf(value) - STICK_DEADZONE, 0.0) / (1.0 - STICK_DEADZONE)
 
 
-# 1 accelerates, -1 brakes; a trigger gives any amount between.
+# 1 accelerates, -1 brakes; a trigger gives any amount between. The scooter's right one is its hop.
 func _pedal(pads: Array[int]) -> float:
 	var forward := Input.is_physical_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)
 	var back := Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)
@@ -1601,7 +1605,8 @@ func _pedal(pads: Array[int]) -> float:
 		held = held or Input.is_joy_button_pressed(pad, JOY_BUTTON_A)
 		if Input.is_joy_button_pressed(pad, JOY_BUTTON_X):
 			brake = 1.0
-		gas = maxf(gas, _past_deadzone(Input.get_joy_axis(pad, JOY_AXIS_TRIGGER_RIGHT)))
+		if not _rides:
+			gas = maxf(gas, _past_deadzone(Input.get_joy_axis(pad, JOY_AXIS_TRIGGER_RIGHT)))
 		brake = maxf(brake, _past_deadzone(Input.get_joy_axis(pad, JOY_AXIS_TRIGGER_LEFT)))
 	_wait_for_release = _wait_for_release and held
 	if held and not _wait_for_release:
@@ -1627,6 +1632,12 @@ func _handbrake_held(pads: Array[int]) -> bool:
 func _boost_held(pads: Array[int]) -> bool:
 	return Input.is_key_pressed(KEY_SHIFT) \
 		or pads.any(func(pad: int) -> bool: return Input.is_joy_button_pressed(pad, JOY_BUTTON_LEFT_SHOULDER))
+
+
+# The scooter's.
+func _hop_held(pads: Array[int]) -> bool:
+	return Input.is_physical_key_pressed(KEY_E) \
+		or pads.any(func(pad: int) -> bool: return Input.get_joy_axis(pad, JOY_AXIS_TRIGGER_RIGHT) > HOP_TRIGGER)
 
 
 # The left stick pressed in.
@@ -2178,6 +2189,8 @@ func _build() -> void:
 		add_child(_foot)
 		_scooter = Scooter.new(simulation_node, _obstacles)
 		_scooter.kerb.connect(_sounds.scooter_kerb)
+		_scooter.fell.connect(_sounds.scooter_fall)
+		_scooter.fell_sign.connect(_sounds.sign_hit)
 		add_child(_scooter)
 		_air = Flying.new(simulation_node, _obstacles)
 		_air.visible = false

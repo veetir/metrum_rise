@@ -40,8 +40,18 @@ class Open:
 	func follow(_at: Vector2, _velocity: Vector2, _near_ground := true) -> void:
 		pass
 
-	func hit(_at: Vector2, _radius: float, _y: float) -> Dictionary:
-		return {}
+	# A sign, if any, by its place.
+	var sign_post: Shape
+	var knocked := 0
+
+	func hit(at: Vector2, radius: float, _y: float) -> Dictionary:
+		if sign_post == null or at.distance_to(sign_post.centre) > radius:
+			return {}
+		return {"shape": sign_post, "normal": (at - sign_post.centre).normalized(), "depth": radius - at.distance_to(sign_post.centre)}
+
+	func knock_over(_shape: Shape, _push: Vector2) -> void:
+		sign_post = null
+		knocked += 1
 
 
 func _init() -> void:
@@ -51,7 +61,8 @@ func _init() -> void:
 func _run() -> void:
 	var ground := Ground.new()
 	root.add_child(ground)
-	var scooter := Scooter.new(ground, Open.new())
+	var open := Open.new()
+	var scooter := Scooter.new(ground, open)
 	root.add_child(scooter)
 
 	scooter.begin(Vector3.ZERO, 0.0)
@@ -94,21 +105,90 @@ func _run() -> void:
 		scooter.advance(1.0 / 30.0, 0.0, 0.0, 1.0)
 	_expect(scooter.weight > 0.95 and scooter._dips.x > 0.005 and scooter._dips.y < 0.0, "weight forward presses the front")
 
-	var past := func(kerb: float) -> Vector2:
+	# Over a kerb 20 m on at a share of the gas: the least pace, how far it got, how often its rider fell and the
+	# most pace lost in a frame. `hop_at` lets a hop go so far before the kerb.
+	var falls: Array[bool] = []
+	scooter.fell.connect(func(by_sign: bool) -> void: falls.append(by_sign))
+	var past := func(kerb: float, gas: float, hop_at := 0.0, yaw := 0.0) -> Dictionary:
 		ground.height = func(ahead: float) -> float: return kerb if ahead > 20.0 else 0.0
-		scooter.begin(Vector3.ZERO, 0.0)
+		scooter.begin(Vector3.ZERO, yaw)
+		falls.clear()
 		var slowest := INF
-		for i in 300:
-			scooter.advance(1.0 / 30.0, 1.0, 0.0)
-			if scooter.at.z < -17.0:
+		var most_lost := 0.0
+		for i in 400:
+			var before := scooter.speed
+			var ahead := -scooter.at.z
+			scooter.advance(1.0 / 30.0, gas, 0.0, 0.0, false, false, hop_at > 0.0 and ahead > 14.0 and ahead < 20.0 - hop_at)
+			if ahead > 17.0 and not falls:
 				slowest = minf(slowest, scooter.speed)
-		return Vector2(slowest, -scooter.at.z)
-	var lowered: Vector2 = past.call(0.03)
-	var full: Vector2 = past.call(0.12)
-	var wall: Vector2 = past.call(0.4)
-	_expect(lowered.x > 6.5, "a lowered kerb costs nothing: %.2f" % lowered.x)
-	_expect(full.x < 3.5 and full.y > 25.0, "a full one costs most of its pace, and it gets over: %s" % full)
-	_expect(wall.y < 20.0, "a wall stops it: %s" % wall)
+				most_lost = maxf(most_lost, before - scooter.speed)
+		return {"slowest": slowest, "far": -scooter.at.z, "falls": falls.size(), "lost": most_lost}
+	var lowered: Dictionary = past.call(0.03, 1.0)
+	var fast: Dictionary = past.call(0.12, 1.0)
+	var calm: Dictionary = past.call(0.12, 0.55)
+	var askew: Dictionary = past.call(0.12, 0.55, 0.0, 1.0)
+	var hopped: Dictionary = past.call(0.12, 1.0, 1.4)
+	var wall: Dictionary = past.call(0.4, 0.4)
+	_expect(lowered.slowest > 6.5 and lowered.falls == 0, "a lowered kerb costs nothing: %s" % lowered)
+	_expect(fast.falls == 1 and fast.far > 25.0, "a full one at full pace throws the rider off, once, and they ride on: %s" % fast)
+	_expect(calm.falls == 0 and calm.slowest > 2.0 and calm.lost < 0.35 and calm.far > 25.0, "calmly it only slows, softly: %s" % calm)
+	_expect(askew.falls == 1, "askew they fall at that pace too: %s" % askew)
+	_expect(hopped.falls == 0 and hopped.slowest > 6.0, "a hop clears it: %s" % hopped)
+	_expect(wall.far < 20.0, "a wall stops it: %s" % wall)
+	ground.height = func(_ahead: float) -> float: return 0.0
+
+	# A tap hops a little, a second's crouch more than twice as high, on the spot as well.
+	var hop := func(held: int) -> float:
+		scooter.begin(Vector3.ZERO, 0.0)
+		var top := 0.0
+		for i in held + 60:
+			scooter.advance(1.0 / 30.0, 0.0, 0.0, 0.0, false, false, i < held)
+			top = maxf(top, scooter.at.y)
+		_expect(not scooter.is_airborne() and absf(scooter.at.y) < 0.01, "it lands")
+		return top
+	var tap: float = hop.call(2)
+	var full: float = hop.call(32)
+	_expect(tap > 0.1 and tap < 0.25 and full > 0.45 and full < 0.6, "hops: %.2f and %.2f" % [tap, full])
+
+	# A sign falls and so does the rider; at a crawl only the sign does.
+	for gas: float in [1.0, 0.2]:
+		scooter.begin(Vector3.ZERO, 0.0)
+		falls.clear()
+		open.sign_post = DriveObstacles.Shape.new()
+		open.sign_post.centre = Vector2(0.0, -14.0)
+		open.sign_post.sign_at = [Vector2i.ZERO, 0, 0]
+		open.knocked = 0
+		for i in 480:
+			scooter.advance(1.0 / 30.0, gas, 0.0)
+		_expect(open.knocked == 1 and falls.size() == int(gas > 0.5) and (falls.is_empty() or falls[0]), "a sign at %.1f: %s" % [gas, falls])
+		_expect(not scooter.is_down() and scooter.at.z < -15.0, "and they ride on")
+
+	# The fall keeps the rider on the ground, never leaps, and ends with them on the deck.
+	var thrown := WalkerFigure.new("man")
+	root.add_child(thrown)
+	var bones: Skeleton3D = thrown.find_children("*", "Skeleton3D", true, false)[0]
+	ground.height = func(ahead: float) -> float: return 0.12 if ahead > 20.0 else 0.0
+	scooter.begin(Vector3.ZERO, 0.0)
+	falls.clear()
+	var lowest := INF
+	var leap := 0.0
+	var was := Vector3.INF
+	for i in 1200:
+		scooter.advance(1.0 / 60.0, 1.0, 0.0)
+		scooter.seat(thrown)
+		var head := bones.global_transform * bones.get_bone_global_pose(bones.find_bone("hips")).origin
+		if scooter.is_down():
+			for bone in ["head", "hand_L", "hand_R", "foot_L", "foot_R", "hips"]:
+				var at := bones.global_transform * bones.get_bone_global_pose(bones.find_bone(bone)).origin
+				lowest = minf(lowest, at.y - (0.12 if at.z < -20.0 else 0.0))
+			leap = maxf(leap, head.distance_to(was))
+		elif not falls.is_empty():
+			break
+		was = head
+	_expect(falls.size() == 1 and not scooter.is_down() and lowest > -0.03, "nothing of them goes into the ground: %.3f" % lowest)
+	_expect(leap < 0.2, "and they never leap: %.2f" % leap)
+	_expect(thrown.global_position.distance_to(scooter.at) < 0.05, "and stand on the deck again")
+	thrown.free()
 
 	ground.height = func(ahead: float) -> float: return ahead * 0.1
 	scooter.begin(Vector3.ZERO, 0.0)

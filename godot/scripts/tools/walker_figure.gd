@@ -57,6 +57,19 @@ const RIDE_BOW := Vector2(0.34, 0.26)
 const RIDE_DECK_M := 0.1625
 # The man's hips at rest over his soles.
 const MAN_HIPS_M := 0.96
+## How long being thrown off the scooter and getting up again takes, seconds.
+const TUMBLE_S := 2.3
+# When, the hips' height for the man, how far they are pitched forward, and from the hips forward and over
+# the ground: the hands, the feet; how the feet and the neck are bent. Over the bars, onto the hands and
+# the stomach, a while there, up on hands and knees, crouched, standing.
+const TUMBLE: Array[Array] = [
+	[0.00, 1.02, 0.25, 0.42, 0.98, 0.02, 0.17, 0.0, 0.0], [0.22, 1.05, 0.95, 0.70, 0.78, -0.62, 0.62, 0.9, -0.3],
+	[0.45, 0.42, 1.42, 0.72, 0.10, -0.80, 0.50, 1.5, -0.7], [0.60, 0.19, 1.52, 0.70, 0.07, -0.88, 0.16, 1.6, -0.6],
+	[0.95, 0.15, 1.55, 0.62, 0.05, -0.90, 0.10, 1.6, -0.2], [1.25, 0.16, 1.50, 0.46, 0.05, -0.88, 0.10, 1.5, -0.5],
+	[1.60, 0.52, 1.15, 0.42, 0.06, -0.42, 0.12, 1.2, -0.5], [1.90, 0.58, 0.75, 0.38, 0.42, -0.04, 0.10, 0.0, -0.3],
+	[2.30, 0.96, 0.00, 0.06, 0.82, 0.00, 0.10, 0.0, 0.0]]
+# How far apart the hands and the feet are then, from the middle.
+const TUMBLE_ASIDE := Vector2(0.27, 0.11)
 # How fast hands go to a stretcher and leave it, 1/s.
 const GRIP_RATE := 5.0
 
@@ -102,6 +115,10 @@ var _hips := -1
 var _grip := 0.0
 var _pushes := true
 var _rested := 0.0
+var _held_turns: Array[Quaternion] = []
+var _held_hips := Vector3.ZERO
+var _cloth: ShaderMaterial
+var _wind := 0.0
 
 
 ## `wears` replaces colours of `FIGURES`.
@@ -132,6 +149,14 @@ func _init(which: String, wears: Dictionary = {}) -> void:
 	material.shader = PersonShader
 	material.set_shader_parameter("colours", colours)
 	_mesh.material_override = material
+	_cloth = material
+
+
+## The wind of going `mps` forward in their clothes.
+func blow(mps: float) -> void:
+	if mps != _wind:
+		_wind = mps
+		_cloth.set_shader_parameter("wind", mps)
 
 
 ## Seen through by `share`: 1 is gone.
@@ -152,6 +177,7 @@ func stride_m(walking: float, running: float) -> float:
 ## `bow` how far the back is bent, radians; `ache` how far the hands are on the stomach. O(bones).
 func pose(delta: float, phase: float, walking: float, running: float, arm := 0.0, mouth := 0.0,
 		hold := 0, bow := 0.0, ache := 0.0) -> void:
+	blow(0.0)
 	_rested = fposmod(_rested + delta, 60.0)
 	var stand := _clips["stand"]
 	var breath := fposmod(_rested / 5.0, 1.0)
@@ -214,6 +240,52 @@ func ride(bars: Transform3D, bent: float, weight := 0.0) -> void:
 		_reach("thigh_" + side, "shin_" + side, "foot_" + side, foot)
 	if _mouth >= 0:
 		_mesh.set_blend_shape_value(_mouth, 0.0)
+
+
+## Thrown off the scooter, `seconds` ago, about the hips' place on the ground. O(bones).
+func tumble(seconds: float) -> void:
+	var next := 1
+	while next < TUMBLE.size() - 1 and TUMBLE[next][0] < seconds:
+		next += 1
+	var key: Array[float] = []
+	var share := smoothstep(TUMBLE[next - 1][0], TUMBLE[next][0], seconds)
+	for i in TUMBLE[0].size():
+		key.append(lerpf(TUMBLE[next - 1][i], TUMBLE[next][i], share))
+	for bone in _skeleton.get_bone_count():
+		var bone_name := _skeleton.get_bone_name(bone)
+		# The bars' grip is not the ground's.
+		var rest := _skeleton.get_bone_rest(bone).basis.get_rotation_quaternion()
+		_skeleton.set_bone_pose_rotation(bone, rest if bone_name.begins_with("fing") else RIDE.get(bone_name, rest))
+	var tall := _skeleton.get_bone_rest(_hips).origin.y / MAN_HIPS_M
+	var pitch := Quaternion(Vector3.RIGHT, key[2])
+	_skeleton.set_bone_pose_rotation(_hips, pitch * _skeleton.get_bone_pose_rotation(_hips))
+	_skeleton.set_bone_pose_position(_hips, Vector3(0.0, key[1] * tall, 0.0))
+	_bend(_skeleton.find_bone("neck"), key[8])
+	for side: String in ["L", "R"]:
+		var out := 1.0 if side == "L" else -1.0
+		# One arm and one leg are always a little ahead of the other.
+		var hand := Vector3(TUMBLE_ASIDE.x * out, key[4], key[3] + 0.06 * out) * Vector3(1.0, 1.0, tall)
+		_reach("arm_" + side, "fore_" + side, "hand_" + side, Transform3D(RIDE_HANDS[side].basis, hand))
+		var foot := Vector3(TUMBLE_ASIDE.y * out, key[6], key[5] * tall - 0.05 * out)
+		_reach("thigh_" + side, "shin_" + side, "foot_" + side,
+			Transform3D(Basis(Vector3.RIGHT, key[7]) * RIDE_FEET[side].basis, foot))
+
+
+## Keeps the pose there is for `ease_from_held`.
+func hold_pose() -> void:
+	_held_turns.clear()
+	for bone in _skeleton.get_bone_count():
+		_held_turns.append(_skeleton.get_bone_pose_rotation(bone))
+	_held_hips = _skeleton.get_bone_pose_position(_hips)
+
+
+## Mixes the pose there is with the held one: 0 is the held one, 1 this one.
+func ease_from_held(share: float) -> void:
+	if share >= 1.0:
+		return
+	for bone in _held_turns.size():
+		_skeleton.set_bone_pose_rotation(bone, _held_turns[bone].slerp(_skeleton.get_bone_pose_rotation(bone), share))
+	_skeleton.set_bone_pose_position(_hips, _held_hips.lerp(_skeleton.get_bone_pose_position(_hips), share))
 
 
 # Bends a limb the way it is bent already until its `end` is at `to` and turned like it.

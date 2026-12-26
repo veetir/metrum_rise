@@ -1650,22 +1650,30 @@ The rider is the person on foot, so the view, the menu and the jobs treat them a
 
 - **Pace.** 25 km/h at most, 42 while the left shoulder button or Shift is held, softly up to it, less uphill, 4 m/s on grass and 2 on sand
   (`GROUND_MPS`, from `get_drive_ground`), and it rolls to a stop when let go. It turns within 1.2 m at low
-  pace, leans into bends and never falls.
+  pace and leans into bends.
 - **Handbrake.** The right shoulder button or Space locks the rear wheel: with the stick aside the tail
   comes round until the scooter points back the way it came, slowing as it slides, and it grips again
   when let go.
 - **Weight and springs.** The left stick up and down shifts the rider's weight forward and back; pulling
   away and braking do so too. Both wheels are sprung: the deck dips and tips on kerbs, on uneven ground
   and as the weight moves. None of it changes how it steers.
+- **Hop.** The right trigger or E held makes the rider crouch, and let go they hop with the scooter: 15 cm
+  for a tap, 55 cm after a second, moving or on the spot. In the air there is no gas, brake or handbrake.
 - **Kerbs** come from the ground read every 6 cm under the front wheel, with no list of their own: up to
-  4.5 cm is not felt, a full kerb jolts the rider's knees and takes most of the pace, and one over 21 cm
-  is a wall. Down a kerb is only a jolt.
+  4.5 cm is not felt, a full kerb jolts the rider's knees and costs a little pace over a quarter of a second,
+  and one over 21 cm is a wall. Down a kerb is only a jolt. A hop clears a kerb.
+- **Falling** (`scooter_fall.gd`). A kerb of 7 cm or more throws the rider off above 4.4 m/s met squarely and
+  above 2.6 m/s met askew; so does anything solid met head on above 3.6 m/s, and a sign above 1.8 m/s, which
+  falls over too. They fly over the bars the nearest way with room, slide, get up, walk back and
+  step on: 3 to 4 s, unharmed. `TUMBLE` in `walker_figure.gd` holds the poses.
+- **Clothes** fly in the wind of the ride: UV.y of the figures says how loose a vertex hangs (`export.py`),
+  and `person_near.gdshader` moves it by the pace (`WalkerFigure.blow`).
 - **The rider** (`WalkerFigure.ride`) stands in one modelled pose; hands and feet are then held to the
   bars and the deck, so every size of person fits and the hands follow the steering.
 - **Others.** The traffic is told of it as of the player's car, in its own small size; a car left standing
-  is not told of meanwhile. Solid things and water over 0.3 m stop it. Nobody is hurt.
+  is not told of meanwhile. Solid things and water over 0.3 m stop it. Nobody else is hurt.
 - **The model** is built by `tools/scooter_model.py`, with nothing taken from elsewhere:
-  `blender -b --factory-startup -P tools/scooter_model.py`. It has no sound yet.
+  `blender -b --factory-startup -P tools/scooter_model.py`.
 
 ### Bicycles
 
@@ -2174,6 +2182,7 @@ Only the taxi's tips use the points; the screen does not show them.
 | Camera distance | pad up and down | wheel |
 | Jobs phone | left shoulder button | Tab |
 | The scooter's boost | left shoulder button, held | Shift |
+| The scooter's hop | right trigger, held and let go | E |
 | Give the job up, let the passenger out | right button | F |
 | Leave | Start | Esc |
 

@@ -337,6 +337,14 @@ func scooter_kerb(height_m: float) -> void:
 		_shot("small_kerb", linear_to_db(minf(absf(height_m) / 0.16, 1.0)), "World")
 
 
+## The rider is thrown off, `by_sign` or a kerb or a wall.
+func scooter_fall(by_sign: bool) -> void:
+	if by_sign:
+		sign_hit()
+	_shot("small_kerb", 0.0, "World")
+	_shot("small_scrub", -4.0, "World")
+
+
 ## One pass through a crown. Stay quiet until clear even across strength bands.
 func cut_tree(into: float) -> void:
 	if not _running or into <= 0.0:

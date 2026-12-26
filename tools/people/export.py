@@ -12,6 +12,16 @@ import bpy, bmesh; import numpy as np; from mathutils import Matrix, Quaternion
 import people as PP; from people import SI, BONES; from body import PARENT, joints; from clips import clips
 OUT = sys.argv[sys.argv.index("--")+1]
 WHO = dict(man=("man", "jacket", "short", 1.5), woman=("woman", "coat", "tail", 1.41), officer=("man", "police", "short", 1.5), medic_man=("man", "work", "short", 1.5), medic_woman=("woman", "work", "tail", 1.41)); RUN, FPS = 3.1, 60
+
+
+def loose(at, hem, piece, v):
+    """How freely the wind moves vertex `v`, 0 to 1: a jacket's or coat's hem most, sleeves a little."""
+    if piece != 1: return 0.
+    x, _, up = at[v]
+    if abs(x) > .27: return .22
+    return float(max(np.clip(1-(up-hem)/.42, 0, 1)**1.6, .06))
+
+
 for name, (who, o, h, stride) in WHO.items():
     bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene; sc.render.fps = FPS; b = PP.BODIES[who](); b.size_shoe = {"man": 1., "woman": .93}[who]; p = PP.Person(b, PP.OUTFIT[who](b, o), h, hat=o == "police"); K = clips(b, stride, RUN if who == "man" else 2.9, civilian=name in ("man", "woman")); z = b.size
     ar = bpy.data.armatures.new("skeleton"); rig = bpy.data.objects.new("skeleton", ar); sc.collection.objects.link(rig); bpy.context.view_layer.objects.active = rig; bpy.ops.object.mode_set(mode="EDIT"); J = joints(b)
@@ -21,9 +31,11 @@ for name, (who, o, h, stride) in WHO.items():
     bpy.ops.object.mode_set(mode="OBJECT"); assert all((ar.bones[n.replace(".", "_")].matrix_local.to_3x3()-Matrix.Identity(3)).median_scale < 1e-4 for n in BONES)
     me = bpy.data.meshes.new(name); me.from_pydata([tuple(map(float, v*z)) for v in p.P], [], [tuple(q) for q in p.F]); ob = bpy.data.objects.new(name, me); sc.collection.objects.link(ob); me.polygons.foreach_set("use_smooth", [True]*len(me.polygons)); me.set_sharp_from_angle(angle=np.radians(60))
     c = me.color_attributes.new("tint", "FLOAT_COLOR", "POINT"); t = np.ones((len(p.P), 4)); t[:, :3] = np.clip(p.C, 0, 1); c.data.foreach_set("color", t.ravel()); me.color_attributes.active_color = c; me.color_attributes.render_color_index = 0
-    uv = me.uv_layers.new(name="slot")
+    uv = me.uv_layers.new(name="slot"); at = np.array([v*z for v in p.P])
+    hem = min(at[v][2] for f, s in zip(me.polygons, p.S) if int(s) == 1 for v in f.vertices if abs(at[v][0]) < .2)
     for f, s in zip(me.polygons, p.S):
-        for l in f.loop_indices: uv.data[l].uv = ((int(s)+.5)/16, .5)
+        # glTF counts v from the top, so the game reads how loose a vertex hangs.
+        for l, v in zip(f.loop_indices, f.vertices): uv.data[l].uv = ((int(s)+.5)/16, 1-loose(at, hem, int(s), v))
     m = bpy.data.materials.new("cloth"); me.materials.append(m)
     if o == "police":
         ob.shape_key_add(name="Basis"); k = ob.shape_key_add(name="shout"); k.data.foreach_set("co", ((p.P+p.shout)*z).astype("f4").ravel())
