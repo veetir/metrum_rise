@@ -327,3 +327,45 @@ fn junction_siren_holds_crossing_and_car_in_front() {
     assert_eq!(hub.cars.current_edge[car], 2);
     assert_eq!(hub.cars.current_edge[other], 3);
 }
+
+#[test]
+fn the_driver_behind_a_standing_player_is_told() {
+    let mut hub = Hub::new(4, false);
+    let car = hub.add(0, 2, 95.);
+    let ls = &hub.network.lane_system;
+    let lane = hub.cars.current_lane_id[car];
+    let other = ls.edge_lanes[&0].iter().copied()
+        .find(|&id| id != lane && ls.lanes[id].lane_type == LaneType::Vehicle).unwrap();
+    let mut body = hub.body(lane, 39., 0.);
+    body.id = u32::MAX;
+    // Something stands beside it on the other side, so nobody can pass.
+    let beside = hub.body(other, ls.lanes[other].length - 39., 0.);
+    hub.cars.set_road_bodies(BodySource::Player, &[body]);
+    hub.cars.set_road_bodies(BodySource::Service, &[beside]);
+    for _ in 0..200 {
+        hub.step();
+    }
+    let held = hub.cars.driver_held_by(u32::MAX, &hub.network);
+    assert!(held.is_some_and(|(_, waited)| waited > 5.), "{held:?}");
+    hub.cars.set_road_bodies(BodySource::Player, &[]);
+    hub.step();
+    assert!(hub.cars.driver_held_by(u32::MAX, &hub.network).is_none());
+}
+
+#[test]
+fn a_car_joins_only_where_no_body_comes() {
+    let mut hub = Hub::new(4, false);
+    let car = hub.add(0, 2, 80.);
+    let lane = hub.cars.current_lane_id[car];
+    let mut clear = |d: f32, speed: f32| {
+        let body = hub.body(lane, d, speed);
+        hub.cars.set_road_bodies(BodySource::Service, &[body]);
+        hub.step();
+        hub.cars.road_bodies.join_clear(lane, 40., 2.25)
+    };
+    assert!(!clear(38., 0.));
+    assert!(!clear(43., 0.));
+    assert!(clear(25., 0.));
+    assert!(!clear(25., 9.));
+    assert!(clear(52., 9.));
+}

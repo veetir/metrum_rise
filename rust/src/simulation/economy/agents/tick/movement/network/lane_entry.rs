@@ -100,9 +100,8 @@ pub(super) unsafe fn try_pending_lane_attach(
                 .get(lane_id)
                 .is_some_and(|bucket| lane_attach_slot_clear(bucket, lane_d, half))
         };
-        if !clear || lane_claims.bodies.is_some_and(|b| {
-            b.gap(lane_id, lane_d, half, None) < crate::config::IDM_S_MIN
-        }) || !claim_lane_entry(i, lane_id, lane_claims) {
+        if !clear || lane_claims.bodies.is_some_and(|b| !b.join_clear(lane_id, lane_d, half))
+            || !claim_lane_entry(i, lane_id, lane_claims) {
             *slices.speed.get_mut(i) = 0.0;
             *slices.crossing_wait.get_mut(i) = waited + delta;
             let lag = if waited >= CROSSING_GIVE_UP_S { 0.0 } else { delta };

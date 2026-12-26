@@ -370,7 +370,8 @@ pub(in crate::simulation::economy::agents::tick::movement) unsafe fn handle_acce
                             .get(attach_lane_id)
                             .is_some_and(|bucket| lane_attach_slot_clear(bucket, attach_lane_d, half))
                     };
-                    open && claim_lane_entry(i, attach_lane_id, lane_claims)
+                    open && lane_claims.bodies.is_none_or(|b| b.join_clear(attach_lane_id, attach_lane_d, half))
+                        && claim_lane_entry(i, attach_lane_id, lane_claims)
                 } else {
                     true
                 };

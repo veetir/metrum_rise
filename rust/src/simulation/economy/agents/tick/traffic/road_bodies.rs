@@ -83,13 +83,18 @@ impl Span {
         (self.side - offset).abs() < self.width + 1.05
     }
 
+    // Of two that overlap, as after a join, the one whose middle is ahead goes first: each would
+    // wait for the other for ever otherwise.
     fn gap(self, d: f32, half: f32) -> f32 {
-        if self.d + self.half <= d - half {
+        if self.d + self.half <= d - half || self.d < d {
             return f32::MAX;
         }
         (self.d - self.half - d - half).max(0.)
     }
 }
+
+// A car leaves its yard only when a body on the lane is this far away in time, seconds.
+const JOIN_S: f32 = 2.5;
 
 /// Transient input and reusable traffic projection buffers.
 #[derive(Default)]
@@ -141,6 +146,16 @@ impl RoadBodies {
         spans.sort_unstable_by(|a, b| a.lane.cmp(&b.lane)
             .then_with(|| a.d.total_cmp(&b.d)).then(a.body.id.cmp(&b.body.id)));
         self.dirty = false;
+    }
+
+    /// Whether a vehicle of half length `half` may join `lane` at `d`: no body stands there or
+    /// reaches the place within `JOIN_S`.
+    pub(crate) fn join_clear(&self, lane: usize, d: f32, half: f32) -> bool {
+        self.on(lane).iter().filter(|s| s.blocks(0.)).all(|s| {
+            let room = s.half + half + IDM_S_MIN;
+            let comes = if s.d < d { s.along.max(0.) * s.body.speed * JOIN_S } else { 0. };
+            (s.d - d).abs() >= room + comes
+        })
     }
 
     pub(crate) fn gap(&self, lane: usize, d: f32, half: f32, ignore: Option<u32>) -> f32 {
@@ -438,6 +453,33 @@ impl AgentSystem {
         traffic.sirens.update(self, &network.lane_system, &traffic.spans, dt);
         traffic.update_passes(self, network, graph, dt);
         self.road_bodies = traffic;
+    }
+
+    /// The driver who waits close behind body `id` while the street before it is free: where their
+    /// car is and for how many seconds they have been held. `O(bodies + log cars)`.
+    pub fn driver_held_by(&self, id: u32, network: &TransitNetwork) -> Option<(Vector3, f32)> {
+        const CLOSE_M: f32 = 8.;
+        const FREE_M: f32 = 15.;
+        (self.road_bodies.spans.iter())
+            .filter(|s| s.body.id == id && s.blocks(0.) && s.body.speed.abs() < 0.5)
+            .find_map(|s| {
+                let bucket = self.lane_buckets.get(s.lane)?;
+                let &(d, i, half) = bucket[..bucket.partition_point(|e| e.0 < s.d)].last()?;
+                let lane = &network.lane_system.lanes[s.lane];
+                (s.d - s.half - d - half < CLOSE_M
+                    && self.agents.speed[i] < 0.5
+                    && self.road_offset(i) == 0.
+                    && lane.length - s.d - s.half > FREE_M
+                    && self.road_gap_ahead(s.lane, s.d, s.half, id, network) > FREE_M)
+                    .then_some((agent_lane_position(lane, d, None)?, self.agents.overtake_blocked_time_s[i]))
+            })
+    }
+
+    /// What agent `i` has free before the bodies in its lane.
+    #[cfg(test)]
+    pub(crate) fn body_gap_of(&self, i: usize) -> f32 {
+        let (lane, d) = (self.current_lane_id[i], self.lane_distance[i]);
+        self.road_bodies.agent_gap(lane, self.render_id[i], d, self.lane_half_length_of(i))
     }
 
     /// Signed offset in metres to the right of the simulated travel direction.
