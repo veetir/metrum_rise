@@ -4500,13 +4500,9 @@ Implemented and verified 2026-09-20. The runtime contract is:
   Failed tiers retain authored ordinals and fall back to a valid mesh with a diagnostic.
 - Stationary views with unchanged relevant state perform no repeated LOD evaluation or
   transform upload. Construction animation still advances; completion and abandonment
-  have appearance revisions. An in-place level change (upgrade or downgrade) removes the old
-  model at once and raises the new one from below ground with the construction rise offset over
-  2.5 s of real time, eased out, at any simulation speed or while paused. The allocator's
-  bounded `LevelChangeLog` (newest 4,096 `(parcel, generation)` keys, never saved) feeds it; the
-  renderer consumes only entries recorded after it first looked, so loads and new renderers do
-  not replay old changes. Rising chunks rebuild each frame like construction chunks, plus one
-  settling frame. Simulation state, occupants and jobs are untouched. Reference revisions and world replacement invalidate reused
+  have appearance revisions. Level changes replace the model immediately. Only sites draw
+  the [cut variant](terrain.md#private-construction-rendering) and construction batches.
+  Reference revisions and world replacement invalidate reused
   building indices. Pack generation changes invalidate resource slots and pending output.
 - Updates are applied coherently before drawing; no crossfade, duplicate or missing
   instances during a transition. Godot buffers retain peak power-of-two capacity while

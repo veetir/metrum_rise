@@ -118,3 +118,21 @@ static func create_building(source: BaseMaterial3D, brightness: float = DEFAULT_
 
 static func set_interior(material: ShaderMaterial, interior: String) -> void:
 	material.set_shader_parameter("window_interior", maxi(INTERIORS.find(interior), 0))
+
+# Copy the resolved scheme, including texture bindings and window settings.
+static func site_variant(source: ShaderMaterial, sand := false) -> ShaderMaterial:
+	var flag := "SITE_SAND" if sand else "SITE_WALL"
+	var code := source.shader.code.replace("shader_type spatial;", "shader_type spatial;\n#define " + flag + "\n")
+	if not sand:
+		code = code.replace("cull_back", "cull_disabled").replace("cull_front", "cull_disabled")
+	if not _shaders.has(code):
+		var shader := Shader.new()
+		shader.code = code
+		_shaders[code] = shader
+	var result := source.duplicate() as ShaderMaterial
+	result.shader = _shaders[code]
+	for param in source.shader.get_shader_uniform_list():
+		var value: Variant = source.get_shader_parameter(param.name)
+		if value != null:
+			result.set_shader_parameter(param.name, value)
+	return result

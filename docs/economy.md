@@ -1345,8 +1345,10 @@ published then, [`traffic.md`](traffic.md#construction-sites-perf-25)).
 - **Committed capacity:** demand counts constructing and queued projects as committed, so no
   duplicate is started.
 - **Instant changes:** upgrades and downgrades are instant replacements; only fresh spawns build.
-- **Visuals:** MultiMesh site pad, foundation and scaffold, with the full-scale final asset rising
-  continuously with construction progress. It never scales, flattens or recolors.
+- **Visuals** follow the same continuous construction clock in every private zone.
+  A slab and starter bars precede the walls. From 12% to 72% the model is cut in place.
+  Netting starts coming down at 75%, scaffold lifts at 80% and yard sand clears in patches
+  over the last tenth. [Rendering details](terrain.md#private-construction-rendering).
 
 ## Building Bankruptcy
 

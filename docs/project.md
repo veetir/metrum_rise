@@ -6,6 +6,9 @@ The old monolithic ledger and numbered backlog are archived in [`archive/project
 
 ## Snapshot
 
+[Private construction](terrain.md#private-construction-rendering) now cuts the actual model
+at its working height and builds scaffolding from its sections in every private zone.
+
 The [summer atmosphere](terrain.md#summer-atmosphere-render-91) supplies the visible sky,
 direct sunlight, ambient fill, [cloud lighting](terrain.md#summer-cloud-lighting-render-92) and distance haze from one scattering model.
 

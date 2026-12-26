@@ -120,29 +120,6 @@ impl SimulationNode {
         get_building_mesh_part_count(&self.lock_core(), qualified_id)
     }
 
-    /// The construction sites' rows from the per-frame publication (`RENDER-30`, `CODE-26`):
-    /// never the core lock. Empty while the published generation equals `known_generation`;
-    /// else the generation followed by the nine row buffers (zone-major: residential,
-    /// commercial, industrial; each site pad, foundation, scaffold), `null` for a buffer whose
-    /// rows are not newer than `known_generation`. `O(1)` unchanged, else `O(changed rows)`.
-    #[func]
-    pub fn get_building_site_rows(&self, known_generation: i64) -> VarArray {
-        let rows = Arc::clone(&self.snapshot.read().unwrap().queries.site_rows);
-        let mut result = VarArray::new();
-        if rows.generation as i64 == known_generation {
-            return result;
-        }
-        result.push(&(rows.generation as i64).to_variant());
-        for buffer in &rows.buffers {
-            if buffer.generation as i64 > known_generation {
-                result.push(&PackedFloat32Array::from(&buffer.rows[..]).to_variant());
-            } else {
-                result.push(&Variant::nil());
-            }
-        }
-        result
-    }
-
     /// The publisher's perf-channel counters (`RENDER-30`): `site_refreshes` (refreshes after a
     /// moved building revision), `site_refresh_us` (their time) and `site_full_passes` (the
     /// roster's scans), each since the process started. Never the core lock.

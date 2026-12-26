@@ -16,6 +16,80 @@ use glam::{Mat3, Mat4, Vec2, Vec3};
 
 #[godot_api(secondary)]
 impl SimulationNode {
+    /// The construction sites within `radius_m` of `near`, the nearest first, for who works there:
+    /// `key`, `pose`, `runs` (the game is not paused), and in the pose's frame `walk` and `deck` (two
+    /// ends each, or empty), `gate` and `helper` (x, y, z and yaw, or null), `lamps` (transforms) and
+    /// `solid` (middle x and z, half size x and z each). As of the last drawn frame. `O(active sites)`.
+    #[func]
+    pub fn get_sites_near(&self, near: Vector3, radius_m: f32) -> VarArray {
+        self.building_lods.sites.sites_near(glam::Vec3::new(near.x, near.y, near.z), radius_m)
+    }
+
+    /// The models of the things on a construction site by number (`SITE_MODELS`).
+    #[func]
+    pub fn get_site_models() -> PackedStringArray {
+        crate::nodes::sim::render::building_sites::SITE_MODELS.iter().map(|&name| GString::from(name)).collect()
+    }
+
+    /// One real placement per asset for paused construction stills.
+    #[cfg(debug_assertions)]
+    #[func]
+    pub fn debug_site_candidates(&self) -> VarArray {
+        use crate::simulation::zoning::ZoneType;
+
+        let core = self.lock_core();
+        let mut result = VarArray::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for (i, b) in core.allocator.buildings.iter().enumerate() {
+            if b.broken || b.is_deserted || b.is_under_construction() || !seen.insert(&b.asset_id) {
+                continue;
+            }
+            let Some(entry) = core.allocator.registry.get(&b.asset_id) else { continue };
+            let mut top = 0.0_f32;
+            let mut slant = false;
+            for part in &entry.manifest.mesh_parts {
+                if let Some([_, high]) = part.imported_bounds {
+                    top = top.max(part.local_transform().transform_point3(high.into()).y);
+                }
+                if let Some(ring) = part.footprint.first() {
+                    slant |= ring.iter().zip(ring.iter().cycle().skip(1))
+                        .any(|(a, b)| (a[0] - b[0]).abs().min((a[1] - b[1]).abs()) > 1.5);
+                }
+                slant |= part.name.contains("corner");
+            }
+            let kind = match b.zone_type {
+                ZoneType::Residential if top < 11.0 => "house",
+                ZoneType::Residential if top > 14.0 => "block",
+                ZoneType::Commercial if slant => "shop",
+                _ => continue,
+            };
+            let lot = core.allocator.sites().lot_of(b, core.config.zone_cell_m);
+            let mut item = VarDictionary::new();
+            item.set("kind", kind);
+            item.set("id", i as i64);
+            item.set("asset", b.asset_id.as_str());
+            item.set("base", Vector3::new(b.center_x, b.support_height_m, b.center_y));
+            item.set("front", Vector3::new(b.facing_dir.x, 0.0, b.facing_dir.y));
+            item.set("height", top);
+            item.set("size", Vector2::new(lot.size()[0], lot.size()[1]));
+            item.set("center", Vector2::new(lot.centre()[0], lot.centre()[1]));
+            result.push(&item.to_variant());
+        }
+        result
+    }
+
+    /// Overrides drawing only. A negative index or completed progress clears the override.
+    #[cfg(debug_assertions)]
+    #[func]
+    pub fn debug_site_progress(&mut self, index: i64, progress: f32) {
+        let next = (index >= 0 && (0.0..1.0).contains(&progress))
+            .then_some((index as usize, progress));
+        if self.building_lods.sites.forced_index() != next.map(|v| v.0) {
+            self.building_lods.invalidate_world();
+        }
+        self.building_lods.sites.forced = next;
+    }
+
     /// Enumerate complete tier chains once at world loading/pack refresh. Returned slot IDs
     /// are presentation-local and valid only for the accompanying catalog generation.
     #[func]
@@ -256,14 +330,13 @@ impl SimulationNode {
             [0, 0, -1, -1]
         };
         let update_start = std::time::Instant::now();
-        let changed = lods.update(
-            &core.allocator,
-            bounds,
-            view,
-            Some(pose),
-            core.construction_clock_slots(),
-            std::time::Instant::now(),
-        );
+        core.refresh_site_rows();
+        let changed = lods.update(&core.allocator, bounds, view, Some(pose));
+        result.set("site_generation", core.site_rows.published().generation as i64);
+        let sites = lods.site_frame(&core, pose.eye);
+        if !sites.is_empty() {
+            result.set("sites", sites);
+        }
         let update_us = update_start.elapsed().as_secs_f64() * 1e6;
         drop(core);
         result.set("busy", false);

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 ## What stops the driven car (docs/vehicles.md "Drive mode"): buildings, trees, rocks, hedges,
-## fences, yard props, garbage bins, lamp posts and other cars are solid; road signs and marker posts are knocked over.
+## fences, yard props, garbage bins, what stands on a construction site, lamp posts and other cars are solid; road signs and marker posts are knocked over.
 ## Outlines seen from above, read once per CELL_M square as the car comes near and kept for the
 ## drive. One square is read a frame; a test costs the shapes in the squares under the car.
 ##
@@ -13,6 +13,7 @@ const TreeSpecies := preload("res://scripts/renderers/tree_species.gd")
 const Vegetation := preload("res://scripts/renderers/vegetation.gd")
 const VehicleResources := preload("res://scripts/renderers/vehicle_resources.gd")
 const RoadSigns := preload("res://scripts/renderers/road_signs.gd")
+const SitePeople := preload("res://scripts/renderers/site_people.gd")
 const GarbageBins := preload("res://scripts/renderers/garbage_bins.gd")
 
 const CELL_M := 32.0
@@ -123,6 +124,9 @@ var _traffic: Node
 var _parked: Node
 var _floor: Node
 var _bins: GarbageBins
+var _sites: SitePeople
+# The shape of each solid box of a site, by its row.
+var _site_shapes: Dictionary[PackedFloat32Array, Shape] = {}
 # The outline of each garbage bin come near, by where it stands, with its yaw and kind.
 var _bin_shapes: Dictionary[Array, Shape] = {}
 var _cars: Array[Shape] = []
@@ -154,6 +158,8 @@ func forget(simulation: Node, tree: SceneTree) -> void:
 	_vegetation = tree.root.find_child("Vegetation", true, false)
 	_bins = tree.root.find_child("GarbageBins", true, false) as GarbageBins
 	_bin_shapes.clear()
+	_sites = tree.root.find_child("SitePeople", true, false) as SitePeople
+	_site_shapes.clear()
 	_heights.clear()
 	_cars.clear()
 	_buildings = tree.root.find_child("Buildings", true, false) if simulation.has_method("get_building_part_rows") else null
@@ -236,6 +242,13 @@ func hit(at: Vector2, radius: float, y: float) -> Dictionary:
 				var contact := _touch(_bin(place, near[place]), at, radius, y)
 				if not contact.is_empty():
 					return contact
+	if is_instance_valid(_sites):
+		for box: PackedFloat32Array in _sites.solid_at(at):
+			if not _site_shapes.has(box):
+				_site_shapes[box] = _box(Vector2(box[0], box[1]), Vector2(box[2], box[3]), Vector2(box[4], box[5]), box[6])
+			var contact := _touch(_site_shapes[box], at, radius, y)
+			if not contact.is_empty():
+				return contact
 	for car in _cars:
 		var contact := _touch(car, at, radius, y)
 		if not contact.is_empty():

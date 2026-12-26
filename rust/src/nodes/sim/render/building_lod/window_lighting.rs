@@ -11,7 +11,7 @@ fn mix(mut value: u64) -> u64 {
 }
 
 /// O(1) schedule for GPU custom data; independent of clock, LOD and simulation RNG.
-pub(super) fn parameters(key: u64, residential: bool, dark: bool) -> [f32; 4] {
+pub(in crate::nodes::sim::render) fn parameters(key: u64, residential: bool, dark: bool) -> [f32; 4] {
     let bits = mix(key ^ 0x77696e646f777321);
     let unit = |shift| ((bits >> shift) & 0xffff_u64) as f32 / 65535.0;
     // Profile 0 is dark, 1 a home that sleeps, 2 a home awake all night (eight percent), 3 a

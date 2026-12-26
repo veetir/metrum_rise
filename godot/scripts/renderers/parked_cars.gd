@@ -104,6 +104,11 @@ func _follow_fences() -> void:
 	add_child(_fences)
 	_fences.configure(simulation_node, _stream, catalogue)
 
+## A standing vehicle's mesh by bucket, for others that draw some (`buildings.gd`).
+func mesh_of(bucket: int) -> Mesh:
+	follow_vehicle_catalogue(simulation_node.get_vehicle_catalogue()["revision"])
+	return _resources.mesh_for_bucket(bucket)
+
 ## The fence renderer, or null while no fence family is registered (tests).
 func fences() -> Node3D:
 	return _fences

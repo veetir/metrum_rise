@@ -21370,6 +21370,41 @@ and the fix for both is `DEBUG-11`.
   The user's desktop test keeps A8's input items (section 9: a high-resolution wheel, a touchpad's
   scroll and pinch, drags to the screen's edge, typing on the Finnish layout with dead keys).
 
+### Private construction rendering
+
+The roster below now publishes active indices across all zones. The LOD view reads these
+against the same core revision as finished buildings. Its ordinary batches skip sites.
+Construction uses separate MultiMeshes shared across sites by piece or by part, tier and
+scheme. The wall shader variant discards above the world cut in colour and shadow passes.
+It preserves window schedules, rooms, scheme textures and cloud lighting. The schedule's
+first two signs encode the lighting profile so the last float can carry the cut. Reflection
+proxies share the batches. Finished materials have no cut or extra instance data.
+
+On first use a background job reads the body parts at LOD0 in asset coordinates. It fills
+quarter-metre sections from the outside, opens by 0.75 m and traces the union of each
+two-metre lift and the non-roof lifts above it. A section below 12 square metres at ground
+level falls back to authored footprints, then 80% of the lot. The init channel reports this.
+The catalog caches three-metre floors, raw edges, decks and posts. Near sites draw rails
+and braces through 120 m. Beyond 350 m only sheets represent the scaffold. The net and
+then the scaffold come down from the top.
+
+**On the plot** (`building_sites/plan.rs`): fence, gate, hut, toilet, skip, van, heaps, pallets,
+lamp mast, digger, mobile or tower crane take the free ground round the walls, tested as
+rectangles against the walls, the lot and each other, so a tight plot gets fewer. What stands
+there follows the building's progress; at completion nothing is left. The models are the project's
+own (`tools/construction_models.py`, their far versions `construction_models_low.py`, in
+`godot/assets/models/construction/`). Still things and moving ones (crane, digger) are separate
+batches: the still ones upload only when the roster, a tier or a stage changes, the moving ones
+each frame while near, on the simulation's clock, so they stand still in a pause.
+
+**The crew** (`site_people.gd`) is drawn only: up to four sites within 60 m of the camera or the
+player get one person each on the barrow lane, a scaffold deck, at the gate and beside the digger.
+`get_sites_near` gives their lines; they never leave them. At night only the one at the gate stays,
+and the lamp masts light with the street lamps. What stands on the plot is solid for the driven car
+and the player on foot (`solid_at`, 4 m squares). No simulated resident is involved.
+
+The following measurements describe the older implementation.
+
 ### The construction sites published (`RENDER-30`, analysis A5 and round R30, 2026-11-19)
 
 Fable's analysis A5 (read only, `dev` `bca40981`) measured the growing city's site frame at 30k:
