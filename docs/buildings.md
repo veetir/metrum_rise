@@ -1041,6 +1041,13 @@ its assets round the camera, with the drawn pose of their first mesh.
   small hours. Who and where goes by the building's key and the shown hour, so they are the same on
   coming back within the hour. They are the people from near (`walker_figure.gd`), gone from 90 m on.
 
+- **Kiosk** (`kiosk_people.gd`) opens at 07:00 on weekdays, 08:00 Saturday and 09:00 Sunday
+  (Day 1 is Monday). At 21:00 the blind comes down, the boards come in and the room goes dark.
+  Within 70 m the keeper and up to two customers use the same figures as the gym. The key and
+  shown hour choose the customers. Teletext turns every 15 seconds. The usual building batches
+  draw the glazed tiers from `tools/kiosk.py` with the lot's wall colour. The bench and bin
+  belong to the outside set alone.
+
 ## Catalogue
 
 **The reference set: the Kuopio pack**, the owner's own pack of Finnish buildings from the models

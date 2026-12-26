@@ -12,6 +12,7 @@ const WindowMaterials := preload("res://scripts/renderers/window_materials.gd")
 const SchemeMaterials := preload("res://scripts/renderers/scheme_materials.gd")
 const GameSettings := preload("res://scripts/core/game_settings.gd")
 const PipelineTemplate := preload("res://scripts/renderers/pipeline_template.gd")
+const KioskPeople := preload("res://scripts/renderers/kiosk_people.gd")
 const SolarPanels := preload("res://scripts/renderers/solar_panels.gd")
 
 var simulation_node: Node
@@ -141,7 +142,8 @@ func reload_resources() -> void:
 		var loaded := PackedByteArray()
 		for path: String in part.paths:
 			var tier := chain.size()
-			var mesh: Mesh = _placeholder if path.is_empty() else resources.load_mesh(path)
+			var model := KioskPeople.shell_path(part.asset_id, path, tier)
+			var mesh: Mesh = _placeholder if path.is_empty() else resources.load_mesh(model)
 			if mesh != null:
 				mesh = _converted(mesh, float(part.get("window_brightness", WindowMaterials.DEFAULT_BRIGHTNESS)),
 					str(part.get("interior", "")))

@@ -13,7 +13,7 @@ import people as PP; from people import SI, BONES; from body import PARENT, join
 OUT = sys.argv[sys.argv.index("--")+1]
 WHO = dict(man=("man", "jacket", "short", 1.5), woman=("woman", "coat", "tail", 1.41), officer=("man", "police", "short", 1.5), medic_man=("man", "work", "short", 1.5), medic_woman=("woman", "work", "tail", 1.41)); RUN, FPS = 3.1, 60
 for name, (who, o, h, stride) in WHO.items():
-    bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene; sc.render.fps = FPS; b = PP.BODIES[who](); b.size_shoe = {"man": 1., "woman": .93}[who]; p = PP.Person(b, PP.OUTFIT[who](b, o), h, hat=o == "police"); K = clips(b, stride, RUN if who == "man" else 2.9); z = b.size
+    bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene; sc.render.fps = FPS; b = PP.BODIES[who](); b.size_shoe = {"man": 1., "woman": .93}[who]; p = PP.Person(b, PP.OUTFIT[who](b, o), h, hat=o == "police"); K = clips(b, stride, RUN if who == "man" else 2.9, civilian=name in ("man", "woman")); z = b.size
     ar = bpy.data.armatures.new("skeleton"); rig = bpy.data.objects.new("skeleton", ar); sc.collection.objects.link(rig); bpy.context.view_layer.objects.active = rig; bpy.ops.object.mode_set(mode="EDIT"); J = joints(b)
     for n in BONES:
         e = ar.edit_bones.new(n.replace(".", "_")); e.head = J[n]*z; e.tail = J[n]*z+np.array([0, .08, 0]); e.roll = 0

@@ -184,10 +184,10 @@ func pose(delta: float, phase: float, walking: float, running: float, arm := 0.0
 
 
 ## The pose at `share` of the clip `which`, whose own frame is the seat's or the stretcher's. Its first
-## moments grow out of the pose there was. O(bones).
-func act(which: String, share: float) -> void:
+## moments grow out of the pose there was unless it loops. O(bones).
+func act(which: String, share: float, looping := false) -> void:
 	var clip := _clips[which]
-	var full := smoothstep(0.0, 0.1, share)
+	var full := 1.0 if looping else smoothstep(0.0, 0.1, share)
 	for bone in _skeleton.get_bone_count():
 		var turn := clip.turn(bone, share, _skeleton.get_bone_rest(bone).basis.get_rotation_quaternion())
 		_skeleton.set_bone_pose_rotation(bone, _skeleton.get_bone_pose_rotation(bone).slerp(turn, full) if full < 1.0 else turn)
@@ -241,6 +241,12 @@ func _reach(upper: String, lower: String, end: String, to: Transform3D) -> void:
 func _turn_bone(bone: int, by: Quaternion) -> void:
 	var parent := _skeleton.get_bone_global_pose(_skeleton.get_bone_parent(bone)).basis.get_rotation_quaternion()
 	_skeleton.set_bone_pose_rotation(bone, parent.inverse() * by * parent * _skeleton.get_bone_pose_rotation(bone))
+
+
+## Centre of the grip in figure space after posing.
+func grip(right: bool) -> Vector3:
+	var bone := _right[-1] if right else _arms[-1]
+	return _model.transform * _skeleton.transform * _skeleton.get_bone_global_pose(bone).origin
 
 
 func _mix(bones: Array[int], clip: Clip, share: float, amount: float) -> void:

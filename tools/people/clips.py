@@ -141,12 +141,33 @@ def lie(b, n=84):
         right=[(0, (-.66, .14, .088)), (.40, (-.66, .14, .088)), (.54, (-.66, -.30, .38)), (.68, (-.22, -.66, .62)), (.82, (-.09, -.72, .52)), (1, (-.09, -.83, .485))], toe=[(0, 0), (.6, 0), (1, -14)])
     return staged(b, K, n, upper(b, [(0, 14, 10, 0, "ache"), (.16, 26, 0, 0, "ache"), (.34, 14, 10, 0, "ache"), (.50, 8, 14, 0, "prop"), (.68, 10, 22, 0, "prop"), (.90, 0, 6, 0, "rest"), (1, 0, 4, 0, "rest")]))
 def full(R): return {n: (r if isinstance(r, np.ndarray) else chain(r)) for n, r in R.items()}
-def clips(b, stride, run):
+def browsing(stand, paper):
+    """Keep the standing weight shift, with one hand round a cup or both holding the paper."""
+    frames = []
+    for i, (pose, offset) in enumerate(stand):
+        r = dict(pose)
+        sway = np.sin(2*np.pi*i/len(stand))
+        if paper:
+            r["head"] = rot(X, 26) @ rot(Z, 6*sway)
+        for side, sign in ((".R", -1), (".L", 1)):
+            if not paper and sign == 1:
+                continue
+            r["arm"+side] = rot(X, -16) @ rot(Y, sign*25)
+            r["fore"+side] = rot(Z, -sign*(10 if paper else 16)) @ rot(X, -78-3*sway)
+            r["fing"+side] = rot(Y, sign*(18 if paper else 48))
+        frames.append((r, offset))
+    return frames, 5.
+
+
+def clips(b, stride, run, civilian=False):
     P = poses(b); C = dict(walk=(gait(b, "walk", stride/b.size), None), run=(gait(b, "run", run/b.size), None)); st = full(P["stand"][0]); n = 48; L = []
     for i in range(n):                                                                    # breath and a little weight from foot to foot
         a = 2*np.pi*i/n; r = dict(st); br = np.sin(2*a); r["chest"] = rot(X, -.9*br); r["neck"] = rot(X, .7*br); r["head"] = st["head"]@rot(Z, 5*np.sin(a+.6)-4)@rot(X, -.8*np.sin(a)); r["hips"] = rot(Y, .5*np.sin(a))
         for s, g in ((".L", 1), (".R", -1)): r["thigh"+s] = st["thigh"+s]@rot(Y, -.5*np.sin(a)); r["clav"+s] = st["clav"+s]@rot(Y, -g*.8*br)
         L.append((r, A([0, 0, 0])))
+    if civilian:
+        C["coffee"] = browsing(L, False)
+        C["paper"] = browsing(L, True)
     C["stand"] = (L, 5.); w = full(P["wave"][0]); L = []
     for i in range(16): a = 2*np.pi*i/16; r = dict(w); r["fore.R"] = rot(Y, 12*np.sin(a))@w["fore.R"]; r["arm.R"] = rot(Y, 4*np.sin(a))@w["arm.R"]; L.append((r, A([0, 0, 0])))
     C["wave"] = (L, .45)
