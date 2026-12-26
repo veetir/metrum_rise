@@ -285,7 +285,7 @@ fn find_place(
         .map(|(_, at, front)| (at, front))
 }
 
-fn corners(at: Vector2, front: Vector2, size: Vector2) -> [Vector2; 4] {
+pub(crate) fn corners(at: Vector2, front: Vector2, size: Vector2) -> [Vector2; 4] {
     let (x, z) = (right_of(front) * (size.x * 0.5), front * (size.y * 0.5));
     [at - x - z, at + x - z, at + x + z, at - x + z]
 }
@@ -296,11 +296,15 @@ fn is_free(yard: &Yard<'_>, quad: &[Vector2; 4], off_paving: bool) -> bool {
         && yard.walls.iter().all(|wall| is_apart(quad, wall))
         && (!off_paving || yard.paving.iter().all(|paving| is_apart(quad, paving)))
         && (yard.keep_off.iter())
-            .all(|&(a, b, r)| !contains(quad, a) && edges(quad).all(|(c, d)| gap(a, b, c, d) >= r))
+            .all(|&(a, b, r)| clear_segment(quad, a, b, r))
+}
+
+pub(crate) fn clear_segment(quad: &[Vector2; 4], a: Vector2, b: Vector2, r: f32) -> bool {
+    !contains(quad, a) && edges(quad).all(|(c, d)| gap(a, b, c, d) >= r)
 }
 
 // Whether two outlines share no ground and keep `BESIDE_M` between them.
-fn is_apart(quad: &[Vector2; 4], other: &[Vector2]) -> bool {
+pub(crate) fn is_apart(quad: &[Vector2; 4], other: &[Vector2]) -> bool {
     other.len() < 3
         || (!contains(other, quad[0])
             && !contains(quad, other[0])

@@ -444,6 +444,9 @@ func _add_site(card: Card, info: Dictionary) -> void:
 func _add_garbage(card: Card, info: Dictionary) -> void:
 	if not info.has("garbage_bins"):
 		return
+	if info.get("garbage_spilled", false):
+		card.row("Garbage", "Bin knocked over", null, "", "", Card.Tone.WARN)
+		return
 	var days := int(info["garbage_days"])
 	card.row("Garbage", "%d of %d bins full" % [int(info["garbage_full"]), int(info["garbage_bins"])], null, "", "",
 		Card.Tone.WARN if days >= 0 else Card.Tone.PLAIN,

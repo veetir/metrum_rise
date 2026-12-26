@@ -18,6 +18,12 @@ var failures := 0
 class City extends Node:
 	var places: Array[Dictionary] = []
 	var emptied: Array[Array] = []
+	var held := {}
+	func hold_garbage_bin(key: int, place: int, taken: bool) -> void:
+		if taken:
+			held[[key, place]] = true
+		else:
+			held.erase([key, place])
 	func get_surface_below(_at: Vector2, _from_y: float) -> float: return 0.0
 	func get_camera_water_surface_at(_at: Vector2) -> float: return -INF
 	func empty_garbage_bin(key: int, place: int) -> bool:
@@ -35,6 +41,10 @@ class City extends Node:
 				copy["bins"] = rows
 				left.append(copy)
 		return left
+
+
+class DrawCity extends City:
+	func get_garbage_bins(_corner: Vector2, _side: float) -> bool: return false
 
 
 class Clear extends DriveObstacles:
@@ -69,6 +79,13 @@ func _run() -> void:
 	_test_called()
 	_test_station()
 	_test_sacks()
+	var fallen := _place(7, [6, 0, 5, 0, 0, 0, 0, 1])
+	fallen["falls"] = {0: Vector4(5, 0, 4, PI)}
+	var cleanup := _round([fallen])
+	_serve(cleanup)
+	expect(cleanup.cargo == 1 and cleanup.bins._taken.is_empty(), "a fallen bin is emptied and returned")
+	expect(cleanup.simulation_node.held.is_empty(), "the helper releases the bin")
+	cleanup.queue_free()
 	print("garbage_round_test: %s" % ("PASS" if failures == 0 else "FAIL"))
 	quit(mini(failures, 1))
 
@@ -79,7 +96,10 @@ func _round(places: Array[Dictionary]) -> GarbageRound:
 	var seat := TaxiSeat.new()
 	seat.hinges = Vector4(0.0, 0.0, 1.25, -3.6)
 	var bins := GarbageBins.new(city)
-	var bay := func(_colour: Color) -> MeshInstance3D: return MeshInstance3D.new()
+	var bay := func(_colour: Color) -> MeshInstance3D:
+		var mark := MeshInstance3D.new()
+		bins.add_child(mark)
+		return mark
 	var lay := func(_bay: MeshInstance3D, _at: Vector3, _ahead: Vector3) -> void: pass
 	var round_ := GarbageRound.new(city, bins, seat, bay, lay)
 	round_.obstacles = Clear.new()
@@ -213,16 +233,36 @@ func _test_station() -> void:
 
 # Sacks lie before an overfull bin and go with it; those of bins in a shed lie outside it, three at most.
 func _test_sacks() -> void:
-	var bins := GarbageBins.new(City.new())
-	bins._sacks = bins._many(BoxMesh.new())
-	for i in GarbageBins.Kind.size() * 2:
-		bins._drawn.append(bins._many(BoxMesh.new()))
-	bins._rows[Vector2i.ZERO] = PackedFloat32Array([5, 0, 5, 0, 0, 2, 6, 0, 5, 0, 1, 0,
+	var city := DrawCity.new()
+	var bins := GarbageBins.new(city)
+	root.add_child(bins)
+	bins.set_process(false)
+	var rows := PackedFloat32Array([5, 0, 5, 0, 0, 2, 6, 0, 5, 0, 1, 0,
 		30, 0, 30, 0, 3, 0, 31.2, 0, 31.4, 0, 2, 2, 31.2, 0, 29.9, 0, 2, 3])
+	bins._replace(Vector2i.ZERO, {"bins": rows, "ids": PackedInt64Array([1,0,1,1,2,0,2,1,2,2]), "falls": {}, "litter": {}})
 	bins._draw_round(Vector3.ZERO)
-	expect(bins._sacks.multimesh.instance_count == 5, "two at a bin, three at a shed: %d" % bins._sacks.multimesh.instance_count)
+	expect(_count(bins, 0) == 2 and _count(bins, 16) == 3, "two near sacks and three distant ones at a shed")
 	bins.clear_sacks(Vector3(5, 0, 5))
 	bins._draw_round(Vector3.ZERO)
-	expect(bins._sacks.multimesh.instance_count == 3, "an emptied bin has none")
-	bins.simulation_node.free()
+	expect(_count(bins, 0) == 0 and _count(bins, 16) == 3, "an emptied bin has none")
+	var home := Vector3(5, 0, 5)
+	var fall := Vector4(5, 0, 7, 0)
+	bins._replace(Vector2i.ZERO, {"bins": rows, "ids": PackedInt64Array([1,0,1,1,2,0,2,1,2,2]),
+		"falls": {home: fall}, "litter": {home: PackedFloat32Array([5, 0, 9, 0, 4, 6, 0, 9, 0, 5])}})
+	bins._draw_round(Vector3.ZERO)
+	expect(bins._drawn[GarbageBins.DOWN].multimesh.instance_count == 1, "the fallen bin is drawn")
+	expect(bins._pieces[4].visible and bins._pieces[5].visible, "torn sack and paper are drawn")
+	bins._draw_round(Vector3(0, 0, 500))
+	expect(not bins._pieces[4].visible and not bins._pieces[5].visible, "nothing beyond the bins")
+	bins.clear_sacks(home)
+	bins._draw_round(Vector3.ZERO)
+	expect(not bins._drawn[GarbageBins.DOWN].visible and not bins._pieces[5].visible, "cleanup removes the spill")
 	bins.free()
+	city.free()
+
+
+func _count(bins: GarbageBins, start: int) -> int:
+	var total := 0
+	for i in range(start, start + 5):
+		total += bins._pieces[i].multimesh.instance_count
+	return total

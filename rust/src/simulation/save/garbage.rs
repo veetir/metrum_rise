@@ -6,7 +6,7 @@
 use rusqlite::{Connection, OptionalExtension, params};
 
 use super::{SaveLoadError, SaveLoadResult};
-use crate::simulation::buildings::bin_fill::{BinStore, FilledBin};
+use crate::simulation::buildings::bin_fill::{BinStore, Fall, FilledBin};
 use crate::simulation::buildings::bins::{BinKind, Household};
 
 /// The bins of a city as a save keeps them.
@@ -31,7 +31,7 @@ pub(super) fn save(conn: &Connection, garbage: &SavedGarbage) -> SaveLoadResult<
         params![buildings, households],
     )?;
     let mut stmt =
-        conn.prepare("INSERT INTO garbage_bins VALUES (?1, ?2, ?3)")?;
+        conn.prepare("INSERT INTO garbage_bins VALUES (?1, ?2, ?3, ?4)")?;
     let mut bytes = Vec::new();
     for (building, store) in &garbage.stores {
         bytes.clear();
@@ -41,7 +41,13 @@ pub(super) fn save(conn: &Connection, garbage: &SavedGarbage) -> SaveLoadResult<
             bytes.extend(bin.emptied.to_le_bytes());
             bytes.extend(bin.full_since.to_le_bytes());
         }
-        stmt.execute(params![*building as i64, store.who as u8, bytes])?;
+        let falls = if store.bins.iter().any(|bin| bin.fall.is_some()) {
+            let places: Vec<_> = store.bins.iter().map(|bin| bin.fall).collect();
+            Some(serde_json::to_vec(&places).map_err(|e| SaveLoadError::custom(e.to_string()))?)
+        } else {
+            None
+        };
+        stmt.execute(params![*building as i64, store.who as u8, bytes, falls])?;
     }
     Ok(())
 }
@@ -65,15 +71,28 @@ pub(super) fn load(conn: &Connection) -> SaveLoadResult<Option<SavedGarbage>> {
     let sweep = u64::try_from(buildings).ok().zip(u64::try_from(households).ok());
     let mut stores = Vec::new();
     let mut stmt = conn.prepare(
-        "SELECT building_id, household, bins FROM garbage_bins ORDER BY building_id",
+        "SELECT * FROM garbage_bins ORDER BY building_id",
     )?;
+    let falls = stmt.column_index("falls").ok();
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
         let bytes: Vec<u8> = row.get(2)?;
         let bins = bytes.chunks(BIN_BYTES).map(bin).collect::<Option<Vec<_>>>();
-        let (bins, who) = bins
+        let (mut bins, who) = bins
             .zip(household(row.get(1)?))
             .ok_or_else(|| SaveLoadError::custom("invalid garbage bins"))?;
+        if let Some(column) = falls
+            && let Some(data) = row.get::<_, Option<Vec<u8>>>(column)?
+        {
+            let places: Vec<Option<Fall>> = serde_json::from_slice(&data)
+                .map_err(|e| SaveLoadError::custom(e.to_string()))?;
+            if places.len() != bins.len() {
+                return Err(SaveLoadError::custom("invalid fallen bins"));
+            }
+            for (bin, fall) in bins.iter_mut().zip(places) {
+                bin.fall = fall;
+            }
+        }
         stores.push((row.get::<_, i64>(0)? as usize, BinStore { bins, who }));
     }
     Ok(Some(SavedGarbage { sweep, stores }))
@@ -95,6 +114,7 @@ fn bin(bytes: &[u8]) -> Option<FilledBin> {
     let litres = f32::from_le_bytes(word(1)?);
     (litres >= 0.0 && litres.is_finite()).then_some(FilledBin {
         kind,
+        fall: None,
         litres,
         emptied: u32::from_le_bytes(word(5)?),
         full_since: u32::from_le_bytes(word(9)?),

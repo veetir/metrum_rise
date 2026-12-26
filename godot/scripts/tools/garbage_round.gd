@@ -5,7 +5,7 @@
 ## the other to the lifter at the rear, takes them back and gets in again. A full truck is emptied in
 ## the hall of a waste station. drive_taxi.gd owns it, leads there and pays; drive_mode.gd draws the truck.
 ##
-## Rust methods called: get_full_bins(), empty_garbage_bin()
+## Rust methods called: get_full_bins(), hold_garbage_bin(), empty_garbage_bin()
 extends Node3D
 
 const DriveGround := preload("res://scripts/tools/drive_ground.gd")
@@ -30,8 +30,9 @@ enum Step { IN_CAB, GETTING_OUT, SEARCHING, TO_BIN, GRAB, TO_LIFT, HANG, LIFT, U
 const FULL := 40
 # How the simulation gives each full bin, and where one of its sacks rides on it.
 const BIN_FLOATS := 8
-const SACK_ON_SMALL := Vector3(0.0, 1.02, 0.0)
-const SACK_ON_BIG := Vector3(0.1, 1.12, 0.0)
+const SACK_ON_SMALL := Vector3(0.0, 1.05, 0.0)
+const STAND_UP_S := 3.0
+const SACK_ON_BIG := Vector3(0.1, 1.16, 0.0)
 # Marks are looked for this often and this near.
 const LOOK_S := 0.5
 const LOOK_M := 160.0
@@ -104,6 +105,11 @@ class Bin:
 	var lid: Node3D
 	var sack: Node3D
 	var slot := 0.0
+
+	var fall := Vector4.INF
+
+	func ground() -> Vector3:
+		return Vector3(fall.x, fall.y, fall.z) if fall.is_finite() else at
 
 	func is_big() -> bool:
 		return kind == GarbageBins.Kind.BIG_GREEN
@@ -316,13 +322,15 @@ func _read(place: Dictionary) -> Vector4:
 		bin.yaw = rows[i + 3]
 		bin.kind = int(rows[i + 4])
 		bin.place = int(rows[i + 5])
+		bin.fall = place.get("falls", {}).get(bin.place, Vector4.INF)
 		bin.sacks = int(rows[i + 6])
 		bin.load = int(rows[i + 7])
 		if place["shed"]:
 			bin.shed = place["shed_at"]
 		if not _is_done(bin):
 			_full.append(bin)
-			sum += Vector4(bin.at.x, bin.at.y, bin.at.z, 1.0)
+			var point := bin.ground()
+			sum += Vector4(point.x, point.y, point.z, 1.0)
 	return sum
 
 
@@ -409,7 +417,7 @@ func _move_helper(delta: float) -> void:
 				_take_hold()
 		Step.GRAB:
 			_swing_round()
-			if _step_s >= GRAB_S:
+			if _step_s >= GRAB_S + _stand_delay():
 				if _way == null:
 					_find_way([_van * Vector3(0.0, 0.0, Facts.BEHIND_Z)],
 							_shed_front() if _held[0].shed.is_finite() else _helper.at)
@@ -446,6 +454,15 @@ func _move_helper(delta: float) -> void:
 		Step.UNHANG:
 			_face(_yaw_of(_van.basis.z), delta)
 			if _step_s >= HANG_S:
+				if _held[0].fall.is_finite():
+					if _way == null:
+						_find_way(_beside_bins(true), _van * Vector3(0.0, 0.0, Facts.BEHIND_Z))
+						return
+					if not _way.search(SEARCH_US):
+						return
+					if not _way.points.is_empty():
+						_back = _way.points
+					_way = null
 				_line = _back.duplicate()
 				_line.insert(0, _van * Vector3(0.0, 0.0, Facts.BEHIND_Z))
 				_next = 0
@@ -504,9 +521,9 @@ func _in_reach() -> Array[Bin]:
 	var rear := _rear()
 	var found: Array[Bin] = []
 	for bin in _full:
-		if bin.at.distance_to(rear) < REACH_M and absf(bin.at.y - rear.y) < 4.0 and not _barred.has([bin.key, bin.place]) and not _is_done(bin):
+		if bin.ground().distance_to(rear) < REACH_M and absf(bin.at.y - rear.y) < 4.0 and not _barred.has([bin.key, bin.place]) and not _is_done(bin):
 			found.append(bin)
-	found.sort_custom(func(a: Bin, b: Bin) -> bool: return a.at.distance_squared_to(rear) < b.at.distance_squared_to(rear))
+	found.sort_custom(func(a: Bin, b: Bin) -> bool: return a.ground().distance_squared_to(rear) < b.ground().distance_squared_to(rear))
 	return found
 
 
@@ -524,8 +541,9 @@ func _seek() -> void:
 		_home_try = 0
 		_held = [near[0]]
 		for other in near:
-			if other != near[0] and not other.is_big() and not near[0].is_big() and other.key == near[0].key \
-					and other.at.distance_to(near[0].at) < PAIR_M:
+			if (other != near[0] and not near[0].fall.is_finite() and not other.fall.is_finite()
+					and not other.is_big() and not near[0].is_big() and other.key == near[0].key
+					and other.at.distance_to(near[0].at) < PAIR_M):
 				_held.append(other)
 				break
 		_way = null
@@ -576,14 +594,15 @@ func _seek_home() -> void:
 
 
 # Where the bins can be taken from: before their fronts, or beside them where a hedge is in the way.
-func _beside_bins() -> PackedVector3Array:
-	var middle := _middle()
-	var turn := Basis(Vector3.UP, _held[0].yaw)
+func _beside_bins(returning := false) -> PackedVector3Array:
+	var middle := _held[0].at if returning else _middle()
+	var fall := _held[0].fall
+	var turn := Basis(Vector3.UP, fall.w if fall.is_finite() and not returning else _held[0].yaw)
 	return PackedVector3Array([middle + turn.z * TAKE_M, middle + turn.x * TAKE_M, middle - turn.x * TAKE_M])
 
 
 func _middle() -> Vector3:
-	return _held[0].at if _held.size() == 1 else _held[0].at.lerp(_held[1].at, 0.5)
+	return _held[0].ground() if _held.size() == 1 else _held[0].at.lerp(_held[1].at, 0.5)
 
 
 func _shed_front() -> Vector3:
@@ -606,7 +625,11 @@ func _find_way(goals: PackedVector3Array, from: Vector3) -> bool:
 	for bin in _full:
 		# Nor through those to be fetched; once they are held they are out of the way.
 		if not bin.shed.is_finite() and (bin.model == null or not _held.has(bin)):
-			keep_off.append(_keep_off(bin.at, bin.yaw, Rect2(-0.9, -0.7, 1.8, 1.4) if bin.is_big() else Rect2(-0.5, -0.6, 1.0, 1.2)))
+			var half := Vector2(0.9, 0.7) if bin.is_big() else Vector2(0.5, 0.6)
+			if bin.fall.is_finite():
+				half = GarbageBins.halves(bin.kind, true) + Vector2(0.2, 0.2)
+			var yaw := bin.fall.w if bin.fall.is_finite() else bin.yaw
+			keep_off.append(_keep_off(bin.ground(), yaw, Rect2(-half, half * 2.0)))
 	_way = FootWay.new(simulation_node, obstacles, from, goals, keep_off, DETOUR_M)
 	return true
 
@@ -621,15 +644,23 @@ static func _keep_off(at: Vector3, yaw: float, rect: Rect2) -> FootWay.KeepOff:
 
 # The bins are theirs now, and swing round them to the side they leave by.
 func _take_hold() -> void:
+	# A car may have moved the bin during the walk.
+	for bin in _held:
+		if bins._ids.has(bin.at) and bins._falls.get(bin.at, Vector4.INF) != bin.fall:
+			_held.clear()
+			_look_s = 0.0
+			_go(Step.SEARCHING)
+			return
 	var truck := _van.affine_inverse()
 	for i in _held.size():
 		var bin := _held[i]
+		simulation_node.hold_garbage_bin(bin.key, bin.place, true)
 		bins.take(bin.at)
 		bin.model = GarbageBins.make(bin.kind)
 		add_child(bin.model)
 		bin.lid = bin.model.find_child("*_lid*", true, false)
 		if bin.sacks > 0:
-			bin.sack = GarbageBins.make_sack()
+			bin.sack = GarbageBins.make_sack(bin.key, bin.place, bin.is_big())
 			bin.sack.position = SACK_ON_BIG if bin.is_big() else SACK_ON_SMALL
 			bin.model.add_child(bin.sack)
 		# From behind the truck the right one hangs on the right.
@@ -672,13 +703,19 @@ func _leave_with_bins() -> void:
 
 # With the bins behind them they have come to where they took hold of them.
 func _turn_bins_home() -> void:
-	_swing = Vector2(_helper.facing + PI, _yaw_of(_middle() - _helper.at))
+	var home := _held[0].at if _held.size() == 1 else _middle()
+	_swing = Vector2(_helper.facing + PI, _yaw_of(home - _helper.at))
 	_go(Step.SET_DOWN)
 
 
 # The bins go round the helper by the shorter way, who turns with them.
 func _swing_round() -> void:
-	_helper.facing = _swing.x + angle_difference(_swing.x, _swing.y) * smoothstep(0.0, GRAB_S, _step_s)
+	var delay := _stand_delay()
+	_helper.facing = lerp_angle(_swing.x, _swing.y, smoothstep(delay, delay + GRAB_S, _step_s))
+
+
+func _stand_delay() -> float:
+	return STAND_UP_S if step == Step.GRAB and _held[0].fall.is_finite() else 0.0
 
 
 func _empty_held() -> void:
@@ -712,6 +749,7 @@ func _put_all_back(all := true) -> void:
 			bin.model.queue_free()
 			bin.model = null
 			bin.sack = null
+			simulation_node.hold_garbage_bin(bin.key, bin.place, false)
 			bins.take(bin.at, false)
 	_held.clear()
 	if all and _shed != null:
@@ -835,7 +873,18 @@ func _draw_held() -> void:
 		var pose: Transform3D
 		match step:
 			Step.GRAB:
-				var share := smoothstep(0.0, GRAB_S, _step_s)
+				var delay := _stand_delay()
+				var share := smoothstep(delay, delay + GRAB_S, _step_s)
+				if bin.fall.is_finite():
+					var stood := smoothstep(0.0, STAND_UP_S, _step_s)
+					var upright := Transform3D(Basis(Vector3.UP, bin.yaw), bin.ground())
+					pose = GarbageBins.lying(bin.fall, bin.is_big()).interpolate_with(upright, stood)
+					pose = pose.interpolate_with(_pushed(bin, _helper.facing, _swing.y, share), share)
+					bin.lid.transform = GarbageBins.lid_pose(bin.is_big(), 1.0 - stood)
+					if bin.sack != null:
+						bin.sack.visible = stood >= 1.0
+					bin.model.global_transform = pose
+					continue
 				pose = _swung(bin, share, _swing.y)
 			Step.TO_LIFT:
 				pose = _pushed(bin, _helper.facing, _helper.facing, 1.0)

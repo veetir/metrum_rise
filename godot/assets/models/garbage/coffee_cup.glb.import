@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://bqnvx6nx2urh5"
-path="res://.godot/imported/sack.glb-853c8ef953c94d156b6af373987fe7a9.scn"
+uid="uid://c3jgbvgcmkfnl"
+path="res://.godot/imported/coffee_cup.glb-d323aaaad4c9504ee41914e4d5a58c34.scn"
 
 [deps]
 
-source_file="res://assets/models/garbage/sack.glb"
-dest_files=["res://.godot/imported/sack.glb-853c8ef953c94d156b6af373987fe7a9.scn"]
+source_file="res://assets/models/garbage/coffee_cup.glb"
+dest_files=["res://.godot/imported/coffee_cup.glb-d323aaaad4c9504ee41914e4d5a58c34.scn"]
 
 [params]
 

@@ -175,7 +175,7 @@ pub(crate) struct ServiceFleet {
     served: HashMap<(u8, u64), u64>,
     choices: u64,
     // The buildings a truck set out for in the last day, and the minute it did.
-    sought: HashMap<i64, u32>,
+    pub(super) sought: HashMap<i64, u32>,
     next_id: u32,
     /// The player collects the garbage: the trucks drive by.
     pub(crate) player_collects: bool,
@@ -760,6 +760,11 @@ impl SimCore {
         if let Some(stop) = v.stop && d >= stop - 0.2 {
             v.stop = None;
             v.stand_s = TRIP_S * (v.bins.len() as f32 * 0.5).ceil().min(2.0);
+            for &(key, place) in &v.bins {
+                if self.filled_bin(key, place).is_some_and(|bin| bin.spilled()) {
+                    v.stand_s += 3.0;
+                }
+            }
         }
         if gate.is_some_and(|leave| d >= leave)
             && let Some(base) = self.building_of(v.base)
@@ -852,8 +857,7 @@ impl SimCore {
         let longest = (0..self.allocator.buildings.len())
             .map(|i| (i, self.building_key(i)))
             .filter(|(_, key)| !fleet.sought.contains_key(key))
-            .filter_map(|(i, key)| Some((self.full_since(key)?, i, key)))
-            .filter(|&(since, ..)| since + LEFT_FULL_MIN <= now)
+            .filter_map(|(i, key)| Some((self.pickup_order(key, LEFT_FULL_MIN)?, i, key)))
             .min();
         let Some((_, i, key)) = longest else { return };
         fleet.sought.insert(key, now);

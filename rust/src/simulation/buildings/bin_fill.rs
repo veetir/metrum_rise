@@ -20,6 +20,21 @@ const MOST_FULL: f32 = 3.0;
 const SACKS_PER_BIN: f32 = 3.0;
 const MOST_SACKS: f32 = 3.0;
 
+/// The centre on the ground, direction of the mouth and fraction spilled at impact.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Fall {
+    pub(crate) since: u32,
+    pub(crate) at: [f32; 3],
+    pub(crate) yaw: f32,
+    pub(crate) fraction: f32,
+}
+
+impl Fall {
+    pub(crate) fn spilled(self) -> bool {
+        self.fraction >= 0.1
+    }
+}
+
 /// One bin.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct FilledBin {
@@ -29,15 +44,29 @@ pub(crate) struct FilledBin {
     /// The minute it was last emptied, or came there, and since when it is full.
     pub(crate) emptied: u32,
     pub(crate) full_since: u32,
+    pub(crate) fall: Option<Fall>,
 }
 
 impl FilledBin {
     fn new(kind: BinKind, now: u32) -> Self {
-        Self { kind, litres: 0.0, emptied: now, full_since: now }
+        Self { kind, litres: 0.0, emptied: now, full_since: now, fall: None }
     }
 
     pub(crate) fn is_full(&self) -> bool {
         self.litres >= self.kind.litres()
+    }
+
+    pub(crate) fn spilled(&self) -> bool {
+        self.fall.is_some_and(Fall::spilled)
+    }
+
+    // Spills precede ordinary pickups, then oldest first within either group.
+    pub(crate) fn pickup(&self, now: u32, wait: u32) -> Option<(bool, u32)> {
+        if let Some(fall) = self.fall.filter(|f| f.spilled()) {
+            return (now.saturating_sub(fall.since) >= 60).then_some((false, fall.since));
+        }
+        (self.is_full() && now.saturating_sub(self.full_since) >= wait)
+            .then_some((true, self.full_since))
     }
 
     /// The sacks beside it, 0 to 3.
