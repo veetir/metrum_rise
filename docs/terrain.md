@@ -1989,9 +1989,14 @@ wide as it is tall, with soft shoulders, clipped once and grown out since.
   and its half turn from Godot's `hash()` of its world position (`hedge_model_variant`), so a
   module keeps its look across saves, re-streams and patch origins, with no state. A pack's
   `[building.yard_hedge]` may still say `low`, `medium` or `tall`; each reads as `clipped`.
-- **Levels.** A module dissolves from its full to its middle level at 35 m and to its last at 90 m,
+- **Levels.** A module dissolves from its full to its middle level at 24 m and to its last at 90 m,
   each over a fifth of the distance (`TreeSpecies.HEDGE_SWITCH_M`), as the scattered saplings do:
   the levels share a mesh, and a patch takes the last alone past the first two's reach.
+- **Shadow (`RENDER-123`).** Its leaves do not cast. A second batch with the same rows casts for it
+  (`InstalledBatch::stand_in`): the middle level within 16 m (`HEDGE_SHADOW_SWITCH_M`), the last
+  beyond. The full level's 2,546 triangles a metre in up to four cascades cost 5 ms a frame in a
+  street of houses. With the full level drawn to 24 m instead of 35 m as well, such a view went from
+  37.2 to 31.8 ms on an M2 Pro with player settings.
 - **Along the ground.** `hedge_form` (`hedge_form.gdshaderinc`) varies width, height and
   brightness by smooth noise of the world position, for the modules and the distant runs alike, so
   no metre repeats and a run stands where its modules stood. Its widest noise (21 m) gives

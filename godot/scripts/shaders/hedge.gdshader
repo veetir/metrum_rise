@@ -34,6 +34,8 @@ global uniform vec4 hedge_knock;
 // How far from the knock the hedge still moves, metres.
 const float KNOCK_REACH_M = 2.2;
 
+// Where its shadow leaves the middle level (`TreeSpecies.HEDGE_SHADOW_SWITCH_M`), metres.
+uniform float shadow_switch_m = 16.0;
 uniform sampler2D leaves : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 
 varying flat vec2 keeps;
@@ -44,9 +46,11 @@ void vertex() {
 	float distance_m = distance(origin, main_camera);
 	keeps = vec2(smoothstep(CUSTOM0.z, CUSTOM0.z * SWITCH_FADE, distance_m), CUSTOM0.y > 0.0
 		? smoothstep(CUSTOM0.y, CUSTOM0.y * SWITCH_FADE, distance_m) : 2.0);
-	// One level casts whole: the one holding the middle threshold.
+	// One level casts whole: the middle one near the camera, else the last. The stream node draws
+	// the casters apart (`InstalledBatch::stand_in`).
 	if (vegetation_shadow_pass(CAMERA_POSITION_WORLD, main_camera)) {
-		keeps = keeps.x <= 0.5 && 0.5 < keeps.y ? vec2(0.0, 2.0) : vec2(1.0);
+		bool near = distance_m < shadow_switch_m;
+		keeps = CUSTOM0.x == (near ? 1.0 : 2.0) ? vec2(0.0, 2.0) : vec2(1.0);
 	}
 	cloud_sun = vegetation_cloud_sun(origin);
 	open_sky = vec4(ground_shadow_ambient * scene_floor_ambient_light.rgb,

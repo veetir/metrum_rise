@@ -239,6 +239,60 @@ fn the_far_tier_has_no_detail_choice_and_the_middle_mesh_has_its_band() {
     }
 }
 
+/// The hedge draws its own level and casts through a second batch on a coarser mesh.
+#[test]
+fn a_hedge_casts_through_a_coarser_stand_in() {
+    let mut backend = Recorder::new();
+    let mut layer = VegetationLayer::new(64, 16);
+    layer.set_rules(RULES);
+    layer.set_scatter_detail([(0.0, 0.0); 2], (30.0, 12.0));
+    layer.set_camera(Some([20.0, 1.0, 9.0]));
+    let mut product = garden_product(&catalogue(true));
+    product.hedge_box = product.garden_box;
+    for batch in &mut product.batches {
+        if batch.species == BUSH && batch.lod == LOD_NEAR && batch.variant == GARDEN_FIRST + 1 {
+            batch.variant = 12;
+        }
+    }
+    layer.deliver(Delivery {
+        key: [0, 0, 4],
+        serial: 1,
+        product,
+        origin: [0.0, 0.0],
+        span: 128.0,
+    });
+    frame(&mut layer, &mut backend);
+    let pair = |layer: &VegetationLayer| {
+        let patch = layer.installed([0, 0, 4]).unwrap();
+        let hedge: Vec<_> = (patch.batches.iter())
+            .filter(|b| b.species == BUSH && b.variant == 12)
+            .map(|b| {
+                let slot = layer.pool.slot(b.slot);
+                (slot.kind().mesh, slot.drawn(Role::Main).unwrap().shadow, slot.drawn(Role::Main).unwrap().visible)
+            })
+            .collect();
+        assert_eq!(hedge.len(), 2);
+        (hedge[0], hedge[1])
+    };
+    // 31 m from the nearest plant, 20 m, 16 m, then 5 m.
+    for (z, level, cast) in [
+        (9.0, DETAIL_REDUCED, DETAIL_REDUCED),
+        (20.0, DETAIL_BLEND, DETAIL_REDUCED),
+        (24.0, DETAIL_BLEND, DETAIL_BLEND),
+        (35.0, DETAIL_FULL, DETAIL_BLEND),
+    ] {
+        layer.set_camera(Some([20.0, 1.0, z]));
+        frame(&mut layer, &mut backend);
+        let (drawn, caster) = pair(&layer);
+        assert_eq!(drawn, (near_mesh(BUSH, 12, level), Shadow::Off, true), "camera at z {z}");
+        assert_eq!(caster, (near_mesh(BUSH, 12, cast), Shadow::ShadowsOnly, true), "camera at z {z}");
+    }
+    // Without shadows the stand-in is hidden, or it would be drawn in colour.
+    layer.set_cast_shadows(&mut backend, false);
+    let (drawn, caster) = pair(&layer);
+    assert!(drawn.2 && !caster.2);
+}
+
 #[test]
 fn a_garden_variant_takes_its_own_range_and_its_plants_box() {
     let plain = garden_product(&catalogue(false));

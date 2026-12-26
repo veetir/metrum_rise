@@ -144,7 +144,10 @@ const HEDGE_SWAY_PER_M := 0.03
 # Where a hedge module leaves its full and its middle level, metres, each switch dissolving over
 # SCATTER_FADE times its distance (hedge.gdshaderinc's): it is 32 pixels tall at the first and 12
 # at the second.
-const HEDGE_SWITCH_M: Array[float] = [35.0, 90.0]
+const HEDGE_SWITCH_M: Array[float] = [24.0, 90.0]
+# Where its shadow goes from the middle level to the last; the stream node keeps the middle one
+# submitted 2 m further (HEDGE_SHADOW_M in layers/vegetation.rs).
+const HEDGE_SHADOW_SWITCH_M := 16.0
 # The distant hedge: one body per straight run of modules, from get_vegetation_hedge_runs. Its
 # cross-section from foot to foot (across, up) follows tools/model_hedge.py's PROFILE, a little
 # outside it where the leaves stand; its colour on top, linear, is what the last level's leaves
@@ -543,6 +546,7 @@ static func _hedge_material() -> ShaderMaterial:
 		var material := ShaderMaterial.new()
 		material.shader = preload("res://scripts/shaders/hedge.gdshader")
 		material.set_shader_parameter("leaves", VegetationPack.texture(LANDSCAPE_MODEL_DIR + "hedge_foliage.dds"))
+		material.set_shader_parameter("shadow_switch_m", HEDGE_SHADOW_SWITCH_M)
 		_apply_hedge_light(material)
 		_form_materials["hedge"] = [material]
 	return _form_materials["hedge"][0]
