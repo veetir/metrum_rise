@@ -126,6 +126,13 @@ def climb(b, n=78):
         right=[(0, (-1.24, .0, .088)), (.04, (-1.24, .0, .088)), (.11, (-.86, -.42, .52)), (.17, (-.50, -.62, .556)), (.31, (-.50, -.62, .556)), (.38, (-.42, -.62, 1.16)), (.45, (-.20, -.58, F)), (.68, (-.20, -.58, F)), (.76, (-.12, -.54, F+.05)), (.84, (-.10, -.54, F)), (1, (-.10, -.54, F))],
         left=[(0, (-1.06, .0, .088)), (.17, (-1.02, -.08, .088)), (.25, (-.74, -.40, .70)), (.31, (-.50, -.48, .836)), (.44, (-.50, -.48, .836)), (.51, (-.36, -.40, 1.32)), (.58, (.02, -.38, F)), (.72, (.02, -.38, F)), (.80, (.10, -.50, F+.05)), (.88, (.10, -.54, F)), (1, (.10, -.54, F))], toe=[(0, 0), (1, 0)])
     return staged(b, K, n, upper(b, [(0, 0, 0, 0, "stand"), (.14, 8, -10, 0, "reach"), (.36, 8, -12, 0, "reach"), (.54, 20, 0, 0, "reach"), (.70, 16, 4, 0, "reach"), (.86, 2, 0, 0, "sit"), (1, 5, 4, 0, "sit")]))
+# Up into a cab with a floor `floor` above the ground and a seat for hips at `seat`, from `out` beside it: one step, then the other foot.
+def step_in(b, out, floor, seat, n=60):
+    F = floor+.088; m = -out; K = dict(top=9, hips=[(0, (m, .10, .925)), (.14, (m+.03, .06, .91)), (.32, (m+.20, .0, max(.98, F+.42))), (.50, (m*.52, -.03, F+.56)), (.66, (m*.18, .0, F+.50)), (.80, (0, .02, seat+.03)), (1, (0, .02, seat))],
+        lean=[(0, 0), (.18, 10), (.40, 26), (.58, 24), (.76, 4), (1, -14)], yaw=[(0, 0), (.34, 18), (.60, 10), (.86, 0), (1, 0)],
+        left=[(0, (m+.09, .10, .088)), (.06, (m+.09, .10, .088)), (.17, (m+.26, -.12, F+.10)), (.27, (m*.38, -.30, F)), (.72, (m*.38, -.30, F)), (.82, (.02, -.38, F+.05)), (.91, (.10, -.42, F)), (1, (.10, -.42, F))],
+        right=[(0, (m-.09, .10, .088)), (.33, (m-.09, .08, .088)), (.46, (m+.02, -.02, F*.72)), (.58, (m*.62, -.18, F+.10)), (.70, (m*.24, -.36, F+.04)), (.78, (-.10, -.42, F)), (1, (-.10, -.42, F))], toe=[(0, 0), (1, 0)])
+    return staged(b, K, n, upper(b, [(0, 0, 0, 0, "stand"), (.18, 8, 0, 3, "reach"), (.40, 18, 6, 6, "reach"), (.60, 18, 6, 4, "reach"), (.80, 6, 4, 0, "sit"), (1, 5, 8, 0, "sit")]))
 # At a lowered stretcher: its head is +y, the ground 0, its top .39 m; who lies down stands on its right (-x) with their back to it.
 def lie(b, n=84):
     K = dict(hips=[(0, (-.60, .05, .925)), (.10, (-.58, .05, .90)), (.30, (-.24, .05, .50)), (.40, (-.22, .05, .49)), (.62, (-.06, .02, .50)), (.76, (0, .0, .52)), (1, (0, .0, .535))],
@@ -147,6 +154,7 @@ def clips(b, stride, run):
         r = dict(st)
         for s, g in ((".L", 1), (".R", -1)): r["clav"+s] = rot(Y, 5*g); r["arm"+s] = rot(X, -deg)@rot(Y, 21*g); r["fore"+s] = rot(X, -8 if deg > 0 else 0); r["hand"+s] = rot(X, 10 if deg > 0 else 0); r["fing"+s] = rot(Y, 40*g)
         C[nm] = ([(r, A([0, 0, 0]))], None)
-    B, D = board(b), lie(b); C |= {"board": (B, 1.9, True), "board_left": (mirrored(B), 1.9, True), "climb": (climb(b), 2.6, True), "lie": (D, 2.8, True), "lie_left": (mirrored(D), 2.8, True)}
+    B, D, U = board(b), lie(b), climb(b); C |= {"board": (B, 1.9, True), "board_left": (mirrored(B), 1.9, True), "climb": (U, 2.6, True), "climb_left": (mirrored(U), 2.6, True), "lie": (D, 2.8, True), "lie_left": (mirrored(D), 2.8, True)}
+    C |= {"van_left": (mirrored(step_in(b, .85, .53, .93)), 2.0, True), "sweeper_left": (mirrored(step_in(b, 1.05, .47, .87)), 2.0, True), "helicopter": (step_in(b, .87, .79, 1.17), 2.0, True)}
     a = full(P["ache"][0]); a = dict(st) | {k: v for k, v in a.items() if k.split(".")[0] in ("clav", "arm", "fore", "hand", "fing")}; C["ache"] = ([(a, A([0, 0, 0]))], None)
     return C

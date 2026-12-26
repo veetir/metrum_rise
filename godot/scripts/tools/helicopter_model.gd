@@ -28,6 +28,7 @@ const BLUR := Vector2(0.3, 0.62)
 const DISC_ALPHA := 0.13
 # Radians a rear door swings when it is wide open.
 const DOOR_SWING := 1.9
+const CREW_DOOR_SWING := 1.15
 
 # Its lamps as on a real one: steady red to the left and green to the right, a red beacon on the fin and
 # under the belly that flashes, and a white double flash on the tail. A flash is when it starts and how
@@ -80,10 +81,10 @@ func _init() -> void:
 			turning.add_child(part)
 		_dress(part)
 	model.free()
-	# What is written on a rear door turns with it.
+	# What is written on a door turns with it.
 	for part in lettered:
 		part.position = Vector3.ZERO
-		_parts[part.name.replace("letters", "clam")].add_child(part)
+		_parts["crew_door" if part.name == "letters_crew" else part.name.replace("letters", "clam")].add_child(part)
 	_discs = [_disc(_rotor, ROTOR_M, Vector3.ZERO), _disc(_tail, TAIL_ROTOR_M, Vector3(0.0, 0.0, PI * 0.5))]
 	for lamp in LAMPS:
 		_lamps.append(_lamp(lamp))
@@ -133,7 +134,7 @@ func wear(which: int) -> void:
 	_paint_materials["paint"].albedo_color = paint["body"]
 	_paint_materials["paint_low"].albedo_color = paint["low"]
 	_paint_materials["paint_line"].albedo_color = paint["line"]
-	for name: String in ["lettering", "letters_left", "letters_right"]:
+	for name: String in ["lettering", "letters_left", "letters_right", "letters_crew"]:
 		_parts[name].visible = paint.has("letters")
 	if paint.has("letters"):
 		_paint_materials["lettering"].albedo_color = paint["letters"]
@@ -141,6 +142,11 @@ func wear(which: int) -> void:
 
 func seat_pilot(seated: bool) -> void:
 	_parts["pilot"].visible = seated
+
+
+## The pilot's door opens by a share of 1.
+func open_crew(share: float) -> void:
+	_parts["crew_door"].rotation.y = CREW_DOOR_SWING * share
 
 
 ## The rear doors open by a share of 1; `is_empty` hides the stretcher.
@@ -223,7 +229,7 @@ func _set_levels() -> void:
 		var part := _parts[name]
 		var level := int(name.right(1)) if name.right(1).is_valid_int() else 0
 		var last := level == 2 or (level == 1 and not name.begins_with("body"))
-		if name.begins_with("clam") or name.begins_with("letters_"):
+		if name.begins_with("clam") or name.begins_with("letters_") or name == "crew_door":
 			# The farther levels have their doors in the hull.
 			part.visibility_range_end = 0.0 if full else LEVELS_M[0]
 			continue

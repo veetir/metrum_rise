@@ -362,8 +362,14 @@ func _play(ground: Node) -> void:
 	expect(mode.by == DriveMode.By.FOOT and mode._heli_waits and mode._air.visible, "landed, the pilot gets out")
 	for i in 900:
 		mode._wind_down(STEP)
+		mode._tend_door(STEP)
 	expect(mode._air.body.rotor == 0.0, "the rotor stops")
 	_press(mode, JOY_BUTTON_B)
+	expect(mode.by == DriveMode.By.FOOT, "the way in takes a moment")
+	for i in 600:
+		mode._tend_door(STEP)
+		if mode.by == DriveMode.By.FOOT:
+			mode._step_on_foot(STEP, Vector2.ZERO, false)
 	expect(mode.by == DriveMode.By.AIR and mode._air.body.running, "and in again")
 	mode._menu.move(-1)
 	expect(mode.by == DriveMode.By.FOOT and not mode._heli_waits and not mode._air.visible, "on the ground the menu changes it for a person")

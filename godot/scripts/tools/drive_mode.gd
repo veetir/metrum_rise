@@ -65,6 +65,7 @@ const CityGarbage := preload("res://scripts/tools/city_garbage.gd")
 const GarbageBins := preload("res://scripts/renderers/garbage_bins.gd")
 const GarbageFacts := preload("res://scripts/tools/garbage_facts.gd")
 const DriveTaxi := preload("res://scripts/tools/drive_taxi.gd")
+const DriverSeat := preload("res://scripts/tools/driver_seat.gd")
 const SkyMark := preload("res://scripts/tools/sky_mark.gd")
 const DriftMeter := preload("res://scripts/tools/drift_meter.gd")
 
@@ -236,6 +237,7 @@ const NEAR_M := 3.5
 # Getting out: the room beside the car, and how near its side someone on foot gets in.
 const DOOR_M := 0.5
 const GET_IN_M := 1.6
+const VIEW_EASE_S := 0.7
 # The view turned by the mouse, radians a pixel.
 const MOUSE_LOOK := 0.0026
 const FAR_M := 40.0
@@ -384,6 +386,12 @@ var _heli_waits := false
 # The car stops to let the player out, or stands where they got out.
 var _getting_out := false
 var _car_waits := false
+var _driver := DriverSeat.new()
+# Whether the door is the helicopter's.
+var _door_of_air := false
+# The view as the player changed what they go by, and how much longer the new one grows out of it.
+var _view_from := PackedFloat32Array()
+var _view_ease_s := 0.0
 # The hedge last run into: where, which way, how far and since when it sways.
 var _hedge_at := Vector2.ZERO
 var _hedge_push := Vector2.ZERO
@@ -473,6 +481,8 @@ func stop() -> void:
 	_said_s = 0.0
 	_watching = 0.0
 	var here := _here()
+	_drop_door()
+	_view_ease_s = 0.0
 	_foot.end()
 	_air.end()
 	_car.visible = false
@@ -798,6 +808,8 @@ func _enter(at: Vector3) -> bool:
 	if state != State.DRIVING:
 		_fov_before = camera.fov
 	_view_before = camera.get_view_state()
+	_drop_door()
+	_view_ease_s = 0.0
 	_car_waits = false
 	_heli_waits = false
 	_leave_standing()
@@ -904,13 +916,14 @@ func _hear(line: String) -> void:
 func _step_out_or_in() -> void:
 	if _wash.working:
 		return
-	if by == By.FOOT:
+	if _driver.is_busy():
+		if _driver.phase == DriverSeat.Phase.COMING:
+			_driver.cancel()
+	elif by == By.FOOT:
 		if _car_waits and _reach_to(car_position, heading, Vector2(_size.y, _size.x)) < GET_IN_M:
-			_get_in()
+			_go_to_door(false)
 		elif _heli_waits and _reach_to(_air.body.at, _air.body.heading, HelicopterModel.CABIN_M) < GET_IN_M:
-			_heli_waits = false
-			_leave_standing()
-			_board()
+			_go_to_door(true)
 	elif by == By.AIR:
 		if _air.body.on_ground:
 			if not _taxi.let_out():
@@ -921,6 +934,93 @@ func _step_out_or_in() -> void:
 		_getting_out = true
 
 
+# To the driver's door of the car or the helicopter, and in at once where nobody can stand by it.
+func _go_to_door(flies: bool) -> void:
+	_face_door(flies)
+	if _has_room_at(_driver.beside()):
+		_driver.come(_foot.body.at)
+	else:
+		_take_seat()
+
+
+func _face_door(flies: bool) -> void:
+	_drop_door()
+	_door_of_air = flies
+	if flies:
+		_driver.use(DriverSeat.HELICOPTER, _air.body.global_transform, HelicopterModel.CABIN_M)
+	else:
+		_driver.use(_car_door(), _car.global_transform * _on_springs(_springs()), Vector2(_size.y, _size.x))
+
+
+func _car_door() -> Dictionary:
+	if not _car.multimesh.mesh.get_meta(VehicleResources.HAS_DRIVER_DOOR, false):
+		return DriverSeat.PLAIN
+	return DriverSeat.SWEEPER if _has_brushes else DriverSeat.VAN if _has_beacon \
+		else DriverSeat.LORRY if _is_truck() else DriverSeat.CAR
+
+
+func _take_seat() -> void:
+	_keep_view()
+	if _door_of_air:
+		_heli_waits = false
+		_leave_standing()
+		_board()
+	else:
+		_get_in()
+
+
+# The door moves, and who gets in or out with it.
+func _tend_door(delta: float) -> void:
+	if not _driver.is_busy() and _driver.open <= 0.0:
+		return
+	var getting_in := _driver.phase == DriverSeat.Phase.ENTERING
+	var figure := _foot.body.figure()
+	var done := _driver.advance(delta, _foot.body.at, figure)
+	_show_door()
+	_driver.draw(figure)
+	if not done:
+		return
+	figure.fade(0.0)
+	if getting_in:
+		_take_seat()
+	else:
+		_foot.body.stand(_foot.body.at, _foot.body.heading, _person)
+
+
+func _show_door() -> void:
+	if _door_of_air:
+		_air.body.open_crew(_driver.open)
+	elif _car.multimesh != null:
+		VehicleResources.open_driver(_car.multimesh.mesh, _car_door().get("hinge", Vector2.ZERO), _driver.open)
+
+
+# Shut at once, with nobody in it.
+func _drop_door() -> void:
+	if not _driver.is_busy() and _driver.open <= 0.0:
+		return
+	_driver.clear()
+	_show_door()
+	_foot.body.figure().fade(0.0)
+
+
+# The next view grows out of this one.
+func _keep_view() -> void:
+	_view_from = _camera().get_view_state()
+	_view_ease_s = VIEW_EASE_S
+
+
+func _ease_view(delta: float) -> void:
+	if _view_ease_s <= 0.0 or state != State.DRIVING:
+		return
+	_view_ease_s -= delta
+	var share := smoothstep(0.0, 1.0, 1.0 - maxf(_view_ease_s, 0.0) / VIEW_EASE_S)
+	var camera := _camera()
+	var view := camera.get_view_state()
+	for i in view.size():
+		view[i] = lerp_angle(_view_from[i], view[i], share) if i == 3 else lerpf(_view_from[i], view[i], share)
+	camera.set_view_state(view)
+
+
 # From the walker to the side of what stands at `at`, `size` wide and long.
 func _reach_to(at: Vector3, yaw: float, size: Vector2) -> float:
 	var walker := _foot.body.at
@@ -929,10 +1029,25 @@ func _reach_to(at: Vector3, yaw: float, size: Vector2) -> float:
 	return out.length() if absf(walker.y - at.y) < 2.0 else INF
 
 
-# Beside the driver's door, else the other side, behind or ahead; the car stays.
+# Out through the door, if there is room to stand by it.
+func _step_out(flies: bool) -> bool:
+	_face_door(flies)
+	var there := _driver.beside()
+	if not _has_room_at(there):
+		return false
+	_go_on_foot(there, _air.body.heading if flies else heading)
+	_driver.leave(_foot.body.at)
+	_tend_door(0.0)
+	return true
+
+
+# Where there is no room by the door: the other side, behind or ahead; the car stays.
 func _get_out() -> void:
 	_getting_out = false
+	_keep_view()
 	_leave_car()
+	if _step_out(false):
+		return
 	if not _stand_beside(car_position, heading, Vector2(_size.y, _size.x)):
 		_get_in()
 		_say("No room to get out here")
@@ -946,10 +1061,20 @@ func _stand_beside(at: Vector3, yaw: float, size: Vector2) -> bool:
 	var along := size.y * 0.5 + DOOR_M
 	for step: Vector2 in [left * aside, -left * aside, -ahead * along, ahead * along]:
 		var beside := Vector2(at.x, at.z) + step
-		if _can_stand(beside, at.y) and _obstacles.hit(beside, WalkerBody.RADIUS_M, at.y).is_empty():
+		if _has_room_at(Vector3(beside.x, at.y, beside.y)):
 			_go_on_foot(Vector3(beside.x, at.y, beside.y), yaw)
 			return true
 	return false
+
+
+# Room for someone beside what they get out of, which is not in their way itself.
+func _has_room_at(at: Vector3) -> bool:
+	var there := Vector2(at.x, at.z)
+	var solid := _obstacles.left_behind.duplicate()
+	_obstacles.left_behind.clear()
+	var free := _can_stand(there, at.y) and _obstacles.hit(there, WalkerBody.RADIUS_M, at.y).is_empty()
+	_obstacles.left_behind.assign(solid)
+	return free
 
 
 func _can_stand(at: Vector2, y: float) -> bool:
@@ -1097,7 +1222,8 @@ func _board() -> void:
 func _get_out_of_helicopter() -> void:
 	_heli_waits = true
 	_leave_standing()
-	if _stand_beside(_air.body.at, _air.body.heading, HelicopterModel.CABIN_M):
+	_keep_view()
+	if _step_out(true) or _stand_beside(_air.body.at, _air.body.heading, HelicopterModel.CABIN_M):
 		_air.body.running = false
 		_air.body.seat_pilot(false)
 		return
@@ -1157,6 +1283,7 @@ func _choose(look: int, paint: int) -> void:
 	if _wash.working:
 		_show_in_menu()
 		return
+	_drop_door()
 	var cars: int = _resources.looks.size()
 	var flying := look == cars + WalkerBody.PEOPLE.size()
 	if by == By.AIR and not flying and (not _air.body.on_ground or _air.body.on_roof()):
@@ -1202,6 +1329,12 @@ func _process(delta: float) -> void:
 	if not input_manager.is_world_ready():
 		stop()
 		return
+	_tend_door(minf(delta, 0.1))
+	_go_on(delta)
+	_ease_view(delta)
+
+
+func _go_on(delta: float) -> void:
 	if _city_garbage != null and _camera() != null:
 		_city_garbage.advance(delta, _camera().global_position)
 	_meet_traffic(delta)
@@ -1225,7 +1358,7 @@ func _process(delta: float) -> void:
 		_look_with_stick(pads, delta)
 	elif by == By.FOOT:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		_foot.advance(minf(delta, 0.1), Vector2.ZERO, false)
+		_step_on_foot(minf(delta, 0.1), Vector2.ZERO, false)
 		_wind_down(delta)
 		return
 	elif by == By.AIR:
@@ -1293,7 +1426,17 @@ func _walk(delta: float, pads: Array[int]) -> void:
 		held = held or Input.is_joy_button_pressed(pad, JOY_BUTTON_A)
 	_wait_for_release = _wait_for_release and held
 	var jog := Input.is_key_pressed(KEY_SHIFT) or (held and not _wait_for_release)
-	_foot.advance(delta, stick, jog, look.limit_length(1.0))
+	_step_on_foot(delta, stick, jog, look.limit_length(1.0))
+
+
+# As the stick says, or to the door they have made for, or in the doorway.
+func _step_on_foot(delta: float, stick: Vector2, jog: bool, look := Vector2.ZERO) -> void:
+	if _driver.holds_figure():
+		_foot.watch(delta, look)
+	elif _driver.is_busy():
+		_foot.lead(delta, _driver.way(_foot.body.at), jog, look)
+	else:
+		_foot.advance(delta, stick, jog, look)
 
 
 static func _key(place: Key, arrow: Key) -> float:
@@ -1767,6 +1910,10 @@ func _in_rock(at: Vector2) -> bool:
 	return DriveGround.in_rock(simulation_node, at, car_position.y, _track * 0.5 + 0.2)
 
 
+func _springs() -> Vector3:
+	return _body - Vector3(car_position.y, _pitch, _lean)
+
+
 # Where the body sits over its wheels, as `driven_body_place` of driven_body.gdshaderinc.
 static func _on_springs(body: Vector3) -> Transform3D:
 	var axis := Vector3(0.0, 0.35, 0.0)
@@ -1784,7 +1931,7 @@ func _draw_car() -> void:
 		VehicleResources.turn_loader(_car.multimesh.mesh, _taxi.garbage.tailgate, _taxi.garbage.lifter)
 	if _taxi.has_shutter:
 		VehicleResources.open_shutter(_car.multimesh.mesh, _taxi.shutter_open)
-	var body := _body - Vector3(car_position.y, _pitch, _lean)
+	var body := _springs()
 	RenderingServer.global_shader_parameter_set("driven_body", body)
 	if _taxi.seat.has_doors():
 		VehicleResources.open_back(_car.multimesh.mesh, _taxi.seat.open)

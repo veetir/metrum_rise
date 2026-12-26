@@ -95,6 +95,11 @@ func stand(where: Vector3, yaw: float, who: int) -> void:
 	become(who)
 
 
+## How they look, for what moves them while they do not walk.
+func figure() -> WalkerFigure:
+	return _figure
+
+
 ## Changes who walks, where they stand.
 func become(who: int) -> void:
 	person = who

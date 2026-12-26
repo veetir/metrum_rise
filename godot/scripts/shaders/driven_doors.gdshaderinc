@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What moves in a driven close-up beside its wheels: the rear doors and the stretcher in its bay
-// (docs/vehicles.md "The medics"), a car's back doors or a lorry's right one for the passenger, a lorry's
+// (docs/vehicles.md "The medics"), a car's back doors or a lorry's right one for the passenger, the driver's door, a lorry's
 // shutter, a garbage truck's tailgate with its lifter, and the driver, who can leave the seat.
 // Parts as tools/driven_closeup.py numbers them.
 const int DOOR_LEFT = 9;
@@ -13,6 +13,7 @@ const int SHUTTER = 21;
 const int TAILGATE = 22;
 const int LIFTER = 23;
 const int PACKER = 24;
+const int DRIVER_DOOR = 25;
 // Radians a door swings when it is wide open.
 const float DOOR_SWING = 1.75;
 const float BACK_DOOR_SWING = 1.1;
@@ -27,6 +28,9 @@ uniform bool bay_is_empty = false;
 uniform vec4 back_hinges = vec4(0.0);
 uniform vec2 back_open = vec2(0.0);
 
+// The driver's door: its hinge, x and z, and how far it is open.
+uniform vec2 driver_hinge = vec2(0.0);
+uniform float driver_open = 0.0;
 uniform bool seat_is_empty = false;
 
 // The shutter's lower and upper edge, and how far it is rolled up.
@@ -72,5 +76,7 @@ void open_rear(int part, inout vec3 vertex, inout vec3 normal) {
 		swing_door(back_hinges.xy, back_open.x * BACK_DOOR_SWING, vertex, normal);
 	} else if (part == BACK_DOOR_RIGHT) {
 		swing_door(back_hinges.zw, -back_open.y * BACK_DOOR_SWING, vertex, normal);
+	} else if (part == DRIVER_DOOR) {
+		swing_door(driver_hinge, driver_open * BACK_DOOR_SWING, vertex, normal);
 	}
 }

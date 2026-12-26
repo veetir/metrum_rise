@@ -6,8 +6,9 @@
 A light twin of the size used as a medical helicopter. Metres, Blender axes: +Y is the nose, +Z up,
 the origin on the ground under the mast. The skin is one lofted surface; doors, seams and windows
 are cut out of it, so they are gaps and panes, not paint. Nodes: `body_0..2` (near to far),
-`rotor_0..1`, `tail_0..1`, `pilot`, `stretcher`, `lettering`; the rotors turn about their own
-origins. The lettering is a part of its own, for the medical paint only: change LETTERING.
+`rotor_0..1`, `tail_0..1`, `pilot`, `stretcher`, `lettering`, `clam_left/right`, `letters_left/right`,
+`crew_door`, `letters_crew`. The rotors and doors turn about their own origins.
+The lettering is a part of its own, for the medical paint only: change LETTERING.
 """
 
 import math
@@ -484,6 +485,44 @@ def clamshells(outer):
     drop(shape)
 
 
+CREW_HINGE = (0.70, 2.565, 0.0)
+
+
+def crew_door(outer, parts, frame):
+    """Leave a post between the top of the door and the windscreen."""
+    outline = CREW_DOOR[:2] + [(2.30, 1.60), (1.90, 1.95), (1.62, 2.04)] + CREW_DOOR[4:]
+    door = outer.copy()
+    door.data = outer.data.copy()
+    bpy.context.scene.collection.objects.link(door)
+    for target, grow, operation in ((door, -0.005, "INTERSECT"), (outer, 0.005, "DIFFERENCE")):
+        shape = to_object(prism(rounded(outline, 0.12, grow=grow), None, "x", 0.22, 1.2), "door", "rubber")
+        cut(target, [shape], operation)
+        drop(shape)
+    # The rubber lip sits just below the paint.
+    lip = to_object(loft(HULL, 110, 72, 0.008), "lip", "rubber")
+    inside = to_object(loft(HULL, 110, 72, 0.020), "inside", "rubber")
+    ring = prism(rounded(outline, 0.12, grow=0.0048), rounded(outline, 0.12, grow=-0.009), "x", 0.22, 1.2)
+    strip = to_object(ring, "strip", "rubber")
+    cut(lip, [strip], "INTERSECT")
+    cut(lip, [inside])
+    drop(strip, inside)
+    # The rear corners swing slightly aft as the door starts to open.
+    for v in lip.data.vertices:
+        if v.co.y < 1.24:
+            v.co.y += max(0.0, 0.70 - v.co.x) * 0.035
+    parts.append(smooth(lip))
+    # A stop behind the seal on the rear post.
+    stop = to_object(loft(HULL, 50, 40, 0.036), "stop", "rubber")
+    shape = block((0.42, 1.10, 0.73), (0.90, 1.17, 2.045))
+    shape.data.materials[0] = material("dark")
+    cut(stop, [shape], "INTERSECT")
+    keep_faces(stop, ["rubber"])
+    drop(shape)
+    frame.append(smooth(stop))
+    livery(door)
+    parts.append(round_as(door, HULL, ["paint", "paint_low", "paint_line"]))
+
+
 def about(target, pivot):
     """Moves `target`'s origin to `pivot`."""
     target.data.transform(Matrix.Translation(-Vector(pivot)))
@@ -491,7 +530,7 @@ def about(target, pivot):
     return target
 
 
-def hull(level):
+def hull(level, crew):
     along, around = ((110, 72), (40, 28), (16, 12))[level]
     if level == 2:
         shell = to_object(loft(HULL, along, around), "hull", "paint")
@@ -526,7 +565,8 @@ def hull(level):
             pane = to_object(loft(HULL, along, around, 0.010), "pane", "glass")
             cut(pane, [hole], "INTERSECT")
             keep_faces(pane, ["glass"])
-            parts.append(round_as(pane, HULL, ["glass"]))
+            panes = crew if outline is CREW_WINDOW and near > 0 else parts
+            panes.append(round_as(pane, HULL, ["glass"]))
             cut(outer, [hole])
         else:
             pane = to_object(loft(HULL, along, around, -0.004), "pane", "glass_far")
@@ -536,6 +576,8 @@ def hull(level):
         drop(hole)
     if level == 0:
         for outline, radius, axis, near, far in seams():
+            if outline is CREW_DOOR and near > 0:
+                continue
             gap = to_object(prism(rounded(outline, radius, grow=0.005), rounded(outline, radius, grow=-0.005), axis, near, far), "gap", "rubber")
             wide = to_object(prism(rounded(outline, radius, grow=0.03), rounded(outline, radius, grow=-0.03), axis, near, far), "wide", "rubber")
             strip = to_object(loft(HULL, along, around, 0.014), "strip", "rubber")
@@ -545,6 +587,7 @@ def hull(level):
             drop(gap, wide)
     if level == 0:
         clamshells(outer)
+        crew_door(outer, crew, parts)
     livery(outer)
     parts.append(round_as(outer, HULL, ["paint", "paint_low", "paint_line"]))
     cowl = to_object(loft(COWL, 60 if level == 0 else 20, 48 if level == 0 else 20), "cowl", "paint")
@@ -630,19 +673,32 @@ def engines(level):
     return parts
 
 
-def fittings():
+def fittings(crew):
     """What one sees only from close by."""
     parts = []
     for side in (-1, 1):
         # Handles in dark dishes, hinges, the sliding door's rail and its carriage.
-        parts.append(box((0.025, 0.17, 0.065), (side * 0.818, 1.27, 0.98), "rubber", 0.01))
-        parts.append(box((0.02, 0.13, 0.022), (side * 0.838, 1.27, 0.985), "metal", 0.006))
+        handle = crew if side > 0 else parts
+        handle.append(box((0.025, 0.17, 0.065), (side * 0.818, 1.27, 0.98), "rubber", 0.01))
+        handle.append(box((0.02, 0.13, 0.022), (side * 0.838, 1.27, 0.985), "metal", 0.006))
         parts.append(box((0.025, 0.17, 0.065), (side * 0.826, -0.44, 0.98), "rubber", 0.01))
         parts.append(box((0.02, 0.13, 0.022), (side * 0.846, -0.44, 0.985), "metal", 0.006))
         parts.append(tube([(side * 0.837, -0.60, 1.09), (side * 0.835, -1.20, 1.09), (side * 0.828, -1.50, 1.09)], 0.014, "metal", 8))
         parts.append(box((0.035, 0.10, 0.05), (side * 0.835, -0.64, 1.09), "metal", 0.008))
-        for z in (0.95, 1.55):
-            parts.append(box((0.03, 0.045, 0.09), (side * (0.690 if z < 1.2 else 0.641), 2.50 if z < 1.2 else 2.37, z), "metal", 0.008))
+        if side > 0:
+            # Hinge leaves and the inside pull.
+            for z in (0.95, 1.23):
+                crew.append(box((0.055, 0.04, 0.036), (0.674, 2.48, z), "metal", 0.005))
+                crew.append(box((0.019, 0.09, 0.036), (0.70, 2.518, z), "metal", 0.004))
+                x, y, _ = CREW_HINGE
+                crew.append(tube([(x, y, z - 0.025), (x, y, z + 0.025)], 0.013, "metal", 10))
+                parts.append(box((0.095, 0.035, 0.022), (0.66, 2.58, z + 0.037), "metal", 0.004))
+            crew.append(tube([(0.78, 1.32, 1.01), (0.73, 1.35, 1.01), (0.72, 1.54, 1.01),
+                              (0.77, 1.57, 1.01)], 0.014, "dark", 8))
+        else:
+            for z in (0.95, 1.55):
+                at = (-0.690, 2.50, z) if z < 1.2 else (-0.641, 2.37, z)
+                parts.append(box((0.03, 0.045, 0.09), at, "metal", 0.008))
         # The mirror by the pilot's feet and the wire cutters' blade come from the nose.
         parts.append(tube([(side * 0.30, 2.98, 1.42), (side * 0.36, 2.52, 1.70)], 0.010, "dark", 6))
         parts.append(box((0.022, 0.46, 0.03), (side * 0.36, 2.40, 1.77), "rubber", 0.004, (0.62, "X")))
@@ -677,19 +733,32 @@ def seat(x, y, facing=1):
 
 
 def cabin():
-    parts = [box((1.50, 4.00, 0.05), (0, 0.345, 0.765), "dark", 0.0)]
+    floor = box((1.50, 4.00, 0.05), (0, 0.345, 0.765), "dark")
+    inside = to_object(loft(HULL, 50, 40, SKIN_M + 0.012), "inside", "dark")
+    cut(floor, [inside], "INTERSECT")
+    drop(inside)
+    parts = [floor]
+    # Scuff plate along the edge of the floor.
+    parts.append(box((0.07, 0.74, 0.014), (0.578, 1.56, 0.794), "metal", 0.004, (0.10, "Z")))
+    parts.append(box((0.36, 0.15, 0.34), (0, 2.36, 0.95), "dark", 0.015))
     for x in (-0.38, 0.38):
         parts += seat(x, 1.55)
+        parts.append(box((0.38, 0.39, 0.02), (x, 1.55, 0.972), "metal"))
+        parts.append(box((0.19, 0.04, 0.06), (x, 1.29, 1.69), "dark"))
         # A stick between the knees, the lever beside the seat and the pedals.
         parts.append(tube([(x, 1.98, 0.79), (x, 1.96, 1.05), (x, 1.88, 1.22)], [0.014, 0.014, 0.022], "dark", 8))
         parts.append(tube([(x - 0.28, 1.45, 0.92), (x - 0.28, 1.78, 1.08)], [0.014, 0.022], "dark", 8))
         for s in (-1, 1):
+            foot = x + s * 0.10
+            parts.append(tube([(foot, 2.29, 0.78), (foot, 2.48, 0.87)], 0.016, "dark", 8))
             parts.append(box((0.09, 0.03, 0.14), (x + s * 0.10, 2.48, 0.92), "metal", 0.008, None))
     # The instrument panel with its hood and four screens, and the console between the seats.
     parts.append(box((1.02, 0.16, 0.34), (0, 2.42, 1.27), "dark", 0.03))
     parts.append(box((1.10, 0.30, 0.035), (0, 2.38, 1.455), "dark", 0.012))
     for x in (-0.37, -0.125, 0.125, 0.37):
         parts.append(box((0.21, 0.012, 0.20), (x, 2.334, 1.30), "screen", 0.004))
+        for key in range(5):
+            parts.append(box((0.021, 0.012, 0.014), (x + (key - 2) * 0.04, 2.336, 1.17), "metal"))
     parts.append(box((0.24, 0.85, 0.28), (0, 1.90, 0.92), "dark", 0.02))
     parts.append(box((0.17, 0.42, 0.012), (0, 2.02, 1.066), "screen", 0.004))
     # Behind: the attendants' seats facing back and forward by the right door, the stretcher's rails
@@ -739,6 +808,7 @@ def lettering():
     tree = BVHTree.FromBMesh(loft(HULL, 140, 96))
     font = bpy.data.fonts.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", FONT))
     parts = []
+    on_doors = {"left": [], "right": [], "crew": []}
     for words, height, y, z in LETTERING:
         for side in (-1, 1):
             curve = bpy.data.curves.new("words", "FONT")
@@ -762,9 +832,9 @@ def lettering():
                 if hit is None:
                     raise ValueError("%s does not fit on the hull" % words)
                 v.co = hit + normal * 0.009
-            parts.append(smooth(to_object(bm, "words", "lettering"), 60.0))
+            group = on_doors["crew"] if side > 0 and 1.12 < y < 2.52 and 0.72 < z < 1.14 else parts
+            group.append(smooth(to_object(bm, "words", "lettering"), 60.0))
     # What lies on a rear door is a part of its own.
-    on_doors = {"left": [], "right": []}
     for part in parts:
         bm = bmesh.new()
         bm.from_mesh(part.data)
@@ -846,10 +916,11 @@ def tail_rotor(level):
 def build():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     made = {}
+    crew = []
     for level in range(3):
-        parts = hull(level) + landing_gear(level) + tail_surfaces(level) + engines(level)
+        parts = hull(level, crew) + landing_gear(level) + tail_surfaces(level) + engines(level)
         if level == 0:
-            parts += fittings() + cabin()
+            parts += fittings(crew) + cabin()
         made["body_%d" % level] = merge(parts, "body_%d" % level)
     for level in range(2):
         made["rotor_%d" % level] = merge(main_rotor(level), "rotor_%d" % level)
@@ -863,6 +934,9 @@ def build():
         hinge = (sign * HINGE_X, REAR_DOOR_Y[0], 0.0)
         made["clam_" + side] = about(CLAMS[side], hinge)
         made["letters_" + side] = about(merge(on_doors[side], "letters_" + side), hinge)
+    made["crew_door"] = about(merge(crew, "crew_door"), CREW_HINGE)
+    if on_doors["crew"]:
+        made["letters_crew"] = about(merge(on_doors["crew"], "letters_crew"), CREW_HINGE)
     made["stretcher"] = merge(stretcher(), "stretcher")
     made["stretcher"].location = (-0.41, -0.15, 0.90)
     for name, one in made.items():

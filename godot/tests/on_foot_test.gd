@@ -202,12 +202,12 @@ func _run() -> void:
 	mode.speed = 15.0
 	_press(mode, JOY_BUTTON_B)
 	for i in 300:
-		if mode.by == DriveMode.By.FOOT:
+		if mode.by == DriveMode.By.FOOT and not mode._driver.is_busy():
 			break
 		mode._process(STEP)
 	body = mode._foot.body
 	expect(mode.by == DriveMode.By.FOOT and mode._car.visible, "the car stops and the driver gets out")
-	expect(body.at.x < mode.car_position.x - 0.9 and absf(body.at.z - mode.car_position.z) < 0.1, "by the left door %s" % body.at)
+	expect(body.at.x < mode.car_position.x - 0.9 and absf(body.at.z - mode.car_position.z) < 0.6, "by the left door %s" % body.at)
 	var car: Vector3 = mode.car_position
 	_walk(mode, 2.0, Vector2(1.0, 0.0))
 	expect(body.at.x < car.x - 0.9, "the car is solid %s" % body.at)
@@ -216,6 +216,11 @@ func _run() -> void:
 	expect(mode.by == DriveMode.By.FOOT, "too far to get in")
 	body.at = car + Vector3(-1.5, 0.0, 1.0)
 	_press(mode, JOY_BUTTON_B)
+	expect(mode.by == DriveMode.By.FOOT and mode._driver.is_busy(), "to the door first")
+	for i in 300:
+		if mode.by == DriveMode.By.CAR:
+			break
+		mode._process(STEP)
 	expect(mode.by == DriveMode.By.CAR and mode.car_position == car and not mode._foot.visible, "in again")
 	for i in 60:
 		mode.advance(STEP, 1.0, 0.0)

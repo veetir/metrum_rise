@@ -119,7 +119,7 @@ as a **normalised `UNSIGNED_BYTE` `VEC4`**. There is no float form and no second
 
 | Channel | Meaning | Byte value |
 | --- | --- | --- |
-| R | part | `0` body; `1` front left wheel, `2` front right, `3` rear left, `4` rear right (up to `8`, in sidecar order); in a close-up also `9` and `10` rear doors, `11` the stretcher, `12` to `17` [disc brushes](#street-sweeper), `18` and `19` [back doors or a lorry's right one](#getting-in), `20` the driver, `21` a [shutter](#loading-goods), `22` to `24` a [garbage truck's](#garbage-truck) tailgate, lifter and packer |
+| R | part | `0` body; `1` front left wheel, `2` front right, `3` rear left, `4` rear right (up to `8`, in sidecar order); in a close-up also `9` and `10` rear doors, `11` the stretcher, `12` to `17` [disc brushes](#street-sweeper), `18` and `19` [back doors or a lorry's right one](#getting-in), `20` the driver, `21` a [shutter](#loading-goods), `22` to `24` a [garbage truck's](#garbage-truck) tailgate, lifter and packer, `25` [the driver's door](#getting-in) |
 | G | surface | `0` plain; `1..15` a lamp; `32..47` glass; other values unused |
 | B | paint | `255` on painted body panels, `0` elsewhere (glass, tyres, trim, lamps, plates) |
 | A | unused | `255` |
@@ -1691,6 +1691,18 @@ frame, metres, so the figure is placed once and the clip does the rest; `_left` 
   takes them along until it stops. The next passenger waits until the last is out.
 - For a patient the medics lower the stretcher; the patient sits down on its edge, swings the legs up and
   lies back, and it is raised with the blanket drawn up (`_draw_patient` in `medic_crew.gd`).
+
+**The player** gets in and out the same way through the driver's door, and `driver_seat.gd` owns that. The
+button by the vehicle sends them to the door, round the vehicle if they stand on its other side; pressed
+again before they are in it calls that off. The door (part 25) opens, they get in over 1.5 to 2.1 s, and the view goes over to the
+vehicle's in 0.7 s. Getting out is the same backwards.
+
+- Each kind has its own clip, seat and hinge in a constant of `driver_seat.gd`: `board_left` for a car,
+  `van_left` for the ambulance, `sweeper_left`, `climb_left` for a lorry's cab and `helicopter`, whose
+  pilot sits on the right behind the model's node `crew_door`. `step_in` in `tools/people/clips.py` makes such a clip
+  from the floor's and the seat's height.
+- A vehicle whose close-up has no part 25 lets them fade in and out by its left side.
+- With no room to stand by the door they are in at once, and get out on another side as before.
 
 ### Loading goods
 

@@ -33,6 +33,9 @@ const MIRROR_FROM_M := 1.6
 const BACK_HINGES := &"back_hinges"
 ## Whether a driven mesh has a roller shutter to open_shutter().
 const HAS_SHUTTER := &"has_shutter"
+## Whether a driven mesh has a driver's door to open_driver().
+const HAS_DRIVER_DOOR := &"has_driver_door"
+const DRIVER_DOOR_PART := 25
 const BRUSH_PART := 12
 const BRISTLE_STUFF := 11
 
@@ -123,6 +126,7 @@ func driven_mesh(look_index: int) -> ArrayMesh:
 	mesh.surface_set_material(0, body)
 	mesh.surface_set_material(1, glass)
 	mesh.set_meta(BACK_HINGES, back_hinges)
+	mesh.set_meta(HAS_DRIVER_DOOR, _has_part(surfaces[0], DRIVER_DOOR_PART))
 	mesh.set_meta(HAS_SHUTTER, shutter != Vector2.ZERO)
 	if lamps_enabled:
 		VehicleLamps.add_surfaces(mesh, "closeup%d" % look["model"], look["head_lamp"], look["tail_lamp"],
@@ -178,6 +182,13 @@ static func _shutter_edges(arrays: Array) -> Vector2:
 	return out if out.is_finite() else Vector2.ZERO
 
 
+static func _has_part(arrays: Array, part: int) -> bool:
+	for id: float in arrays[Mesh.ARRAY_CUSTOM0] as PackedFloat32Array:
+		if (int(id) & 255) == part:
+			return true
+	return false
+
+
 static func _set_on(mesh: Mesh, key: StringName, value: Variant) -> void:
 	for i in mini(mesh.get_surface_count(), 2):
 		var material := mesh.surface_get_material(i) as ShaderMaterial
@@ -199,6 +210,12 @@ static func turn_loader(mesh: Mesh, tailgate: float, lifter: float) -> void:
 ## Whether nobody sits at the wheel of `mesh`, from driven_mesh().
 static func leave_seat(mesh: Mesh, is_empty: bool) -> void:
 	_set_on(mesh, &"seat_is_empty", is_empty)
+
+
+## Opens the driver's door of `mesh`, from driven_mesh(), on its `hinge`, x and z, by a share of 1.
+static func open_driver(mesh: Mesh, hinge: Vector2, share: float) -> void:
+	_set_on(mesh, &"driver_hinge", hinge)
+	_set_on(mesh, &"driver_open", share)
 
 
 ## Opens the back doors of `mesh`, from driven_mesh(), each by a share of 1, the left one first.

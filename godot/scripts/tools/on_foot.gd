@@ -78,25 +78,40 @@ func zoom(notches: float) -> void:
 ## One step: `stick` is x to the right and y ahead as the camera sees it, up to 1 long; `look` the
 ## same for the view. O(1) ground reads and the obstacles in the squares round the walker.
 func advance(delta: float, stick: Vector2, jog: bool, look := Vector2.ZERO) -> void:
+	stick = stick.limit_length(1.0)
+	lead(delta, Vector2(-sin(view_yaw), -cos(view_yaw)) * stick.y + Vector2(cos(view_yaw), -sin(view_yaw)) * stick.x,
+		jog, look)
+
+
+## One step along `way` on the ground, up to 1 long, whatever the view.
+func lead(delta: float, way: Vector2, jog: bool, look := Vector2.ZERO) -> void:
+	_turn_view(delta, look)
+	obstacles.see_cars(body.at, delta)
+	obstacles.follow(Vector2(body.at.x, body.at.z), body.velocity)
+	body.advance(delta, way, WalkerBody.JOG_MPS if jog else WalkerBody.WALK_MPS)
+	_hold_camera(delta, way)
+
+
+## The view alone, while something else moves them.
+func watch(delta: float, look := Vector2.ZERO) -> void:
+	_turn_view(delta, look)
+	_hold_camera(delta, Vector2.ZERO)
+
+
+func _turn_view(delta: float, look: Vector2) -> void:
 	var turned := _look_ease.turning(look, LOOK_RATE, delta)
 	if turned.length() > 1e-6:
 		look_by(-turned.x, turned.y)
-	stick = stick.limit_length(1.0)
-	obstacles.see_cars(body.at, delta)
-	obstacles.follow(Vector2(body.at.x, body.at.z), body.velocity)
-	var way := Vector2(-sin(view_yaw), -cos(view_yaw)) * stick.y + Vector2(cos(view_yaw), -sin(view_yaw)) * stick.x
-	body.advance(delta, way, WalkerBody.JOG_MPS if jog else WalkerBody.WALK_MPS)
-	_hold_camera(delta, stick)
 
 
 # Behind the walker, nearer where a wall, the rock or the ground would come between.
-func _hold_camera(delta: float, stick: Vector2) -> void:
+func _hold_camera(delta: float, way: Vector2) -> void:
 	var at := body.at
 	var camera := get_viewport().get_camera_3d() as CameraNode
 	if camera == null:
 		return
 	_rest_s += delta
-	if _rest_s > LOOK_REST_S and stick != Vector2.ZERO:
+	if _rest_s > LOOK_REST_S and way != Vector2.ZERO:
 		# Walking towards the camera leaves it be.
 		view_yaw = wrapf(view_yaw + sin(angle_difference(view_yaw, body.heading)) * FOLLOW_RATE * delta, -PI, PI)
 	_view_y = at.y if delta <= 0.0 else lerpf(_view_y, at.y, 1.0 - exp(-CAMERA_RISE_RATE * delta))

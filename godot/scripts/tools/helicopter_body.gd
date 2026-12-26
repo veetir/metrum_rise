@@ -188,6 +188,11 @@ func seat_pilot(seated: bool) -> void:
 	_model.seat_pilot(seated)
 
 
+## The pilot's door opens by a share of 1.
+func open_crew(share: float) -> void:
+	_model.open_crew(share)
+
+
 ## Its rear doors open by a share of 1; `is_empty` once the medics have its stretcher.
 func open_rear(share: float, is_empty: bool) -> void:
 	_model.open_rear(share, is_empty)

@@ -12,7 +12,7 @@ the rear doors 9 and 10, and a stretcher that the medics can take out 11. A swee
 get 12 and 13, the arms that carry them 14 and 15 and the arms' hoses 16 and 17, left first. A car's
 back doors, with their glass and trim, get 18 and 19, and the passenger's door of a lorry gets 19 too.
 A lorry's roller shutter gets 21. A garbage truck's tailgate
-gets 22, the lifter on it 23 and the packer in it 24. The driver gets 20: whatever is of the WORN materials and near the
+gets 22, the lifter on it 23 and the packer in it 24. The driver's own door gets 25. The driver gets 20: whatever is of the WORN materials and near the
 skin, so that they can leave the seat.
 A material named `paint_car` takes the colour the player picks, multiplied by its own, which is near
 white.
@@ -37,6 +37,7 @@ PARTS = {"wheel_front_left": 1, "wheel_front_right": 2, "wheel_rear_left": 3, "w
          "door_back_right": 19, "door_back_glass_right": 19, "door_back_trim_right": 19,
          "door_cab_right": 19, "door_cab_glass_right": 19, "door_cab_trim_right": 19, "door_cab_lining_right": 19,
          "shutter": 21,
+         "door_front_left": 25, "door_front_glass_left": 25, "door_front_trim_left": 25, "door_front_lining_left": 25,
          "tailgate": 22, "lifter": 23, "packer_slide": 24, "packer_blade": 24,
          "brush_arm_left": 14, "brush_arm_right": 15, "brush_hoses_left": 16, "brush_hoses_right": 17}
 DRIVER = 20
