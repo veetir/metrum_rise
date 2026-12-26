@@ -73,6 +73,18 @@ length_m = 10.4
 clear_height_m = 5.4
 through = false
 
+[[mesh_parts]]
+name = "speed sign"
+position = [8.9, 0, 40.9]
+rotation_degrees = [0, 0, 0]
+scale = 1
+pivot_offset = [0, 0, 0]
+
+[[mesh_parts.lods]]
+file = "speed_sign_20.glb"
+distance_min_m = 0
+distance_max_m = 240
+
 [[anchors]]
 type = "entrance"
 name = "main"
