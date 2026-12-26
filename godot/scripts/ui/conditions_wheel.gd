@@ -12,8 +12,6 @@ const DayCycleConfig = preload("res://scripts/core/day_cycle.gd")
 
 # Labels in the order of the Rust WeatherScenario indices that set_weather_scenario takes.
 const WEATHER_SCENARIOS := ["Clear", "Fair Cumulus", "Overcast", "Storm", "Rain"]
-# Rain has no rendering in the game yet, so the wheel hides it; its index stays.
-const HIDDEN_RAIN_SCENARIO := 4
 # Label, hour preset, weather scenario and optional preview day selection.
 const LOOK_PRESETS := [
 	["Misty Lake Morning", "Early Morning", 0, "mist"],
@@ -21,6 +19,7 @@ const LOOK_PRESETS := [
 	["Golden Hour", "Golden Hour", 1, "sunset"],
 	["Midsummer Sunset", "Sunset", 1, "sunset"],
 	["Overcast Day", "Midday", 2, ""],
+	["Rainy Afternoon", "Afternoon", 4, ""],
 	["Storm at Dusk", "Evening", 3, ""],
 	["Bright Summer Night", "Midnight", 0, ""],
 ]
@@ -38,6 +37,7 @@ const LOOK_SWATCHES := [
 	[Color("6f9fd8"), Color("f4c27a"), Color("4a4020")],
 	[Color("5a3f86"), Color("e0633a"), Color("1d1410")],
 	[Color("8d949b"), Color("b7bcc1"), Color("3e4a3f")],
+	[Color("59626b"), Color("848c93"), Color("2c362d")],
 	[Color("14181e"), Color("3a424c"), Color("1d2419")],
 	[Color("2b3f66"), Color("7d97bd"), Color("141c22")],
 ]
@@ -56,6 +56,7 @@ const WEATHER_SWATCHES := [
 	[Color("3f7fd6"), Color("eef2f6"), Color("3d6b3a")],
 	[Color("8d949b"), Color("b7bcc1"), Color("3e4a3f")],
 	[Color("14181e"), Color("3a434e"), Color("1d2419")],
+	[Color("59626b"), Color("848c93"), Color("2c362d")],
 ]
 const AUTOMATIC_SWATCH := [Color("30363e"), Color("4a525c"), Color("22272e")]
 
@@ -108,11 +109,7 @@ static func time_labels() -> Array:
 
 ## The Weather ring's scenario indices after Automatic.
 static func weather_scenarios() -> Array:
-	var shown: Array = []
-	for index in range(WEATHER_SCENARIOS.size()):
-		if index != HIDDEN_RAIN_SCENARIO:
-			shown.append(index)
-	return shown
+	return range(WEATHER_SCENARIOS.size())
 
 func _init(scene_root: Node = null, blocked := Callable()) -> void:
 	_scene_root = scene_root

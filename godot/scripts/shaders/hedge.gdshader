@@ -14,6 +14,7 @@ render_mode world_vertex_coords, cull_disabled;
 #include "res://scripts/shaders/terrain_stroke_change.gdshaderinc"
 #include "res://scripts/shaders/hedge_form.gdshaderinc"
 #include "res://scripts/shaders/hedge_light.gdshaderinc"
+#include "res://scripts/shaders/weather_rain.gdshaderinc"
 #include "res://scripts/shaders/terrain_brush.gdshaderinc"
 
 const float SWITCH_FADE = 1.2;
@@ -118,7 +119,7 @@ void fragment() {
 	// The authored normals describe the hedge, not the card: both faces keep them.
 	NORMAL = FRONT_FACING ? NORMAL : -NORMAL;
 	vec4 leaf = texture(leaves, UV);
-	ALBEDO = foliage_colour(COLOR.rgb * leaf.rgb);
+	ALBEDO = foliage_colour(COLOR.rgb * leaf.rgb) * mix(1.0, WET_LEAVES, weather_rain.y);
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 	IRRADIANCE = open_sky;

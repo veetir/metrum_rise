@@ -107,11 +107,15 @@ vec3 add_disk(
 // The visible clouds are laid over the sky by weather_cloud_effect.gd. Radiance sees the deck
 // only as its mean cover. It reads no texture and no drift, so moving clouds never dirty the
 // radiance map; it changes only with the gated palette and coverage (`cloud_cover`).
+// The air under a deck is brighter along the horizon than the clouds over it that wet roads mirror.
+const float DECK_MIRRORED = 0.6;
+
 vec4 cloud_mean_cover(vec3 eye) {
-	float above = smoothstep(0.02, 0.25, eye.y);
+	// A closed deck (deck_air.w) leaves no blue, down to the horizon.
+	float above = mix(smoothstep(0.02, 0.25, eye.y), 1.0, deck_air.w);
 	float coverage = cloud_cover;
-	vec3 colour = mix(cloud_shadow_color.rgb, cloud_light_color.rgb, 0.45);
-	return vec4(colour, coverage * mix(0.35, 0.85, coverage) * above);
+	vec3 colour = mix(cloud_shadow_color.rgb, cloud_light_color.rgb, mix(0.45, 0.2, deck_air.w));
+	return vec4(colour, mix(coverage * mix(0.35, 0.85, coverage), 1.0, deck_air.w) * above);
 }
 
 void sky() {
@@ -152,6 +156,6 @@ void sky() {
 	}
 	// The compositor loses optical depth at grazing angles. Keep the
 	// same diffuse air behind the horizon, including in the water sky.
-	COLOR = mix(base_color, deck_air.rgb * (AT_CUBEMAP_PASS ? radiance_scale : 1.0),
+	COLOR = mix(base_color, deck_air.rgb * (AT_CUBEMAP_PASS ? radiance_scale * DECK_MIRRORED : 1.0),
 		deck_air.w * (1.0 - smoothstep(0.0, 0.16, EYEDIR.y)));
 }

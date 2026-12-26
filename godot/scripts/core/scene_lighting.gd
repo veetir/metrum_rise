@@ -47,6 +47,7 @@ const WeatherGustMap := preload("res://scripts/renderers/weather_gust_map.gd")
 const WeatherCloudShape := preload("res://scripts/renderers/weather_cloud_shape.gd")
 const ContactShadowEffect := preload("res://scripts/renderers/contact_shadow_effect.gd")
 const WeatherCloudEffect := preload("res://scripts/renderers/weather_cloud_effect.gd")
+const RainFall := preload("res://scripts/renderers/rain_fall.gd")
 const WeatherMistEffect := preload("res://scripts/renderers/weather_mist_effect.gd")
 # Weather for scenes with no simulation, such as the asset editor: settled fair cumulus, still.
 const FALLBACK_WEATHER_CLOUDS := Vector4(0.0, 0.0, 0.47, 1.05)
@@ -87,6 +88,13 @@ const FAR_FADE_END_GUARD_PATCHES := 0.50
 # atmosphere, and still closes to full sky colour at the cull boundary.
 const AERIAL_HAZE_BEGIN_RATIO := 0.32
 const FAR_FADE_CURVE := 2.60
+## The same haze in a downpour: it begins at the eye and thickens sooner.
+const RAIN_FADE_CURVE := 0.42
+## Seconds of rain that soak the ground, and those a soaked ground takes to dry.
+const SOAK_S := 30.0
+const DRY_S := 240.0
+## Rain from which the ground ends up wholly wet.
+const SOAKING_RAIN := 0.35
 # The sun subtends about 0.53 degrees. 1.15 doubled the penumbra, which read as noise on
 # small casters such as tree crowns rather than as softness. The full moon subtends the same
 # angle, so the cycle never has a reason to change this and the GPU probe keeps it as a lever.
@@ -175,6 +183,12 @@ var _sky_material: Material
 var _contact_effect: ContactShadowEffect
 var _cloud_effect: WeatherCloudEffect
 var _mist_effect: WeatherMistEffect
+var _rain_fall: RainFall
+## The rain of this frame, from 0 to 1.
+var rain := 0.0
+# How wet it has left the ground, and the wind clock that was reckoned at.
+var _wet := -1.0
+var _rain_clock_s := 0.0
 var _mist_map_generation := -1
 # The shadow window the cloud effect baked last frame, as the receivers' global reads it.
 var _baked_shadow_window := Vector4.ZERO
@@ -545,7 +559,6 @@ func _apply_weather_globals(sample: DayCycleConfig.Sample, air: Vector3, clouds:
 	current_wind_clock_s = wind.x
 	var wind_direction := FALLBACK_WIND_DIRECTION
 	var high_clouds := Vector4.ZERO
-	var rain := air.x
 	if simulated:
 		wind_direction = _simulation.get_weather_wind_direction()
 		high_clouds = _simulation.get_weather_high_clouds(_preview_day)
@@ -553,7 +566,7 @@ func _apply_weather_globals(sample: DayCycleConfig.Sample, air: Vector3, clouds:
 		var sheet := smoothstep(0.35, 0.9, air.z) * sample.afterglow * (1.0 - deck)
 		high_clouds.z = lerpf(high_clouds.z, maxf(high_clouds.z, 0.50), sheet)
 	RenderingServer.global_shader_parameter_set("weather_wind_direction", wind_direction)
-	RenderingServer.global_shader_parameter_set("weather_rain", Vector4(rain, 0.0, 0.0, 0.0))
+	_apply_rain(air.x, wind.x, wind_direction * wind.y, sample.fog_color.srgb_to_linear())
 	var sun_lit := 0.0 if sample.is_moonlit else 1.0
 	var sun: Vector3 = sample.sun_direction
 	# A scene with no simulation, such as the asset editor, keeps its sky but casts no cloud
@@ -627,6 +640,35 @@ func _apply_cloud_shadow_window(clouds: Vector4, sun: Vector3, simulated: bool) 
 			_cloud_effect.shadow_window = Vector4(corner.x, corner.y, CLOUD_SHADOW_TEXEL_M, separation)
 			window = Vector4(corner.x, corner.y, 1.0 / side, 1.0)
 	_baked_shadow_window = window
+
+# The falling drops and the wet ground. The clock runs only while the game does, and jumps with a load
+# or a skipped hour, after which the ground is as wet as the rain that falls then.
+func _apply_rain(falling: float, clock_s: float, wind: Vector2, light: Color) -> void:
+	var passed_s := clock_s - _rain_clock_s
+	_rain_clock_s = clock_s
+	rain = falling
+	var soaked := smoothstep(0.0, SOAKING_RAIN, rain)
+	if _wet < 0.0 or passed_s < 0.0 or passed_s > 5.0:
+		_wet = soaked
+		passed_s = 0.0
+	elif soaked > _wet:
+		_wet = minf(_wet + passed_s / SOAK_S, soaked)
+	else:
+		_wet = maxf(_wet - passed_s / DRY_S, soaked)
+	RenderingServer.global_shader_parameter_set("weather_rain", Vector4(rain, _wet, 0.0, 0.0))
+	var camera := get_viewport().get_camera_3d() if is_inside_tree() else null
+	if camera == null or _cloud_effect == null:
+		return
+	if _rain_fall == null:
+		if rain <= 0.0:
+			return
+		_rain_fall = RainFall.new()
+		add_child(_rain_fall)
+	var eye := camera.global_position
+	var height_m := eye.y
+	if _simulation != null and _simulation.has_method("get_world_surface_height"):
+		height_m -= _simulation.get_world_surface_height(Vector2(eye.x, eye.z))
+	_rain_fall.fall(rain, wind, light, eye, height_m, passed_s, get_process_delta_time())
 
 # The weather snapshot supplies this day's strength in the high layer's spare
 # channel. Use the same clock as the light, including a pinned preview hour.
@@ -780,7 +822,11 @@ func _update_distance_fade() -> void:
 		cull_far_m - patch_span_m * FAR_FADE_END_GUARD_PATCHES,
 		1.0
 	)
-	var fade_begin_m := fade_end_m * AERIAL_HAZE_BEGIN_RATIO
+	# Rain in the air hides the distance.
+	var fade_begin_m := fade_end_m * AERIAL_HAZE_BEGIN_RATIO * (1.0 - smoothstep(0.0, 0.5, rain))
+	var curve := lerpf(FAR_FADE_CURVE, RAIN_FADE_CURVE, smoothstep(0.0, 1.0, rain))
+	if not is_equal_approx(_distance_fade_environment.fog_depth_curve, curve):
+		_distance_fade_environment.fog_depth_curve = curve
 	if (
 		is_equal_approx(fade_begin_m, _distance_fade_begin_m)
 		and is_equal_approx(fade_end_m, _distance_fade_end_m)

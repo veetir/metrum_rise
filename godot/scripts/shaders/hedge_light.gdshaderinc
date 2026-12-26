@@ -3,6 +3,9 @@
 // The hedge's light: the sun through the cloud shadow, and the ambient the lawn around it takes,
 // in sunlight too: with the engine's weaker one its shaded side stood near black on a lit lawn.
 
+// What rain leaves of the leaves' brightness.
+const float WET_LEAVES = 0.72;
+
 // The ambient of the ground around the plant (SceneLighting.GROUND_SHADOW_AMBIENT).
 uniform float ground_shadow_ambient = 0.5;
 global uniform vec4 scene_floor_ambient_light : source_color;

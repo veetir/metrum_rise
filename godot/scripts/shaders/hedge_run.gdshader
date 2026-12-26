@@ -10,6 +10,7 @@ render_mode world_vertex_coords;
 #include "res://scripts/shaders/terrain_stroke_change.gdshaderinc"
 #include "res://scripts/shaders/hedge_form.gdshaderinc"
 #include "res://scripts/shaders/hedge_light.gdshaderinc"
+#include "res://scripts/shaders/weather_rain.gdshaderinc"
 #include "res://scripts/shaders/terrain_brush.gdshaderinc"
 
 // Length of a run's drawn-in ends, metres. Slight, since a run also ends where the next begins.
@@ -47,7 +48,7 @@ void vertex() {
 }
 
 void fragment() {
-	ALBEDO = foliage_colour(COLOR.rgb * run_color);
+	ALBEDO = foliage_colour(COLOR.rgb * run_color) * mix(1.0, WET_LEAVES, weather_rain.y);
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 	IRRADIANCE = open_sky;

@@ -299,7 +299,15 @@ void fr_asphalt(sampler2D grain_map, vec2 world_xz, vec2 road_m, bool road_space
 	albedo = mix(albedo, vec3(0.200, 0.186, 0.160) * (0.4 + 1.2 * grain.r), edge);
 	roughness = mix(roughness, 0.97, edge);
 	albedo *= 1.0 - w * 0.35;
-	roughness = mix(roughness, 0.31, w * 0.65);
+	roughness = mix(roughness, 0.27, w * 0.78);
+	if (w > 0.3) {
+		// Rain stands in the hollows of the surface, in the ruts and along the kerb.
+		float hollow = 0.62 * fr_noise2(world_xz * vec2(0.31, 0.34) + 3.0) + 0.38 * fr_noise2(world_xz * 1.13 + 41.0)
+			- 6.0 * height_m + 0.10 * (lies - 0.3);
+		water = smoothstep(0.68, 0.90, hollow) * smoothstep(0.3, 0.9, w) * (1.0 - edge);
+		albedo *= 1.0 - 0.30 * water;
+		roughness = mix(roughness, 0.09, water);
+	}
 }
 
 // Crushed-rock road, not wired yet: wetness and grass (on the middle ridge) in 0..1.

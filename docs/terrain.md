@@ -26554,28 +26554,34 @@ Weather, clouds and the night sky (`RENDER-16`, `RENDER-17`, `RENDER-20`, `RENDE
   M2 Pro, 1920x1080, three alternating rounds against `6a47b2f4` with a reimport after each
   switch: the clear-night lake looking up at clear weather (cirrus 0.3) `11.42` to `11.48 ms`
   p50, the kuopio-city town view in fair weather `21.87` to `21.71 ms` (inside its noise).
-- **Rain** (`RENDER-23`, first part). Rain needs no state of its own: `WeatherSample::rain` is
+- **Rain** (`RENDER-23`). Rain needs no state of its own: `WeatherSample::rain` is
   derived from the current deck, a smoothstep of coverage over `0.9-1.0` times a smoothstep of
   optical depth over `2.6-4.0`. An overcast deck (depth 2.5) stays dry, a storm rains fully, the
   Rain scenario (index 4, appended so saved indices hold: a closed deck at depth 3.4, 7.4 m/s
-  wind, 2-6 hours) at about 0.6 of it, which the schedule can reach; Tools > Weather and Tools >
-  Looks hide it (and the "Rainy Afternoon" look) until rain renders. Rain arrives and leaves with the deck over the same transition, so saves and replays carry it
+  wind, 2-6 hours) at about 0.6 of it, which the schedule and the conditions wheel can reach. Rain
+  arrives and leaves with the deck over the same transition, so saves and replays carry it
   for free. It is published as `weather_rain.x`. The march darkens a raining deck (`params.high.w`): its
   base luminance falls from 0.4 to 0.18 of the ambient and the ambient itself by a further 35%,
-  on top of the storm darkening by depth. Falling streaks (a camera-following particle box) and
-  drop rings on the water were tried and removed on 2026-10-07: a flat, animated streak layer
-  read as fake, and rain will come back only as a physically grounded effect. Wet surfaces (`weather_rain.gdshaderinc`):
-  `weather_wetness()` is the rain on upward faces and a third of it on walls, and
-  `weather_wet_surface()` darkens a surface's albedo by up to 45% and lowers its roughness towards
-  0.3, scaled by porosity (soil 1, paving and asphalt 0.8-0.9, metal 0), as water filling the pores
-  does. It is applied before a ground shader emits its ambient floor from the albedo, so the floor
-  darkens too, in the terrain (ground and paving), site ground, concrete, curb faces, GPU grass and
-  every `WindowMaterials` surface (buildings, props); a ground left out stood out as a dry
-  yellow halo around every yard. It is the same frame, not a lagging wetness: surfaces dry as the
-  deck thins. Same A/B against `ba66d238`, kuopio-city town: fair `21.86` to `21.89 ms`, storm
-  `22.78` to `22.77 ms` (within noise). Not yet: falling rain itself, surfaces that stay wet after the rain,
-  rain shafts under distant cells, and wet roads: the Finnish asphalt and footpath shaders
-  (`ROAD-56`) have a `wetness` input the weather does not drive yet.
+  on top of the storm darkening by depth.
+  - **Drops** (`rain_fall.gd`, `rain_fall.gdshader`). A flat, animated streak layer was tried and removed on
+    2026-10-07, as it read as fake. These are drops with a place in the world: three boxes about the camera (9, 26 and
+    76 m wide, 17,100 drops) that they fall through and wrap round in, on the wind clock and slanted by the
+    wind. Each is drawn as the line it covers in 28 ms as the camera sees it, so driving turns
+    them towards the viewer. One thinner than a pixel is drawn a pixel wide and fainter. They take the haze's colour,
+    so they show against the ground and hardly against the sky, and the light of lamps and headlights by vertex.
+    They fade out with the camera 50 to 180 m over the ground and are off under it; rain also draws the far
+    fade in to the eye, which is how it shows from above. One quad a drop, three draws, nothing without rain.
+  - **Wet ground** (`weather_rain.gdshaderinc`). `weather_rain.y` is how wet the ground is: it soaks in 30 s of rain and dries in
+    four minutes of the wind clock (`scene_lighting.gd`), and after a load or a skipped hour is as wet as that
+    moment's rain makes it. It is looks alone and is not saved. `weather_wetness()` is it on upward faces and a third of it on walls, and
+    `weather_wet_surface()` darkens a surface's albedo by up to 45% and lowers its roughness towards
+    0.3, scaled by porosity (soil 1, paving and asphalt 0.8-0.9, metal 0), as water filling the pores
+    does. It is applied before a ground shader emits its ambient floor from the albedo, so the floor
+    darkens too, in the terrain (ground and paving), site ground, concrete, curb faces, GPU grass and
+    every `WindowMaterials` surface (buildings, props); a ground left out stood out as a dry
+    yellow halo around every yard. Asphalt and footpaths take it as their `wetness`; on asphalt water stands in the
+    hollows, the ruts and along the kerb, and drops make rings there as on a lake (`weather_rain_rings`).
+  - Not yet: rain shafts under distant cells, spray behind tyres, and drops kept off under roofs and trees.
 - **Shadows.** `weather_cloud_sun()` attenuates only the directional light, by
   `exp(-3 x density x optical depth / max(sun.y, 0.08))`, so a dense core takes the sun away as
   fully as a tree's cast shadow while ambient light remains. The shadow fades in between 0.3 and
@@ -26640,7 +26646,6 @@ Weather, clouds and the night sky (`RENDER-16`, `RENDER-17`, `RENDER-20`, `RENDE
     22.02 ms`, storm lake `13.59 -> 13.59 ms`; fair town `21.68 -> 21.74 ms` and fair lake
     `13.28 -> 13.29 ms` unchanged. With the gust noise hashed per vertex the storm town had cost
     `0.8 ms`.
-  - Rain is not modelled (`RENDER-23`).
 - **Lake mist** (`RENDER-19`). On 40% of mornings in expectation, the weather seed
   and day select lake mist independently of the automatic schedule (`RENDER-92`).
   An O(1) hash needs no extra save state. The high cloud vector carries strength

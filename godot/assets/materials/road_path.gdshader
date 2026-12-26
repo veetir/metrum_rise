@@ -18,6 +18,7 @@ varying float cloud_sun;
 #include "res://scripts/shaders/path_surface_finnish.gdshaderinc"
 #include "res://scripts/shaders/street_sweep.gdshaderinc"
 #include "res://scripts/shaders/cycle_path.gdshaderinc"
+#include "res://scripts/shaders/weather_rain.gdshaderinc"
 
 // After the includes: their function parameters may not shadow a uniform.
 uniform sampler2D albedo_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -63,7 +64,7 @@ void fragment() {
 	float height_m;
 	vec2 micro_slope;
 	float water;
-	fp_surface(detail_texture, world_pos.xz, road_m, half_width_m, age, wetness,
+	fp_surface(detail_texture, world_pos.xz, road_m, half_width_m, age, max(wetness, clamp(weather_rain.y, 0.0, 1.0)),
 		length(fwidth(road_m)), kind, path_albedo, path_roughness, height_m, micro_slope, water);
 	vec3 relief = fr_relief_normal(road_m, height_m, micro_slope, water);
 	vec3 dp1 = dFdx(VERTEX);

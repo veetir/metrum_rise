@@ -61,8 +61,8 @@ func _run() -> void:
 	wheel._input(press)
 	_expect(not wheel.is_open(), "C must close the wheel")
 
-	# The weather ring follows the Rust WeatherScenario order after Automatic and hides Rain.
-	_expect(ConditionsWheel.weather_scenarios() == [0, 1, 2, 3], "Weather must list every scenario but Rain")
+	# The weather ring follows the Rust WeatherScenario order after Automatic.
+	_expect(ConditionsWheel.weather_scenarios() == [0, 1, 2, 3, 4], "Weather must list every scenario")
 	_open(wheel, ConditionsWheel.CATEGORY_WEATHER)
 	wheel.choose(4)
 	_expect(scene.weather == [3], "Weather > Storm must request scenario 3, got %s" % [scene.weather])
@@ -88,7 +88,7 @@ func _run() -> void:
 	for index in range(ConditionsWheel.LOOK_PRESETS.size()):
 		var look: Array = ConditionsWheel.LOOK_PRESETS[index]
 		_expect(DayCycleConfig.PRESET_HOURS.has(look[1]), "look %s must name a Time of Day preset" % look[0])
-		_expect(look[2] >= 0 and look[2] != ConditionsWheel.HIDDEN_RAIN_SCENARIO, "look %s must name a shown weather" % look[0])
+		_expect(look[2] >= 0, "look %s must name a shown weather" % look[0])
 		scene.hours.clear()
 		scene.weather.clear()
 		_open(wheel, ConditionsWheel.CATEGORY_LOOKS)

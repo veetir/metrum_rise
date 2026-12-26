@@ -273,29 +273,6 @@ vec2 water_wave_slope(vec2 world_xz, float footprint_m, float sigma, float long_
 	return slope;
 }
 
-// Rings raindrops make, as a slope: one drop at a time in each cell of a lattice, its ring growing
-// and dying over its cell's own second, never past the cell's edge. Runs on the wind clock, so it stops while paused.
-vec2 water_rain_rings(vec2 world_xz, float rain) {
-	vec2 slope = vec2(0.0);
-	for (int layer = 0; layer < 2; layer++) {
-		vec2 p = world_xz / 0.30 + float(layer) * vec2(0.5, 13.5);
-		vec2 cell = floor(p);
-		float clock = weather_wind.x * 1.25 + hash12(mod(cell, 512.0)) * 64.0;
-		float age = fract(clock);
-		vec2 seed = mod(cell + floor(mod(clock, 512.0)) * vec2(7.0, 3.0), 512.0);
-		if (hash12(seed + 3.1) > 0.7 * rain) {
-			continue;
-		}
-		vec2 centre = 0.3 + 0.4 * vec2(hash12(seed + 11.7), hash12(seed + 29.3));
-		vec2 away = fract(p) - centre;
-		float reach = length(away);
-		float from_ring = (reach - age * 0.25) / 0.022;
-		slope += away / max(reach, 0.001) * from_ring * exp(-from_ring * from_ring)
-			* (1.0 - age) * (1.0 - age);
-	}
-	return slope;
-}
-
 // View-space normal of the surface tilted by a world-space slope (dh/dx, dh/dz).
 vec3 water_view_normal(vec2 slope, mat4 view_matrix) {
 	return normalize((view_matrix * vec4(normalize(vec3(-slope.x, 1.0, -slope.y)), 0.0)).xyz);
@@ -821,7 +798,8 @@ void fragment() {
 	if (weather_rain.x > 0.0) {
 		float rings_keep = 1.0 - smoothstep(0.03, 0.12, footprint_m);
 		if (rings_keep > 0.0) {
-			rings = water_rain_rings(world_xz, weather_rain.x) * rings_keep;
+			float struck;
+			rings = weather_rain_rings(world_xz, weather_rain.x, struck) * rings_keep;
 			ripple_slope += rings * 0.35;
 		}
 		// Past the rings a downpour still dulls the mirror.

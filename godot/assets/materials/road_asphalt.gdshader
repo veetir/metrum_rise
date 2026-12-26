@@ -76,10 +76,20 @@ void fragment() {
 	vec2 swept = street_swept(world_pos.xz + 0.16 * (vec2(fr_noise2(world_pos.xz * 9.0), fr_noise2(world_pos.zx * 9.0 + 7.0)) - 0.5));
 	fr_asphalt(grain_texture, world_pos.xz, road_m, lane_space, half_width,
 		lane_space ? lane_l : 0.0, lanes, lane_width_m, traffic, town, bare, condition,
-		stone_hue, max(max(wetness, swept.y), clamp(weather_rain.x, 0.0, 1.0)), street_dirt, swept.x, fwidth(road_m), crossing, albedo, roughness, height_m, micro_slope, water);
+		stone_hue, max(max(wetness, swept.y), clamp(weather_rain.y, 0.0, 1.0)), street_dirt, swept.x, fwidth(road_m), crossing, albedo, roughness, height_m, micro_slope, water);
 	// Washed asphalt is dark and neutral.
 	albedo = mix(albedo, dot(albedo, vec3(0.3, 0.6, 0.1)) * vec3(1.03, 1.0, 0.95), 0.85 * swept.y);
 	vec3 relief = fr_relief_normal(road_m, height_m, micro_slope, water);
+	if (weather_rain.x > 0.0) {
+		float rings_keep = 1.0 - smoothstep(0.012, 0.05, length(fwidth(road_m)));
+		if (rings_keep > 0.0) {
+			// Whole rings on the puddles, their beginnings on the wet film elsewhere.
+			float splash;
+			vec2 rings = weather_rain_rings(road_m, weather_rain.x, splash) * rings_keep;
+			relief = normalize(relief - vec3(rings * mix(0.10, 0.42, water), 0.0));
+			albedo += splash * rings_keep * 0.22;
+		}
+	}
 
 	// Tangent frame along road_m from screen derivatives, so relief follows the road's direction.
 	vec3 dp1 = dFdx(VERTEX);
