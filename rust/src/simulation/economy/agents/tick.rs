@@ -10,6 +10,8 @@ mod contract;
 mod frontage;
 #[cfg(test)]
 mod give_way_tests;
+#[cfg(test)]
+mod junction_tests;
 mod gridlock;
 mod lane_buckets;
 mod lane_nav;
@@ -51,6 +53,8 @@ mod slices;
 mod speed;
 mod stranded;
 mod traffic;
+pub(crate) use traffic::{Junctions, RoadBodies};
+pub use traffic::road_bodies::{BodySource, RoadBody};
 mod trip_failures;
 mod walk_lanes;
 
@@ -139,6 +143,8 @@ impl AgentSystem {
         self.scrub_building_refs_if_revised(allocator, n);
         let (lane_count, live_lane_agent_count) =
             self.prepare_lane_buckets_for_tick(transit_network, n);
+        self.prepare_road_bodies(transit_network, graph, delta);
+        self.prepare_junctions(transit_network, graph);
         self.update_idm_speeds(delta, transit_network, graph, n, live_lane_agent_count);
 
         if let Some(parking) = parking.as_deref_mut() {

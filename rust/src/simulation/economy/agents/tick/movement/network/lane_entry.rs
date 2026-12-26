@@ -12,7 +12,7 @@ use super::super::super::planning::{plan_border_network_replan, plan_network_rep
 use super::super::super::slices::{MovementSlices, enter_lane};
 use super::super::super::access::CROSSING_GIVE_UP_S;
 use super::super::super::traffic::{
-    claim_lane_entry, join_hold, lane_attach_slot_clear, lane_entry_slot_clear, lane_half_length,
+    claim_lane_entry, join_hold, lane_attach_slot_clear, lane_half_length,
 };
 use super::super::super::trip_failures::FailureCause;
 use super::super::super::walk_lanes::WalkFrom;
@@ -100,7 +100,9 @@ pub(super) unsafe fn try_pending_lane_attach(
                 .get(lane_id)
                 .is_some_and(|bucket| lane_attach_slot_clear(bucket, lane_d, half))
         };
-        if !clear || !claim_lane_entry(i, lane_id, lane_claims) {
+        if !clear || lane_claims.bodies.is_some_and(|b| {
+            b.gap(lane_id, lane_d, half, None) < crate::config::IDM_S_MIN
+        }) || !claim_lane_entry(i, lane_id, lane_claims) {
             *slices.speed.get_mut(i) = 0.0;
             *slices.crossing_wait.get_mut(i) = waited + delta;
             let lag = if waited >= CROSSING_GIVE_UP_S { 0.0 } else { delta };
@@ -167,7 +169,7 @@ pub(super) unsafe fn prepare_lane_entry(
                 && detach_origin == *s_plan_detach_n.get(i)
             {
                 if *s_tmode.get(i) != MODE_WALK
-                    && (!lane_entry_slot_clear(
+                    && (!lane_claims.entry_clear(
                         planned_detach_lane_id,
                         lane_half_length(*slices.tmode.get(i), *slices.vehicle_type.get(i)),
                         lane_buckets,
@@ -405,7 +407,7 @@ pub(super) unsafe fn prepare_lane_entry(
                                         })
                                         .find(|&lane| {
                                             *s_tmode.get(i) == MODE_WALK
-                                                || (lane_entry_slot_clear(
+                                                || (lane_claims.entry_clear(
                                                     lane,
                                                     lane_half_length(
                                                         *slices.tmode.get(i),

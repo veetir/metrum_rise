@@ -26,6 +26,36 @@ Implementation lives mainly in:
 
 ## Current Scope
 
+### External vehicles
+
+`AgentSystem::set_road_bodies` replaces either the player or service fleet. Give each
+vehicle a distinct id (`u32::MAX` belongs to the player), a centre, unit XZ heading,
+half dimensions in metres and speed in m/s. Drive mode publishes yaw to
+`set_player_vehicle` or calls `clear_player_vehicle`. The simulation thread reads the
+latest value from a separate mailbox before its next frame. Inputs and temporary
+passing reservations are absent on load.
+
+`road_gap_ahead` returns bumper clearance in metres, ignoring the caller's body id.
+`connector_may_enter` checks the current snapshot without claiming a slot. Fleet
+controllers must coordinate simultaneous entries. The road R-tree selects nearby
+edges. Projecting each rectangle onto the local lane tangent and normal catches
+crosswise vehicles and leaves the centre free when the vehicle is far enough onto
+the kerb. Traffic reads a sorted list of these spans. Work per body is an indexed
+edge query plus the points on candidate lanes and turns. Sorting S spans takes
+O(S log S). Lookup is O(log S + spans on that lane).
+
+**Sirens.** A siren reaches 80 m ahead along its current road edge. A binary search
+finds the start of the affected interval in each parallel or opposing lane. Cars ahead
+slow to at most 4 m/s and move right. Opposing cars take half the offset and keep up to
+three quarters of the speed limit. The travel lane reserves 1.1 m either side of a car
+or 1.35 m beside a longer freight vehicle, plus a 0.1 m margin. No new lane changes
+start in the corridor. The response moves at most 0.5 m/s sideways, including the
+return after a siren passes or disappears. The snapshot adds that offset along the
+right normal. Approaches hold for an emergency vehicle behind or on a conflicting
+approach within reach. For K affected bucket entries and R retained responses,
+updates cost O((K + R) log(K + R)) plus the lane projections. Multiple sirens pick
+the stronger response. These temporary offsets are keyed by runtime render id.
+
 ### Shared lane occupancy contract (TRAFFIC-02)
 
 All live lane acquisitions use `agents/lane_state.rs`: building egress and ingress rollback,
@@ -704,6 +734,33 @@ entry also uses a per-tick claim to avoid two cars grabbing the same zero-distan
 Car exits check outgoing-lane occupancy and acquire the same reservation (`AUDIT-01-A11`). A
 blocked car waits at the connector end with its route intact until the outgoing entry clears.
 
+**Ordinary junctions (`TRAFFIC-06`, `TRAFFIC-09`, `TRAFFIC-18`).** At nodes with three or
+more vehicle arms outside rings, lane construction clips each pair of 2.1 m wide connector
+ribbons in XZ. A table indexed by lane id holds the first and last shared stations on both
+turns, including merges, and the crossing stations on zebra lanes. Rebuilds retire and
+remap the table with the connectors. Neither lane size nor the save format changes.
+
+Each tick groups the nearest car on each occupied approach within 80 m by node. A car
+waits until the rear on a conflicting movement clears the shared stretch, including a
+rear overhanging from its exit. It also waits for a walker occupying a shared zebra
+stretch. Cars on the same connector follow normally. A blocked exit slot holds a new
+arrival only if the exit tail is stopped and the entering car would still cover a
+conflict at the connector end. The claim checks occupancy and conflicting claims again.
+
+For overlapping arrival windows, more traffic lanes across both directions win. Between
+opposing approaches straight traffic wins over a turn. Otherwise the car on the right
+goes first. Arrival uses the approach speed or the turn speed, whichever is higher,
+then the turn speed through the shared stretch. Blocked heads drop out before arbitration.
+A four-way cycle or equal priority goes to the longest wait, then the lower agent index.
+After one connector traversal plus a body length of waiting, seniority also beats fresh
+arrivals. The saved blocked timer counts this wait inside the no-overtake buffer.
+A yielding head brakes to put its front at the mouth. The gridlock check follows the
+blocking lane at that line.
+
+Grouping costs O(occupied lanes). Per approaching head the work is linear in local
+successors and conflicts, with binary search per zebra bucket. Breaking a cycle scans
+the remaining heads at that node. Scratch retains capacity across ticks.
+
 **Tried and rejected: don't block the box (`TRAFFIC-14`, round R14C, 2026-10-31).** A rule that
 let a car onto a connector only while the connector's exit lane had room, from its start to its
 tail car, for every car already on the connector plus this one (tail distance at least `(cars on
@@ -720,7 +777,7 @@ and bankruptcies 0.03 to 0.57; 19 notes against 14. The claim test alone (no bra
 against 29-30k. With it the 100k city formed no cycle at all to day 12 (68,436 cars on road,
 3,652 held at nodes, 371 at attach points; with `TRAFFIC-16` as well 70,575 / 3,710 / 376). A
 rule against a standing exit queue only, which needs the exit's speeds at the tick's start, is
-recorded under `TRAFFIC-09`; it is not built.
+now restricted to exits that would leave a shared stretch occupied.
 
 A car that starts at a node (border-origin freight, an arrival carrier, a replan at a node, or a
 zero-hop route onto its planned detach lane) enters its first lane under the same two checks
@@ -1298,7 +1355,7 @@ artifact folders stay local):
 
 Round R7c (2026-11-06, branch `port-r7c-giveway`, landed on `dev` 2026-11-06). A car entering a
 [roundabout](roads.md#roundabouts-road-62) gives way to the ring, without waiting for `TRAFFIC-06`;
-every other junction still has no right of way.
+ordinary junctions now use the rules in [Junction Connectors](#junction-connectors).
 
 **Data.** The connector builder gives each connector from an arm onto a ring lane a `RingEntry
 { circulating, ring_in }`: the connector from the ring lane into the same ring lane (a two-lane
@@ -2291,10 +2348,17 @@ temporary lane object per car.
 
 ## Conservative Overtaking
 
-Overtaking is intentionally conservative and local. It exists to make multi-lane roads feel alive
-without adding a full driver AI.
+For a stopped or slow external body the first following car can borrow an adjacent
+lane after the usual two seconds of following. It prefers the same direction. Across
+the centreline it needs an undivided road. The check covers acceleration, two
+seconds each way for the sideways moves, travel by the slow body and approaching
+traffic at the speed limit. The car keeps its route and home bucket. It reserves
+the borrowed interval until its rear has passed and it has eased back. Passing
+decisions run in lane, station and body-id order. With P active passes the reservation
+checks cost O(P) per candidate plus local lane projections and bucket searches.
+Buffers retain their high-water capacity.
 
-Rules:
+For ordinary agent-to-agent overtaking the rules are
 
 - only cars in `TRANSIT_NETWORK`
 - only same-edge, same-direction sibling vehicle lanes
@@ -5642,12 +5706,19 @@ The measured ignored tests are
 
 ## Known Limits
 
+- a body blocking both lanes, a short approach without room to return, or a vehicle
+  parked on a conflict can keep traffic waiting. A controller can also move an
+  external vehicle into an already reserved space. Service vehicles supply no route,
+  so approach checks consider possible turns.
 - normal road bends do not yet use curvature speed limits
 - full IDM approach-speed interaction is not implemented because lead-vehicle speed is not tracked
-- overtaking has no driver personality, urgency, emergency behavior, or multi-car prediction
-- there are no traffic lights, stop signs, yield priorities, or priority-road rules yet
-  (`TRAFFIC-06` plans junction priority, yield and stop control); a roundabout's entries give way
-  to the ring ([round R7c](#give-way-on-entry-to-a-roundabout-road-62)), nothing else does
+- sirens have no route beyond the current edge. Offsets use nominal vehicle envelopes
+  and lane widths. Arbitrary asset overhangs, sharp curves and an external controller
+  driving into a car cannot be guaranteed clear. The offset alone does not make
+  space for a full emergency vehicle within one lane.
+- traffic lights and explicit priority, yield and stop signs remain open. Ring nodes keep
+  their [entry rule](#give-way-on-entry-to-a-roundabout-road-62). The ordinary junction
+  rule uses lane count and does not predict a walker stepping onto a crossing later.
 - lane changes are centerline S-curves, not full swept-body collision geometry
 - resident parking trips, curb queues and building entrance reservations are not yet modeled; physical supply and parked test cars are described above
 - connector lanes are generated from lane necks; if road geometry changes materially, lane rebuild

@@ -21,6 +21,7 @@ pub(crate) mod walker_gait;
 
 pub(crate) use data::AgentHandle;
 pub use data::{Agent, AgentSystem, AgentVec, LaneEntry};
+pub use tick::{BodySource, RoadBody};
 pub(crate) use household_members::NO_MEMBER;
 
 pub use crate::simulation::parking::ParkingTrip;

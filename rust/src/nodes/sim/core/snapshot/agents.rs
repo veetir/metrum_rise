@@ -646,7 +646,12 @@ impl SimCore {
             }
             if let Some((pos, tangent)) = lane_pose {
                 let mut shift = Vector3::ZERO;
-                if self.agents.transit_mode[i] != MODE_CAR {
+                if self.agents.transit_mode[i] == MODE_CAR {
+                    let offset = self.agents.road_offset(i);
+                    if offset != 0. {
+                        shift = Vector3::new(-tangent.z, 0., tangent.x).normalized() * offset;
+                    }
+                } else {
                     let lanes = &self.transit_network.lane_system;
                     let facing;
                     (shift, facing) = walker_side_pose(
@@ -1136,7 +1141,12 @@ impl SimCore {
                 }
                 if let Some((pos, tangent)) = lane_pose {
                     let mut shift = Vector3::ZERO;
-                    if self.agents.transit_mode[i] != MODE_CAR {
+                    if self.agents.transit_mode[i] == MODE_CAR {
+                        let offset = self.agents.road_offset(i);
+                        if offset != 0. {
+                            shift = Vector3::new(-tangent.z, 0., tangent.x).normalized() * offset;
+                        }
+                    } else {
                         let lanes = &self.transit_network.lane_system;
                         let facing;
                         (shift, facing) = walker_side_pose(

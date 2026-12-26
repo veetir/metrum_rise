@@ -257,6 +257,10 @@ pub struct AgentSystem {
     /// with a rebuild.
     #[cfg(test)]
     pub(crate) lane_bucket_patched: bool,
+    /// Live external vehicles and local passing reservations.
+    pub(crate) road_bodies: super::tick::RoadBodies,
+    /// Approach decisions shared by braking and movement.
+    pub(crate) junctions: super::tick::Junctions,
     /// Per-tick reservation owner by lane ID; `usize::MAX` means unclaimed.
     /// Fixed lateral moves choose the lowest agent index in parallel before dynamic handoffs.
     pub lane_claim_owner: Vec<AtomicUsize>,
@@ -374,6 +378,8 @@ impl AgentSystem {
             lane_bucket_scratch: LaneBucketScratch::default(),
             #[cfg(test)]
             lane_bucket_patched: false,
+            junctions: Default::default(),
+            road_bodies: Default::default(),
             lane_claim_owner: Vec::new(),
             movement_claim_modes: Vec::new(),
             movement_deferred: Vec::new(),

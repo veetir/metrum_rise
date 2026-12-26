@@ -14,6 +14,7 @@ use crate::simulation::network::roadbed::{
 use crate::simulation::network::types::TransitType;
 
 mod bounds;
+mod conflicts;
 /// Lane geometry generation and offset calculations.
 pub mod geometry;
 mod identity;
@@ -190,6 +191,7 @@ pub struct LaneSystem {
     // What each ring entry gives way to (`Lane::ring_entry`). Retired connectors leave theirs until
     // the next whole rebuild, as their lanes stay as tombstones.
     ring_entries: Vec<RingEntry>,
+    movements: Vec<Option<Box<conflicts::Movement>>>,
     revision: u64,
     // Render-cull boxes derived from `lanes`, keyed by `revision` (`SIM-02-K`).
     planar_bounds: bounds::LanePlanarBounds,
@@ -246,6 +248,7 @@ impl LaneSystem {
             node_lanes: HashMap::new(),
             crosswalks: HashMap::new(),
             ring_entries: Vec::new(),
+            movements: Vec::new(),
             revision: 0,
             planar_bounds: Default::default(),
             surface_synced_len: 0,
@@ -271,6 +274,7 @@ impl LaneSystem {
         self.node_lanes.clear();
         self.crosswalks.clear();
         self.ring_entries.clear();
+        self.movements.clear();
         self.forget_lifts();
     }
 

@@ -141,6 +141,7 @@ mod agent_frame_api;
 mod agent_inspection_api;
 mod road_paint_api;
 mod bins_api;
+mod road_bodies_api;
 mod taxi_api;
 mod asset_api;
 pub(crate) mod async_backdrop;
@@ -191,6 +192,7 @@ const CHEAT_MONEY_GRANT_AMOUNT: f64 = 1_000_000.0;
 pub struct SimulationNode {
     /// All simulation state — ticked by the background thread.
     pub(crate) core: Arc<Mutex<SimCore>>,
+    player_vehicle: Arc<Mutex<Option<crate::simulation::economy::agents::RoadBody>>>,
     /// Puts a call that waits for the core ahead of the sim thread's next frame (`CODE-25`).
     pub(crate) core_turnstile: Arc<CoreTurnstile>,
     /// Latest pre-computed rendering data from the sim thread.
@@ -393,6 +395,7 @@ impl SimulationNode {
     /// Spawns the background simulation thread.
     fn start_sim_thread(&mut self) {
         if let Some(rx) = self.cmd_rx.take() {
+            let _ = self.cmd_tx.send(SimCommand::PlayerVehicle(Arc::clone(&self.player_vehicle)));
             let core = Arc::clone(&self.core);
             let turnstile = Arc::clone(&self.core_turnstile);
             let snap = Arc::clone(&self.snapshot);
@@ -579,6 +582,7 @@ impl INode3D for SimulationNode {
 
         Self {
             core: core_arc,
+            player_vehicle: Default::default(),
             core_turnstile: Default::default(),
             snapshot,
             sim_thread: None,

@@ -35,6 +35,8 @@ const CLAIM_CLASSIFICATION_CHUNK: usize = 4_096;
 pub(in crate::simulation::economy::agents::tick) struct LaneClaimContext<'a> {
     owners: &'a [AtomicUsize],
     modes: &'a [MovementClaimMode],
+    pub(super) bodies: Option<&'a super::RoadBodies>,
+    pub(super) junctions: Option<&'a super::Junctions>,
     // The serial part: an `Egress` step left to it may claim (`PERF-33`).
     serial_pass: bool,
 }
@@ -48,6 +50,8 @@ impl<'a> LaneClaimContext<'a> {
         Self {
             owners,
             modes,
+            bodies: None,
+            junctions: None,
             serial_pass: false,
         }
     }
@@ -57,8 +61,19 @@ impl<'a> LaneClaimContext<'a> {
         Self {
             owners: self.owners,
             modes: self.modes,
+            bodies: self.bodies,
+            junctions: self.junctions,
             serial_pass: true,
         }
+    }
+
+    pub(super) fn entry_clear(&self, lane: usize, half: f32, buckets: &[Vec<LaneEntry>]) -> bool {
+        lane_entry_slot_clear(lane, half, buckets)
+            && self.bodies.is_none_or(|b| b.gap(lane, 0., half, None) >= crate::config::IDM_S_MIN)
+    }
+
+    pub(super) fn claimed(&self, lane: usize) -> bool {
+        self.owners.get(lane).is_some_and(|o| o.load(Ordering::Relaxed) != usize::MAX)
     }
 
     /// Returns whether an agent may acquire an unreserved lane during movement.
@@ -121,6 +136,7 @@ impl<'a> LaneClaimContext<'a> {
 
 // One read-only view of the current movement inputs; only lane-owner atomics are written here.
 struct ClaimPreparation<'a> {
+    bodies: &'a super::RoadBodies,
     allocator: &'a BuildingAllocator,
     network: &'a TransitNetwork,
     graph: &'a RegionGraph,
@@ -144,6 +160,7 @@ impl AgentSystem {
             .resize(n, MovementClaimMode::Parallel);
         let agents = &self.agents;
         let preparation = ClaimPreparation {
+            bodies: &self.road_bodies,
             allocator,
             network: transit_network,
             graph,
@@ -407,6 +424,10 @@ fn agent_lane_change_target(
             )
         },
     )
+    .filter(|choice| !preparation.bodies.active() || preparation.bodies.changing_clear(
+        agents.current_lane_id[i], choice.target_lane_id, agents.lane_distance[i],
+        lane_half_length(agents.transit_mode[i], agents.vehicle_type[i]), choice.length,
+    ))
     .map(|choice| choice.target_lane_id)
 }
 
