@@ -74,6 +74,8 @@ enum By { CAR, FOOT, AIR }
 
 # After the input manager (-300), before the camera settles (-200).
 const PROCESS_PRIORITY := -250
+# What the traffic leaves free behind the garbage truck (`rear_room` in service_fleet.rs).
+const GARBAGE_ROOM_M := 2.5
 
 # Cars up to CAR_LENGTH_M; a longer vehicle is a truck: slower, lazier, seen from farther back.
 const CAR_LENGTH_M := 6.0
@@ -1242,7 +1244,10 @@ func _meet_traffic(delta: float) -> void:
 	var driven := by == By.CAR
 	_leave_bins(driven and _has_lifter)
 	if driven or _car_waits:
-		simulation_node.set_player_vehicle(car_position, heading, _size.x * 0.5, _size.y * 0.5, speed,
+		# Behind a garbage truck the helper tips the bins: its footprint reaches back over that.
+		var room := GARBAGE_ROOM_M * 0.5 if driven and _has_lifter else 0.0
+		var middle := car_position + Vector3(sin(heading), 0.0, cos(heading)) * room
+		simulation_node.set_player_vehicle(middle, heading, _size.x * 0.5 + room, _size.y * 0.5, speed,
 			driven and _has_beacon and _siren_on and _taxi.on_the_way())
 	else:
 		simulation_node.clear_player_vehicle()

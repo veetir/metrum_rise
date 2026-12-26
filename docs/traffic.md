@@ -78,7 +78,8 @@ nothing, and are not saved: a loaded city sends them out again.
 - **Where to.** At a lane's end a vehicle takes the street its kind served or chose longest ago, so
   two never drive one after the other for long. Beyond 700 m
   from its base it prefers streets that lead back.
-- **Garbage.** A truck stops with its rear beside bins on its right that have been full for 8 hours
+- **Garbage.** The traffic leaves 2.5 m more behind a truck in a lane, where the helper tips the
+  bins. A truck stops with its rear beside bins on its right that have been full for 8 hours
   (`LEFT_FULL_MIN`), so the player finds full ones too, and empties them after 9 s a trip. While the
   view is near, a helper carries them (`city_garbage.gd`) and the truck waits. It drives on past bins
   that another truck emptied first. With 40 aboard it takes the quickest way home, drives through the

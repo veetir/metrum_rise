@@ -42,6 +42,8 @@ struct Trade {
     count: u32,
     half_length: f32,
     half_width: f32,
+    // What the traffic leaves free behind it in a lane, where the helper tips the bins.
+    rear_room: f32,
     cruise_ms: f32,
 }
 
@@ -52,6 +54,7 @@ const TRADES: [Trade; 2] = [
         count: 2,
         half_length: 2.31,
         half_width: 0.93,
+        rear_room: 0.0,
         cruise_ms: 3.0,
     },
     Trade {
@@ -60,6 +63,7 @@ const TRADES: [Trade; 2] = [
         count: 2,
         half_length: 4.0,
         half_width: 1.28,
+        rear_room: 2.5,
         cruise_ms: 9.0,
     },
 ];
@@ -303,11 +307,13 @@ impl SimCore {
         fleet.bodies.clear();
         fleet.bodies.extend(fleet.vehicles.iter().filter_map(|v| {
             let trade = &TRADES[v.duty as usize];
+            // Half of the room behind, by which its body reaches further back.
+            let room = if v.turns { 0.0 } else { trade.rear_room * 0.5 };
             v.on_street().then_some(RoadBody {
                 id: v.id,
-                pos: v.at,
+                pos: v.at - Vector3::new(v.dir.x, v.rise, v.dir.y) * room,
                 dir: v.dir,
-                half_length: trade.half_length,
+                half_length: trade.half_length + room,
                 half_width: trade.half_width,
                 speed: v.speed,
                 siren: false,
