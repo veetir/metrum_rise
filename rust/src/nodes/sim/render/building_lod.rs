@@ -564,7 +564,7 @@ fn placed_box(part: &Part, instance: &Instance) -> (Vec3, f32) {
 }
 
 /// Godot MultiMesh's row-major 3×4 affine buffer layout.
-pub(super) fn pack_transform(matrix: Mat4) -> [f32; 12] {
+pub(crate) fn pack_transform(matrix: Mat4) -> [f32; 12] {
     let [x, y, z, w] = matrix.to_cols_array_2d();
     [
         x[0], y[0], z[0], w[0], x[1], y[1], z[1], w[1], x[2], y[2], z[2], w[2],

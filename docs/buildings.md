@@ -1031,6 +1031,16 @@ tools](agent_tools.md#frozen-test-pack-tools-57)), with the `BUILD-06` footprint
 lacked. An asset round no longer touches repository fixtures; a live change reaches the tests
 only through a refresh, its own round on the user's word.
 
+## Life inside
+
+What moves inside a building is only seen, never simulated: nobody of the city is meant. It is drawn
+from near alone, by a script that asks `get_buildings_near` twice a second for the finished buildings of
+its assets round the camera, with the drawn pose of their first mesh.
+
+- **Gym** (`gym_people.gd`): people walk on the three treadmills, up to three after work and none in the
+  small hours. Who and where goes by the building's key and the shown hour, so they are the same on
+  coming back within the hour. They are the people from near (`walker_figure.gd`), gone from 90 m on.
+
 ## Catalogue
 
 **The reference set: the Kuopio pack**, the owner's own pack of Finnish buildings from the models

@@ -146,6 +146,8 @@ const SHADOW_DEBUG_OVERLAY := "debug_overlay"
 
 ## Sun elevation in degrees as last applied, for scripts that switch on at dusk (street lights).
 static var current_sun_elevation_deg := 90.0
+## The hour of day shown, 0 to 24, pinned or not.
+static var current_hour := 12.0
 ## The clock the shaders' wind and lamps run on, seconds.
 static var current_wind_clock_s := 0.0
 ## Whether lit windows spill light around them (SSIL). Drive mode clears it: from a car the spill
@@ -511,6 +513,7 @@ func _apply_environment_palette(sample: DayCycleConfig.Sample) -> void:
 
 func _apply_shader_globals(sample: DayCycleConfig.Sample) -> void:
 	current_sun_elevation_deg = sample.sun_elevation_deg
+	current_hour = sample.day_fraction * 24.0
 	RenderingServer.global_shader_parameter_set("scene_window_clock", Vector2(sample.day_fraction * 24.0, sample.sun_elevation_deg))
 	RenderingServer.global_shader_parameter_set("scene_sun_direction", sample.key_direction)
 	RenderingServer.global_shader_parameter_set("scene_celestial_basis", sample.celestial_basis)

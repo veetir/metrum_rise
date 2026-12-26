@@ -141,6 +141,7 @@ mod agent_frame_api;
 mod agent_inspection_api;
 mod road_paint_api;
 mod bins_api;
+mod near_buildings_api;
 mod road_bodies_api;
 mod service_api;
 mod taxi_api;
