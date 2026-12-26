@@ -3,7 +3,7 @@
 //! The garbage bins of the city as the game draws and empties them (`docs/vehicles.md` "Garbage
 //! collection"); the rules are in [`crate::nodes::sim::core::garbage`].
 //!
-//! Every call answers `false` while the simulation thread holds the core.
+//! Queries yield while the simulation is busy. An impact waits for the current tick.
 
 use super::taxi_api::{PAVEMENT_REACH_M, nearest_road, place_by_road};
 use super::*;
@@ -13,10 +13,38 @@ use crate::simulation::buildings::bins::BinKind;
 
 #[godot_api(secondary)]
 impl SimulationNode {
+    /// Mark a bin in a helper's hands until returned, even after its contents are emptied.
+    #[func]
+    pub fn hold_garbage_bin(&self, key: i64, place: i64, held: bool) {
+        self.lock_core().hold_bin(key, place as usize, held);
+    }
+
+    /// Push a loose bin by the inward component of the player's velocity. Returns the new
+    /// ground centre and yaw, or nil when the bin stopped the car.
+    #[func]
+    pub fn push_garbage_bin(&self, key: i64, place: i64, push: Vector2) -> Variant {
+        if !BinKind::SmallGreen.tips(push) {
+            return Variant::nil();
+        }
+        let mut core = self.lock_core();
+        core.prepare_site_queries();
+        let Some(f) = core.push_bin(key, place as usize, push) else {
+            return Variant::nil();
+        };
+        Vector4::new(f.at[0], f.at[1], f.at[2], f.yaw).to_variant()
+    }
+
+    /// Right yesterday's empty bins beyond drawing distance. True when the view needs refreshing.
+    #[func]
+    pub fn right_empty_bins(&self, eye: Vector3) -> bool {
+        self.try_lock_core().is_some_and(|mut core| core.right_empty_bins(eye))
+    }
+
     /// The bins of the buildings whose middle lies in the square of `side_m` from `corner`:
     /// `bins`, six floats each: x, y, z, the turn (0 has the front along +Z), the kind
-    /// ([`BinKind`]) and the sacks beside it; and `whole`, whether all are planned: the simulation
-    /// plans the others one after the other, for a later call. `O(buildings of the chunks it touches)`.
+    /// ([`BinKind`]) and the sacks beside it. `whole` says whether all are planned. There are
+    /// also key and place pairs, and by home position any fallen pose and litter (xyz, yaw, model).
+    /// The simulation plans the others one after the other, for a later call. `O(buildings of the chunks it touches)`.
     #[func]
     pub fn get_garbage_bins(&self, corner: Vector2, side_m: f32) -> Variant {
         let Some(mut core) = self.try_lock_core() else {
@@ -24,22 +52,34 @@ impl SimulationNode {
         };
         core.prepare_site_queries();
         let mut rows = Vec::new();
+        let mut ids = Vec::new();
+        let mut falls = VarDictionary::new();
+        let mut litter = VarDictionary::new();
         let whole = each_planned(&mut core, corner, corner + Vector2::splat(side_m), |core, i| {
             let (key, _, bins) = core.garbage_of(i);
             let bins = bins.to_vec();
             for (k, bin) in bins.iter().enumerate() {
                 let (kind, sacks) = (bin.kind as u8 as f32, core.bin_sacks_and_load(key, k).0);
                 rows.extend([bin.at.x, bin.at.y, bin.at.z, bin.yaw, kind, sacks as f32]);
+                ids.extend([key, k as i64]);
+                if let Some(f) = core.filled_bin(key, k).and_then(|b| b.fall) {
+                    falls.set(bin.at, Vector4::new(f.at[0], f.at[1], f.at[2], f.yaw));
+                }
+                let pieces = core.bin_litter(key, k);
+                if !pieces.is_empty() {
+                    litter.set(bin.at, PackedFloat32Array::from(pieces));
+                }
             }
         });
-        vdict! { "bins": PackedFloat32Array::from(rows), "whole": whole }.to_variant()
+        vdict! { "bins": PackedFloat32Array::from(rows), "whole": whole,
+            "ids": PackedInt64Array::from(ids), "falls": falls, "litter": litter }.to_variant()
     }
 
-    /// The buildings within `radius_m` of `near` with a full bin, nearest first and at most `most`:
+    /// Buildings within `radius_m` with a full bin or spill, nearest first and at most `most`:
     /// `key` (the same for as long as it stands), `kerb` (where its way meets the street), `stop`
     /// (the lane beside it), `shed` (whether the bins stand in one) and `bins`, the full ones, eight
     /// floats each: x, y, z, turn, kind, the place to give to [`Self::empty_garbage_bin`], the sacks
-    /// beside it and what it fills of a truck with them, in small bins.
+    /// beside it and what it fills of a truck with them, in small bins. `falls` maps place to xyz and yaw.
     /// Buildings no call has planned yet may be missing.
     #[func]
     pub fn get_full_bins(&self, near: Vector3, radius_m: f32, most: i64) -> Variant {
@@ -70,8 +110,12 @@ impl SimulationNode {
                 continue;
             };
             let mut rows = Vec::new();
+            let mut falls = VarDictionary::new();
             for (k, bin) in bins.iter().enumerate() {
                 if bin.kind != BinKind::Shed && core.bin_is_full(key, k) {
+                    if let Some(f) = core.filled_bin(key, k).and_then(|b| b.fall) {
+                        falls.set(k as i64, Vector4::new(f.at[0], f.at[1], f.at[2], f.yaw));
+                    }
                     let kind = bin.kind as u8 as f32;
                     let (sacks, load) = core.bin_sacks_and_load(key, k);
                     rows.extend([bin.at.x, bin.at.y, bin.at.z, bin.yaw, kind, k as f32]);
@@ -86,6 +130,7 @@ impl SimulationNode {
             let shed = bins[0].kind == BinKind::Shed;
             out.push(&vdict! {
                 "key": key,
+                "falls": falls,
                 "kerb": kerb,
                 "stop": road.at + aside * (road.edge.width * 0.25),
                 "shed": shed,

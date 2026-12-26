@@ -1550,7 +1550,8 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
 - **Collisions** (`godot/scripts/tools/drive_obstacles.gd`). A building is solid where its mesh
   has a wall 0.6 m above its ground (`get_building_part_rows` places the parts), so parking bays,
   paved yards and the ground under a canopy are open. Buildings, trees, large rocks, hedges,
-  fences, yard props, garbage bins and lamp posts stop the car or scrape along it. Road signs and marker posts
+  fences, yard props and lamp posts stop the car or scrape along it. A hard knock can tip a
+  [garbage bin](#garbage-collection). Road signs and marker posts
   fall over and stand again when their road chunk is next built. A hedge
   takes the speed softly and its leaves shake round the knock (`hedge_knock` in `hedge.gdshader`).
   Stumps and fallen trunks stop the car too. Bushes are driven through. Deep
@@ -1942,18 +1943,40 @@ simulation's thread, and again when what it was made from changes.
   it, for a shed outside its door. Emptying it takes them along.
 - **When.** The sweep over households and buildings runs in slots over the day (`SimSystem::Garbage`),
   wherever the view is, without planning where bins stand: O(households + buildings) a day.
-- **Saved** by building (`simulation/save/garbage.rs`): litres, when emptied and since when full. A save
-  without it loads with bins filled by chance, none over full. A demolished building's garbage goes too.
+- **Saved** by building (`simulation/save/garbage.rs`). Alongside litres, when emptied and since when full,
+  the optional `garbage_bins.falls` column records the time, position, turn and fill at impact. Earlier
+  records load upright. Without the table, bins start filled by chance, none over full. A demolished
+  building's garbage goes too.
 - **How much stays.** In a saved town of 140 residents one waste station keeps 0 to 3 of 107 bins overfull
   over 14 days, none for longer than two; without one 71 of 111 are, still growing.
 - **Shown** as sacks, as a yellow `Garbage` row in the building's card, and as
   [signs](ui.md#signs-over-buildings). It has no effect on happiness, money or growth.
 
 `garbage_bins.gd` draws them round the camera in every mode: the full models to 32 m, simple ones to 240 m,
-nothing further away, and sacks to 130 m. It asks for one square of 64 m a frame at most, and for
-those with sacks in reach again every few seconds.
+nothing further away. Sacks and litter share MultiMeshes by model to 130 m. The two black sacks, grey
+sack, white bag and torn sack switch to simpler models at 32 m. At one building in four a bin with
+three sacks may also have a pizza box or two bottles beside it. One 64 m square is requested per frame
+at most, with nearby squares refreshed every few seconds.
 
-In the garbage truck, `garbage_round.gd` marks the full bins within 160 m, and the kerb beside them. Wherever
+Only the player's vehicle tips a loose bin. The speed into its side must reach 4 m/s for 240 l or
+8 m/s for 660 l. Walking, helpers, passengers and city traffic leave it standing. Sheds, their contents
+and bins in hand cannot be tipped. The car loses a little speed. In half a second the bin falls and
+slides, usually 1.7 m. Its new outline is solid and another knock can move it again. Each push
+checks a bounded set of poses within 5 m of home against carriageway triangles, walls, hedges,
+fences and water. In a confined space it turns clear of the road at home.
+
+Below a tenth full it lies without a spill until the next day and out of view. Otherwise the building
+gets the garbage sign immediately in city view and the yellow card row reads **Bin knocked over**.
+The spill fans out 1 to 3 m from the mouth, with about 5 to 25 pieces, a torn sack from half full
+and a second sack when full. Brown bins spill only paper balls, cartons and cups as loose pieces.
+The building key and bin place seed the pattern. Litter has no collision. The litres stay in the bin
+and the building keeps adding to them.
+
+City trucks seek spills after one game hour, before ordinary full bins. A new spill clears the previous
+search delay. Without a reachable station it stays until collected. Either crew takes three extra
+seconds to stand the bin up, empties it with its litter and sacks, and returns it to its original place.
+
+In the garbage truck, `garbage_round.gd` marks full bins and spills within 160 m, and the kerb beside them. Wherever
 the player stops with some within 20 m of the truck's rear, a helper gets out of the cab, brings them to the
 lifter, nearest first and two small ones together, and takes them back. They take a bin from its front, or
 from beside it where a hedge stands before it. The truck

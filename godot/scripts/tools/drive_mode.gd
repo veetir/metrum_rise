@@ -1753,12 +1753,23 @@ func _collide(delta: float) -> bool:
 	var ahead := Vector2(-sin(heading), -cos(heading))
 	var radius := _size.y * 0.5
 	var reach := maxf(_size.x * 0.5 - radius, 0.0)
+	_obstacles.clear_passed_bins(Vector2(car_position.x, car_position.z), ahead * reach, radius)
 	var circles := maxi(ceili(reach / radius), 1)
 	for i in range(-circles, circles + 1):
 		var at := Vector2(car_position.x, car_position.z) + ahead * reach * i / circles
 		var contact := _obstacles.hit(at, radius, car_position.y)
 		if contact.is_empty():
 			continue
+		if contact.shape.bin_home.is_finite():
+			if _obstacles.passing_bin(contact.shape.bin_home):
+				continue
+			if _obstacles.push_bin(contact.shape, contact.normal, velocity):
+				var knock := absf(velocity.dot(contact.normal)) * 0.4
+				_taxi.knocked(knock)
+				_shake(knock)
+				speed *= 1.0 - SIGN_SPEED_LOSS
+				velocity *= 1.0 - SIGN_SPEED_LOSS
+				continue
 		if not contact.shape.sign_at.is_empty():
 			_obstacles.knock_over(contact.shape, velocity if absf(speed) > 0.5 else -contact.normal)
 			_sounds.sign_hit()

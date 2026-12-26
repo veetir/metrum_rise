@@ -196,6 +196,13 @@ func _run() -> void:
 		mode._foot.advance(0.1, Vector2(0.0, 1.0), true)
 	expect(body.at.z > -9.7 and body.at.z < -9.0, "a fence stops them %s" % body.at)
 
+	var bins: DriveMode.GarbageBins = mode._bins
+	body = _begin(mode)
+	bins._set_solid(PackedFloat32Array([0, 0, -3, 0, 0, 0]), true)
+	_walk(mode, 10.0, Vector2(0, 1), true)
+	expect(body.at.z > -3.0 and body.at.z < -2.0 and bins._falls.is_empty(), "ten seconds against a bin leave it standing")
+	bins.clear()
+
 	# Out of the car, round it, not through it, and in again.
 	mode.start(Vector3.ZERO, 0.0)
 	mode.set_process(false)

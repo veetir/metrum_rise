@@ -12,6 +12,12 @@ var failures := 0
 
 
 class Ground extends Node:
+	var push := Vector2.ZERO
+	var answer: Variant
+	func push_garbage_bin(_key: int, _place: int, velocity: Vector2) -> Variant:
+		push = velocity
+		return answer
+
 	# A city without streets.
 	func get_edge_geometry_3d(_edge: int) -> PackedVector3Array: return PackedVector3Array()
 	func get_edge_nodes(_edge: int) -> Vector2i: return Vector2i(-1, -1)
@@ -187,6 +193,36 @@ func _test_view(mode: Node3D) -> void:
 	expect(is_equal_approx(camera.fov, city), "the view is given back, %s" % camera.fov)
 	mode.start(Vector3.ZERO, 0.0)
 	mode.set_process(false)
+
+
+# The simulation answers whether the car goes through.
+func _test_bins(mode: Node3D, ground: Ground) -> void:
+	var bins: DriveMode.GarbageBins = mode._bins
+	for trial in [[1.0, 0, false], [1.0, 2, false], [6.0, 2, false], [6.0, 0, true]]:
+		bins.clear()
+		mode.start(Vector3.ZERO, 0.0)
+		mode.set_process(false)
+		var home := Vector3(0, 0, -mode._size.x * 0.5 - 0.2)
+		bins._replace(Vector2i.ZERO, {"bins": PackedFloat32Array([0, 0, home.z, 0, trial[1], 0]),
+			"ids": PackedInt64Array([7, 0]), "falls": {}, "litter": {}})
+		ground.answer = Vector4(0, 0, home.z - 1.7, PI) if trial[2] else null
+		ground.push = Vector2.ZERO
+		# Add a sideways component to the parking tap.
+		mode.speed = trial[0]
+		if trial[0] == 1.0 and trial[1] == 2:
+			mode.speed = 10.0
+			mode.travel = acos(0.1)
+		mode._collide(STEP)
+		expect(ground.push.is_equal_approx(Vector2.UP * trial[0]), "only speed into the bin is sent")
+		expect(bins._falls.has(home) == trial[2], "the car follows the simulation's answer")
+		if trial[2] and bins._moving.has(home):
+			expect(mode.speed > 5.0 and mode.speed < 6.0, "a knock slows the car a little")
+			bins._advance_falls(0.25)
+			expect(bins._moving[home].model.basis.y.y > 0.1 and bins._moving[home].model.basis.y.y < 0.9, "part way down")
+			bins._advance_falls(0.25)
+			expect(not mode._obstacles.hit(Vector2(0, home.z - 2.2), 0.1, 0).is_empty(), "the fallen outline is solid")
+			expect(mode._obstacles.hit(Vector2(0, home.z), 0.1, 0).is_empty(), "the old place is clear")
+	bins.clear()
 
 
 # Other cars are solid, parked or driving; one that drives into a waiting car passes.
@@ -603,6 +639,7 @@ func _run() -> void:
 	_test_tunnel(mode, ground)
 	_test_ground(mode, ground)
 	_test_cars(mode)
+	_test_bins(mode, ground)
 	expect(not DriveMode.SceneLighting.window_spill, "driving draws no window spill")
 	_test_traffic(mode, ground)
 	mode.stop()

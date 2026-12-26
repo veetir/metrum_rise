@@ -74,6 +74,9 @@ class Shape:
 	var tall := 0.0
 	# A road sign: its chunk, kind and place among the chunk's signs of that kind.
 	var sign_at: Array = []
+	var bin_home := Vector3.INF
+	var bin_pose := Vector4.INF
+	var bin_turn := Vector2.ZERO
 	var is_hedge := false
 	# A yard's metal fence: post, bay or gate.
 	var is_fence := false
@@ -124,7 +127,8 @@ var _parked: Node
 var _floor: Node
 var _bins: GarbageBins
 # The outline of each garbage bin come near, by where it stands, with its yaw and kind.
-var _bin_shapes: Dictionary[Array, Shape] = {}
+var _bin_shapes: Dictionary[Vector3, Shape] = {}
+var _passing: Array[Vector3] = []
 var _cars: Array[Shape] = []
 var _lamps: Node
 var _cells: Dictionary[Vector2i, Array] = {}
@@ -154,6 +158,7 @@ func forget(simulation: Node, tree: SceneTree) -> void:
 	_vegetation = tree.root.find_child("Vegetation", true, false)
 	_bins = tree.root.find_child("GarbageBins", true, false) as GarbageBins
 	_bin_shapes.clear()
+	_passing.clear()
 	_heights.clear()
 	_cars.clear()
 	_buildings = tree.root.find_child("Buildings", true, false) if simulation.has_method("get_building_part_rows") else null
@@ -248,12 +253,50 @@ func hit(at: Vector2, radius: float, y: float) -> Dictionary:
 
 
 func _bin(place: Vector3, turned: Vector2) -> Shape:
-	var key := [place, turned]
-	if not _bin_shapes.has(key):
-		var half := GarbageBins.HALVES[int(turned.y)]
-		var ahead := Vector2(sin(turned.x), cos(turned.x))
-		_bin_shapes[key] = _box(Vector2(place.x, place.z), ahead * half.y, ahead.orthogonal() * half.x, place.y)
-	return _bin_shapes[key]
+	var home := place
+	var cached: Shape = _bin_shapes.get(home)
+	var fall: Vector4 = _bins._falls.get(home, Vector4.INF)
+	if cached and cached.bin_pose == fall and cached.bin_turn == turned:
+		return cached
+	var original := turned
+	if fall.is_finite():
+		place = Vector3(fall.x, fall.y, fall.z)
+		turned.x = fall.w
+	var half := GarbageBins.halves(int(turned.y), fall.is_finite())
+	var ahead := Vector2(sin(turned.x), cos(turned.x))
+	var shape := _box(Vector2(place.x, place.z), ahead * half.y, ahead.orthogonal() * half.x, place.y)
+	shape.bin_home = home
+	shape.bin_pose = fall
+	shape.bin_turn = original
+	_bin_shapes[home] = shape
+	return shape
+
+
+# One knock until the vehicle clears the bin, even when its tail is still over it.
+func clear_passed_bins(at: Vector2, axis: Vector2, radius: float) -> void:
+	for i in range(_passing.size() - 1, -1, -1):
+		var home := _passing[i]
+		var fall: Vector4 = _bins._falls.get(home, Vector4.INF)
+		if not fall.is_finite():
+			_passing.remove_at(i)
+		elif not _bins._moving.has(home):
+			var centre := Vector2(fall.x, fall.z)
+			var near := Geometry2D.get_closest_point_to_segment(centre, at - axis, at + axis)
+			if centre.distance_to(near) > radius + 0.91:
+				_passing.remove_at(i)
+
+
+func passing_bin(home: Vector3) -> bool:
+	return _passing.has(home) or _bins._moving.has(home)
+
+
+# Only the driven vehicle calls this. Walking shares the outline alone.
+func push_bin(shape: Shape, normal: Vector2, velocity: Vector2) -> bool:
+	var into := velocity.dot(normal)
+	if into >= 0.0 or not _bins.push(shape.bin_home, normal * into):
+		return false
+	_passing.append(shape.bin_home)
+	return true
 
 
 ## The trees whose trunks stand within `reach` of `at`, in the squares read.

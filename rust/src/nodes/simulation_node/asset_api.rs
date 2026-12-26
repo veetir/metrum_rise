@@ -421,7 +421,8 @@ impl SimulationNode {
             }
         }
         // Without bins there is nothing to say; days only while garbage lies beside one.
-        if let Some((bins, full, days)) = garbage {
+        if let Some((bins, full, days, spilled)) = garbage {
+            dict.set("garbage_spilled", spilled);
             dict.set("garbage_bins", bins as i64);
             dict.set("garbage_full", full as i64);
             dict.set("garbage_days", days.map_or(-1, i64::from));

@@ -67,10 +67,16 @@ fn a_neighbour_that_goes_takes_only_its_own_garbage() {
 fn a_save_keeps_the_garbage_and_one_without_gets_some() {
     let mut core = town();
     let [first, _] = works(&mut core);
+    // Loading derives the zone of this stand-in workplace from its saved profile.
+    core.allocator.buildings[first].zone_profile_runtime_id =
+        crate::simulation::zoning::load_builtin_profile_registry().unwrap()
+            .default_runtime_id_for_zone_type(ZoneType::Commercial).unwrap();
     days(&mut core, 4);
     let key = core.building_key(first);
     core.garbage_of(first);
-    core.empty_bin(key, 0);
+    let fall = core.push_bin(key, 0, Vector2::RIGHT * 9.0).unwrap();
+    let pieces = core.bin_litter(key, 0).to_vec();
+    assert!(!pieces.is_empty());
     let bins = |core: &SimCore| -> Vec<_> {
         let stores = core.saved_garbage().stores;
         stores.into_iter().map(|(key, store)| (key, store.bins)).collect()
@@ -81,6 +87,17 @@ fn a_save_keeps_the_garbage_and_one_without_gets_some() {
     core.save_game_settled(name, None).unwrap();
     core.load_game_internal(name).unwrap();
     assert_eq!(bins(&core), saved);
+    core.prepare_site_queries();
+    core.garbage_of(first);
+    assert_eq!(core.filled_bin(key, 0).unwrap().fall, Some(fall));
+    assert_eq!(core.bin_litter(key, 0), pieces);
+    let file = rusqlite::Connection::open(&path).unwrap();
+    file.execute_batch("ALTER TABLE garbage_bins DROP COLUMN falls").unwrap();
+    drop(file);
+    core.load_game_internal(name).unwrap();
+    let mut upright = saved.clone();
+    upright[0].1[0].fall = None;
+    assert_eq!(bins(&core), upright);
     // A save from before the garbage was kept still loads.
     let file = rusqlite::Connection::open(&path).unwrap();
     file.execute_batch("DROP TABLE garbage_bins; DROP TABLE garbage_sweep;").unwrap();
@@ -88,6 +105,74 @@ fn a_save_keeps_the_garbage_and_one_without_gets_some() {
     core.load_game_internal(name).unwrap();
     let _ = std::fs::remove_file(&path);
     assert_ne!(bins(&core), saved);
+}
+
+#[test]
+fn empty_bin_waits_for_tomorrow_out_of_view() {
+    let mut core = town();
+    let [i, _] = works(&mut core);
+    core.prepare_site_queries();
+    let (key, _, _) = core.garbage_of(i);
+    assert!(core.push_bin(key, 0, Vector2::RIGHT * 6.0).is_none());
+    core.hold_bin(key, 0, true);
+    assert!(core.push_bin(key, 0, Vector2::RIGHT * 8.0).is_none());
+    core.hold_bin(key, 0, false);
+    let f = core.push_bin(key, 0, Vector2::RIGHT * 8.0).unwrap();
+    assert!(core.neglected_buildings(2).is_empty());
+    assert!(core.pickup_order(key, 480).is_none());
+    assert!(core.bin_litter(key, 0).is_empty());
+    let near = godot::prelude::Vector3::from_array(f.at);
+    let far = near * 10.0;
+    assert!(!core.right_empty_bins(far));
+    core.time.day_index += 1;
+    assert!(!core.right_empty_bins(near));
+    assert!(core.right_empty_bins(far));
+    assert!(core.filled_bin(key, 0).unwrap().fall.is_none());
+}
+
+#[test]
+fn truck_collects_partial_spill_after_an_hour() {
+    let mut core = town();
+    let i = put(&mut core, DEPOT, 165.0);
+    put(&mut core, STATION, -180.0);
+    core.allocator.buildings[i].zone_type = ZoneType::Commercial;
+    core.allocator.buildings[i].worker_count = 6;
+    days(&mut core, 1);
+    core.allocator.buildings[i].worker_count = 0;
+    core.prepare_site_queries();
+    let (key, kerb, bins) = core.garbage_of(i);
+    let home = bins[0].at;
+    let push = Vector2::new(kerb.x - home.x, kerb.z - home.z).normalized() * 10.0;
+    let before = litres(&core, i);
+    core.services.sought.insert(key, core.minutes());
+    for _ in 0..5 {
+        let f = core.push_bin(key, 0, push).unwrap();
+        let at = Vector2::new(f.at[0], f.at[2]);
+        assert!(at.distance_to(Vector2::new(home.x, home.z)) <= 5.0);
+        let dir = Vector2::new(f.yaw.sin(), f.yaw.cos());
+        for p in crate::simulation::buildings::bins::corners(at, dir, Vector2::new(1.38, 1.18)) {
+            assert!(core.transit_network.roadbed.carriageway_height_at(p.x, p.y).is_none());
+        }
+    }
+    assert_eq!(litres(&core, i), before);
+    assert!(!core.services.sought.contains_key(&key));
+    assert!(core.garbage_card(i).unwrap().3);
+    assert_eq!(core.neglected_buildings(2).len(), 1);
+    assert!(!core.bin_litter(key, 0).is_empty());
+    assert!(core.pickup_order(key, 480).is_none());
+    core.time.minute_of_day += 60;
+    assert_eq!(core.pickup_order(key, 480), Some((false, core.minutes() - 60)));
+    core.time.speed_multiplier = 1.0;
+    for _ in 0..12000 {
+        core.step_frame(0.05);
+        if !core.bin_is_full(key, 0) {
+            break;
+        }
+    }
+    let bin = core.filled_bin(key, 0).unwrap();
+    assert!(bin.fall.is_none() && bin.litres == 0.0);
+    assert!(core.bin_litter(key, 0).is_empty());
+    assert!(core.neglected_buildings(2).is_empty());
 }
 
 // How a saved city's garbage stands over two weeks: `METRUM_SERVICE_SAVE`, `METRUM_SERVICE_MODS`, and

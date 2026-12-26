@@ -832,17 +832,22 @@ pub(crate) struct YardPlants {
 /// O(the square's cells + its plants).
 pub(crate) fn yard_plants(core: &SimCore, origin: Vector2, span: f32) -> YardPlants {
     let stems = decorative_tree_patch(core, origin, span, true);
-    let runs = hedge_runs::hedge_runs(core, origin, span);
     YardPlants {
         stems: stems.as_chunks::<6>().0.iter().map(|p| Vector2::new(p[0], p[2])).collect(),
-        hedges: (runs.as_chunks::<6>().0.iter())
-            .map(|run| {
-                let half = Vector2::new(run[3].cos(), -run[3].sin()) * (run[4] * 0.5);
-                let at = Vector2::new(run[0], run[2]);
-                (at - half, at + half)
-            })
-            .collect(),
+        hedges: yard_hedges(core, origin, span),
     }
+}
+
+/// Hedge segments alone, without scattering trees for a ground clearance check.
+pub(crate) fn yard_hedges(core: &SimCore, origin: Vector2, span: f32) -> Vec<(Vector2, Vector2)> {
+    let runs = hedge_runs::hedge_runs(core, origin, span);
+    (runs.as_chunks::<6>().0.iter())
+        .map(|run| {
+            let half = Vector2::new(run[3].cos(), -run[3].sin()) * (run[4] * 0.5);
+            let at = Vector2::new(run[0], run[2]);
+            (at - half, at + half)
+        })
+        .collect()
 }
 
 // `get_decorative_tree_patch` once the site queries are prepared.

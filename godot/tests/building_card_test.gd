@@ -141,6 +141,9 @@ func _test_garbage() -> void:
 	_fill(home({"household_stock_days_avg": 5.1, "garbage_bins": 2, "garbage_full": 2, "garbage_days": 5}))
 	_expect(_toned(Card.Tone.WARN) == PackedStringArray(["Garbage"]) and _texts().has("Not emptied for 5 days"), "Garbage beside the bins is marked")
 
+	_fill(home({"household_stock_days_avg": 5.1, "garbage_bins": 2, "garbage_full": 0, "garbage_days": -1, "garbage_spilled": true}))
+	_expect(_value("Garbage") == "Bin knocked over" and _toned(Card.Tone.WARN) == PackedStringArray(["Garbage"]), "A spill takes precedence")
+
 func _test_flats() -> void:
 	_fill(home({"adult_count": 38, "child_count": 16, "elder_count": 6, "household_count": 28, "household_capacity": 72,
 		"household_stock_days_avg": 4.2, "household_stock_days_min": 1.1, "household_stock_total": 1492.0,
