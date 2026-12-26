@@ -15,11 +15,14 @@ use super::road_tool_context::{RoadToolPublication, RoadToolShared};
 use super::snapshot::RenderSnapshot;
 use super::state::SimCore;
 use super::turnstile::CoreTurnstile;
+use crate::simulation::economy::agents::{BodySource, RoadBody};
 use crate::debug::{CrashCommand, CrashSimSnapshot};
 use crate::nodes::sim::editing::BulldozeTarget;
 
 /// Commands sent from the Godot main thread to the sim background thread.
 pub(crate) enum SimCommand {
+    /// Shared drive input, installed once when starting the simulation thread.
+    PlayerVehicle(Arc<Mutex<Option<RoadBody>>>),
     /// Update the simulation speed multiplier.
     SetSpeed(f32),
     /// Move the weather to a chosen scenario over a duration in speed-scaled seconds; the
@@ -143,6 +146,7 @@ pub(crate) fn run_sim_thread(
     let mut ready_command = None;
     // Coalesced controls survive wakes until the next tick or structural-edit snapshot.
     let mut pending_speed = None;
+    let mut player_vehicle = None;
     let mut pending_camera_aabb = None;
     let mut pending_weather = None;
     let mut pending_weather_automatic = None;
@@ -169,6 +173,9 @@ pub(crate) fn run_sim_thread(
                 .map(Ok)
                 .unwrap_or_else(|| cmd_rx.try_recv())
             {
+                Ok(SimCommand::PlayerVehicle(input)) => {
+                    player_vehicle = Some(input);
+                }
                 Ok(SimCommand::SetSpeed(s)) => {
                     commands_processed += 1;
                     set_speed_commands += 1;
@@ -486,6 +493,10 @@ pub(crate) fn run_sim_thread(
             // Publish completed edits immediately, even between movement deadlines. Otherwise
             // network/terrain dirty flags would put the removed queue delay back on the renderer.
             if tick_due {
+                if let Some(input) = &player_vehicle {
+                    let latest = *input.lock().unwrap_or_else(|e| e.into_inner());
+                    core.agents.set_road_bodies(BodySource::Player, latest.as_slice());
+                }
                 step = core.step_frame(FRAME_DT_S);
                 adoption_completion = core.transit_network.cch_adoption_completion();
             }

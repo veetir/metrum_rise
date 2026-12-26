@@ -70,6 +70,7 @@ impl AgentSystem {
 
         let lane_buckets = &self.lane_buckets;
         let mut lane_claims = LaneClaimContext::new(&self.lane_claim_owner, &self.movement_claim_modes);
+        lane_claims.bodies = self.road_bodies.active().then_some(&self.road_bodies);
         lane_claims.junctions = Some(&self.junctions);
         let sim_time = self.sim_time;
         let economy_tuning = load_runtime_economy_tuning()

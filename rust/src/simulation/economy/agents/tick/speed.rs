@@ -84,7 +84,16 @@ impl AgentSystem {
                 } else {
                     f32::MAX
                 };
+                let body_gap = if self.road_bodies.active() {
+                    self.road_bodies.agent_gap(lid, self.agents.render_id[i], my_d, half)
+                } else {
+                    f32::MAX
+                };
+                let gap = gap.min(body_gap.max(crate::config::IDM_S_MIN));
                 let mut target_speed = idm_new_speed(cur_spd, v_max, gap, delta);
+                if body_gap < f32::MAX {
+                    target_speed = target_speed.min(braking_speed_for_distance(0., body_gap));
+                }
                 let route = || {
                     let planned_detach_lane_id = *s_plan_detach_lane_idm.get(i) as usize;
                     planned_next_connector(
@@ -125,7 +134,7 @@ impl AgentSystem {
                     target_speed = target_speed.min(cap);
                 }
 
-                let yielding = transit == TRANSIT_NETWORK && gap == f32::MAX
+                let yielding = transit == TRANSIT_NETWORK && gap >= body_gap
                     && self.junctions.blocker(lid, i, &transit_network.lane_system).is_some();
                 let stop = (transit_network.lane_system.lanes[lid].length - my_d - half).max(0.);
                 if yielding {
@@ -146,8 +155,9 @@ impl AgentSystem {
 
                 // This phase reads only this agent's speed; the shared lane snapshot holds distances.
                 let next = limit_speed_change(cur_spd, target_speed, delta);
-                *s_speed_idm.get_mut(i) = if yielding && delta > 0. {
-                    next.min(stop / delta)
+                let available = if yielding { stop.min(body_gap) } else { body_gap };
+                *s_speed_idm.get_mut(i) = if available < f32::MAX && delta > 0. {
+                    next.min(available / delta)
                 } else {
                     next
                 };
@@ -212,6 +222,8 @@ impl AgentSystem {
         let gap = buckets
             .get(lid)
             .map_or(f32::MAX, |bucket| idm_gap_bucket(bucket, my_d, half));
+        let gap = gap.min(self.road_bodies.agent_gap(lid, agents.render_id[i], my_d, half)
+            .max(crate::config::IDM_S_MIN));
         let route = || self.planned_connector(i, transit_network, graph);
         let lane_change = || {
             (agents.lane_change_from_lane_id[i] == u32::MAX

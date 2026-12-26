@@ -154,3 +154,116 @@ fn junction_rectangles_and_priority() {
     assert_eq!(order.len(), 4);
     assert_eq!(order[0], 0);
 }
+
+use super::{BodySource, RoadBody};
+
+impl Hub {
+    fn body(&self, lane: usize, d: f32, speed: f32) -> RoadBody {
+        use crate::simulation::network::lanes::geometry::agent_lane_position;
+        let l = &self.network.lane_system.lanes[lane];
+        let pos = agent_lane_position(l, d, None).unwrap();
+        let ahead = agent_lane_position(l, d + 0.1, None).unwrap() - pos;
+        RoadBody {
+            id: 17, pos, dir: Vector2::new(ahead.x, ahead.z).normalized(),
+            half_length: 2.25, half_width: 1., speed, siren: false,
+        }
+    }
+}
+
+#[test]
+fn traffic_body_passes_slow_and_standing_then_returns() {
+    for speed in [0., 1.5] {
+        let mut hub = Hub::new(4, false);
+        hub.graph.edge_mut(0).speed_limit = 12.;
+        let car = hub.add(0, 2, 95.);
+        let lane = hub.cars.current_lane_id[car];
+        let mut followed = false;
+        let mut passed = false;
+        let mut returned = false;
+        for tick in 0..300 {
+            let at = 39. + tick as f32 * speed * 0.1;
+            let body = hub.body(lane, at, speed);
+            hub.cars.set_road_bodies(BodySource::Service, &[body]);
+            hub.step();
+            let d = hub.cars.lane_distance[car];
+            let side = hub.cars.road_offset(car).abs();
+            assert!(side >= 2. || (d - at).abs() >= 4.49, "contact at {tick}: {d}, {at}, {side}");
+            followed |= d < at && hub.cars.speed[car] < 4.;
+            passed |= d > at && side >= 2.;
+            if passed && side == 0. {
+                returned = true;
+                break;
+            }
+        }
+        assert!(followed && passed && returned, "speed {speed}: {followed} {passed} {returned}");
+    }
+}
+
+#[test]
+fn traffic_body_sources_kerb_crosswise_and_service_gap() {
+    let mut hub = Hub::new(4, false);
+    let car = hub.add(0, 2, 80.);
+    let lane = hub.cars.current_lane_id[car];
+    let mut body = hub.body(lane, 50., 0.);
+    body.dir = Vector2::new(-body.dir.y, body.dir.x);
+    hub.cars.set_road_bodies(BodySource::Service, &[body]);
+    let gap = |hub: &Hub, ignore| hub.cars.road_gap_ahead(lane, 40., 2., ignore, &hub.network);
+    assert!((gap(&hub, 99) - 7.).abs() < 0.01);
+    assert_eq!(gap(&hub, 17), f32::MAX);
+    let mut kerb = hub.body(lane, 46., 0.);
+    kerb.id = 18;
+    kerb.pos.x -= kerb.dir.y * 2.2;
+    kerb.pos.z += kerb.dir.x * 2.2;
+    hub.cars.set_road_bodies(BodySource::Player, &[kerb]);
+    assert!((gap(&hub, 99) - 7.).abs() < 0.01);
+    hub.cars.set_road_bodies(BodySource::Service, &[]);
+    assert_eq!(gap(&hub, 99), f32::MAX);
+    hub.step();
+    assert!(hub.cars.road_gap_ahead(lane, 0., 2., 99, &hub.network) < 40.);
+}
+
+#[test]
+fn junction_body_blocks_agent_and_service() {
+    let mut hub = Hub::new(4, false);
+    let car = hub.add(0, 2, 8.);
+    let turn = hub.cars.planned_connector(car, &hub.network, &hub.graph).unwrap();
+    let body = hub.body(turn, hub.network.lane_system.lanes[turn].length * 0.5, 0.);
+    hub.cars.set_road_bodies(BodySource::Player, &[body]);
+    assert!(!hub.cars.connector_may_enter(turn, 2.25, &hub.network, &hub.graph));
+    for _ in 0..50 {
+        hub.step();
+        assert_eq!(hub.cars.current_edge[car], 0);
+    }
+    hub.cars.set_road_bodies(BodySource::Player, &[]);
+    assert!(hub.cars.connector_may_enter(turn, 2.25, &hub.network, &hub.graph));
+    for _ in 0..60 {
+        hub.step();
+    }
+    assert_eq!(hub.cars.current_edge[car], 2);
+}
+
+#[test]
+fn traffic_body_pass_waits_for_opposing_corridor() {
+    let mut hub = Hub::new(4, false);
+    hub.graph.edge_mut(0).speed_limit = 12.;
+    let car = hub.add(0, 2, 95.);
+    let ls = &hub.network.lane_system;
+    let lane = hub.cars.current_lane_id[car];
+    let other = ls.edge_lanes[&0].iter().copied()
+        .find(|&id| id != lane && ls.lanes[id].lane_type == LaneType::Vehicle).unwrap();
+    let stopped = hub.body(lane, 39., 0.);
+    let mut oncoming = hub.body(other, ls.lanes[other].length - 53., 6.);
+    oncoming.id = 21;
+    hub.cars.set_road_bodies(BodySource::Player, &[stopped]);
+    hub.cars.set_road_bodies(BodySource::Service, &[oncoming]);
+    for _ in 0..85 {
+        hub.step();
+        assert_eq!(hub.cars.road_offset(car), 0.);
+        assert!(hub.cars.lane_distance[car] <= 34.51);
+    }
+    hub.cars.set_road_bodies(BodySource::Service, &[]);
+    for _ in 0..65 {
+        hub.step();
+    }
+    assert!(hub.cars.lane_distance[car] > 44.);
+}

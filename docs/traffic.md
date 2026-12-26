@@ -26,6 +26,24 @@ Implementation lives mainly in:
 
 ## Current Scope
 
+### External vehicles
+
+`AgentSystem::set_road_bodies` replaces either the player or service fleet. Give each
+vehicle a distinct id (`u32::MAX` belongs to the player), a centre, unit XZ heading,
+half dimensions in metres and speed in m/s. Drive mode publishes yaw to
+`set_player_vehicle` or calls `clear_player_vehicle`. The simulation thread reads the
+latest value from a separate mailbox before its next frame. Inputs and temporary
+passing reservations are absent on load.
+
+`road_gap_ahead` returns bumper clearance in metres, ignoring the caller's body id.
+`connector_may_enter` checks the current snapshot without claiming a slot. Fleet
+controllers must coordinate simultaneous entries. The road R-tree selects nearby
+edges. Projecting each rectangle onto the local lane tangent and normal catches
+crosswise vehicles and leaves the centre free when the vehicle is far enough onto
+the kerb. Traffic reads a sorted list of these spans. Work per body is an indexed
+edge query plus the points on candidate lanes and turns. Sorting S spans takes
+O(S log S). Lookup is O(log S + spans on that lane).
+
 ### Shared lane occupancy contract (TRAFFIC-02)
 
 All live lane acquisitions use `agents/lane_state.rs`: building egress and ingress rollback,
@@ -2318,10 +2336,17 @@ temporary lane object per car.
 
 ## Conservative Overtaking
 
-Overtaking is intentionally conservative and local. It exists to make multi-lane roads feel alive
-without adding a full driver AI.
+For a stopped or slow external body the first following car can borrow an adjacent
+lane after the usual two seconds of following. It prefers the same direction. Across
+the centreline it needs an undivided road. The check covers acceleration, two
+seconds each way for the sideways moves, travel by the slow body and approaching
+traffic at the speed limit. The car keeps its route and home bucket. It reserves
+the borrowed interval until its rear has passed and it has eased back. Passing
+decisions run in lane, station and body-id order. With P active passes the reservation
+checks cost O(P) per candidate plus local lane projections and bucket searches.
+Buffers retain their high-water capacity.
 
-Rules:
+For ordinary agent-to-agent overtaking the rules are
 
 - only cars in `TRANSIT_NETWORK`
 - only same-edge, same-direction sibling vehicle lanes
@@ -5669,6 +5694,10 @@ The measured ignored tests are
 
 ## Known Limits
 
+- a body blocking both lanes, a short approach without room to return, or a vehicle
+  parked on a conflict can keep traffic waiting. A controller can also move an
+  external vehicle into an already reserved space. Service vehicles supply no route,
+  so approach checks consider possible turns.
 - normal road bends do not yet use curvature speed limits
 - full IDM approach-speed interaction is not implemented because lead-vehicle speed is not tracked
 - overtaking has no driver personality, urgency, emergency behavior, or multi-car prediction

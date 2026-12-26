@@ -5,7 +5,7 @@
 use super::super::super::super::claims::LaneClaimContext;
 use super::super::super::super::slices::{MovementSlices, enter_lane};
 use super::super::super::super::traffic::{
-    claim_lane_entry, lane_entry_slot_clear, lane_half_length,
+    claim_lane_entry, lane_half_length,
 };
 use super::LaneEndAction;
 use crate::simulation::economy::agents::LaneEntry;
@@ -36,7 +36,7 @@ pub(super) unsafe fn exit_connector_lane(
                 // Distinct connectors can merge into the same road lane. Reserve that lane's
                 // entry just as we do for connector entry and direct road continuations.
                 if *slices.tmode.get(i) == MODE_CAR
-                    && (!lane_entry_slot_clear(
+                    && (!lane_claims.entry_clear(
                         tgt_road_lane,
                         lane_half_length(*slices.tmode.get(i), *slices.vehicle_type.get(i)),
                         lane_buckets,

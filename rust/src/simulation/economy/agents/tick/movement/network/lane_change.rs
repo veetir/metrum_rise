@@ -154,6 +154,11 @@ pub(super) unsafe fn prepare_lane_change_and_overtake(
             }
             return lane_id;
         };
+        if lane_claims.bodies.is_some_and(|b| {
+            !b.changing_clear(lane_id, choice.target_lane_id, lane_d, half, choice.length)
+        }) {
+            return lane_id;
+        }
         if !claim_lane_entry(i, choice.target_lane_id, lane_claims) {
             traffic_log!(
                 "[LANE_CHANGE_WAIT] agent={} lane={} target_lane={} reason=target-entry-claimed",

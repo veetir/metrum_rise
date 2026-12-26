@@ -224,7 +224,9 @@ impl AgentSystem {
                     b.wait = agents.overtake_blocked_time_s[b.car];
                 }
                 let exit = ls.lanes[turn].next_lanes[0];
-                b.blocker = if !lane_entry_slot_clear(b.turn, b.half, buckets) {
+                b.blocker = if !lane_entry_slot_clear(b.turn, b.half, buckets)
+                    || self.road_bodies.holds_turn(turn, ls)
+                {
                     b.turn
                 } else if buckets[exit].first().is_some_and(|&(d, i, h)| {
                     agents.speed[i] == 0. && d < h + b.half + crate::config::IDM_S_MIN
