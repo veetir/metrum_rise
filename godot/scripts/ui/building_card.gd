@@ -56,7 +56,7 @@ static func look_for(zone: String, night: bool) -> Dictionary:
 
 ## Turns `window` into an empty card and returns its parts: `sheet`, `title`, `subtitle`, `close`
 ## and `content` (the VBox an instance fills).
-static func build(window: Window) -> Dictionary:
+static func build(window: Window, width := SHEET_WIDTH) -> Dictionary:
 	window.borderless = true
 	window.transparent = true
 	window.transparent_bg = true
@@ -70,6 +70,7 @@ static func build(window: Window) -> Dictionary:
 	window.add_child(margin)
 
 	var sheet := PanelContainer.new()
+	sheet.custom_minimum_size.x = _px(width)
 	sheet.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	margin.add_child(sheet)
 	var root := VBoxContainer.new()

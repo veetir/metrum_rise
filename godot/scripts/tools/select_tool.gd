@@ -47,6 +47,7 @@ const HIGHLIGHT_PAD_M := 0.8
 @onready var zoning_overlay = $"../ZoningOverlay"
 
 var _last_click_screen_pos := Vector2.ZERO
+var _opposite_edges := {}
 
 var active: bool = false:
 	set(value):
@@ -156,6 +157,7 @@ func clear_selection() -> bool:
 		building_inspector.close_window()
 	_clear_highlight()
 	selected_edges.clear()
+	_opposite_edges.clear()
 	_connected_nodes.clear()
 	_clear_node_visuals()
 	_select_node(-1)
@@ -439,6 +441,7 @@ func _draw_line(mesh_inst: MeshInstance3D, p1: Vector3, p2: Vector3, color: Colo
 
 func _set_selection(indices: Array[int]) -> void:
 	selected_edges = indices
+	_opposite_edges.clear()
 	_connected_nodes.clear()
 	for idx in selected_edges:
 		_register_nodes(idx)
@@ -554,7 +557,13 @@ func set_selected_edge_cross_section(fwd: int, bkw: int, median_style: int, medi
 		_refresh_no_build_overlay()
 	return refused
 
-## Turns the kerbside parking lane `side_bit` (1 left, 2 right, looking along each road's drawn
+## Keep group hover and parking in the first selected road's frame.
+func set_opposite_edges(edges: Dictionary) -> void:
+	if edges != _opposite_edges:
+		_opposite_edges = edges
+		_rebuild_highlight()
+
+## Turns the kerbside parking lane `side_bit` (1 left, 2 right, looking along the first road's
 ## direction) on or off on every selected road, keeping its lanes, median and attributes (`PARK-05`), each
 ## with its undo record. Returns `refused` (how many roads Rust refused) and `verdict`, the first
 ## refusal, for the window to show.
@@ -564,7 +573,8 @@ func set_selected_edge_parking_side(side_bit: int, enabled: bool) -> Dictionary:
 	for idx in selected_edges:
 		var section: Dictionary = simulation_node.get_edge_cross_section(idx)
 		var code := int(section.get("parking", 0))
-		var wanted := (code | side_bit) if enabled else (code & ~side_bit)
+		var bit := 3 - side_bit if _opposite_edges.has(idx) else side_bit
+		var wanted := (code | bit) if enabled else (code & ~bit)
 		if wanted == code:
 			continue
 		var args := [idx, int(section.get("fwd_lanes", 0)), int(section.get("bkw_lanes", 0)),
@@ -620,8 +630,7 @@ func _rebuild_highlight() -> void:
 	if selected_edges.has(_hover_edge):
 		_set_hover(-1)
 
-## Lights the left (`side_bit` 1) or right (2) half of the selected roads, looking along each
-## one's drawn direction, as the parking toggles name them; 0 lights neither.
+## Lights the left (1) or right (2) half in the first road's frame. Zero clears it.
 func light_side(side_bit: int) -> void:
 	(_highlight_mi.material_override as ShaderMaterial).set_shader_parameter("side_glow", clampi(side_bit, 0, 2))
 
@@ -642,7 +651,7 @@ func _highlight_material(fill: float, glow: float, edge: float, chevrons: float,
 
 # The mesh for `mi` (whose material gets the width): per road, a ribbon along its polyline,
 # mitred at the bends so the outline stays one line, with UV.x across (0 left, 1 right in the
-# drawn direction) and UV.y in metres along it. With `lanes`, each vehicle lane also gets a strip
+# selection frame) and UV.y in metres along it. With `lanes`, each vehicle lane also gets a strip
 # (vertex colour red 1) whose UV.y runs the way its traffic goes, for the shader's chevrons. The
 # shader's width uniform takes the widest road; on a mixed selection narrower roads get a
 # slightly thicker outline, which reads fine. Each road is one `get_edge_ribbon` call; without
@@ -682,7 +691,8 @@ func _ribbon_mesh(edges: Array[int], mi: MeshInstance3D, lanes := false, wait :=
 			centre.append(pts[i] + Vector3.UP * 0.05)
 			lateral.append(right)
 			along.append(run)
-		_add_strip(im, centre, lateral, along, -half_w, half_w, 1.0, Color.BLACK)
+		var outer := -half_w if lanes and _opposite_edges.has(edge_idx) else half_w
+		_add_strip(im, centre, lateral, along, -outer, outer, 1.0, Color.BLACK)
 		if not lanes:
 			continue
 		# Rust's lanes: (offset to the right of the centreline, 1 forward or -1 backward).
