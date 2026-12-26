@@ -761,15 +761,18 @@ impl SimCore {
             lanes[lane].geometry.last().map_or(f32::MAX, |&p| flat(p).distance_to(base))
         };
         let here = far(id);
-        exits()
+        let chosen = exits()
             .min_by_key(|&(next, exit)| {
                 let trap = lanes[exit].next_lanes.is_empty() && lane_back(system, exit).is_none();
                 let away = far(exit) > REACH_M && far(exit) > here;
                 let served = fleet.served.get(&(duty, street_key(&lanes[exit])));
                 // The kerb lane of a wide street, then the id.
                 (trap, away, served.copied().unwrap_or(0), -i32::from(lanes[exit].lane_idx), next)
-            })
-            .map_or(usize::MAX, |(next, _)| next)
+            });
+        let Some((next, exit)) = chosen else { return usize::MAX };
+        // From now on, so one of its kind close behind takes another street.
+        fleet.served.insert((duty, street_key(&lanes[exit])), fleet.choices);
+        next
     }
 
     // O(buildings).

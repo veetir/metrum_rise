@@ -75,7 +75,8 @@ nothing, and are not saved: a loaded city sends them out again.
   street's limit, the bends' speed and the gap ahead. They enter a junction when
   `connector_may_enter` allows it, wait in their gate for a gap, and turn round in three moves where
   a street ends.
-- **Where to.** At a lane's end a vehicle takes the street its kind served longest ago. Beyond 700 m
+- **Where to.** At a lane's end a vehicle takes the street its kind served or chose longest ago, so
+  two never drive one after the other for long. Beyond 700 m
   from its base it prefers streets that lead back.
 - **Garbage.** A truck stops with its rear beside bins on its right that have been full for 8 hours
   (`LEFT_FULL_MIN`), so the player finds full ones too, and empties them after 9 s a trip. While the
