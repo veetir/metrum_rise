@@ -2,7 +2,7 @@
 
 ## Collecting garbage (docs/vehicles.md "Garbage collection"): every full bin beside the truck is fetched,
 ## tipped and put back where it stood, nobody walks through the truck, it stands still while a bin hangs on
-## it, a truck that leaves early finds its helper in the cab again, and a full one is emptied at the station.
+## it, one pushed off finds its helper in the cab again, one that waits is let go soon, and a full one is emptied at the station.
 extends SceneTree
 
 const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
@@ -66,6 +66,7 @@ func _run() -> void:
 	_test_hedge()
 	_test_shed()
 	_test_leaves()
+	_test_called()
 	_test_station()
 	print("garbage_round_test: %s" % ("PASS" if failures == 0 else "FAIL"))
 	quit(mini(failures, 1))
@@ -162,13 +163,28 @@ func _test_leaves() -> void:
 		round_.advance(STEP, van, 0.0)
 		round_.seat.draw(van)
 		time += STEP
-	expect(round_.step == GarbageRound.Step.TO_LIFT and not round_.holds_still(), "the truck may leave while they walk")
+	expect(round_.step == GarbageRound.Step.TO_LIFT and round_.holds_still(), "the truck waits for the helper")
 	for i in 200:
 		van.origin.z -= 10.0 * STEP
 		round_.advance(STEP, van, 10.0)
 		round_.seat.draw(van)
 	expect(round_._held.is_empty() and round_.bins._taken.is_empty() and round_.cargo == 0, "the bin stands where it was, still full")
 	expect(round_.step == GarbageRound.Step.IN_CAB, "the helper is in the cab again")
+	round_.queue_free()
+
+
+# The driver steps on it: the bin in hand is emptied, the next one is left, and the truck may go.
+func _test_called() -> void:
+	var round_ := _round([_place(1, [6.0, 0.0, 4.0, -PI / 2, 2, 0]), _place(2, [-7.0, 0.0, -3.0, PI / 2, 2, 0])])
+	var lines: Array[String] = []
+	round_.told.connect(func(line: String) -> void: lines.append(line))
+	for i in 1200:
+		round_.advance(STEP, Transform3D.IDENTITY, 0.0)
+		round_.seat.draw(Transform3D.IDENTITY)
+		if round_.step == GarbageRound.Step.TO_LIFT:
+			round_.call_back()
+	expect(round_.cargo == GarbageRound.BIG and lines.size() == 1, "one bin, and it says why once: %d, %s" % [round_.cargo, lines])
+	expect(round_.step == GarbageRound.Step.IN_CAB and not round_.holds_still(), "the truck may go")
 	round_.queue_free()
 
 

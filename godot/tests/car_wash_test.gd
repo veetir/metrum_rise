@@ -48,6 +48,11 @@ func _initialize() -> void:
 	wash.advance(0.1, at(3.0), CAR, 2.0, 1.0)
 	wash.advance(0.1, at(-9.0, PI), CAR, 2.0, 1.0)
 	expect(not wash.working, "it takes cars nose first")
+	var told := 0
+	for i in 60:
+		told += int(wash.advance(0.1, at(-9.0, PI), CAR, 0.0, 1.0) != "")
+	expect(told == 1, "one that stands there tail first is told why once: %d" % told)
+	wash.advance(0.1, at(3.0), CAR, 2.0, 1.0)
 	var big := Vector3(9.0, 2.5, 3.4)
 	expect(wash.advance(0.1, at(-9.0, 0.0, big), big, 2.0, 1.0) != "", "a truck is told that it is too big")
 	expect(wash.advance(0.1, at(-9.0, 0.0, big), big, 2.0, 1.0) == "", "once")

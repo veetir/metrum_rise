@@ -1,19 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## Drivers whom the player's standing car holds up (docs/traffic.md "Road bodies"): after a while
-## the one behind it gives a short toot, later two or a longer one, with pauses that differ each time.
+## Drivers whom the player's standing car holds up (docs/traffic.md "Road bodies"): soon the one
+## behind it gives a short toot, then two or a longer one, with pauses that differ each time.
 ## They pass by themselves when the other side is free. drive_mode.gd owns it.
 ##
 ## Rust methods called: get_driver_held_up()
 extends AudioStreamPlayer3D
 
 const SOUND := "world.drive.car_horn"
-const LEVEL_DB := -9.0
-const HEAR_M := 9.0
-const ASK_S := 0.5
+const LEVEL_DB := -6.0
+const HEAR_M := 12.0
+const ASK_S := 0.25
 # The patience before the first toot, and the pause to the next.
-const PATIENCE_S := Vector2(5.0, 10.0)
-const PAUSE_S := Vector2(7.0, 16.0)
+const PATIENCE_S := Vector2(1.5, 3.0)
+const PAUSE_S := Vector2(3.0, 6.0)
 const TOOT_S := 0.22
 const LONG_S := 0.7
 const GAP_S := 0.16

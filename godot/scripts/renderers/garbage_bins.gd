@@ -29,6 +29,11 @@ const FAR_M := 240.0
 # The rows are sorted into the tiers anew after so far.
 const MOVED_M := 5.0
 const FLOATS := 5
+# The solid ones are kept in squares of this side, each in every square it reaches into.
+const SOLID_M := 4.0
+# From a kind's middle to its walls, by kind; the most of them and a car's or a walker's own half width.
+const HALVES: Array[Vector2] = [Vector2(0.28, 0.34), Vector2(0.28, 0.34), Vector2(0.66, 0.37), Vector2(1.82, 2.62)]
+const SOLID_REACH_M := 2.0
 
 var simulation_node: Node
 
@@ -38,6 +43,8 @@ static var _materials: Dictionary[String, Material] = {}
 var _rows: Dictionary[Vector2i, PackedFloat32Array] = {}
 var _stale: Dictionary[Vector2i, bool] = {}
 var _taken: Dictionary[Vector3, bool] = {}
+# By square of SOLID_M: where each stands, and yaw and kind.
+var _solid: Dictionary[Vector2i, Dictionary] = {}
 var _drawn: Array[MultiMeshInstance3D] = []
 var _buildings: Node
 var _generation := -1
@@ -72,6 +79,7 @@ func clear() -> void:
 	_rows.clear()
 	_stale.clear()
 	_taken.clear()
+	_solid.clear()
 	_is_due = true
 
 
@@ -82,6 +90,33 @@ func take(at: Vector3, is_taken := true) -> void:
 	else:
 		_taken.erase(at)
 	_is_due = true
+
+
+## What stands about `at`: yaw and kind by place, without the ones moved about. O(1).
+func solid_at(at: Vector2) -> Dictionary:
+	return _solid.get(Vector2i((at / SOLID_M).floor()), {})
+
+
+## Whether the one at `at` is moved about, so nothing stands there.
+func is_taken(at: Vector3) -> bool:
+	return _taken.has(at)
+
+
+# The rows of one square of ground come or go among the solid ones.
+func _set_solid(rows: PackedFloat32Array, stands: bool) -> void:
+	for i in range(0, rows.size(), FLOATS):
+		var place := Vector3(rows[i], rows[i + 1], rows[i + 2])
+		var room := HALVES[int(rows[i + 4])].length() + SOLID_REACH_M
+		var low := Vector2i(((Vector2(place.x, place.z) - Vector2.ONE * room) / SOLID_M).floor())
+		var high := Vector2i(((Vector2(place.x, place.z) + Vector2.ONE * room) / SOLID_M).floor())
+		for x in range(low.x, high.x + 1):
+			for y in range(low.y, high.y + 1):
+				if stands:
+					_solid.get_or_add(Vector2i(x, y), {})[place] = Vector2(rows[i + 3], rows[i + 4])
+				elif _solid.has(Vector2i(x, y)):
+					_solid[Vector2i(x, y)].erase(place)
+					if _solid[Vector2i(x, y)].is_empty():
+						_solid.erase(Vector2i(x, y))
 
 
 ## A model of its own, for one that is moved about; its lid or door is the second child.
@@ -135,11 +170,14 @@ func _ask_near(at: Vector2) -> void:
 	else:
 		_stale[best] = true
 	if _rows.get(best) != answer["bins"]:
+		_set_solid(_rows.get(best, PackedFloat32Array()), false)
 		_rows[best] = answer["bins"]
+		_set_solid(_rows[best], true)
 		_is_due = true
 	if _rows.size() > 4 * (2 * reach + 1) * (2 * reach + 1):
 		for square: Vector2i in _rows.keys():
 			if maxi(absi(square.x - home.x), absi(square.y - home.y)) > reach:
+				_set_solid(_rows[square], false)
 				_rows.erase(square)
 				_stale.erase(square)
 

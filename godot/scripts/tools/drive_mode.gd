@@ -191,9 +191,10 @@ const MARK_WIDTH_M := 0.22
 # A groove in sand with its pushed-up rims.
 const GROOVE_WIDTH_M := 0.42
 const STICK_DEADZONE := 0.15
-# The right stick held all the way looks this far aside and down; up it goes to StickLook.MOST_UP.
+# The right stick held all the way looks this far aside and down, and how far up the view of a
+# vehicle goes at all: only someone on foot looks at the sky.
 const STICK_LOOK := Vector2(1.9, 0.5)
-const MOST_LOOK_UP := StickLook.MOST_UP - CAMERA_PITCH
+const MOST_LOOK_UP := 0.1
 # How long what a passenger says stays at the bottom.
 const SAID_S := 7.0
 # Held down this long over a place that takes no landing, the player is told why.
@@ -222,6 +223,7 @@ const CAMERA_HEIGHT_RATE := 6.0
 const AIM_HEIGHT := 0.9
 const CAMERA_LENGTHS := 2.1
 const CAMERA_PITCH := -0.2
+const HIGHEST_PITCH := -0.1
 const CAMERA_CLEARANCE_M := 0.7
 # The vertical view angle of a car at rest, the degrees speed adds at the most, the speed that adds
 # them all, and how fast the view follows, 1/s. It grows with the square of the speed, as in Unity's
@@ -1385,6 +1387,8 @@ func _turn(pads: Array[int]) -> float:
 ## ground heights for the car, one for the camera.
 func advance(delta: float, pedal: float, turn: float, handbrake := false) -> void:
 	if _taxi.holds_still() or _wash.working:
+		if pedal > 0.3:
+			_taxi.call_back()
 		pedal = 0.0
 		handbrake = true
 	_handbrake = handbrake
@@ -1823,8 +1827,7 @@ func _follow(delta: float) -> void:
 	var rise := 1.0 if delta <= 0.0 else 1.0 - exp(-CAMERA_HEIGHT_RATE * delta)
 	_camera_y = lerpf(_camera_y + speed * sin(_pitch) * delta, car_position.y, rise)
 	var yaw := _camera_yaw + _look_yaw + (PI if _look_back else 0.0)
-	var wanted := clampf(CAMERA_PITCH + _look_pitch, -1.4, StickLook.MOST_UP)
-	var pitch := minf(wanted, StickLook.TILTS_FROM)
+	var pitch := clampf(CAMERA_PITCH + _look_pitch, -1.4, HIGHEST_PITCH)
 	var pivot := Vector3(car_position.x, _camera_y + _size.z * AIM_HEIGHT, car_position.z)
 	# Pitched up over ground that would cover the eye.
 	_surge = lerpf(_surge, _lock, 1.0 - exp(-SURGE_RATE * delta))
@@ -1833,8 +1836,7 @@ func _follow(delta: float) -> void:
 	var eye := Vector2(pivot.x + sin(yaw) * reach, pivot.z + cos(yaw) * reach)
 	var need := _ground(eye, pivot.y) + CAMERA_CLEARANCE_M - pivot.y
 	pitch = minf(pitch, -asin(clampf(need / distance, 0.0, 0.95)))
-	var tilt := StickLook.tilted(wanted, pitch)
-	var wide := VIEW_DEG + maxf(WIDE_DEG * minf(pow(speed / WIDE_AT_MPS, 2.0), 1.0), StickLook.wider(tilt))
+	var wide := VIEW_DEG + WIDE_DEG * minf(pow(speed / WIDE_AT_MPS, 2.0), 1.0)
 	camera.fov = wide if delta <= 0.0 else lerpf(camera.fov, wide, 1.0 - exp(-WIDE_RATE * delta))
 	camera.terrain_clearance_enabled = false
 	_watching = move_toward(_watching, 1.0 if _wash.working else 0.0, delta * WATCH_RATE)
@@ -1845,10 +1847,9 @@ func _follow(delta: float) -> void:
 		var back := from[0] - from[1]
 		yaw = lerp_angle(yaw, atan2(back.x, back.z), ease)
 		pitch = lerpf(pitch, -asin(back.normalized().y), ease)
-		tilt = lerpf(tilt, pitch, ease)
 		distance = lerpf(distance, back.length(), ease)
 		camera.fov = lerpf(camera.fov, WATCH_DEG, ease)
-	camera.set_view_state(StickLook.view(pivot, yaw, pitch, tilt, distance))
+	camera.set_view_state(PackedFloat32Array([pivot.x, pivot.y, pivot.z, yaw, pitch, distance, 0.0]))
 
 
 func _camera() -> CameraNode:

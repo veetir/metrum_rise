@@ -350,7 +350,7 @@ func _play(ground: Node) -> void:
 	Input.flush_buffered_events()
 	mode._air.look.y = 2.0
 	mode._air.advance(STEP, _order())
-	expect(camera.get_view_state()[4] > 0.8, "the view goes up over the horizon (%.2f)" % camera.get_view_state()[4])
+	expect(camera.get_view_state()[4] < 0.11, "the view does not go up to the sky (%.2f)" % camera.get_view_state()[4])
 	mode._air.look.y = 0.0
 	for i in 240:
 		mode._air.advance(STEP, _order())

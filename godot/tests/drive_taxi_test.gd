@@ -9,6 +9,7 @@ const DriftMeter := preload("res://scripts/tools/drift_meter.gd")
 const HelicopterBody := preload("res://scripts/tools/helicopter_body.gd")
 const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
 const MedicCrew := preload("res://scripts/tools/medic_crew.gd")
+const GarbageBins := preload("res://scripts/renderers/garbage_bins.gd")
 const FootWay := preload("res://scripts/tools/foot_way.gd")
 const LoadingBay := preload("res://scripts/tools/loading_bay.gd")
 
@@ -342,12 +343,46 @@ func _test_passenger(city: City) -> void:
 	for i in 400:
 		taxi._process(0.1)
 	expect(taxi._leaving.is_empty(), "and nobody is left on the pavement")
+	# Far from any door they walk off and fade away.
+	taxi.rider = taxi._make_person(city.fare(1, 40.0), city.fare(1, 40.0)["row"], Vector3(1500, 0, 2))
+	let = taxi.rider
+	taxi._set_off("Aino", "Barber", taxi.rider.way[0])
+	taxi._car = Vector3(1500, 0, 2)
+	expect(taxi.let_out() and let.way.is_empty(), "there is no door out here")
+	taxi._process(0.1)
+	expect(not taxi._leaving.is_empty() and let.figure._mesh.transparency == 0.0, "they are seen walking off")
+	for i in 100:
+		taxi._process(0.1)
+	expect(taxi._leaving.is_empty(), "and do not stand about in the road")
 	taxi.rider = taxi._make_person(city.fare(1, 40.0), city.fare(1, 40.0)["row"], Vector3(40, 0, 5))
 	taxi._set_off("Aino", "Barber", taxi.rider.way[0])
 	expect(taxi._pay_now() > 0, "the next one pays again")
 	taxi.end()
 	taxi.queue_free()
 	layer.queue_free()
+
+
+func _test_bins(city: City) -> void:
+	var bins := GarbageBins.new(city)
+	bins.name = "GarbageBins"
+	root.add_child(bins)
+	bins.set_process(false)
+	# One across the edge of two squares, turned a quarter.
+	var rows := PackedFloat32Array([4.1, 0.0, 9.0, PI * 0.5, 2.0])
+	bins._set_solid(rows, true)
+	var obstacles := DriveObstacles.new()
+	obstacles.begin(city, self, Vector2.ZERO)
+	expect(not obstacles.hit(Vector2(3.6, 9.0), 0.3, 0.0).is_empty(), "a garbage bin is solid")
+	expect(not obstacles.hit(Vector2(4.1, 9.8), 0.3, 0.0).is_empty(), "as long as it is turned")
+	expect(obstacles.hit(Vector2(3.2, 9.0), 0.3, 0.0).is_empty(), "and no larger")
+	bins.take(Vector3(4.1, 0.0, 9.0))
+	expect(obstacles.hit(Vector2(3.6, 9.0), 0.3, 0.0).is_empty(), "nothing stands where one was taken from")
+	bins.take(Vector3(4.1, 0.0, 9.0), false)
+	expect(not obstacles.hit(Vector2(3.6, 9.0), 0.3, 0.0).is_empty(), "until it is back")
+	bins._set_solid(rows, false)
+	expect(bins._solid.is_empty() and obstacles.hit(Vector2(3.6, 9.0), 0.3, 0.0).is_empty(), "and gone with its house")
+	root.remove_child(bins)
+	bins.free()
 
 
 # The street sweeper takes nobody, but yards to clean.
@@ -640,6 +675,7 @@ func _run() -> void:
 	_test_passenger(city)
 	_test_room_behind(city)
 	_test_way_on_foot(city)
+	_test_bins(city)
 	_test_by_air(city)
 	_test_yard(taxi)
 	taxi.serve(DriveTaxi.Work.TAXI)

@@ -112,6 +112,13 @@ func _init(which: String, wears: Dictionary = {}) -> void:
 	_mesh.material_override = material
 
 
+## Seen through by `share`: 1 is gone.
+func fade(share: float) -> void:
+	_mesh.transparency = share
+	_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if share > 0.4 \
+		else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+
+
 ## The ground a cycle of the legs covers at this mix of walk and run.
 func stride_m(walking: float, running: float) -> float:
 	return lerpf(FIGURES[figure]["walk_m"] * walking, FIGURES[figure]["run_m"], running)

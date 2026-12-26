@@ -241,10 +241,10 @@ func _test_traffic(mode: DriveMode, ground: Ground) -> void:
 		"the traffic is told where the car is")
 	var waiting: DriveMode.ImpatientDrivers = mode._waiting
 	waiting.calm()
-	ground.held = PackedFloat32Array([1.0, 0.0, 6.0, 5.0])
+	ground.held = PackedFloat32Array([1.0, 0.0, 6.0, 1.0])
 	waiting.advance(1.0, false)
 	expect(waiting.toots == 0, "nobody toots at once")
-	ground.held[3] = 16.0
+	ground.held[3] = 3.5
 	waiting.advance(1.0, false)
 	expect(waiting.toots == 1, "a driver held up toots")
 	waiting.advance(1.0, false)
@@ -548,7 +548,8 @@ func _run() -> void:
 		mode._look_with_stick([0] as Array[int], STEP)
 		mode._follow(STEP)
 	var up: PackedFloat32Array = mode._camera().get_view_state()
-	expect(up[4] > 0.85 and mode._camera().fov > 80.0, "the view goes up (%.2f, %.0f deg)" % [up[4], mode._camera().fov])
+	expect(up[4] <= mode.HIGHEST_PITCH + 0.01 and mode._camera().fov < 65.0,
+		"only someone on foot looks up (%.2f, %.0f deg)" % [up[4], mode._camera().fov])
 	var eye: Vector3 = mode._camera().global_position
 	expect(eye.y > 0.5 and eye.distance_to(mode.car_position) < 20.0, "from over the ground behind the car %s" % eye)
 	look.axis_value = 0.0

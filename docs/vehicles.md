@@ -718,7 +718,8 @@ were about 100 times weaker than the far light box on ordinary surfaces (their l
 albedo, the box's is added blind to it), fell off linearly instead of with the square of distance,
 and reached 30 m against the box's 45. `tools/bake_headlight_projector.py` calibrates the
 two against each other and bakes the box's own low-beam pattern into a spot-light projector
-(`godot/assets/textures/vehicles/headlight_projector.png`). Godot 4.7 applies a projector only to
+(`godot/assets/textures/vehicles/headlight_projector.png`). Above the horizon that one thins out over a few
+degrees, so no hard line crosses a hedge. Godot 4.7 applies a projector only to
 a shadowed light (`SpotLight3D` warns so; `storage_rd/light_storage.cpp` builds the projector
 matrix only for shadowed lights), and four shadowed lights cost 1.9-2.9 ms a frame on the M2 Pro,
 two 1.3-2.1 ms; hard shadows or an empty caster mask saved little, so the cost is per-pixel
@@ -1544,12 +1545,12 @@ Esc or the gamepad's Start puts it away and gives the camera and the interface b
   about it. The [traffic](traffic.md#external-vehicles) is told where it is, driven or left
   standing: cars wait behind it, pass it when the other side is free, and make room for the
   ambulance on a call. Where it holds up a driver though the street before it is free, they toot
-  after 5 to 10 s and again after a pause (`impatient_drivers.gd`), but never at the ambulance, the
+  after 1.5 to 3 s and again after a pause (`impatient_drivers.gd`), but never at the ambulance, the
   sweeper or the garbage truck. The driven car itself is not stopped by the traffic.
 - **Collisions** (`godot/scripts/tools/drive_obstacles.gd`). A building is solid where its mesh
   has a wall 0.6 m above its ground (`get_building_part_rows` places the parts), so parking bays,
   paved yards and the ground under a canopy are open. Buildings, trees, large rocks, hedges,
-  fences, yard props and lamp posts stop the car or scrape along it. Road signs and marker posts
+  fences, yard props, garbage bins and lamp posts stop the car or scrape along it. Road signs and marker posts
   fall over and stand again when their road chunk is next built. A hedge
   takes the speed softly and its leaves shake round the knock (`hedge_knock` in `hedge.gdshader`).
   Stumps and fallen trunks stop the car too. Bushes are driven through. Deep
@@ -1885,7 +1886,8 @@ one at a quarter of the pace (`StreetSweeper.dirt_at`). It never fades. The clos
 Only a car wash cleans it (`car_wash.gd`, the asset's measures in `car_wash_facts.gd`). A vehicle driven
 nose first into the bay is held while the gantry runs to its tail and back, about 3 s, and the camera
 watches from the door. The building's standing machine is hidden meanwhile and its own file's pieces move
-in its place. What does not fit between the gantry's legs is refused with a line. City cars are not washed.
+in its place. What does not fit between the gantry's legs is refused with a line, and so is a vehicle that stands in
+the bay the wrong way round, askew, not far enough in or clean already. City cars are not washed.
 
 ### Street cleaning
 
@@ -1928,9 +1930,10 @@ nothing further away. It asks for one square of 64 m a frame at most.
 In the garbage truck, `garbage_round.gd` marks the full bins within 160 m, and the kerb beside them. Wherever
 the player stops with some within 20 m of the truck's rear, a helper gets out of the cab, brings them to the
 lifter, nearest first and two small ones together, and takes them back. They take a bin from its front, or
-from beside it where a hedge stands before it. The truck is held only while a bin
-hangs on it. Of a shed two trips are walked and the rest counts with the second. If the truck drives off,
-the bin is back in its place and the helper in the cab once they are out of reach. They never walk through
+from beside it where a hedge stands before it. The truck
+stands still while the helper is out. When the player wants to go on, they finish the bin in hand, take no
+more and come back to the cab, by a way round what stands between. Of a shed two trips are walked and the rest
+counts with the second. They never walk through
 the truck, a wall, a hedge or a fence (`foot_way.gd`); bins without a way are passed over, with one line
 when that leaves none.
 
@@ -1966,7 +1969,7 @@ shows who it is and where they are going, from the moment the car is near them.
 - **A failed job** says "Mission failed" and in a few words why, where the pay would show (`show_failed` in
   `taxi_hud.gd`).
 - **Cancelling.** Stopped, the button for getting out ends any job: "Job cancelled", no pay. A passenger walks
-  into the nearest building on the right within 45 m, or waits at the roadside where there is none.
+  into the nearest building on the right within 45 m, or fades away as they walk off where there is none.
 - **Getting out.** The car is held while a passenger gets in or out, so nobody is driven off from their goal.
 - **Names.** The simulation has none; each person keeps one by their render ID. The destination is
   its asset's name without size, side and number, "Home", or "A friend's home".
@@ -2077,7 +2080,7 @@ Only the taxi's tips use the points; the screen does not show them.
 | Steer | left stick | A and D, left and right |
 | Handbrake; in the street sweeper its brushes down or up | right shoulder button | Space |
 | Car menu | top button | C |
-| Look round | right stick: the view sets off gently, stays where it is held, up to 109° aside and 54° up, where the view widens (`stick_look.gd`, the same in the air and on foot) | middle-button drag |
+| Look round | right stick: the view sets off gently, stays where it is held, up to 109° aside; on foot also 54° up, where the view widens (`stick_look.gd`) | middle-button drag |
 | Look back | press the right stick | none |
 | Indicators | pad left and right | Q and E |
 | Horn; in the ambulance its air horn; the police officer's shout | press the left stick | H |

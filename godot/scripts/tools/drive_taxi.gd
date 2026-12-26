@@ -72,6 +72,9 @@ const LAYERS: Array[Color] = [Color(0.80, 0.79, 0.76), Color(0.30, 0.33, 0.40), 
 const HAIR: Array[Color] = [WalkerFigure.SAND, WalkerFigure.BROWN, WalkerFigure.BLOND, Color(0.12, 0.10, 0.09), Color(0.55, 0.54, 0.52)]
 # Someone walking off is forgotten once the car is this far.
 const LEFT_BEHIND_M := 90.0
+# Who has no door to go to is seen walking off this long, and fades away in so many seconds.
+const WALKS_OFF_S := 1.2
+const FADES_S := 0.9
 # Someone let out early walks into a building this near, looked for among so many of each kind.
 const LET_OUT_M := 45.0
 const LET_OUT_LOOKS := 12
@@ -200,6 +203,8 @@ class Person:
 	# Round the car they got out of, before the rest.
 	var detour := PackedVector3Array()
 	var stop := Vector3.ZERO
+	# How long they have been walking off without a door to go to.
+	var off_s := 0.0
 	var at := Vector3.ZERO
 	var size := 1.0
 	var facing := 0.0
@@ -549,7 +554,7 @@ func _give_job_up() -> bool:
 
 
 # The way into the nearest building that someone let out here walks to, straight along the pavement on
-# the car's right; empty when there is none, and they stay where they are.
+# the car's right; empty when there is none, and they fade away as they walk off.
 func _door_near() -> PackedVector3Array:
 	var places: Variant = simulation_node.get_delivery_places(_car, LET_OUT_M, LET_OUT_LOOKS)
 	var best := PackedVector3Array()
@@ -761,8 +766,8 @@ func _tread(person: Person, delta: float) -> void:
 		person.at.y = move_toward(person.at.y, ground, KERB_MPS * delta)
 
 
-# One step along the way to the door; whether they are in. Someone let out elsewhere goes to the
-# roadside and stays there, this side of any hedge or fence.
+# One step along the way to the door; whether they are in. Someone let out elsewhere makes for the
+# roadside, this side of any hedge or fence, and is gone before they would stand about.
 func _walk_in(person: Person, step: float) -> bool:
 	if not person.detour.is_empty():
 		var left := _walk(person, person.detour[0], step)
@@ -774,15 +779,21 @@ func _walk_in(person: Person, step: float) -> bool:
 		if _walk(person, person.way[person.on_way], step) < 0.15:
 			person.on_way += 1
 		return person.on_way >= person.way.size()
-	if person.way.is_empty() and person.stop != Vector3.INF:
+	if not person.way.is_empty():
+		return false
+	person.off_s += step / WALK_MPS
+	if person.stop != Vector3.INF:
 		var next := person.at.move_toward(person.stop, step)
 		var blocked: bool = obstacles != null \
 			and not obstacles.hit(Vector2(next.x, next.z), 0.3, next.y).is_empty()
 		if blocked or _walk(person, person.stop, step) < 0.15:
 			person.stop = Vector3.INF
-			person.stance = -0.99
-			_draw(person)
-	return false
+			person.off_s = maxf(person.off_s, WALKS_OFF_S)
+	else:
+		person.stance = move_toward(person.stance, -1.0, step / WALK_MPS * 3.0)
+		_draw(person)
+	person.figure.fade(clampf((person.off_s - WALKS_OFF_S) / FADES_S, 0.0, 1.0))
+	return person.off_s >= WALKS_OFF_S + FADES_S
 
 
 func _draw(person: Person) -> void:
@@ -1858,6 +1869,12 @@ func holds_still() -> bool:
 	if _work == Work.GARBAGE:
 		return garbage != null and garbage.holds_still()
 	return seat.phase in [TaxiSeat.Phase.ENTERING, TaxiSeat.Phase.LEAVING] or (_loader != null and _loader.holds_lorry()) or _all_crews().any(func(crew: MedicCrew) -> bool: return crew.in_doorway())
+
+
+## The driver wants to go on.
+func call_back() -> void:
+	if _work == Work.GARBAGE and garbage != null:
+		garbage.call_back()
 
 
 func _van_here() -> Transform3D:

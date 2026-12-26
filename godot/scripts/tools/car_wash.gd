@@ -19,6 +19,9 @@ const TURNS := 11.0
 const CATCH_M := 0.9
 const CATCH_MPS := 6.0
 const STRAIGHT := 0.94
+## One that stands in the bay this long unwashed is told why.
+const STANDS_S := 0.8
+const STANDS_MPS := 0.3
 ## What fits between the gantry's legs: length, width, height.
 const FITS_M := Vector3(6.1, 2.6, 2.7)
 const DROPS := 1500
@@ -36,6 +39,7 @@ var _size := Vector3.ZERO
 var _nose := 0.0
 # Set once a car is done or refused, until it has left the bay.
 var _served := false
+var _stood_s := 0.0
 var _pieces: Node3D
 var _nodes: Dictionary[String, Node3D] = {}
 var _hidden: Array[Material] = []
@@ -56,7 +60,7 @@ func _init(obstacles: Obstacles) -> void:
 
 
 ## One frame with the car's `size` (length, width, height) at `car`, dirty by `dirt`. Returns a line for
-## the player when the car does not fit.
+## the player who gets no wash there.
 func advance(delta: float, car: Transform3D, size: Vector3, speed: float, dirt: float) -> String:
 	if working:
 		_run(delta)
@@ -73,16 +77,23 @@ func advance(delta: float, car: Transform3D, size: Vector3, speed: float, dirt: 
 		and absf(at.origin.y - Facts.BAY_MIDDLE.y) < 2.0
 	if not inside:
 		_served = false
+		_stood_s = 0.0
 		return ""
-	if _served or at.basis.z.z < STRAIGHT:
+	if _served:
 		return ""
-	if nose > Facts.NOSE_STOP.z + CATCH_M or speed < 0.0 or speed > CATCH_MPS:
-		return ""
+	_stood_s = _stood_s + delta if absf(speed) < STANDS_MPS else 0.0
+	if at.basis.z.z < STRAIGHT or nose > Facts.NOSE_STOP.z + CATCH_M or speed < 0.0 or speed > CATCH_MPS:
+		if _stood_s < STANDS_S:
+			return ""
+		_served = at.basis.z.z < 0.0
+		_stood_s = -4.0
+		return "Drive in nose first to be washed" if at.basis.z.z < 0.0 \
+			else "Straighten up to be washed" if at.basis.z.z < STRAIGHT else "Drive further in to be washed"
 	_served = true
 	if size.x > FITS_M.x or size.y > FITS_M.y or size.z > FITS_M.z:
 		return "Too big for this car wash"
 	if dirt < 0.02:
-		return ""
+		return "The vehicle is clean already"
 	_size = size
 	_nose = nose
 	_start()

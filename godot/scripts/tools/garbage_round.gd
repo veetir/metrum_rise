@@ -152,6 +152,9 @@ var is_city := false
 var _shed_trips: Dictionary[int, int] = {}
 var _has_emptied := false
 var _tipping := -1.0
+# The driver wants to go on: no further bin until the truck has moved. And the goals tried for the way home.
+var _is_called := false
+var _home_try := 0
 var _tipped := 0
 var _sacks: MultiMeshInstance3D
 
@@ -168,9 +171,23 @@ func is_full() -> bool:
 	return cargo >= FULL
 
 
-## Whether the truck must stand still: a bin hangs on it, or its load comes out.
+## Whether the truck must stand still: the helper is out, or its load comes out.
 func holds_still() -> bool:
-	return step in [Step.HANG, Step.LIFT, Step.UNHANG] or _tipping >= 0.0
+	return not step in [Step.IN_CAB, Step.LEFT] or _tipping >= 0.0
+
+
+## The driver steps on it while the helper is out, who finishes with the bin in hand and comes back.
+func call_back() -> void:
+	if _is_called or step in [Step.IN_CAB, Step.LEFT]:
+		return
+	_is_called = true
+	told.emit("Wait for your partner")
+	if step == Step.TO_BIN and not _held[0].shed.is_finite():
+		_held.clear()
+		_line.clear()
+		_next = 0
+		_way = null
+		_go(Step.SEARCHING)
 
 
 ## The helper is in the cab and everything where it belongs: the player got out or changes the vehicle.
@@ -218,6 +235,7 @@ func advance(delta: float, van: Transform3D, speed: float) -> void:
 	_stood_s = _stood_s + delta if speed < STAND_MPS else 0.0
 	if _stood_s <= 0.0:
 		_barred.clear()
+		_is_called = false
 	_tell_emptied()
 	_look_s -= delta
 	if _look_s <= 0.0:
@@ -352,7 +370,7 @@ func _move_helper(delta: float) -> void:
 	var stands := _speed < STAND_MPS
 	match step:
 		Step.IN_CAB:
-			if _stood_s > STAND_S and _tipping < 0.0 and not is_full() and _has_work():
+			if _stood_s > STAND_S and _tipping < 0.0 and not is_full() and not _is_called and _has_work():
 				_has_emptied = false
 				_shed_trips.clear()
 				if is_city:
@@ -444,7 +462,10 @@ func _move_helper(delta: float) -> void:
 			if not stands:
 				_go(Step.LEFT)
 			else:
-				_walk_to_door(delta)
+				_follow(delta, RUN_MPS)
+				if _next >= _line.size():
+					seat.take(_helper)
+					_go(Step.GETTING_IN)
 		Step.GETTING_IN:
 			if seat.phase == TaxiSeat.Phase.SEATED:
 				_go(Step.IN_CAB)
@@ -489,11 +510,10 @@ func _has_work() -> bool:
 func _seek() -> void:
 	if _held.is_empty():
 		var near := _in_reach()
-		if is_full() or near.is_empty():
-			_way = null
-			seat.take(_helper)
-			_go(Step.GETTING_IN)
+		if is_full() or _is_called or near.is_empty():
+			_seek_home()
 			return
+		_home_try = 0
 		_held = [near[0]]
 		for other in near:
 			if other != near[0] and not other.is_big() and not near[0].is_big() and other.key == near[0].key \
@@ -523,6 +543,30 @@ func _seek() -> void:
 	_go(Step.TO_BIN)
 
 
+# Looks for a way to the cab's door, or to the truck's corners where a hedge is close beside it.
+func _seek_home() -> void:
+	var beside := seat.hinges.z + TaxiSeat.ROOM_M
+	if _way == null:
+		_find_way([_van * Vector3(beside, 0.0, seat.hinges.w + 1.2)] if _home_try == 0 else
+			[_van * Vector3(beside, 0.0, -Facts.BEHIND_Z), _van * Vector3(beside, 0.0, Facts.BEHIND_Z)], _helper.at)
+		return
+	if not _way.search(SEARCH_US):
+		return
+	_line = _way.points
+	_next = 1
+	_way = null
+	if _line.is_empty() and _home_try == 0:
+		_home_try = 1
+		return
+	_home_try = 0
+	if _line.is_empty():
+		seat.take(_helper)
+		seat.hurry()
+		_go(Step.GETTING_IN)
+	else:
+		_go(Step.TO_CAB)
+
+
 # Where the bins can be taken from: before their fronts, or beside them where a hedge is in the way.
 func _beside_bins() -> PackedVector3Array:
 	var middle := _middle()
@@ -548,7 +592,7 @@ func _find_way(goals: PackedVector3Array, from: Vector3) -> bool:
 	if not obstacles.read_round(Vector2(middle.x, middle.z), from.distance_to(goals[0]) * 0.5 + 12.0):
 		return false
 	var keep_off: Array[FootWay.KeepOff] = [_keep_off(_van.origin, _van.basis.get_euler().y, Facts.TRUCK)]
-	if _held[0].shed.is_finite():
+	if not _held.is_empty() and _held[0].shed.is_finite():
 		var shed := _held[0].shed
 		keep_off.append(_keep_off(Vector3(shed.x, shed.y, shed.z), shed.w, Facts.SHED))
 	for bin in _full:
