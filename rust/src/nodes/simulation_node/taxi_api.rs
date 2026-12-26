@@ -21,7 +21,7 @@ use crate::simulation::zoning::ZoneType;
 /// How far from a point its road may be.
 const ROAD_REACH_M: f32 = 80.0;
 /// How far a walker on its pavement is from a road's middle.
-const PAVEMENT_REACH_M: f32 = 14.0;
+pub(super) const PAVEMENT_REACH_M: f32 = 14.0;
 /// How far from the carriageway someone waits.
 const FROM_KERB_M: f32 = 1.1;
 /// A helipad this near a hospital's middle serves it.
@@ -335,7 +335,7 @@ fn way_in(core: &SimCore, building: usize) -> Option<PackedVector3Array> {
 }
 
 // A place the player drives to: building `i` of `zone` with its way in and the lane beside it.
-fn place_by_road(core: &SimCore, i: usize, zone: &str) -> Option<VarDictionary> {
+pub(super) fn place_by_road(core: &SimCore, i: usize, zone: &str) -> Option<VarDictionary> {
     let way = way_in(core, i)?;
     let kerb = way[0];
     let road = nearest_road(&core.region_graph, kerb, PAVEMENT_REACH_M)?;
@@ -484,11 +484,11 @@ fn length_of(points: &[Vector3]) -> f32 {
 }
 
 // A place on a road: the edge, the segment of its line and the point on it.
-struct OnRoad<'a> {
+pub(super) struct OnRoad<'a> {
     id: usize,
-    edge: &'a Edge,
+    pub(super) edge: &'a Edge,
     segment: usize,
-    at: Vector3,
+    pub(super) at: Vector3,
 }
 
 impl OnRoad<'_> {
@@ -533,7 +533,7 @@ impl OnRoad<'_> {
     }
 }
 
-fn nearest_road(graph: &RegionGraph, to: Vector3, reach_m: f32) -> Option<OnRoad<'_>> {
+pub(super) fn nearest_road(graph: &RegionGraph, to: Vector3, reach_m: f32) -> Option<OnRoad<'_>> {
     let reach = Vector3::new(reach_m, 0.0, reach_m);
     let mut best: Option<(f32, OnRoad)> = None;
     graph.visit_edges_near_aabb(to - reach, to + reach, |id| {

@@ -13,6 +13,7 @@ mod demand_requests;
 mod entity_days;
 mod entity_phases;
 mod frame;
+pub(crate) mod garbage;
 mod graded_edits;
 mod graded_stage;
 mod household_requests;

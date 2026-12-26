@@ -1,0 +1,177 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+## Collecting garbage (docs/vehicles.md "Garbage collection"): every full bin beside the truck is fetched,
+## tipped and put back where it stood, nobody walks through the truck, it stands still while a bin hangs on
+## it, a truck that leaves early finds its helper in the cab again, and a full one is emptied at the station.
+extends SceneTree
+
+const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
+const Facts := preload("res://scripts/tools/garbage_facts.gd")
+const GarbageBins := preload("res://scripts/renderers/garbage_bins.gd")
+const GarbageRound := preload("res://scripts/tools/garbage_round.gd")
+const TaxiSeat := preload("res://scripts/tools/taxi_seat.gd")
+const STEP := 1.0 / 30.0
+
+var failures := 0
+
+
+class City extends Node:
+	var places: Array[Dictionary] = []
+	var emptied: Array[Array] = []
+	func get_surface_below(_at: Vector2, _from_y: float) -> float: return 0.0
+	func get_camera_water_surface_at(_at: Vector2) -> float: return -INF
+	func empty_garbage_bin(key: int, place: int) -> bool:
+		emptied.append([key, place])
+		return true
+	func get_full_bins(_near: Vector3, _radius: float, _most: int) -> Array[Dictionary]:
+		var left: Array[Dictionary] = []
+		for place in places:
+			var rows := PackedFloat32Array()
+			for i in range(0, place["bins"].size(), 6):
+				if not emptied.has([place["key"], int(place["bins"][i + 5])]):
+					rows.append_array(place["bins"].slice(i, i + 6))
+			if not rows.is_empty():
+				var copy := place.duplicate()
+				copy["bins"] = rows
+				left.append(copy)
+		return left
+
+
+class Clear extends DriveObstacles:
+	func read_round(_at: Vector2, _reach: float) -> bool: return true
+	func roof_below(_from: Vector3) -> float: return -INF
+	func hit(_at: Vector2, _radius: float, _y: float) -> Dictionary: return {}
+
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+
+func expect(value: bool, message: String) -> void:
+	if not value:
+		failures += 1
+		push_error("garbage_round_test: " + message)
+
+
+func _run() -> void:
+	_test_bins()
+	_test_shed()
+	_test_leaves()
+	_test_station()
+	print("garbage_round_test: %s" % ("PASS" if failures == 0 else "FAIL"))
+	quit(mini(failures, 1))
+
+
+func _round(places: Array[Dictionary]) -> GarbageRound:
+	var city := City.new()
+	city.places = places
+	var seat := TaxiSeat.new()
+	seat.hinges = Vector4(0.0, 0.0, 1.25, -3.6)
+	var bins := GarbageBins.new(city)
+	var bay := func(_colour: Color) -> MeshInstance3D: return MeshInstance3D.new()
+	var lay := func(_bay: MeshInstance3D, _at: Vector3, _ahead: Vector3) -> void: pass
+	var round_ := GarbageRound.new(city, bins, seat, bay, lay)
+	round_.obstacles = Clear.new()
+	round_.add_child(city)
+	round_.add_child(bins)
+	root.add_child(round_)
+	return round_
+
+
+func _place(key: int, bins: Array, shed := Vector4.INF) -> Dictionary:
+	return {"key": key, "kerb": Vector3(4.0, 0.0, 0.0), "stop": Vector3(1.0, 0.0, 0.0), "shed": shed.is_finite(),
+		"shed_at": shed if shed.is_finite() else Vector4.ZERO, "bins": PackedFloat32Array(bins)}
+
+
+# Runs until the helper is in the cab again; the seconds it took.
+func _serve(round_: GarbageRound, van := Transform3D.IDENTITY) -> float:
+	var took := 0.0
+	var clear := true
+	var steady := true
+	var was := Vector3.INF
+	var began := false
+	while took < 200.0 and not (began and round_.step == GarbageRound.Step.IN_CAB):
+		round_.advance(STEP, van, 0.0)
+		round_.seat.draw(van)
+		took += STEP
+		began = began or round_.step != GarbageRound.Step.IN_CAB
+		if round_.seat.is_inside() or round_.step == GarbageRound.Step.IN_CAB:
+			was = Vector3.INF
+			continue
+		var at := van.affine_inverse() * round_._helper.at
+		clear = clear and not (absf(at.x) < 1.2 and absf(at.z) < 3.9)
+		steady = steady and (was == Vector3.INF or was.distance_to(round_._helper.at) < 0.25)
+		was = round_._helper.at
+	expect(clear, "nobody walks through the truck")
+	expect(steady, "nobody jumps")
+	return took
+
+
+func _test_bins() -> void:
+	var round_ := _round([_place(1, [6.0, 0.0, 4.0, -PI / 2, 0, 0, 6.0, 0.0, 4.8, -PI / 2, 1, 1]),
+		_place(2, [-7.0, 0.0, -3.0, PI / 2, 2, 0]), _place(3, [60.0, 0.0, 0.0, 0.0, 0, 0])])
+	var took := _serve(round_)
+	expect(round_.cargo == 6, "two small bins and a big one: %d" % round_.cargo)
+	expect((round_.get_child(0) as City).emptied.size() == 3, "the simulation is told of each")
+	expect(took < 75.0, "it takes %.0f s" % took)
+	expect(round_._held.is_empty() and round_.bins._taken.is_empty(), "every bin stands in its place")
+	expect(round_.lifter == 0.0, "the lifter is down")
+	print("two trips took %.1f s" % took)
+	round_.queue_free()
+
+
+func _test_shed() -> void:
+	var shed := Vector4(10.0, 0.0, 6.0, -PI / 2)
+	var frame := Transform3D(Basis(Vector3.UP, shed.w), Vector3(shed.x, shed.y, shed.z))
+	var rows := []
+	for i in 3:
+		var at := frame * Vector3(1.27, 0.03, 1.45 - 1.55 * i)
+		rows.append_array([at.x, at.y, at.z, shed.w - PI / 2, 2, i])
+	var small := frame * Vector3(-1.28, 0.03, 0.0)
+	rows.append_array([small.x, small.y, small.z, shed.w + PI / 2, 1, 3])
+	var round_ := _round([_place(4, rows, shed)])
+	var took := _serve(round_)
+	expect(round_.cargo == 13, "two trips count for the whole shed: %d" % round_.cargo)
+	expect(round_._shed == null and round_.bins._taken.is_empty(), "its door is shut and the bins are in it")
+	print("the shed took %.1f s" % took)
+	round_.queue_free()
+
+
+func _test_leaves() -> void:
+	var round_ := _round([_place(1, [6.0, 0.0, 9.0, -PI / 2, 0, 0])])
+	var van := Transform3D.IDENTITY
+	var time := 0.0
+	while round_.step != GarbageRound.Step.TO_LIFT and time < 60.0:
+		round_.advance(STEP, van, 0.0)
+		round_.seat.draw(van)
+		time += STEP
+	expect(round_.step == GarbageRound.Step.TO_LIFT and not round_.holds_still(), "the truck may leave while they walk")
+	for i in 200:
+		van.origin.z -= 10.0 * STEP
+		round_.advance(STEP, van, 10.0)
+		round_.seat.draw(van)
+	expect(round_._held.is_empty() and round_.bins._taken.is_empty() and round_.cargo == 0, "the bin stands where it was, still full")
+	expect(round_.step == GarbageRound.Step.IN_CAB, "the helper is in the cab again")
+	round_.queue_free()
+
+
+func _test_station() -> void:
+	var round_ := _round([])
+	var paid := [0]
+	round_.emptied.connect(func(load_size: int) -> void: paid[0] += load_size)
+	round_.cargo = 40
+	round_.tip_at = Vector3(1.0, 0.0, 2.0)
+	round_.tip_nose = Vector3.BACK
+	for i in 90:
+		round_.advance(STEP, Transform3D.IDENTITY, 0.0)
+	expect(not round_.holds_still(), "nothing comes out with the nose the wrong way")
+	round_.tip_nose = Vector3.FORWARD
+	var highest := 0.0
+	var time := 0.0
+	while paid[0] == 0 and time < 30.0:
+		round_.advance(STEP, Transform3D.IDENTITY, 0.0)
+		highest = maxf(highest, round_.tailgate)
+		time += STEP
+	expect(paid[0] == 40 and round_.cargo == 0, "the whole load is paid once")
+	expect(highest > 1.4 and round_.tailgate == 0.0 and not round_.holds_still(), "the tailgate goes up and comes down")
+	round_.queue_free()

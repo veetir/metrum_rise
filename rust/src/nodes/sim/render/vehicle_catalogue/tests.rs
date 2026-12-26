@@ -19,7 +19,7 @@ fn bundled() -> VehicleCatalogue {
 }
 
 #[test]
-fn the_bundled_packs_give_the_ordinary_vehicles_then_the_ambulance_and_the_sweeper() {
+fn the_bundled_packs_give_the_ordinary_vehicles_then_those_with_a_duty() {
     let catalogue = bundled();
     let ids: Vec<_> = catalogue.models.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(
@@ -29,11 +29,12 @@ fn the_bundled_packs_give_the_ordinary_vehicles_then_the_ambulance_and_the_sweep
             "vehicles:vehicle.utility.panel_van_large",
             "vehicles:vehicle.utility.rigid_box_18t",
             "healthcare:vehicle.ambulance.ambulanssi_ela",
+            "upkeep:vehicle.utility.garbage_truck_18t",
             "upkeep:vehicle.utility.katuharja",
         ]
     );
     let looks: Vec<_> = catalogue.looks.iter().map(|l| (l.model, l.variant)).collect();
-    assert_eq!(looks, [(0, 0), (1, 0), (2, 0), (2, 1), (3, 0), (4, 0)]);
+    assert_eq!(looks, [(0, 0), (1, 0), (2, 0), (2, 1), (3, 0), (4, 0), (5, 0)]);
     assert_eq!(catalogue.models[2].data.variants[1].name, "haulier");
     assert!(!catalogue.models[2].data.variants[1].paint);
     assert_eq!(catalogue.models[0].tier_starts_m, [0.0, 30.0, 100.0, 398.0]);
@@ -41,11 +42,13 @@ fn the_bundled_packs_give_the_ordinary_vehicles_then_the_ambulance_and_the_sweep
     let ambulance = &catalogue.models[3].data;
     assert_eq!(ambulance.spawn_weight, 0.0);
     assert!(catalogue.classes.iter().all(|class| !class.models.contains(&3)));
-    // Nor as the street sweeper, which only the car menu offers, by its close-up.
-    let sweeper = &catalogue.models[4].data;
-    assert_eq!(sweeper.spawn_weight, 0.0);
-    assert!(sweeper.closeup.is_some());
-    assert!(catalogue.classes.iter().all(|class| !class.models.contains(&4)));
+    // Nor as the garbage truck or the street sweeper, which the car menu offers by their close-ups.
+    for model in [4, 5] {
+        let data = &catalogue.models[model].data;
+        assert_eq!(data.spawn_weight, 0.0);
+        assert!(data.closeup.is_some());
+        assert!(catalogue.classes.iter().all(|class| !class.models.contains(&(model as u8))));
+    }
 }
 
 #[test]
@@ -139,7 +142,7 @@ fn tiers_switch_at_the_asset_starts_and_lamps_sit_in_the_turned_frame() {
     assert_eq!(tail, Vector3::from_array(turned(lens(LampGroup::TailBrake))));
     assert!(tail.x > 0.0 && tail.z > 1.5, "{tail:?}");
     let supports = catalogue.ground_supports();
-    assert_eq!(supports.len(), 5);
+    assert_eq!(supports.len(), 6);
     // The nine plan-box samples and nine contact-patch points a wheel.
     assert_eq!(supports[0].contacts().len(), 9 + 36);
     assert!(supports[2].contacts().iter().any(|c| (c.z - (1.95 + 0.13)).abs() < 1e-5));

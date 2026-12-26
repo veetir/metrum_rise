@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What moves in a driven close-up beside its wheels: the rear doors and the stretcher in its bay
 // (docs/vehicles.md "The medics"), a car's back doors or a lorry's right one for the passenger, a lorry's
-// shutter, and the driver, who can leave the seat.
+// shutter, a garbage truck's tailgate with its lifter, and the driver, who can leave the seat.
 // Parts as tools/driven_closeup.py numbers them.
 const int DOOR_LEFT = 9;
 const int DOOR_RIGHT = 10;
@@ -10,6 +10,9 @@ const int BACK_DOOR_LEFT = 18;
 const int BACK_DOOR_RIGHT = 19;
 const int DRIVER = 20;
 const int SHUTTER = 21;
+const int TAILGATE = 22;
+const int LIFTER = 23;
+const int PACKER = 24;
 // Radians a door swings when it is wide open.
 const float DOOR_SWING = 1.75;
 const float BACK_DOOR_SWING = 1.1;
@@ -30,6 +33,20 @@ uniform bool seat_is_empty = false;
 uniform vec2 shutter_edges = vec2(0.0);
 uniform float shutter_open = 0.0;
 
+// A garbage truck's axles across the car, y and z: the tailgate's hinge, and the lifter's, which goes with
+// the tailgate. How far each is turned up, radians.
+const vec2 TAILGATE_AXLE = vec2(3.46, 2.36);
+const vec2 LIFTER_AXLE = vec2(1.38, 3.80);
+uniform float tailgate_turn = 0.0;
+uniform float lifter_turn = 0.0;
+
+// What hangs behind the axle goes out and up.
+void swing_up(vec2 axle, float angle, inout vec3 vertex, inout vec3 normal) {
+	mat2 swing = mat2(vec2(cos(angle), -sin(angle)), vec2(sin(angle), cos(angle)));
+	vertex.yz = axle + swing * (vertex.yz - axle);
+	normal.yz = swing * normal.yz;
+}
+
 void swing_door(vec2 hinge, float angle, inout vec3 vertex, inout vec3 normal) {
 	mat2 swing = mat2(vec2(cos(angle), sin(angle)), vec2(-sin(angle), cos(angle)));
 	vertex.xz = hinge + swing * (vertex.xz - hinge);
@@ -46,6 +63,11 @@ void open_rear(int part, inout vec3 vertex, inout vec3 normal) {
 		bool left = part == DOOR_LEFT;
 		vec2 hinge = left ? rear_hinges.xy : rear_hinges.zw;
 		swing_door(hinge, rear_open * (left ? DOOR_SWING : -DOOR_SWING), vertex, normal);
+	} else if (part >= TAILGATE && part <= PACKER) {
+		if (part == LIFTER) {
+			swing_up(LIFTER_AXLE, lifter_turn, vertex, normal);
+		}
+		swing_up(TAILGATE_AXLE, tailgate_turn, vertex, normal);
 	} else if (part == BACK_DOOR_LEFT) {
 		swing_door(back_hinges.xy, back_open.x * BACK_DOOR_SWING, vertex, normal);
 	} else if (part == BACK_DOOR_RIGHT) {

@@ -190,6 +190,12 @@ static func open_shutter(mesh: Mesh, share: float) -> void:
 	_set_on(mesh, &"shutter_open", share)
 
 
+## Turns the tailgate of `mesh`, a garbage truck's from driven_mesh(), and the lifter on it up, radians.
+static func turn_loader(mesh: Mesh, tailgate: float, lifter: float) -> void:
+	_set_on(mesh, &"tailgate_turn", tailgate)
+	_set_on(mesh, &"lifter_turn", lifter)
+
+
 ## Whether nobody sits at the wheel of `mesh`, from driven_mesh().
 static func leave_seat(mesh: Mesh, is_empty: bool) -> void:
 	_set_on(mesh, &"seat_is_empty", is_empty)

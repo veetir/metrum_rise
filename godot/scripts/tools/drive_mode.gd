@@ -59,6 +59,9 @@ const CarWash := preload("res://scripts/tools/car_wash.gd")
 const StreetSweeper := preload("res://scripts/tools/street_sweeper.gd")
 const DriveSounds := preload("res://scripts/audio/drive_sounds.gd")
 const DriveCrossings := preload("res://scripts/tools/drive_crossings.gd")
+const CityGarbage := preload("res://scripts/tools/city_garbage.gd")
+const GarbageBins := preload("res://scripts/renderers/garbage_bins.gd")
+const GarbageFacts := preload("res://scripts/tools/garbage_facts.gd")
 const DriveTaxi := preload("res://scripts/tools/drive_taxi.gd")
 const SkyMark := preload("res://scripts/tools/sky_mark.gd")
 const DriftMeter := preload("res://scripts/tools/drift_meter.gd")
@@ -286,6 +289,10 @@ var _siren_on := true
 var _has_brushes := false
 # Made with the first city shown, and kept: it knows what is swept.
 var _sweeper: StreetSweeper
+# The garbage truck is driven; and the bins of the city, drawn whether anyone drives or not.
+var _has_lifter := false
+var _bins: GarbageBins
+var _city_garbage: CityGarbage
 var _tail_level := 1.0
 # Length, width and height, and the axles' distances ahead of and behind the car's origin.
 var _size := Vector3(4.5, 1.8, 1.45)
@@ -415,6 +422,10 @@ func begin(what := By.CAR) -> void:
 func forget_city() -> void:
 	if _sweeper != null:
 		_sweeper.clear()
+		_bins.clear()
+		_city_garbage.clear()
+	if _taxi != null and _taxi.garbage != null:
+		_taxi.garbage.clear()
 
 
 ## The dirt and leaves on the streets the city view looks at, while nobody drives.
@@ -425,6 +436,7 @@ func tend_streets(delta: float) -> void:
 	_make_sweeper()
 	var view := camera.get_view_state()
 	_sweeper.follow(delta, Vector3(view[0], view[1], view[2]), view[5] < LITTER_FROM_M)
+	_city_garbage.advance(delta, camera.global_position)
 
 
 ## Ends placing or driving; the camera goes back to its earlier height over where the car is.
@@ -746,6 +758,7 @@ func _open_for_jobs() -> void:
 func _serve() -> void:
 	_taxi.serve(DriveTaxi.Work.HELICOPTER if by == By.AIR
 		else DriveTaxi.Work.YARDS if _has_brushes
+		else DriveTaxi.Work.GARBAGE if _has_lifter
 		else DriveTaxi.Work.AMBULANCE if _has_beacon else DriveTaxi.Work.TAXI)
 
 
@@ -1177,6 +1190,8 @@ func _process(delta: float) -> void:
 	if not input_manager.is_world_ready():
 		stop()
 		return
+	if _city_garbage != null and _camera() != null:
+		_city_garbage.advance(delta, _camera().global_position)
 	var pedal := 0.0
 	var turn := 0.0
 	var handbrake := false
@@ -1729,6 +1744,8 @@ func _draw_car() -> void:
 	if _has_beacon:
 		VehicleResources.open_rear(_car.multimesh.mesh, _taxi.rear_open, _taxi.bay_is_empty)
 	VehicleResources.leave_seat(_car.multimesh.mesh, _car_waits)
+	if _has_lifter:
+		VehicleResources.turn_loader(_car.multimesh.mesh, _taxi.garbage.tailgate, _taxi.garbage.lifter)
 	if _taxi.has_shutter:
 		VehicleResources.open_shutter(_car.multimesh.mesh, _taxi.shutter_open)
 	var body := _body - Vector3(car_position.y, _pitch, _lean)
@@ -1811,6 +1828,10 @@ func _make_sweeper() -> void:
 	if _sweeper == null:
 		_sweeper = StreetSweeper.new(simulation_node)
 		add_child(_sweeper)
+		_bins = GarbageBins.new(simulation_node)
+		add_child(_bins)
+		_city_garbage = CityGarbage.new(simulation_node, _bins)
+		add_child(_city_garbage)
 
 
 func _build() -> void:
@@ -1841,6 +1862,7 @@ func _build() -> void:
 		_air.body.bumped.connect(_sounds.hit)
 		add_child(_air)
 		_make_sweeper()
+		_taxi.take_garbage(_bins)
 		_taxi.is_swept = func(at: Vector2) -> bool: return _sweeper.dirt_at(at) <= 0.0
 		_pad_mark = SkyMark.new()
 		add_child(_pad_mark)
@@ -1948,7 +1970,8 @@ func _soil(delta: float) -> void:
 func _measure(entry: Dictionary) -> void:
 	_size = entry["size"]
 	_has_brushes = entry["id"] == StreetSweeper.SweeperFacts.LOOK_ID
-	_has_beacon = entry["beacon"] and not _has_brushes
+	_has_lifter = entry["id"] == GarbageFacts.LOOK_ID
+	_has_beacon = entry["beacon"] and not _has_brushes and not _has_lifter
 	_serve()
 	for side in _beacons.size():
 		_beacons[side].position = Vector3((side - 0.5) * (_size.y + 0.6), _size.z + 0.3, -_size.x * 0.25)

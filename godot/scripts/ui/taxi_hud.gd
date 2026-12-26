@@ -20,6 +20,7 @@ const GAP := 34.0
 const ARROW := 26.0
 const HEART := 24.0
 const HEALTH := Vector2(96.0, 9.0)
+const LOAD := Vector2(180.0, 11.0)
 const WELL := Color(0.45, 0.80, 0.42)
 
 var _name := ""
@@ -31,6 +32,7 @@ var _hold := 0.0
 var _bearing := INF
 var _health := -1.0
 var _done := -1.0
+var _load := -1.0
 var _total := 0
 var _pop := ""
 var _pop_note := ""
@@ -69,6 +71,13 @@ func show_ride(person: String, place: String, left_m := -1.0, pay := 0, times :=
 	queue_redraw()
 
 
+## How full the garbage truck is, 1 for full; negative hides it.
+func show_load(share: float) -> void:
+	if share != _load:
+		_load = share
+		queue_redraw()
+
+
 func show_total(total: int) -> void:
 	_total = total
 	queue_redraw()
@@ -105,6 +114,8 @@ func _draw() -> void:
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE * unit)
 	if _name != "":
 		_card(wide * 0.5)
+	elif _load >= 0.0:
+		_draw_load(wide * 0.5)
 	if _total > 0:
 		var width := 24.0 + 8.0 + _width(str(_total), 24)
 		var box := Rect2(EDGE, EDGE, width + 32.0, TOTAL_HEIGHT)
@@ -190,6 +201,17 @@ func _draw_health(at: Vector2) -> void:
 	var bar := Rect2(at + Vector2(HEART + 10.0, -HEALTH.y * 0.5), HEALTH)
 	draw_rect(bar, Color(UIStyle.TEXT_DIM, 0.25))
 	draw_rect(Rect2(bar.position, Vector2(bar.size.x * _health, bar.size.y)), colour)
+
+
+func _draw_load(middle: float) -> void:
+	var share := "%d %%" % roundi(_load * 100.0)
+	var width := PAD * 2.0 + LOAD.x + 16.0 + _width("100 %", 24)
+	var box := Rect2(middle - width * 0.5, EDGE, width, TOTAL_HEIGHT + 8.0)
+	_shell(box, 1.0)
+	var bar := Rect2(box.position.x + PAD, box.get_center().y - LOAD.y * 0.5, LOAD.x, LOAD.y)
+	draw_rect(bar, Color(UIStyle.TEXT_DIM, 0.25))
+	draw_rect(Rect2(bar.position, Vector2(bar.size.x * _load, bar.size.y)), UIStyle.SIGN_YELLOW)
+	_text(Vector2(box.end.x - PAD - _width(share, 24), box.get_center().y + 8.0), share, 24, UIStyle.TEXT_PRIMARY)
 
 
 func _arrow(middle: Vector2) -> void:

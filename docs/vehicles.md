@@ -119,7 +119,7 @@ as a **normalised `UNSIGNED_BYTE` `VEC4`**. There is no float form and no second
 
 | Channel | Meaning | Byte value |
 | --- | --- | --- |
-| R | part | `0` body; `1` front left wheel, `2` front right, `3` rear left, `4` rear right (up to `8`, in sidecar order); in a close-up also `9` and `10` rear doors, `11` the stretcher, `12` to `17` [disc brushes](#street-sweeper), `18` and `19` [back doors or a lorry's right one](#getting-in), `20` the driver, `21` a [shutter](#loading-goods) |
+| R | part | `0` body; `1` front left wheel, `2` front right, `3` rear left, `4` rear right (up to `8`, in sidecar order); in a close-up also `9` and `10` rear doors, `11` the stretcher, `12` to `17` [disc brushes](#street-sweeper), `18` and `19` [back doors or a lorry's right one](#getting-in), `20` the driver, `21` a [shutter](#loading-goods), `22` to `24` a [garbage truck's](#garbage-truck) tailgate, lifter and packer |
 | G | surface | `0` plain; `1..15` a lamp; `32..47` glass; other values unused |
 | B | paint | `255` on painted body panels, `0` elsewhere (glass, tyres, trim, lamps, plates) |
 | A | unused | `255` |
@@ -1842,6 +1842,24 @@ would reach through the ground bends out along it. Where the discs turn is read 
 without these parts is drawn as before. `godot/scripts/tools/sweeper_facts.gd` says where the
 brushes, the water nozzles and the suction mouth are.
 
+### Garbage truck
+
+`vehicle.utility.garbage_truck_18t`, in the bundled pack `upkeep`: a rear loader of 8.0 × 2.55 × 3.65 m on
+the frame, cab and wheels of the 18 t box truck, body class `truck`, one livery, a close-up of 148,000
+triangles with a driver. Its tiers share the box truck's cab and wheels and carry a reduced body. Its
+`spawn_weight` is 0.
+
+The tailgate is part 22 of the close-up, the lifter on it 23 and the packer in it 24.
+`VehicleResources.turn_loader(mesh, tailgate, lifter)` turns both up about their axles
+(`driven_doors.gdshaderinc`); `godot/scripts/tools/garbage_facts.gd` has the same axles, where bins hang
+and where their lids are hinged. The packer goes with the tailgate and has no motion of its own yet.
+
+### Waste station
+
+`building.government.jateasema`, in `upkeep`, under Services: a lot of 9 × 9 cells by a street with a
+weighbridge, a tipping hall, containers and a mound. `STATION_WAY` in `bins_api.rs` has the way through it:
+in at the gate, over the weighbridge, a turn, and backwards into the hall. It costs and does nothing else yet.
+
 ### Hospital
 
 `building.healthcare.sairaala_ela`, in the bundled pack `healthcare`, under Services > Healthcare. A lot
@@ -1889,6 +1907,32 @@ goes at most 4 m/s. It takes no passengers, so nobody waves at it; its phone off
 - **Grit, dust and water** (`street_spray.gd`) fly off the brushes, as much as there is dirt under them.
 
 Nothing of it is simulated: every piece follows from its numbers and the sweeper's clock.
+
+### Garbage collection
+
+Buildings have garbage bins by who lives or works in them (`simulation/buildings/bins.rs`): a house a
+small green one and half of them a small brown one too, row houses one or two big and perhaps a brown one,
+blocks of flats two or three big and one or two brown in a locked shed, shops and industry one or two big.
+They stand on the building's own land near the street, clear of its paving, ways, doors, parked cars,
+plants, hedges, fences and walls and on level ground; where nothing fits there is none. The plan follows
+from the building alone and is not saved. It is made when first asked for, one building a frame on the
+simulation's thread, and again when what it was made from changes. About a third of the bins is full on a day, each at its own hour, and
+an emptied one stays empty for a day at least (`nodes/sim/core/garbage.rs`), which is forgotten with the city.
+
+`garbage_bins.gd` draws them round the camera in every mode: the full models to 32 m, simple ones to 240 m,
+nothing further away. It asks for one square of 64 m a frame at most.
+
+In the garbage truck, `garbage_round.gd` marks the full bins within 160 m, and the kerb beside them. Wherever
+the player stops with some within 20 m of the truck's rear, a helper gets out of the cab, brings them to the
+lifter, nearest first and two small ones together, and takes them back. The truck is held only while a bin
+hangs on it. Of a shed two trips are walked and the rest counts with the second. If the truck drives off,
+the bin is back in its place and the helper in the cab once they are out of reach. They never walk through
+the truck, a wall, a hedge or a fence (`foot_way.gd`); bins without a way are passed over, with one line
+when that leaves none.
+
+A small bin fills the truck by 1, a big one by 4, and it is full at 40. Then the marks go and arrows lead
+to the nearest waste station and through its yard. The truck is emptied where it stands in the hall with its
+rear to the back wall, at any load, and pays 1 for each small bin's worth.
 
 ### Jobs
 

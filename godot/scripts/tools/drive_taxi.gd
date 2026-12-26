@@ -23,6 +23,7 @@ const MedicCrew := preload("res://scripts/tools/medic_crew.gd")
 const FootWay := preload("res://scripts/tools/foot_way.gd")
 const LoadingBay := preload("res://scripts/tools/loading_bay.gd")
 const CargoCrew := preload("res://scripts/tools/cargo_crew.gd")
+const GarbageRound := preload("res://scripts/tools/garbage_round.gd")
 const GameSettings := preload("res://scripts/core/game_settings.gd")
 const UIStyle := preload("res://scripts/ui/ui_style.gd")
 
@@ -35,7 +36,7 @@ signal said(line: String)
 
 enum State { OFF, LOOKING, FETCHING, BOARDING, RIDING }
 ## What the vehicle takes: fares and deliveries, emergency calls by road or by air, or yards to sweep.
-enum Work { TAXI, AMBULANCE, HELICOPTER, YARDS }
+enum Work { TAXI, AMBULANCE, HELICOPTER, YARDS, GARBAGE }
 
 # People are looked for this often and this near, with a trip at least this long.
 const LOOK_S := 0.5
@@ -94,6 +95,11 @@ const LIFT_M := 0.14
 const LOST_M := 18.0
 # The hospital's yard is all within so much of where the ambulance stops.
 const YARD_M := 48.0
+# The waste station's, and how often the nearest one is looked for.
+const STATION_YARD_M := 75.0
+const STATION_S := 4.0
+# For each small bin's worth.
+const GARBAGE_FARE := 1.0
 const ASK_S := 1.0
 const FARE := 5
 # The fare is paid three times for a drive that averages the first share of the vehicle's top speed
@@ -285,6 +291,11 @@ var has_shutter := false
 var shutter_open := 0.0
 # Who loads the goods, from the kerb where they wait until they are home and the shutter is down.
 var _loader: CargoCrew
+# The garbage truck's helper, marks and load, the nearest waste station, and when it is looked for again.
+var garbage: GarbageRound
+var _station := {}
+var _station_s := 0.0
+var _has_warned := false
 ## The passenger's place in the car, once they are at its door.
 var seat := TaxiSeat.new()
 var _stood := Vector3.INF
@@ -332,7 +343,7 @@ func begin(hud: CanvasLayer) -> void:
 		_set_work()
 		_show()
 	_offers_s = INF
-	if _phone.is_on:
+	if _phone.is_on or _work == Work.GARBAGE:
 		_start()
 
 
@@ -366,9 +377,20 @@ func serve(work: Work) -> void:
 		let_out()
 	_work = work
 	_flight.stop_looking()
+	if garbage != null:
+		garbage.rest()
 	if _phone != null:
 		_set_work()
 		_show()
+		_hud.show_load(-1.0)
+		_hud.show_ride("", "")
+		if was == Work.GARBAGE:
+			_clear_path()
+			_yard.clear()
+			if not _phone.is_on:
+				_stop_work()
+		elif work == Work.GARBAGE and state == State.OFF:
+			_start()
 	if state == State.OFF:
 		return
 	for person in _waving:
@@ -399,9 +421,9 @@ func phone_open() -> bool:
 	return _phone != null and _phone.is_open
 
 
-## The phone comes up, or goes away.
+## The phone comes up, or goes away. Nobody calls for a garbage truck.
 func toggle_phone() -> void:
-	if _phone == null:
+	if _phone == null or _work == Work.GARBAGE:
 		return
 	if _phone.is_open:
 		_phone.close()
@@ -428,6 +450,8 @@ func rest(on: bool) -> void:
 	set_process(not on)
 	if on:
 		_drop_loader()
+		if garbage != null:
+			garbage.rest()
 	_show()
 
 
@@ -437,7 +461,7 @@ func _show() -> void:
 		if not visible:
 			_phone.close()
 		_hud.visible = visible
-		_phone.visible = visible
+		_phone.visible = visible and _work != Work.GARBAGE
 
 
 ## Closes: everyone is a walker of the city again.
@@ -457,6 +481,8 @@ func _stop_work() -> void:
 	_leaving.clear()
 	_dismiss_crew()
 	_drop_loader()
+	if garbage != null:
+		garbage.rest()
 	for crew in _crews:
 		_forget(crew.patient)
 		crew.queue_free()
@@ -559,6 +585,9 @@ func advance(delta: float, car: Vector3, speed: float) -> void:
 		_heading = _car.direction_to(car)
 	_car = car
 	_speed = absf(speed)
+	if _work == Work.GARBAGE:
+		_collect(delta)
+		return
 	if seat.has_doors():
 		_move_seat(delta)
 	_offers_s += delta
@@ -1340,18 +1369,72 @@ func _follow(delta: float) -> float:
 		lost = _follow_path() > LOST_M
 		left = maxf(_along[-1] - _along[_near], 0.0)
 	# In the yard no road leads on.
-	if lost and _ask_wait <= 0.0 and (_yard.is_empty() or left > YARD_M):
+	if lost and _ask_wait <= 0.0 and (_yard.is_empty() or left > _yard_m()):
 		_ask_wait = ASK_S
 		var way: Variant = simulation_node.get_taxi_route(_car, _goal if _yard.is_empty() else _yard[0])
 		if way is Dictionary and not way.is_empty():
 			var first := _path.is_empty()
 			var points: PackedVector3Array = way["points"]
 			if not _yard.is_empty():
-				points.append_array(_yard.slice(0, 2))
+				points.append_array(_yard.slice(0, 4 if _work == Work.GARBAGE else 2))
 			_lay_path(points, way.get("to_kerb_m", 0.0) if _yard.is_empty() else 0.0)
 			if first:
 				_way_m = _call_m + _along[-1]
 	return left
+
+
+func _yard_m() -> float:
+	return STATION_YARD_M if _work == Work.GARBAGE else YARD_M
+
+
+# --- Garbage ---------------------------------------------------------------------------------
+
+## Gives the garbage truck its helper; `bins` are those drawn in the city.
+func take_garbage(bins: Node3D) -> void:
+	garbage = GarbageRound.new(simulation_node, bins, seat, _make_bay, _lay_bay)
+	garbage.told.connect(told.emit)
+	garbage.emptied.connect(_pay_load)
+	add_child(garbage)
+
+
+func _collect(delta: float) -> void:
+	if garbage == null:
+		return
+	garbage.obstacles = obstacles
+	garbage.advance(delta, van, _speed)
+	_station_s -= delta
+	if _station_s <= 0.0 and garbage.cargo > 0:
+		_station_s = STATION_S
+		var answer: Variant = simulation_node.get_nearest_waste_station(_car)
+		if answer is Dictionary:
+			_station = answer
+			var yard: PackedVector3Array = _station.get("yard", PackedVector3Array())
+			garbage.tip_at = yard[3] if yard.size() > 3 else Vector3.INF
+			garbage.tip_nose = yard[3].direction_to(yard[2]) if yard.size() > 3 else Vector3.ZERO
+			if garbage.is_full() and _station.is_empty() and not _has_warned:
+				_has_warned = true
+				told.emit("The truck is full and the city has no waste station by a street")
+	if not garbage.is_full() or garbage.holds_still() or _station.is_empty():
+		if not _path.is_empty() or not _yard.is_empty():
+			_clear_path()
+			_yard.clear()
+		_hud.show_ride("", "")
+		_hud.show_load(float(garbage.cargo) / GarbageRound.FULL)
+		return
+	_yard = _station["yard"]
+	_goal = _yard[3]
+	_hud.show_load(-1.0)
+	_hud.show_ride("Truck full", "Waste station", _follow(delta))
+
+
+func _pay_load(load_size: int) -> void:
+	_has_warned = false
+	var pay := maxi(roundi(load_size * GARBAGE_FARE), 1)
+	earned += pay
+	_play("paid")
+	paid.emit()
+	_hud.show_money(pay, "")
+	_hud.show_total(earned)
 
 
 # The second of the ride at which the multiplier drops for the `step`th time.
@@ -1772,6 +1855,8 @@ func _all_crews() -> Array[MedicCrew]:
 
 ## Whether the machine waits: somebody is in its doorway, or getting in or out.
 func holds_still() -> bool:
+	if _work == Work.GARBAGE:
+		return garbage != null and garbage.holds_still()
 	return seat.phase in [TaxiSeat.Phase.ENTERING, TaxiSeat.Phase.LEAVING] or (_loader != null and _loader.holds_lorry()) or _all_crews().any(func(crew: MedicCrew) -> bool: return crew.in_doorway())
 
 
@@ -1874,7 +1959,7 @@ func _lay_path(line: PackedVector3Array, to_kerb_m := 0.0) -> void:
 			points[i] = (before[i - 1] + before[i] + before[i + 1]) / 3.0
 	if not _yard.is_empty():
 		for i in points.size():
-			if points[i].distance_to(points[-1]) < YARD_M:
+			if points[i].distance_to(points[-1]) < _yard_m():
 				points[i].y = DriveGround.height(simulation_node, Vector2(points[i].x, points[i].z), points[i].y)
 	_path = points
 	var vertices := PackedVector3Array()

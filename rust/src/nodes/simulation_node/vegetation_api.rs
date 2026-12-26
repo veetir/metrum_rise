@@ -821,6 +821,30 @@ impl SimulationNode {
     }
 }
 
+/// What grows in a square of a yard, for what is set down there: the stems, and each straight
+/// run of hedge by its ends.
+pub(crate) struct YardPlants {
+    pub(crate) stems: Vec<Vector2>,
+    pub(crate) hedges: Vec<(Vector2, Vector2)>,
+}
+
+/// The plants in the square of `span` metres from `origin`, once the site queries are prepared.
+/// O(the square's cells + its plants).
+pub(crate) fn yard_plants(core: &SimCore, origin: Vector2, span: f32) -> YardPlants {
+    let stems = decorative_tree_patch(core, origin, span, true);
+    let runs = hedge_runs::hedge_runs(core, origin, span);
+    YardPlants {
+        stems: stems.as_chunks::<6>().0.iter().map(|p| Vector2::new(p[0], p[2])).collect(),
+        hedges: (runs.as_chunks::<6>().0.iter())
+            .map(|run| {
+                let half = Vector2::new(run[3].cos(), -run[3].sin()) * (run[4] * 0.5);
+                let at = Vector2::new(run[0], run[2]);
+                (at - half, at + half)
+            })
+            .collect(),
+    }
+}
+
 // `get_decorative_tree_patch` once the site queries are prepared.
 fn decorative_tree_patch(
     core: &impl VegetationWorld,
