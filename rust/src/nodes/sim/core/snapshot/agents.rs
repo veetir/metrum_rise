@@ -670,7 +670,11 @@ impl SimCore {
                 if self.agents.transit_mode[i] == MODE_CAR {
                     let offset = self.agents.road_offset(i);
                     if offset != 0. {
-                        shift = Vector3::new(-tangent.z, 0., tangent.x).normalized() * offset;
+                        let right = Vector3::new(-tangent.z, 0., tangent.x).normalized();
+                        shift = right * offset;
+                        // It points where it steers.
+                        let across = right * (self.agents.road_slope(i) * tangent.length());
+                        lane_pose = Some((pos, tangent + across));
                     }
                 } else {
                     let lanes = &self.transit_network.lane_system;
@@ -1165,7 +1169,11 @@ impl SimCore {
                     if self.agents.transit_mode[i] == MODE_CAR {
                         let offset = self.agents.road_offset(i);
                         if offset != 0. {
-                            shift = Vector3::new(-tangent.z, 0., tangent.x).normalized() * offset;
+                            let right = Vector3::new(-tangent.z, 0., tangent.x).normalized();
+                            shift = right * offset;
+                            // It points where it steers.
+                            let across = right * (self.agents.road_slope(i) * tangent.length());
+                            lane_pose = Some((pos, tangent + across));
                         }
                     } else {
                         let lanes = &self.transit_network.lane_system;

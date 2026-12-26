@@ -180,6 +180,7 @@ fn traffic_body_passes_slow_and_standing_then_returns() {
         let mut followed = false;
         let mut passed = false;
         let mut returned = false;
+        let mut was = (hub.cars.lane_distance[car], 0., 0.);
         for tick in 0..300 {
             let at = 39. + tick as f32 * speed * 0.1;
             let body = hub.body(lane, at, speed);
@@ -187,8 +188,9 @@ fn traffic_body_passes_slow_and_standing_then_returns() {
             hub.step();
             let d = hub.cars.lane_distance[car];
             let side = hub.cars.road_offset(car).abs();
+            was = assert_steers(&hub, car, was, tick);
             assert!(side >= 2. || (d - at).abs() >= 4.49, "contact at {tick}: {d}, {at}, {side}");
-            followed |= d < at && hub.cars.speed[car] < 4.;
+            followed |= d < at && hub.cars.speed[car] < 6.;
             passed |= d > at && side >= 2.;
             if passed && side == 0. {
                 returned = true;
@@ -413,8 +415,72 @@ fn a_standing_body_is_passed_slowly_on_a_short_stretch() {
         assert!(side == 0. || hub.cars.speed[car] <= 5.01, "passes at {}", hub.cars.speed[car]);
         assert!(side >= 2. || (d - at).abs() >= 4.49, "contact at {d}, {side}");
     }
-    assert!((1.0..2.0).contains(&nearest), "stands {nearest} m behind");
+    assert!((3.8..5.0).contains(&nearest), "stands {nearest} m behind");
     assert_ne!(hub.cars.current_lane_id[car], lane, "it passed and drove on");
+}
+
+// The car's sideways moves are steering: never without driving, never steeper than a full lock.
+// The offset follows the metres of the tick before: `before` holds those as well.
+fn assert_steers(hub: &Hub, car: usize, before: (f32, f32, f32), tick: usize) -> (f32, f32, f32) {
+    let (d, offset) = (hub.cars.lane_distance[car], hub.cars.road_offset(car));
+    let now = (d, offset, d - before.0);
+    let (ahead, across) = (now.2.max(before.2), (offset - before.1).abs());
+    assert!(across <= 1. * ahead + 0.03, "slides {across} m in {ahead} m at {tick}");
+    now
+}
+
+#[test]
+fn a_car_that_is_not_let_past_goes_back_behind() {
+    // The player drives on as the car comes out (0), beside it (1) and nearly past it (2).
+    for stage in 0..3 {
+        let mut hub = Hub::new(4, false);
+        hub.graph.edge_mut(0).speed_limit = 12.;
+        let car = hub.add(0, 2, 95.);
+        let lane = hub.cars.current_lane_id[car];
+        let ls = &hub.network.lane_system;
+        let other = ls.edge_lanes[&0].iter().copied()
+            .find(|&id| id != lane && ls.lanes[id].lane_type == LaneType::Vehicle).unwrap();
+        let other_length = ls.lanes[other].length;
+        let (mut at, mut speed, mut went) = (39., 0., false);
+        let mut was = (hub.cars.lane_distance[car], 0., 0.);
+        let (mut out, mut back, mut oncoming) = (false, false, None);
+        for tick in 0..300 {
+            // The player drives off the end of the street.
+            if at < 105. {
+                let body = hub.body(lane, at, speed);
+                hub.cars.set_road_bodies(BodySource::Player, &[body]);
+            } else {
+                hub.cars.set_road_bodies(BodySource::Player, &[]);
+            }
+            hub.step();
+            if hub.cars.current_lane_id[car] != lane || hub.cars.road_offset(car) == 0. && back {
+                break;
+            }
+            was = assert_steers(&hub, car, was, tick);
+            let (d, side) = (was.0, was.1.abs());
+            assert!(at >= 105. || side >= 2. || (d - at).abs() >= 4.45, "{stage}: contact at {tick}: {d}, {at}, {side}");
+            out |= side > 0.5;
+            assert!(!went || side < 0.05 || hub.cars.speed[car] > 0.5, "{stage}: stands in the other lane at {tick}");
+            let when = [side > 0.8, side > 3., d > at - 1.][stage];
+            if when && !went {
+                went = true;
+                let id = hub.cars.spawn_debug_car(vec![0, 1], &hub.network.lane_system, other, Vector2::ZERO);
+                hub.cars.lane_distance[id] = 3.;
+                hub.cars.speed[id] = 6.;
+                oncoming = Some(id);
+            }
+            if let Some(id) = oncoming && hub.cars.current_lane_id[id] == other && side > 1.6 {
+                let apart = (other_length - hub.cars.lane_distance[id] - d).abs();
+                assert!(apart >= 4.4, "{stage}: through the oncoming car at {tick}: {apart}");
+            }
+            if went {
+                speed = (speed + 0.5_f32).min(11.);
+            }
+            at += speed * 0.1;
+            back |= went && side < 0.05 && (d < at || stage == 2);
+        }
+        assert!(out && went && back, "{stage}: out {out}, drove on {went}, back {back}, {was:?}, {at}");
+    }
 }
 
 #[test]

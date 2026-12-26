@@ -60,9 +60,17 @@ the stronger response. These temporary offsets are keyed by runtime render id.
 Of two vehicles that overlap, as after a join, the one whose middle is ahead goes first. A car
 leaves its yard only where no body stands or arrives within 2.5 s (`join_clear`).
 
-**Behind and past a body.** A car stops 1.2 m short of an external vehicle (`BODY_STAND_OFF_M`). It
-passes at most 5 m/s faster than the vehicle drives (`PASS_GAIN_MS`) and keeps that pace until it is
-back in its lane, so a pass needs a short free stretch rather than one for the street's full speed.
+**Behind and past a body.** A car stops 4.5 m short of an external vehicle (`BODY_STAND_OFF_M`), from
+where it can steer out. It passes at most 5 m/s faster than the vehicle drives (`PASS_GAIN_MS`) and
+keeps that pace until it is back in its lane, so a pass needs a short free stretch rather than one for
+the street's full speed. It moves across only by the metres it drives, over 6.5 m or 1.8 s of driving,
+whichever is longer (`STEER_M`, `STEER_S`), and is drawn pointing where it steers (`road_slope`).
+
+A pass is planned anew every tick and its reservation of the borrowed lane moves with the vehicle. If
+the vehicle drives on so that the street, the lane's end or an oncoming car leaves no room, the car
+gives up: one beside it falls back 5 m/s slower (`FALL_BACK_MS`), turns in behind it and opens its
+usual distance over 6 s, and does not try again before. In the borrowed lane it brakes for what stands
+there. Behind a vehicle that stopped right before it, it steers out of the tight space after 8 s.
 
 ### Service vehicles
 
@@ -2408,7 +2416,7 @@ lane after the usual two seconds of following. It prefers the same direction. Ac
 the centreline it needs an undivided road. The check covers acceleration, two
 seconds each way for the sideways moves, travel by the slow body and approaching
 traffic at the speed limit. The car keeps its route and home bucket. It reserves
-the borrowed interval until its rear has passed and it has eased back. Passing
+the borrowed interval, which follows the body, until its rear has passed and it has eased back. Passing
 decisions run in lane, station and body-id order. With P active passes the reservation
 checks cost O(P) per candidate plus local lane projections and bucket searches.
 Buffers retain their high-water capacity.
