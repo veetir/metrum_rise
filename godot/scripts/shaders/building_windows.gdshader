@@ -97,7 +97,29 @@ uniform vec2 cutout_facts = vec2(0.18, 32.0);
 #include "res://scripts/shaders/terrain_stroke_change.gdshaderinc"
 #endif
 
+#ifdef SITE_WALL
+varying float above_cut;
+#endif
+#ifdef SITE_SAND
+varying vec2 yard;
+varying flat float progress;
+float sand_noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = smoothstep(vec2(0.0), vec2(1.0), fract(p));
+	vec4 n = dot(i, vec2(1.0, 157.0)) + vec4(0.0, 1.0, 157.0, 158.0);
+	vec4 r = fract(sin(n) * 43758.5453);
+	return mix(mix(r.x, r.y, f.x), mix(r.z, r.w, f.x), f.y);
+}
+#endif
+
 void vertex() {
+#ifdef SITE_WALL
+	above_cut = (MODEL_MATRIX * vec4(VERTEX, 1.0)).y - INSTANCE_CUSTOM.w;
+#endif
+#ifdef SITE_SAND
+	yard = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
+	progress = INSTANCE_CUSTOM.x;
+#endif
 #ifdef WINDOW_FOLLOWS_GROUND
 	// A distant hedge run stands on a held terrain stroke's live ground (`TERRAIN-74`).
 	float stroke_lift = terrain_stroke_change_at(MODEL_MATRIX[3].xz);
@@ -164,6 +186,10 @@ void vertex() {
 	UV2 = UV2 * uv2_scale.xy + uv2_offset.xy;
 #ifdef WINDOW_EMISSION
 	vec4 schedule = window_preview ? window_preview_schedule : INSTANCE_CUSTOM;
+#ifdef SITE_WALL
+	schedule.w = schedule.y < 0.0 ? 3.0 : (schedule.x < 0.0 ? 2.0 : 1.0);
+	schedule.xy = abs(schedule.xy);
+#endif
 	vec2 clock = window_preview ? window_preview_clock : scene_window_clock;
 	// Saved identity already determines these schedule values. Reuse them for cosmetic
 	// variation: no time/position dependence, extra instance data or material variants.
@@ -186,6 +212,14 @@ void vertex() {
 #include "res://scripts/shaders/street_lamp_light.gdshaderinc"
 
 void fragment() {
+#ifdef SITE_WALL
+	if (above_cut > 0.0) { discard; }
+#endif
+#ifdef SITE_SAND
+	float patches = 0.55 * sand_noise(yard * 0.32) + 0.3 * sand_noise(yard * 1.35)
+		+ 0.15 * sand_noise(yard * 11.0);
+	if (patches < (progress - 0.90) * 10.0) { discard; }
+#endif
 #ifdef AGENT_DRAW_FADE
 	if (agent_draw_dropped(draw_fade, FRAGCOORD.xy)) {
 		discard;
@@ -196,6 +230,9 @@ void fragment() {
 	base *= COLOR;
 #endif
 	ALBEDO = base.rgb;
+#ifdef SITE_SAND
+	ALBEDO *= 0.52 + patches * 0.6 + sand_noise(yard * 5.0) * 0.42;
+#endif
 	METALLIC = metallic * dot(texture(texture_metallic, UV), metallic_channel);
 	ROUGHNESS = roughness * dot(texture(texture_roughness, UV), roughness_channel);
 	SPECULAR = specular;
@@ -264,6 +301,23 @@ void fragment() {
 		NORMAL = normalize(NORMAL + (TANGENT * tilt.x + BINORMAL * tilt.y) * 0.03 * glass);
 	}
 #endif
+#endif
+#ifdef SITE_WALL
+	if (!FRONT_FACING) {
+#ifndef WINDOW_TWO_SIDED
+		NORMAL = -NORMAL;
+#endif
+		ALBEDO = vec3(0.36, 0.35, 0.33);
+		METALLIC = 0.0;
+		ROUGHNESS = 0.92;
+		EMISSION = vec3(0.0);
+#ifdef WINDOW_NORMAL
+		NORMAL_MAP_DEPTH = 0.0;
+#endif
+#ifdef WINDOW_ALPHA
+		ALPHA = 1.0;
+#endif
+	}
 #endif
 	standard_light_cloud_sun = standard_light_cloud(VERTEX, INV_VIEW_MATRIX);
 #ifdef WINDOW_FLOOR_FADE

@@ -11,6 +11,7 @@ const NewGameDialog = preload("res://scripts/ui/new_game_dialog.gd")
 const SaveBrowser = preload("res://scripts/ui/save_browser.gd")
 const GameplayRoadBenchmark = preload("res://scripts/benchmarks/gameplay_road_benchmark.gd")
 const GymPeople = preload("res://scripts/renderers/gym_people.gd")
+const SitePeople = preload("res://scripts/renderers/site_people.gd")
 const WORLDS_DIR := "user://worlds"
 
 var _new_game_dialog: Window = null
@@ -27,6 +28,7 @@ func _ready() -> void:
 		add_child(understory)
 	if has_node("SimulationNode"):
 		add_child(GymPeople.new($SimulationNode))
+		add_child(SitePeople.new($SimulationNode))
 	if _handle_pending_launch_request():
 		return
 	_attach_top_menu()

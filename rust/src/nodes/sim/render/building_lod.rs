@@ -22,7 +22,7 @@ use rayon::prelude::*;
 use std::collections::BTreeMap;
 
 pub(crate) mod spatial;
-mod window_lighting;
+pub(super) mod window_lighting;
 
 /// Immutable policy bounds and the resource-generation fallback table for one part.
 #[derive(Clone)]
@@ -82,7 +82,7 @@ pub(crate) struct Instance {
     pub scheme: u16,
     /// Fixed window schedule: solar threshold, bedtime, wake hour, profile.
     pub lighting: [f32; 4],
-    /// Complete local-mesh to world transform, including construction rise.
+    /// Complete local-mesh to world transform.
     pub transform: Mat4,
 }
 

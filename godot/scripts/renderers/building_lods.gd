@@ -19,6 +19,8 @@ var catalog: Array = []
 var meshes: Array = []
 var resources: RefCounted
 var generation := -1
+var site_changes := {}
+var site_generation := -1
 # The asset files the meshes in `resources` were imported from.
 var _imported_revision := -1
 var quality := 1
@@ -115,6 +117,7 @@ func reload_resources() -> void:
 	# The new catalogue frees Rust's batch slots first: a look's mesh freed while a slot's
 	# MultiMesh still names it leaves each instance of the slot reading a freed mesh (`RENDER-39`).
 	var description: Dictionary = simulation_node.get_building_lod_catalog()
+	site_changes.clear()
 	_looks.clear()
 	meshes.clear()
 	_source_parts.clear()
@@ -241,6 +244,9 @@ func update(camera: Camera3D) -> bool:
 	if frame.get("busy", true):
 		core_busy = true
 		return false
+	site_generation = frame.site_generation
+	if frame.has("sites"):
+		site_changes.merge(frame.sites, true)
 	evaluated_parts = int(frame.get("evaluated_parts", 0))
 	queried_chunks = int(frame.get("queried_chunks", 0))
 	# The timing lanes exist only while the perf channel is on (no dictionary a frame otherwise).
@@ -344,3 +350,17 @@ func _scheme_bindings(part: int, lod: int, scheme: int) -> Dictionary:
 		if not textures.is_empty():
 			result[str(binding.material)] = textures
 	return result
+
+func site_mesh(key: Vector3i) -> Mesh:
+	var group := _scheme_group(key.x, key.y, key.z)
+	var mesh := group.mesh.duplicate() as ArrayMesh
+	for i in mesh.get_surface_count():
+		var material: Material = group.override if group.override != null else mesh.surface_get_material(i)
+		if material is ShaderMaterial:
+			mesh.surface_set_material(i, WindowMaterials.site_variant(material))
+		else:
+			var base := material as BaseMaterial3D
+			if base == null:
+				base = StandardMaterial3D.new()
+			mesh.surface_set_material(i, WindowMaterials.site_variant(WindowMaterials.create_building(base)))
+	return mesh

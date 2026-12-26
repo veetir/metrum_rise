@@ -381,11 +381,9 @@ fn published_frame_queries_follow_every_kind_of_edit() {
     let rows = core.frame_queries().site_rows.clone();
     let first = place_yard_site_at(&mut core, 0, 1.0, 0.25, &asset).expect("first site placement");
     assert_frame_queries_current(&mut core, "site");
-    // The residential site's three buffers take the new generation; the other six keep theirs.
     let placed = core.frame_queries().site_rows.clone();
-    for (i, (before, after)) in rows.buffers.iter().zip(&placed.buffers).enumerate() {
-        assert_eq!(after.generation != before.generation, i < 3, "site rows buffer {i}");
-    }
+    assert_ne!(placed.generation, rows.generation);
+    assert_eq!(placed.members.len(), rows.members.len() + 1);
     place_yard_site_at(&mut core, 0, -1.0, 0.75, &asset).expect("second site placement");
     // Another rebuild (the road tool's, a payload drain's) takes the noted patches first.
     core.refresh_road_terrain_inputs();

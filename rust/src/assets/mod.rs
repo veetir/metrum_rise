@@ -19,6 +19,7 @@ pub(crate) mod browser;
 pub(crate) mod bundled;
 pub mod cli;
 pub mod lod_policy;
+pub(crate) mod outline;
 pub mod pack;
 pub mod registry;
 pub mod scanner;
