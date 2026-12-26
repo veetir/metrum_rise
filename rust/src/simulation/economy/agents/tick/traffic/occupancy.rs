@@ -385,9 +385,13 @@ pub(in crate::simulation::economy::agents::tick) fn claim_connector_entry(
             && ring_entry_clear(lane_id, my_half, lanes, lane_buckets)
             && lanes.movement(lane_id).is_none_or(|turn| {
                 !lane_claims.bodies.is_some_and(|b| b.siren_behind(turn.from))
-                    && lane_claims.junctions.and_then(|j| j.blocker(turn.from, agent_idx, lanes)).is_none()
-                    && super::occupied(lane_id, lanes, lane_buckets).is_none()
-                    && !turn.conflicts.iter().any(|zone| lane_claims.claimed(zone.other))
+                    && !lane_claims.junctions.is_some_and(|j| j.yields(turn.from, agent_idx, lanes))
+                    && if lane_claims.junctions.is_some_and(|j| j.presses(turn.from, agent_idx, lanes)) {
+                        super::walked(lane_id, lanes, lane_buckets).is_none()
+                    } else {
+                        super::occupied(lane_id, my_half, lanes, lane_buckets).is_none()
+                            && !turn.conflicts.iter().any(|zone| lane_claims.claimed(zone.other))
+                    }
             })
     });
     if candidate_connectors.is_empty() {

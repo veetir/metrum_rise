@@ -252,7 +252,7 @@ impl AgentSystem {
             || lane.next_lanes.is_empty()
             || (!buckets.is_empty() && (!lane_entry_slot_clear(connector, half, buckets)
                 || !ring_entry_clear(connector, half, ls, buckets)))
-            || occupied(connector, ls, buckets).is_some()
+            || occupied(connector, half, ls, buckets).is_some()
             || self.road_bodies.holds_turn(connector, ls)
         {
             return false;
@@ -265,7 +265,7 @@ impl AgentSystem {
             if z.priority.is_gt() || self.agents.current_lane_id[car] != other
                 || self.planned_connector(car, network, graph) != Some(z.other)
                 || !lane_entry_slot_clear(z.other, h, buckets)
-                || occupied(z.other, ls, buckets).is_some()
+                || occupied(z.other, h, ls, buckets).is_some()
             {
                 continue;
             }
@@ -380,7 +380,8 @@ impl RoadBodies {
             if agents.transit[i] != TRANSIT_NETWORK || agents.current_lane_id[i] != id
                 || agents.lane_change_from_lane_id[i] != u32::MAX
                 || agents.overtake_blocked_time_s[i] < super::lane_change::OVERTAKE_STUCK_TIME_S
-                || d + half > span.d - span.half
+                // A vehicle that cut in may stand against its bumper.
+                || d + half > span.d - span.half + BODY_STAND_OFF_M
             {
                 continue;
             }
@@ -426,7 +427,8 @@ impl RoadBodies {
                 };
                 let (a, b) = (target_d(d - half)?, target_d(finish)?);
                 let (start, end) = (a.min(b), a.max(b));
-                if end - start + 0.01 < finish - d + half {
+                // Shorter on the inside of a bend, but not cut off where the lane ends.
+                if end - start < 0.7 * (finish - d + half) {
                     return None;
                 }
                 let reach = start - limit * seconds;

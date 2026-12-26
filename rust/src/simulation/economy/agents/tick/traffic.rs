@@ -9,7 +9,7 @@ mod occupancy;
 pub(super) mod road_bodies;
 pub(crate) use road_bodies::RoadBodies;
 mod yielding;
-pub(crate) use yielding::{Junctions, occupied};
+pub(crate) use yielding::{Junctions, occupied, walked};
 
 pub(crate) use idm::idm_acceleration;
 pub(super) use idm::{braking_speed_for_distance, idm_new_speed, limit_speed_change};

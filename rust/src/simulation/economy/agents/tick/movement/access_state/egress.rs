@@ -258,6 +258,7 @@ pub(in crate::simulation::economy::agents::tick::movement) unsafe fn handle_acce
                 let speed = |agent: usize| Some(*s_speed.get(agent));
                 let clear = |lane, d| {
                     crossing_clear(lane, d, half, transit_network, graph, lane_buckets, speed)
+                        && lane_claims.bodies.is_none_or(|b| b.join_clear(lane, d, half))
                 };
                 // Holding its place in its target lane (`TRAFFIC-45`), its stop line standing
                 // there since the last tick, it needs the slot free with the bodies behind held.

@@ -396,3 +396,40 @@ fn a_standing_body_is_passed_slowly_on_a_short_stretch() {
     assert!((1.0..2.0).contains(&nearest), "stands {nearest} m behind");
     assert_ne!(hub.cars.current_lane_id[car], lane, "it passed and drove on");
 }
+
+#[test]
+fn junction_common_exit_tail_is_a_leader_but_merging_connector_still_blocks() {
+    let mut hub = Hub::new(4, false);
+    let first = hub.add(0, 2, 8.);
+    let second = hub.add(3, 2, 8.);
+    let a = hub.cars.planned_connector(first, &hub.network, &hub.graph).unwrap();
+    let b = hub.cars.planned_connector(second, &hub.network, &hub.graph).unwrap();
+    let ls = &hub.network.lane_system;
+    let exit = ls.lanes[a].next_lanes[0];
+    assert_eq!(exit, ls.lanes[b].next_lanes[0]);
+    let mut buckets = vec![Vec::new(); ls.lanes.len()];
+    buckets[b].push((ls.lanes[b].length - 0.1, second, 4.));
+    assert_eq!(super::traffic::occupied(a, 4., ls, &buckets), Some(b));
+    buckets[b].clear();
+    buckets[exit].push((0.1, second, 4.));
+    assert!(ls.lanes[a].length > 8.1);
+    assert_eq!(super::traffic::occupied(a, 4., ls, &buckets), None);
+}
+
+#[test]
+fn junction_presses_on_only_from_a_standing_queue() {
+    let presses = |queue: usize| {
+        let mut hub = Hub::new(4, false);
+        let head = hub.add(0, 2, 2.2);
+        for k in 1..queue {
+            hub.add(0, 2, 2.2 + 9. * k as f32);
+        }
+        hub.step();
+        let from = hub.cars.agents.current_lane_id[head + 1];
+        hub.cars.prepare_junctions(&hub.network, &hub.graph);
+        let front = hub.cars.lane_buckets[from].last().unwrap().1;
+        hub.cars.junctions.presses(from, front, &hub.network.lane_system)
+    };
+    assert!(!presses(5), "right of way holds with a short queue");
+    assert!(presses(9), "a jammed approach goes on");
+}
