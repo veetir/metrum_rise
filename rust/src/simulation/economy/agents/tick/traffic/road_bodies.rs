@@ -279,6 +279,12 @@ impl AgentSystem {
     }
 }
 
+// How much faster than the body a car passes it, m/s: a standing one at 18 km/h, so that a
+// street between two junctions is long enough.
+const PASS_GAIN_MS: f32 = 5.;
+// What a car leaves free behind a body, more than behind another car.
+const BODY_STAND_OFF_M: f32 = 1.2;
+
 // A passing car keeps its route and its place in its home bucket. The
 // opposing lane is in the reverse station frame, never a legal route hop.
 struct Pass {
@@ -289,6 +295,7 @@ struct Pass {
     body: u32,
     shift: f32,
     progress: f32,
+    pace: f32,
     returning: bool,
     guard: (f32, f32),
 }
@@ -334,7 +341,7 @@ impl RoadBodies {
         let mut gap = self.guard_gap(lane, d, half);
         for &s in self.on(lane) {
             if s.blocks(0.) && !pass.is_some_and(|p| p.body == s.body.id && !s.blocks(p.offset())) {
-                gap = gap.min(s.gap(d, half));
+                gap = gap.min((s.gap(d, half) - BODY_STAND_OFF_M).max(0.));
             }
         }
         gap
@@ -385,9 +392,10 @@ impl RoadBodies {
             }
             // Reserve room to move out, accelerate from rest, clear the
             // farther bumper and return. A later arrival sees the reservation.
+            let pace = limit.min(slow + PASS_GAIN_MS);
             let clearance = span.d + span.half + half + IDM_S_MIN - d;
-            let seconds = (clearance + limit * (4. + limit / crate::config::IDM_A_MAX)) / (limit - slow);
-            let finish = span.d + span.half + 2. * half + seconds * slow + 2. * limit + IDM_S_MIN;
+            let seconds = (clearance + pace * (4. + pace / crate::config::IDM_A_MAX)) / (pace - slow);
+            let finish = span.d + span.half + 2. * half + seconds * slow + 2. * pace + IDM_S_MIN;
             if finish > super::lane_change_end(lane)
                 || (agents.planned_detach_lane_id[i] as usize == id && agents.planned_detach_lane_d[i] < finish)
                 || bucket.get(at).is_some_and(|&(x, _, h)| x - h < finish)
@@ -434,7 +442,7 @@ impl RoadBodies {
             if let Some((_, borrowed, shift, start, end)) = candidate {
                 self.passes.push(Pass {
                     car: agents.agent_handle(i), render: agents.render_id[i],
-                    home: id, borrowed, body: span.body.id, shift, progress: 0.,
+                    home: id, borrowed, body: span.body.id, shift, progress: 0., pace,
                     returning: false, guard: (start, end),
                 });
             }

@@ -125,7 +125,9 @@ impl Sirens {
 }
 
 impl RoadBodies {
+    /// The limit of a car that passes a body or gives way to a siren.
     pub(crate) fn siren_speed(&self, render: u64, lane: usize, limit: f32) -> f32 {
+        let limit = self.passing(lane, render).map_or(limit, |p| limit.min(p.pace));
         self.sirens.response(render, lane).map_or(limit, |r| {
             if r.target == 0. { limit } else if r.oncoming { limit * 0.75 } else { (limit * 0.4).min(4.) }
         })

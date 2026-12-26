@@ -59,6 +59,10 @@ the stronger response. These temporary offsets are keyed by runtime render id.
 Of two vehicles that overlap, as after a join, the one whose middle is ahead goes first. A car
 leaves its yard only where no body stands or arrives within 2.5 s (`join_clear`).
 
+**Behind and past a body.** A car stops 1.2 m short of an external vehicle (`BODY_STAND_OFF_M`). It
+passes at most 5 m/s faster than the vehicle drives (`PASS_GAIN_MS`) and keeps that pace until it is
+back in its lane, so a pass needs a short free stretch rather than one for the street's full speed.
+
 ### Service vehicles
 
 A depot (`katuvarikko`) keeps two street sweepers out and a waste station (`jateasema`) two garbage

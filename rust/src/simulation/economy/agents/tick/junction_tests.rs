@@ -369,3 +369,30 @@ fn a_car_joins_only_where_no_body_comes() {
     assert!(!clear(25., 9.));
     assert!(clear(52., 9.));
 }
+
+#[test]
+fn a_standing_body_is_passed_slowly_on_a_short_stretch() {
+    let mut hub = Hub::new(4, false);
+    hub.graph.edge_mut(0).speed_limit = 14.;
+    let car = hub.add(0, 2, 95.);
+    let lane = hub.cars.current_lane_id[car];
+    let road = &hub.network.lane_system.lanes[lane];
+    let at = road.length - road.solid_zone_m - 21.;
+    let body = hub.body(lane, at, 0.);
+    hub.cars.set_road_bodies(BodySource::Player, &[body]);
+    let mut nearest = f32::MAX;
+    for _ in 0..400 {
+        hub.step();
+        let (d, side) = (hub.cars.lane_distance[car], hub.cars.road_offset(car).abs());
+        if hub.cars.current_lane_id[car] != lane {
+            break;
+        }
+        if side == 0. && d < at {
+            nearest = nearest.min(at - d - 4.5);
+        }
+        assert!(side == 0. || hub.cars.speed[car] <= 5.01, "passes at {}", hub.cars.speed[car]);
+        assert!(side >= 2. || (d - at).abs() >= 4.49, "contact at {d}, {side}");
+    }
+    assert!((1.0..2.0).contains(&nearest), "stands {nearest} m behind");
+    assert_ne!(hub.cars.current_lane_id[car], lane, "it passed and drove on");
+}
