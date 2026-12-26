@@ -308,7 +308,8 @@ fn on_ground(core: &SimCore, point: Vector2, lift: f32) -> Vector3 {
     )
 }
 
-fn building_details(core: &SimCore, building_id: usize) -> VarDictionary {
+/// A building as a card links to it: `id`, `kind`, `profile`, `name` and `position`.
+pub(crate) fn building_details(core: &SimCore, building_id: usize) -> VarDictionary {
     let Some(building) = core.allocator.buildings.get(building_id) else {
         return VarDictionary::new();
     };

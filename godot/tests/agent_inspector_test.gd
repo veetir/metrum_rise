@@ -264,6 +264,8 @@ func _run() -> void:
 	var events := _event_lines(first_seq)
 	_expect(events.any(func(line: String) -> bool: return line.begins_with("agent inspection: agent %d " % render_id) and line.contains(", car")), "starting must log the agent on events")
 
+	_check_service_card(panel)
+
 	simulation.set_simulation_speed(0.0)
 	host.queue_free()
 	await process_frame
@@ -398,6 +400,18 @@ func _wheel_up(at: Vector2) -> void:
 	wheel.position = at
 	root.push_input(wheel)
 	await process_frame
+
+# A garbage truck's card says what it does, how far its next stop is and how full it is.
+func _check_service_card(panel: Window) -> void:
+	var place := {"id": 3, "kind": "residential", "profile": "", "name": "Apartment block", "position": Vector3.ZERO}
+	var truck := {"active": true, "render_id": 9, "duty": 1, "doing": "to_bins", "place": place, "left_m": 240.0, "load": 0.35}
+	panel.show_service(truck)
+	_expect(panel.title_text() == "Garbage truck" and panel.subtitle_text() == "Collecting garbage", "a truck's card must say what it does: %s" % panel.subtitle_text())
+	_expect(panel.link("Going to") != null and not panel.distance_text().is_empty(), "a truck's card must show its next stop")
+	panel.show_service(truck.merged({"doing": "at_bins", "left_m": 0.0}, true))
+	_expect(panel.link("Stopped at") != null and panel.subtitle_text() == "Emptying bins", "a truck at bins must say where")
+	panel.show_service(truck.merged({"duty": 0, "doing": "round", "place": {}, "load": 0.0}, true))
+	_expect(panel.title_text() == "Street sweeper" and panel.subtitle_text() == "Sweeping the streets", "a sweeper's card must say so")
 
 # A screen point on the world, clear of `window`.
 func _outside(window: Window) -> Vector2:

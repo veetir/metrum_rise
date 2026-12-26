@@ -13,6 +13,9 @@
 ## picked, not to the card. Esc, the card's close button, a click that hits no agent, a world load
 ## or the agent's removal end the inspection, and the camera stays where it is. With nothing
 ## inspected it does no work.
+##
+## The city's garbage trucks and street sweepers are inspected the same way
+## (`pick_service_vehicle`, `get_service_inspection`), without a route line.
 extends Node3D
 
 ## A building link was pressed: open the Building Inspector for the building at `world_pos`,
@@ -29,6 +32,8 @@ const PANEL_REFRESH_S := 0.25
 const PICK_RADIUS_PER_M := 0.015
 const PICK_RADIUS_MIN_M := 3.0
 const PICK_RADIUS_MAX_M := 15.0
+# A click this near a service vehicle's middle line is on it.
+const SERVICE_BODY_M := 2.0
 # The route keeps these widths at any zoom: a dark outline under the colored line, so it reads
 # from far away and over bright ground.
 const ROUTE_WIDTH_PX := 6.0
@@ -39,6 +44,9 @@ const BUILDING_FOCUS_RADIUS_M := 40.0
 var simulation_node: Node
 ## Render ID of the inspected agent, or `-1`.
 var render_id := -1
+## Id of the inspected service vehicle, or `-1`.
+var service_id := -1
+var _service_render_id := -1
 ## From the last route build: `lanes`, `remaining_m` and `end`.
 var last_route := {}
 ## Vertices in the drawn route ribbon: six per line segment.
@@ -73,10 +81,23 @@ func _ready() -> void:
 func try_inspect_at(world_pos: Vector3) -> bool:
 	if simulation_node == null:
 		return false
+	var service: Dictionary = simulation_node.pick_service_vehicle(world_pos, _pick_radius())
+	if not service.is_empty() and float(service["off_m"]) <= maxf(SERVICE_BODY_M, _pick_radius() * 0.5):
+		end_inspection()
+		service_id = service["id"]
+		_service_render_id = -1
+		_panel_elapsed_s = PANEL_REFRESH_S
+		set_process(true)
+		_set_following(true)
+		_refresh_service(0.0)
+		return true
 	var picked: int = simulation_node.pick_debug_agent(world_pos, _pick_radius())
 	if picked < 0:
 		end_inspection()
 		return false
+	if service_id >= 0:
+		end_inspection()
+		picked = simulation_node.pick_debug_agent(world_pos, _pick_radius())
 	render_id = picked
 	last_route = {}
 	_route_key = ""
@@ -93,13 +114,14 @@ func try_inspect_at(world_pos: Vector3) -> bool:
 ## Ends the inspection; `reason` is logged on `events` when given. Returns `true` if an agent
 ## was inspected. The camera stays where it is.
 func end_inspection(reason := "") -> bool:
-	if render_id < 0:
+	if not is_active():
 		return false
 	if not reason.is_empty():
 		MetrumDebug.log("events", "agent inspection ended: agent %d %s" % [render_id, reason])
 	if simulation_node != null:
 		simulation_node.clear_agent_inspection()
 	render_id = -1
+	service_id = -1
 	last_route = {}
 	vertex_count = 0
 	_mesh.clear_surfaces()
@@ -110,9 +132,9 @@ func end_inspection(reason := "") -> bool:
 		camera.stop_follow()
 	return true
 
-## Returns `true` while an agent is inspected.
+## Returns `true` while an agent or a service vehicle is inspected.
 func is_active() -> bool:
-	return render_id >= 0
+	return render_id >= 0 or service_id >= 0
 
 ## The panel, for tests.
 func panel() -> AgentInspectorPanel:
@@ -120,7 +142,23 @@ func panel() -> AgentInspectorPanel:
 
 func _process(delta: float) -> void:
 	_panel.visible = _panel.is_filled() and not UIStyle.is_game_covered(get_tree())
-	_refresh(delta)
+	if service_id >= 0:
+		_refresh_service(delta)
+	else:
+		_refresh(delta)
+
+func _refresh_service(delta: float) -> void:
+	var details: Dictionary = simulation_node.get_service_inspection(service_id, _service_render_id)
+	if not details.get("active", true):
+		end_inspection("is no longer in the city")
+		return
+	_service_render_id = details.get("render_id", _service_render_id)
+	if details.has("drawn_position") or details.has("position"):
+		_follow(details.get("drawn_position", details.get("position")))
+	_panel_elapsed_s += delta
+	if details.has("active") and _panel_elapsed_s >= PANEL_REFRESH_S:
+		_panel_elapsed_s = 0.0
+		_panel.show_service(details)
 
 func _refresh(delta: float) -> void:
 	var details: Dictionary = simulation_node.get_agent_inspection(render_id)

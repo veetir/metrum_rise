@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## The inspected person's or lorry's card, filled by `agent_inspector.gd`: the sibling of the
+## The inspected person's, lorry's or service vehicle's card, filled by `agent_inspector.gd`: the sibling of the
 ## building inspector's, on the same sheet (`building_card.gd`), light by day and dark by night.
 ##
 ## Top to bottom: who it is and how they travel or where they are; where they are going, how far
@@ -50,6 +50,16 @@ const TROUBLES := {
 	"no_way_from_dock": "No road from the loading bay",
 	"lost": "Lost their way",
 }
+
+## What a garbage truck and a street sweeper are doing, by the word Rust gives.
+const SERVICE_DOING := {
+	"round": "Looking for full bins",
+	"to_bins": "Collecting garbage",
+	"at_bins": "Emptying bins",
+	"home": "Taking its load away",
+	"at_base": "At the waste station",
+}
+const SWEEPER_DOING := {"round": "Sweeping the streets", "at_base": "At the depot"}
 
 var _parts := {}
 var _look := {}
@@ -134,6 +144,41 @@ func show_agent(details: Dictionary, route: Dictionary) -> void:
 		_distance.text = DriveTaxi.distance_text(left_m) if left_m > 0.0 else ""
 		_way.show_way("trip_lorry" if freight else String(MARKS.get(mode, "trip_foot")), _progress,
 			_place_mark(to), _look["text"], Card.look_for(_zone(to), _is_night)["ink"])
+	_is_filled = true
+	_fit()
+
+
+## Fills the card from `get_service_inspection`: what the vehicle does, where it goes and, for a
+## garbage truck, how full it is.
+func show_service(details: Dictionary) -> void:
+	_build()
+	var collects := int(details["duty"]) == 1
+	var doing := String(details["doing"])
+	var place: Dictionary = details["place"]
+	(_parts["title"] as Label).text = "Garbage truck" if collects else "Street sweeper"
+	(_parts["subtitle"] as Label).text = String((SERVICE_DOING if collects else SWEEPER_DOING).get(doing, ""))
+	var goes := doing in ["to_bins", "home"] and not place.is_empty()
+	var at := doing == "at_bins" and not place.is_empty()
+	var load_text := "%d%%" % roundi(float(details["load"]) * 100.0) if collects else ""
+	var rows := ["service", goes, at, load_text]
+	if rows != _rows:
+		_rows = rows
+		_fill(goes, "", false, false)
+		var card := Card.new(_parts["content"], _look)
+		if at:
+			var line := _line(card.band(3, 3))
+			line.add_child(_label("Stopped at", 14, Card.FontRegular, _look["ink"]))
+			_add_link(card, line, "Stopped at", 15, Card.FontSemiBold).alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		if collects:
+			card.row("Load", load_text, Card.meter(float(details["load"])))
+	_set_link("Going to", place)
+	_set_link("Stopped at", place)
+	if goes:
+		var left_m := float(details["left_m"])
+		_follow_trip({"render_id": details["render_id"]}, place, left_m)
+		_distance.text = DriveTaxi.distance_text(left_m) if left_m > 0.0 else ""
+		_way.show_way("trip_lorry", _progress, _place_mark(place), _look["text"],
+			Card.look_for(_zone(place), _is_night)["ink"])
 	_is_filled = true
 	_fit()
 

@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use godot::prelude::Vector2;
 
-use super::super::service_fleet::Duty;
+use super::super::service_fleet::{Doing, Duty};
 use super::super::street_scene::{add_street, blank_world_of, place_explicit, plane};
 use super::SimCore;
 
@@ -62,6 +62,17 @@ fn each_base_has_two_vehicles_out_and_they_keep_apart() {
             }
         }
     }
+    // A click on one finds it, and its card says something of each.
+    let seen: Vec<_> = core.seen_services().map(|v| (v.id, v.at, v.on_lane)).collect();
+    for (id, at, on_lane) in seen {
+        let near = core.service_near(Vector2::new(at.x, at.z), 3.0).unwrap();
+        assert!(near.0 == id && near.1 < 0.01);
+        let card = core.service_closer(id).unwrap();
+        assert!((0.0..=1.0).contains(&card.load));
+        assert_eq!(card.doing == Doing::AtBase, !on_lane, "{id} {:?}", card.doing);
+    }
+    assert!(core.service_near(Vector2::new(0.0, 480.0), 3.0).is_none());
+    assert!(core.service_closer(9_999).is_none());
     let duties: Vec<Duty> = core.seen_services().map(|v| v.duty).collect();
     assert_eq!(duties.iter().filter(|&&d| d == Duty::Sweep).count(), 2);
     assert_eq!(duties.iter().filter(|&&d| d == Duty::Collect).count(), 2);

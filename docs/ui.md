@@ -259,7 +259,7 @@ and right click or Backspace goes back to the outer ring.
 
 - **Looks** are the seven summer looks (`RENDER-93`), each an hour, a weather and a preview day.
 - **Time** is Follow clock, then the `DayCycleConfig.PRESET_HOURS` in clock order from midnight.
-- **Weather** is Automatic, then every scenario but the hidden Rain.
+- **Weather** is Automatic, then every scenario.
 
 Each slice shows its name, the time for looks and hours, and a three-colour sky swatch; the hub
 is empty. A dim outline marks the current choice in each ring, and the outline on Live shows
@@ -658,6 +658,7 @@ side instead.
 | Building clicked with no active tool | Building Inspector window |
 | Building clicked while `SelectTool` is active | Building Inspector window |
 | Car, bike or pedestrian on a road clicked with no active tool | Agent Inspector card at the left edge, and the camera follows the agent |
+| Garbage truck or street sweeper of the city clicked with no active tool | The same card: what it does, its next stop and how far that is, and a garbage truck's load; the camera follows it |
 
 While the `junction_connectors` debug view is on, a click with no active tool within 12 m of a
 junction focuses that junction in the overlay instead of opening the inspector. A click elsewhere,

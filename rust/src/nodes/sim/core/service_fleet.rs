@@ -158,6 +158,8 @@ struct ServiceVehicle {
     route: Vec<usize>,
     // The lane it seeks bins in.
     goal: Option<usize>,
+    // The building it last set out for.
+    sought: Option<i64>,
     gate: Option<(usize, f32)>,
 }
 
@@ -177,6 +179,35 @@ pub(crate) struct ServiceFleet {
     next_id: u32,
     /// The player collects the garbage: the trucks drive by.
     pub(crate) player_collects: bool,
+}
+
+/// What a service vehicle is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Doing {
+    /// Drives round the streets.
+    Round,
+    /// On its way to bins.
+    ToBins,
+    /// Stands at bins.
+    AtBins,
+    /// On its way to its base.
+    Home,
+    /// In its base's yard.
+    AtBase,
+}
+
+/// One service vehicle for its card.
+pub(crate) struct Closer {
+    pub(crate) render_id: i64,
+    pub(crate) duty: Duty,
+    pub(crate) at: Vector3,
+    pub(crate) doing: Doing,
+    /// The building that goes with it.
+    pub(crate) place: Option<usize>,
+    /// How far it still drives there, metres.
+    pub(crate) left_m: f32,
+    /// How full it is, 0 to 1.
+    pub(crate) load: f32,
 }
 
 /// A service vehicle as the game's scripts see it.
@@ -401,6 +432,7 @@ impl SimCore {
                         load: 0,
                         route: Vec::new(),
                         goal: None,
+                        sought: None,
                         gate: None,
                     });
                 }
@@ -841,7 +873,7 @@ impl SimCore {
         if let Some(goal) = kerb.filter(|&goal| goal != id) {
             let route = self.route_to(id, goal).unwrap_or_default();
             let v = &mut fleet.vehicles[k];
-            (v.route, v.goal) = (route, Some(goal));
+            (v.route, v.goal, v.sought) = (route, Some(goal), Some(key));
         }
     }
 
@@ -959,6 +991,55 @@ impl SimCore {
             speed: v.speed,
             works: v.stand_s > 0.0 && !v.bins.is_empty(),
             on_lane: v.on_street(),
+        })
+    }
+
+    /// The service vehicle on a street or in its yard nearest `at` within `radius_m`: its id and
+    /// how far off it is. O(vehicles).
+    pub(crate) fn service_near(&self, at: Vector2, radius_m: f32) -> Option<(u32, f32)> {
+        (self.services.vehicles.iter())
+            .map(|v| {
+                let half = TRADES[v.duty as usize].half_length;
+                let off = flat(v.at) - at;
+                let along = off.dot(v.dir);
+                // From its body, not its middle: it is long.
+                (v.id, (off - v.dir * along.clamp(-half, half)).length())
+            })
+            .filter(|&(_, off)| off <= radius_m)
+            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+    }
+
+    /// Vehicle `id` for its card, or `None` once it is gone. O(vehicles + its route).
+    pub(crate) fn service_closer(&self, id: u32) -> Option<Closer> {
+        let v = self.services.vehicles.iter().find(|v| v.id == id)?;
+        let (doing, key) = match v.place {
+            Place::Yard { .. } if !v.turns => (Doing::AtBase, Some(v.base)),
+            _ if !v.bins.is_empty() && v.stand_s > 0.0 => (Doing::AtBins, Some(v.bins[0].0)),
+            _ if !v.bins.is_empty() => (Doing::ToBins, Some(v.bins[0].0)),
+            _ if v.load >= FULL_LOAD => (Doing::Home, Some(v.base)),
+            Place::Lane { lane, .. } if !v.route.is_empty() || v.goal == Some(lane) => {
+                (Doing::ToBins, v.sought)
+            }
+            _ => (Doing::Round, None),
+        };
+        let place = key.and_then(|key| self.building_of(key));
+        let lanes = &self.transit_network.lane_system.lanes;
+        let left_m = match v.place {
+            Place::Lane { lane, d } if place.is_some() && doing != Doing::AtBins => {
+                let end = v.stop.or(v.gate.filter(|gate| gate.0 == lane).map(|gate| gate.1));
+                let streets = v.route.iter().map(|&edge| self.region_graph.edge(edge).physical_length);
+                end.map_or_else(|| lanes[lane].length - d + streets.sum::<f32>(), |end| end - d)
+            }
+            _ => 0.0,
+        };
+        Some(Closer {
+            render_id: RENDER_IDS + i64::from(v.id),
+            duty: v.duty,
+            at: v.at,
+            doing: if place.is_some() { doing } else { Doing::Round },
+            place,
+            left_m: left_m.max(0.0),
+            load: (v.load as f32 / FULL_LOAD as f32).min(1.0),
         })
     }
 
