@@ -3,6 +3,8 @@
 //! External road users. Sources replace their own snapshot. Project once per
 //! tick through the road R-tree, then read the same sorted spans on all workers.
 
+mod siren;
+
 use super::{connector_turn_speed, lane_entry_slot_clear, occupied, occupancy::ring_entry_clear};
 use crate::config::{IDM_S_MIN, LANE_WIDTH};
 use crate::simulation::buildings::allocator::BuildingAllocator;
@@ -97,6 +99,7 @@ pub(crate) struct RoadBodies {
     passes: Vec<Pass>,
     guards: Vec<(usize, f32, f32)>,
     dirty: bool,
+    sirens: siren::Sirens,
 }
 
 impl RoadBodies {
@@ -202,6 +205,9 @@ impl RoadBodies {
         turn.conflicts.iter().any(|z| {
             let approach = ls.movement(z.other).unwrap().from;
             let lane = &ls.lanes[approach];
+            if !self.dirty && self.sirens.approaching(approach) {
+                return true;
+            }
             let impending = |s: &Span| {
                 s.along > 0. && s.blocks(0.) && s.body.speed > 0.
                     && (z.priority.is_lt() || s.body.siren)
@@ -285,7 +291,8 @@ impl RoadBodies {
     }
 
     pub(crate) fn changing_clear(&self, from: usize, to: usize, d: f32, half: f32, length: f32) -> bool {
-        !self.passes.iter().any(|p| p.home == from || p.home == to || p.borrowed == to)
+        !self.sirens.corridor(from) && !self.sirens.corridor(to)
+            && !self.passes.iter().any(|p| p.home == from || p.home == to || p.borrowed == to)
             && !self.on(to).iter().chain(self.on(from)).any(|s| {
                 s.blocks(0.) && s.d + s.half >= d - half && s.d - s.half <= d + length + half
             })
@@ -339,6 +346,7 @@ impl RoadBodies {
             let id = span.lane;
             let lane = &ls.lanes[id];
             if lane.edge_id == usize::MAX || !span.blocks(0.) || span.body.siren
+                || self.sirens.corridor(id)
                 || span.along * span.body.speed < 0.
                 || self.passes.iter().any(|p| p.home == id || p.borrowed == id)
             {
@@ -427,12 +435,15 @@ impl AgentSystem {
     pub(crate) fn prepare_road_bodies(&mut self, network: &TransitNetwork, graph: &RegionGraph, dt: f32) {
         let mut traffic = std::mem::take(&mut self.road_bodies);
         traffic.project(network, graph);
+        traffic.sirens.update(self, &network.lane_system, &traffic.spans, dt);
         traffic.update_passes(self, network, graph, dt);
         self.road_bodies = traffic;
     }
 
     /// Signed offset in metres to the right of the simulated travel direction.
     pub(crate) fn road_offset(&self, i: usize) -> f32 {
-        self.road_bodies.passing(self.current_lane_id[i], self.render_id[i]).map_or(0., Pass::offset)
+        let (lane, render) = (self.current_lane_id[i], self.render_id[i]);
+        self.road_bodies.passing(lane, render)
+            .map_or_else(|| self.road_bodies.sirens.offset(render, lane), Pass::offset)
     }
 }

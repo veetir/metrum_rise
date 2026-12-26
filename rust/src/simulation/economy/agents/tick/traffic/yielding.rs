@@ -225,6 +225,7 @@ impl AgentSystem {
                 }
                 let exit = ls.lanes[turn].next_lanes[0];
                 b.blocker = if !lane_entry_slot_clear(b.turn, b.half, buckets)
+                    || self.road_bodies.siren_behind(b.from)
                     || self.road_bodies.holds_turn(turn, ls)
                 {
                     b.turn

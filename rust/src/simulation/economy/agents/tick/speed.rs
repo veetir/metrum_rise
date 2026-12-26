@@ -91,6 +91,9 @@ impl AgentSystem {
                 };
                 let gap = gap.min(body_gap.max(crate::config::IDM_S_MIN));
                 let mut target_speed = idm_new_speed(cur_spd, v_max, gap, delta);
+                if self.road_bodies.active() {
+                    target_speed = target_speed.min(self.road_bodies.siren_speed(self.agents.render_id[i], lid, v_max));
+                }
                 if body_gap < f32::MAX {
                     target_speed = target_speed.min(braking_speed_for_distance(0., body_gap));
                 }
@@ -248,6 +251,7 @@ impl AgentSystem {
             transit_network,
             buckets,
         );
+        let v_max = self.road_bodies.siren_speed(agents.render_id[i], lid, v_max);
         Some(SpeedOutlook {
             v_max,
             gap,

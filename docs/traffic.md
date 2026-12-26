@@ -44,6 +44,18 @@ the kerb. Traffic reads a sorted list of these spans. Work per body is an indexe
 edge query plus the points on candidate lanes and turns. Sorting S spans takes
 O(S log S). Lookup is O(log S + spans on that lane).
 
+**Sirens.** A siren reaches 80 m ahead along its current road edge. A binary search
+finds the start of the affected interval in each parallel or opposing lane. Cars ahead
+slow to at most 4 m/s and move right. Opposing cars take half the offset and keep up to
+three quarters of the speed limit. The travel lane reserves 1.1 m either side of a car
+or 1.35 m beside a longer freight vehicle, plus a 0.1 m margin. No new lane changes
+start in the corridor. The response moves at most 0.5 m/s sideways, including the
+return after a siren passes or disappears. The snapshot adds that offset along the
+right normal. Approaches hold for an emergency vehicle behind or on a conflicting
+approach within reach. For K affected bucket entries and R retained responses,
+updates cost O((K + R) log(K + R)) plus the lane projections. Multiple sirens pick
+the stronger response. These temporary offsets are keyed by runtime render id.
+
 ### Shared lane occupancy contract (TRAFFIC-02)
 
 All live lane acquisitions use `agents/lane_state.rs`: building egress and ingress rollback,
@@ -5700,7 +5712,10 @@ The measured ignored tests are
   so approach checks consider possible turns.
 - normal road bends do not yet use curvature speed limits
 - full IDM approach-speed interaction is not implemented because lead-vehicle speed is not tracked
-- overtaking has no driver personality, urgency, emergency behavior, or multi-car prediction
+- sirens have no route beyond the current edge. Offsets use nominal vehicle envelopes
+  and lane widths. Arbitrary asset overhangs, sharp curves and an external controller
+  driving into a car cannot be guaranteed clear. The offset alone does not make
+  space for a full emergency vehicle within one lane.
 - traffic lights and explicit priority, yield and stop signs remain open. Ring nodes keep
   their [entry rule](#give-way-on-entry-to-a-roundabout-road-62). The ordinary junction
   rule uses lane count and does not predict a walker stepping onto a crossing later.

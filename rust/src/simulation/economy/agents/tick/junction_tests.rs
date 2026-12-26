@@ -267,3 +267,63 @@ fn traffic_body_pass_waits_for_opposing_corridor() {
     }
     assert!(hub.cars.lane_distance[car] > 44.);
 }
+
+#[test]
+fn traffic_siren_eases_both_directions_aside_and_back() {
+    let mut hub = Hub::new(4, false);
+    hub.graph.edge_mut(0).speed_limit = 12.;
+    let car = hub.add(0, 2, 65.);
+    let lane = hub.cars.current_lane_id[car];
+    let ls = &hub.network.lane_system;
+    let other = ls.edge_lanes[&0].iter().copied()
+        .find(|&id| id != lane && ls.lanes[id].lane_type == LaneType::Vehicle).unwrap();
+    let oncoming = hub.cars.spawn_debug_car(vec![0, 1], ls, other, Vector2::ZERO);
+    hub.cars.lane_distance[oncoming] = 15.;
+    hub.cars.speed[oncoming] = 7.;
+    let mut siren = hub.body(lane, 25., 14.);
+    siren.siren = true;
+    hub.cars.set_road_bodies(BodySource::Service, &[siren]);
+    let mut previous = 0.;
+    for _ in 0..18 {
+        hub.step();
+        let now = hub.cars.road_offset(car);
+        assert!(now >= previous && now - previous <= 0.051);
+        previous = now;
+    }
+    let facing = hub.cars.road_offset(oncoming);
+    assert!(previous > facing && facing > 0.);
+    assert!(previous + 1.1 < crate::config::LANE_WIDTH * 0.5);
+    assert!(hub.cars.speed[car] <= 4.01);
+    siren.pos = hub.body(lane, 95., 14.).pos;
+    hub.cars.set_road_bodies(BodySource::Service, &[siren]);
+    for _ in 0..16 {
+        hub.step();
+        let now = hub.cars.road_offset(car);
+        assert!(now <= previous && previous - now <= 0.051);
+        previous = now;
+    }
+    assert_eq!(previous, 0.);
+    assert_eq!(hub.cars.road_offset(oncoming), 0.);
+}
+
+#[test]
+fn junction_siren_holds_crossing_and_car_in_front() {
+    let mut hub = Hub::new(4, false);
+    let car = hub.add(0, 2, 9.);
+    let other = hub.add(1, 3, 10.);
+    let lane = hub.cars.current_lane_id[car];
+    let mut siren = hub.body(lane, hub.network.lane_system.lanes[lane].length - 35., 16.);
+    siren.siren = true;
+    hub.cars.set_road_bodies(BodySource::Player, &[siren]);
+    for _ in 0..50 {
+        hub.step();
+        assert_eq!(hub.cars.current_edge[car], 0);
+        assert_eq!(hub.cars.current_edge[other], 1);
+    }
+    hub.cars.set_road_bodies(BodySource::Player, &[]);
+    for _ in 0..120 {
+        hub.step();
+    }
+    assert_eq!(hub.cars.current_edge[car], 2);
+    assert_eq!(hub.cars.current_edge[other], 3);
+}
