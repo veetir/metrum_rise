@@ -37,6 +37,7 @@ impl SimulationNode {
     /// Up to `max_count` people within `radius_m` of `near` with at least `min_trip_m` to go as the
     /// crow flies: first those walking somewhere, then those at home or work who could go to the
     /// other, placed on the pavement before their door; each nearest first: `id` (the render ID),
+    /// `walks` (whether they are out),
     /// `way` (from the kerb at their destination to its door, the way its walkers take), `place` (its
     /// asset's name), `home` (`own`, `other` or empty: a home, and theirs), `stop` (the lane beside them), `kerb` (the carriageway's edge there), and to draw them `type` (the walker bucket)
     /// and `row` (its 16 floats).
@@ -122,6 +123,7 @@ impl SimulationNode {
                 };
                 Some(vdict! {
                     "id": agents.render_id[i] as i64,
+                    "walks": !inside,
                     "way": way_in(&core, to)?,
                     "place": place_of(&core, building),
                     "home": home,

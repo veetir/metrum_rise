@@ -43,9 +43,12 @@ const LOOK_S := 0.5
 const LOOK_M := 150.0
 const TRIP_M := 180.0
 const LOOK_AT_MOST := 40
-# One person waves on a stretch this long, so it is always plain who gets in.
-const APART_M := 80.0
-const AT_MOST := 3
+# One person waves at a time. After a ride, or once they are out of sight, the next does so no sooner than
+# this long and this far on, and up to so much more by chance; the first after a short while.
+const REST_S := 180.0
+const REST_M := 1500.0
+const REST_VARIES := 0.4
+const FIRST_S := 60.0
 # Nobody begins to wave this near, where they would be seen to change.
 const NOT_BESIDE_M := 14.0
 const FORGET_M := 200.0
@@ -252,6 +255,10 @@ var _leaving: Array[Person] = []
 var _hidden: Array[int] = []
 var _told := true
 var _look_wait := 0.0
+# How long and how far until somebody may wave, and whether somebody did since that was set.
+var _rest_s := FIRST_S
+var _rest_m := 0.0
+var _met := false
 var _ask_wait := 0.0
 var _speed := 0.0
 var _stopped_s := 0.0
@@ -588,6 +595,8 @@ func advance(delta: float, car: Vector3, speed: float) -> void:
 		return
 	if car.distance_to(_car) > 0.05 and speed > 1.0:
 		_heading = _car.direction_to(car)
+	_rest_s -= delta
+	_rest_m -= _car.distance_to(car)
 	_car = car
 	_speed = absf(speed)
 	if _work == Work.GARBAGE:
@@ -684,7 +693,15 @@ func _look(delta: float) -> void:
 			_waving.erase(person)
 			_hidden.erase(person.id)
 			_told = false
-	if _waving.size() >= AT_MOST:
+	if not _waving.is_empty():
+		_met = true
+		return
+	if _met:
+		_met = false
+		var more := 1.0 + randf() * REST_VARIES
+		_rest_s = REST_S * more
+		_rest_m = REST_M * more
+	if _rest_s > 0.0 or _rest_m > 0.0:
 		return
 	var found: Variant = simulation_node.get_taxi_fares(_car, LOOK_M, TRIP_M, LOOK_AT_MOST)
 	if found is bool:
@@ -692,13 +709,14 @@ func _look(delta: float) -> void:
 	for fare: Dictionary in found:
 		var row: PackedFloat32Array = fare["row"]
 		var at := Vector3(row[3], row[7], row[11])
-		var far := at.distance_to(_car)
-		if far < NOT_BESIDE_M or _waving.size() >= AT_MOST or int(fare["id"]) in _hidden \
-				or _waving.any(func(other: Person) -> bool: return other.at.distance_to(at) < APART_M):
+		# Nobody comes out of a building to wave: those call by phone.
+		if not fare["walks"] or at.distance_to(_car) < NOT_BESIDE_M or int(fare["id"]) in _hidden:
 			continue
 		_waving.append(_make_person(fare, row, at))
 		_hidden.append(int(fare["id"]))
 		_told = false
+		_met = true
+		return
 
 
 func _make_person(fare: Dictionary, row: PackedFloat32Array, at: Vector3) -> Person:
@@ -827,11 +845,6 @@ func _tell() -> void:
 func _accept(person: Person) -> void:
 	rider = person
 	_waving.erase(person)
-	# The others give up: one passenger at a time.
-	for other in _waving:
-		_forget(other)
-		_hidden.erase(other.id)
-	_waving.clear()
 	_told = false
 	person.marker.visible = false
 	person.bay.visible = false

@@ -24,10 +24,10 @@ class City extends Node:
 	var hospital := {}
 	func fare(id: int, x: float) -> Dictionary:
 		var row := PackedFloat32Array([1, 0, 0, x, 0, 1, 0, 0, 0, 0, 1, 5, 0.2, 0.4, 0, 0])
-		return {"id": id, "way": PackedVector3Array([Vector3(400, 0, 6), Vector3(404, 0, 6), Vector3(404, 0, 20)]), "stop": Vector3(x, 0, 2), "type": 0, "row": row,
+		return {"id": id, "walks": id != 4, "way": PackedVector3Array([Vector3(400, 0, 6), Vector3(404, 0, 6), Vector3(404, 0, 20)]), "stop": Vector3(x, 0, 2), "type": 0, "row": row,
 			"place": "Small Barber 1", "home": ""}
 	func get_taxi_fares(_near: Vector3, _radius: float, _trip: float, _most: int) -> Variant:
-		return false if busy else [fare(1, 40.0), fare(2, 45.0), fare(3, 130.0)]
+		return false if busy else [fare(4, 35.0), fare(1, 40.0), fare(3, 130.0)]
 	func get_taxi_route(from: Vector3, _to: Vector3) -> Variant:
 		routes += 1
 		return {"length_m": 400.0 - from.x, "points": PackedVector3Array([from, Vector3(400, 0, 2)])}
@@ -368,7 +368,7 @@ func _test_bins(city: City) -> void:
 	root.add_child(bins)
 	bins.set_process(false)
 	# One across the edge of two squares, turned a quarter.
-	var rows := PackedFloat32Array([4.1, 0.0, 9.0, PI * 0.5, 2.0])
+	var rows := PackedFloat32Array([4.1, 0.0, 9.0, PI * 0.5, 2.0, 0.0])
 	bins._set_solid(rows, true)
 	var obstacles := DriveObstacles.new()
 	obstacles.begin(city, self, Vector2.ZERO)
@@ -594,19 +594,19 @@ func _run() -> void:
 	root.add_child(layer)
 	taxi.begin(layer)
 	city.busy = true
-	taxi.advance(0.1, Vector3.ZERO, 10.0)
+	taxi.advance(DriveTaxi.FIRST_S, Vector3.ZERO, 10.0)
 	expect(taxi._waving.is_empty(), "a busy simulation is asked again later")
 	city.busy = false
 	taxi.advance(1.0, Vector3.ZERO, 10.0)
 	taxi._process(0.1)
-	expect(taxi._waving.size() == 2, "of two people side by side one waves")
-	expect(city.riders == PackedInt64Array([1, 3]), "those who wave are drawn here")
+	expect(taxi._waving.size() == 1, "one person waves at a time")
+	expect(city.riders == PackedInt64Array([1]), "someone out walking, who is drawn here")
 
 	taxi.advance(1.0, Vector3(40, 0, 2), 12.0)
 	expect(taxi.state == DriveTaxi.State.LOOKING, "driving past takes nobody in")
 	taxi.advance(1.0, Vector3(40, 0, 2), 0.0)
 	expect(taxi.state == DriveTaxi.State.BOARDING and taxi.rider.id == 1, "stopping in the lit lane does")
-	expect(taxi._waving.is_empty(), "the others stop waving")
+	expect(taxi._waving.is_empty(), "and nobody waves meanwhile")
 	for i in 40:
 		taxi.advance(0.1, Vector3(40, 0, 2), 0.0)
 	expect(taxi.state == DriveTaxi.State.RIDING, "the passenger is in")
@@ -679,9 +679,14 @@ func _run() -> void:
 	_test_by_air(city)
 	_test_yard(taxi)
 	taxi.serve(DriveTaxi.Work.TAXI)
-	for i in 120:
-		taxi.advance(0.05, Vector3.ZERO, 0.0)
-	expect(not taxi._waving.is_empty() and taxi.visible, "a car gets its fares again")
+	taxi._hidden.clear()
+	taxi._met = true
+	taxi.advance(3.0, Vector3.ZERO, 0.0)
+	taxi.advance(DriveTaxi.REST_S * 1.5, Vector3.ZERO, 0.0)
+	expect(taxi._waving.is_empty(), "after someone waved the next is some way off")
+	taxi.advance(0.0, Vector3(DriveTaxi.REST_M * 1.5, 0, 0), 10.0)
+	taxi.advance(1.0, Vector3.ZERO, 10.0)
+	expect(taxi._waving.size() == 1 and taxi.visible, "a car gets its fares again")
 	expect(not taxi.let_out(), "there is nobody to let out")
 	taxi.end()
 	taxi._process(0.1)

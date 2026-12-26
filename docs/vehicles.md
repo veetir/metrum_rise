@@ -1944,8 +1944,7 @@ rear to the back wall, at any load, and pays 1 for each small bin's worth.
 ### Jobs
 
 `godot/scripts/tools/drive_taxi.gd`, while the player drives. Someone walking to a place at least
-180 m away stops at the kerb and waves, and the kerb beside them lights up; where nobody walks,
-someone at home or at work comes out to be driven to the other. Stopping there takes them in.
+180 m away stops at the kerb and waves, and the kerb beside them lights up. Stopping there takes them in.
 Arrows on the road lead to a lit kerb at their destination, and stopping there pays. The card at the top
 shows who it is and where they are going, from the moment the car is near them.
 
@@ -1974,8 +1973,9 @@ shows who it is and where they are going, from the moment the car is near them.
 - **Names.** The simulation has none; each person keeps one by their render ID. The destination is
   its asset's name without size, side and number, "Home", or "A friend's home".
 
-- **One at a time.** Those who wave are at least 80 m apart, and the others stop waving once someone
-  gets in.
+- **One at a time.** One person waves, and after a ride or once they are out of sight the next does no
+  sooner than 3 to 4 minutes and 1.5 to 2 km later (`REST_S`, `REST_M`). Only people out walking wave, so
+  a small town may take longer; those at home or at work call by phone.
 - **Outside the simulation.** The passenger is a real walker, left out of the snapshot
   (`set_taxi_riders` in `taxi_api.rs`) and drawn by the taxi, who meanwhile walks the whole way in
   the simulation. Whoever is driven quickly is there before their own walk ends, and stays undrawn
