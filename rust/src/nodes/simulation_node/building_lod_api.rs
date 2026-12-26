@@ -25,6 +25,14 @@ impl SimulationNode {
         self.building_lods.sites.sites_near(glam::Vec3::new(near.x, near.y, near.z), radius_m)
     }
 
+    /// Five numbers for each construction site within `radius_m` of `near`: the middle of its street
+    /// side (x, z), the way to the street (x, z) and its progress. As of the last drawn frame, once its
+    /// plot is planned. `O(active sites)`.
+    #[func]
+    pub fn get_site_mouths(&self, near: Vector3, radius_m: f32) -> PackedFloat32Array {
+        self.building_lods.sites.site_mouths(glam::Vec3::new(near.x, near.y, near.z), radius_m)
+    }
+
     /// The models of the things on a construction site by number (`SITE_MODELS`).
     #[func]
     pub fn get_site_models() -> PackedStringArray {

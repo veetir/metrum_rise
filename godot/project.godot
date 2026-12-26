@@ -202,6 +202,22 @@ street_dirt={
 "type": "float",
 "value": 0.0
 }
+street_sand_a={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+street_sand_b={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+street_sand_c={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+street_sand_d={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
 weather_rain={
 "type": "vec4",
 "value": Vector4(0, 0, 0, 0)

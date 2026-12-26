@@ -16,6 +16,7 @@ const STIR_CALMS_S := 0.7
 const STIR_M := Vector2(1.5, 2.2)
 const StreetLitter := preload("res://scripts/tools/street_litter.gd")
 const SweeperFacts := preload("res://scripts/tools/sweeper_facts.gd")
+const StreetSand := preload("res://scripts/tools/street_sand.gd")
 const StreetSpray := preload("res://scripts/tools/street_spray.gd")
 
 const TILE_M := 32.0
@@ -45,6 +46,7 @@ const FADE_S := 1400.0
 
 var litter: StreetLitter
 var spray: StreetSpray
+var sand: StreetSand
 ## Whether the brushes are let down. They sweep once they touch the ground.
 var is_down := false
 ## How fast the brushes turn, 0 to 1.
@@ -73,6 +75,8 @@ var _was := Vector2.INF
 var _at := Vector3.INF
 var _simulation: Object
 var _city_s := 0.0
+# The clock when the streets were last shown.
+var _shown_at := 0.0
 # By vehicle: where the city's sweepers were.
 var _city_was: Dictionary[int, Vector2] = {}
 
@@ -82,6 +86,7 @@ func _init(simulation_node: Object) -> void:
 	_simulation = simulation_node
 	litter = StreetLitter.new(simulation_node)
 	add_child(litter)
+	sand = StreetSand.new(simulation_node)
 	spray = StreetSpray.new()
 	add_child(spray)
 	dirt = dirt
@@ -105,10 +110,11 @@ func rest() -> void:
 func dirt_at(at: Vector2) -> float:
 	var cell := Vector2i((at / TEXEL_M).floor())
 	var ground: Image = _tiles.get(Vector2i(cell.x >> 7, cell.y >> 7))
+	var lies := minf(dirt + sand.at_point(at), 1.0)
 	if ground == null:
-		return dirt
+		return lies
 	var swept := ground.get_pixel(cell.x & 127, cell.y & 127)
-	return 0.0 if swept.r > 0.0 and _clock - swept.g < FADE_S else dirt
+	return 0.0 if swept.r > 0.0 and _clock - swept.g < FADE_S else lies
 
 
 ## Whether the brushes are on the ground.
@@ -143,6 +149,8 @@ func _stir_leaves(delta: float, at: Vector3, near: bool) -> void:
 func _show_round(at: Vector3, near := true) -> void:
 	_centre_on(at)
 	_sweep_city(at)
+	sand.follow(_clock - _shown_at, at)
+	_shown_at = _clock
 	if near:
 		litter.follow(at)
 	RenderingServer.global_shader_parameter_set("street_sweep", Vector4(at.x, _clock, at.z, REACH_M))
@@ -214,7 +222,7 @@ func advance(delta: float, at: Transform3D) -> void:
 		# Both brushes on dirty ground sweep this much anew.
 		var fresh := (swept_m2 - had) / maxf(gone * 4.0 * BRUSH_M * 0.8, 0.02)
 		spray.follow(delta, at, (at.origin - _at) / delta if _at.is_finite() else Vector3.ZERO,
-			minf(fresh, 1.0) * minf(dirt * 2.2, 1.0), sweeping)
+			minf(fresh, 1.0) * minf((dirt + sand.at_point(here)) * 2.2, 1.0), sweeping)
 	_at = at.origin
 	var to := at * (SweeperFacts.MOUTH + Vector3.UP * 0.11)
 	RenderingServer.global_shader_parameter_set("street_sweeper_mouth", Vector4(to.x, to.y, to.z, 1.0))
@@ -232,6 +240,7 @@ func clear() -> void:
 	_city_was.clear()
 	litter.clear()
 	_calm_leaves()
+	sand.clear()
 	RenderingServer.global_shader_parameter_set("street_sweep", Vector4.ZERO)
 
 
@@ -244,6 +253,7 @@ func _calm_leaves() -> void:
 
 func _exit_tree() -> void:
 	_calm_leaves()
+	sand.clear()
 	RenderingServer.global_shader_parameter_set("street_dirt", 0.0)
 	RenderingServer.global_shader_parameter_set("street_sweep", Vector4.ZERO)
 
