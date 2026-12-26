@@ -206,6 +206,7 @@ impl SimulationNode {
             return VarDictionary::new();
         };
 
+        let garbage = core.garbage_card(best_idx);
         let b = &core.allocator.buildings[best_idx];
         let catalog = core.demand.runtime_catalog();
 
@@ -418,6 +419,12 @@ impl SimulationNode {
                     }
                 }
             }
+        }
+        // Without bins there is nothing to say; days only while garbage lies beside one.
+        if let Some((bins, full, days)) = garbage {
+            dict.set("garbage_bins", bins as i64);
+            dict.set("garbage_full", full as i64);
+            dict.set("garbage_days", days.map_or(-1, i64::from));
         }
         dict.set("agent_count", total_agents);
         dict.set("child_count", child_agents);

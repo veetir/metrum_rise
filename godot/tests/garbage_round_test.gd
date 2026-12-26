@@ -27,9 +27,9 @@ class City extends Node:
 		var left: Array[Dictionary] = []
 		for place in places:
 			var rows := PackedFloat32Array()
-			for i in range(0, place["bins"].size(), 6):
+			for i in range(0, place["bins"].size(), 8):
 				if not emptied.has([place["key"], int(place["bins"][i + 5])]):
-					rows.append_array(place["bins"].slice(i, i + 6))
+					rows.append_array(place["bins"].slice(i, i + 8))
 			if not rows.is_empty():
 				var copy := place.duplicate()
 				copy["bins"] = rows
@@ -68,6 +68,7 @@ func _run() -> void:
 	_test_leaves()
 	_test_called()
 	_test_station()
+	_test_sacks()
 	print("garbage_round_test: %s" % ("PASS" if failures == 0 else "FAIL"))
 	quit(mini(failures, 1))
 
@@ -118,10 +119,10 @@ func _serve(round_: GarbageRound, van := Transform3D.IDENTITY) -> float:
 
 
 func _test_bins() -> void:
-	var round_ := _round([_place(1, [6.0, 0.0, 4.0, -PI / 2, 0, 0, 6.0, 0.0, 4.8, -PI / 2, 1, 1]),
-		_place(2, [-7.0, 0.0, -3.0, PI / 2, 2, 0]), _place(3, [60.0, 0.0, 0.0, 0.0, 0, 0])])
+	var round_ := _round([_place(1, [6.0, 0.0, 4.0, -PI / 2, 0, 0, 2, 2, 6.0, 0.0, 4.8, -PI / 2, 1, 1, 0, 1]),
+		_place(2, [-7.0, 0.0, -3.0, PI / 2, 2, 0, 0, 4]), _place(3, [60.0, 0.0, 0.0, 0.0, 0, 0, 0, 1])])
 	var took := _serve(round_)
-	expect(round_.cargo == 6, "two small bins and a big one: %d" % round_.cargo)
+	expect(round_.cargo == 7, "two small bins, one with sacks beside it, and a big one: %d" % round_.cargo)
 	expect((round_.get_child(0) as City).emptied.size() == 3, "the simulation is told of each")
 	expect(took < 75.0, "it takes %.0f s" % took)
 	expect(round_._held.is_empty() and round_.bins._taken.is_empty(), "every bin stands in its place")
@@ -131,7 +132,7 @@ func _test_bins() -> void:
 
 
 func _test_hedge() -> void:
-	var round_ := _round([_place(9, [5.95, 0.0, 4.0, -PI / 2, 0, 0])])
+	var round_ := _round([_place(9, [5.95, 0.0, 4.0, -PI / 2, 0, 0, 0, 1])])
 	round_.obstacles = Hedge.new()
 	_serve(round_)
 	expect(round_.cargo == 1, "a bin with its front in the hedge is taken from the side")
@@ -144,9 +145,9 @@ func _test_shed() -> void:
 	var rows := []
 	for i in 3:
 		var at := frame * Vector3(1.27, 0.03, 1.45 - 1.55 * i)
-		rows.append_array([at.x, at.y, at.z, shed.w - PI / 2, 2, i])
+		rows.append_array([at.x, at.y, at.z, shed.w - PI / 2, 2, i, 0, 4])
 	var small := frame * Vector3(-1.28, 0.03, 0.0)
-	rows.append_array([small.x, small.y, small.z, shed.w + PI / 2, 1, 3])
+	rows.append_array([small.x, small.y, small.z, shed.w + PI / 2, 1, 3, 0, 1])
 	var round_ := _round([_place(4, rows, shed)])
 	var took := _serve(round_)
 	expect(round_.cargo == 13, "two trips count for the whole shed: %d" % round_.cargo)
@@ -156,7 +157,7 @@ func _test_shed() -> void:
 
 
 func _test_leaves() -> void:
-	var round_ := _round([_place(1, [6.0, 0.0, 9.0, -PI / 2, 0, 0])])
+	var round_ := _round([_place(1, [6.0, 0.0, 9.0, -PI / 2, 0, 0, 0, 1])])
 	var van := Transform3D.IDENTITY
 	var time := 0.0
 	while round_.step != GarbageRound.Step.TO_LIFT and time < 60.0:
@@ -175,7 +176,7 @@ func _test_leaves() -> void:
 
 # The driver steps on it: the bin in hand is emptied, the next one is left, and the truck may go.
 func _test_called() -> void:
-	var round_ := _round([_place(1, [6.0, 0.0, 4.0, -PI / 2, 2, 0]), _place(2, [-7.0, 0.0, -3.0, PI / 2, 2, 0])])
+	var round_ := _round([_place(1, [6.0, 0.0, 4.0, -PI / 2, 2, 0, 0, 4]), _place(2, [-7.0, 0.0, -3.0, PI / 2, 2, 0, 0, 4])])
 	var lines: Array[String] = []
 	round_.told.connect(func(line: String) -> void: lines.append(line))
 	for i in 1200:
@@ -183,7 +184,7 @@ func _test_called() -> void:
 		round_.seat.draw(Transform3D.IDENTITY)
 		if round_.step == GarbageRound.Step.TO_LIFT:
 			round_.call_back()
-	expect(round_.cargo == GarbageRound.BIG and lines.size() == 1, "one bin, and it says why once: %d, %s" % [round_.cargo, lines])
+	expect(round_.cargo == 4 and lines.size() == 1, "one bin, and it says why once: %d, %s" % [round_.cargo, lines])
 	expect(round_.step == GarbageRound.Step.IN_CAB and not round_.holds_still(), "the truck may go")
 	round_.queue_free()
 
@@ -208,3 +209,20 @@ func _test_station() -> void:
 	expect(paid[0] == 40 and round_.cargo == 0, "the whole load is paid once")
 	expect(highest > 1.4 and round_.tailgate == 0.0 and not round_.holds_still(), "the tailgate goes up and comes down")
 	round_.queue_free()
+
+
+# Sacks lie before an overfull bin and go with it; those of bins in a shed lie outside it, three at most.
+func _test_sacks() -> void:
+	var bins := GarbageBins.new(City.new())
+	bins._sacks = bins._many(BoxMesh.new())
+	for i in GarbageBins.Kind.size() * 2:
+		bins._drawn.append(bins._many(BoxMesh.new()))
+	bins._rows[Vector2i.ZERO] = PackedFloat32Array([5, 0, 5, 0, 0, 2, 6, 0, 5, 0, 1, 0,
+		30, 0, 30, 0, 3, 0, 31.2, 0, 31.4, 0, 2, 2, 31.2, 0, 29.9, 0, 2, 3])
+	bins._draw_round(Vector3.ZERO)
+	expect(bins._sacks.multimesh.instance_count == 5, "two at a bin, three at a shed: %d" % bins._sacks.multimesh.instance_count)
+	bins.clear_sacks(Vector3(5, 0, 5))
+	bins._draw_round(Vector3.ZERO)
+	expect(bins._sacks.multimesh.instance_count == 3, "an emptied bin has none")
+	bins.simulation_node.free()
+	bins.free()

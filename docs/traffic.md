@@ -77,10 +77,13 @@ nothing, and are not saved: a loaded city sends them out again.
   a street ends.
 - **Where to.** At a lane's end a vehicle takes the street its kind served or chose longest ago, so
   two never drive one after the other for long. Beyond 700 m
-  from its base it prefers streets that lead back.
+  from its base it prefers streets that lead back. A garbage truck with room instead sets out by the
+  quickest way for the bins that have been full for longest, anywhere in the city, and no truck sets out
+  for the same building twice in a day.
 - **Garbage.** The traffic leaves 2.5 m more behind a truck in a lane, where the helper tips the
   bins. A truck stops with its rear beside bins on its right that have been full for 8 hours
-  (`LEFT_FULL_MIN`), so the player finds full ones too, and empties them after 9 s a trip. While the
+  (`LEFT_FULL_MIN`), so the player finds full ones too, and empties them after 9 s a trip.
+  Behind a crossing it may stop up to 7 m past them. While the
   view is near, a helper carries them (`city_garbage.gd`) and the truck waits. It drives on past bins
   that another truck emptied first. With 40 aboard it takes the quickest way home, drives through the
   station's yard and tips. While the player drives a garbage truck, the city's leave the bins alone.
@@ -88,7 +91,7 @@ nothing, and are not saved: a loaded city sends them out again.
   after 1,400 to 2,800 s of play, and a city with a depot is less dirty overall (0.55 instead of 0.8),
   never clean.
 - **Cost.** A frame is O(vehicles), with O(connectors) at a lane's end, one route search for a full
-  truck, O(buildings near) every 6 m for a truck, and O(buildings) when a building came or went.
+  truck and one with O(buildings) at a street's start for one that sets out for bins, O(buildings near) every 6 m for a truck, and O(buildings) when a building came or went.
 
 ### Shared lane occupancy contract (TRAFFIC-02)
 

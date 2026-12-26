@@ -1921,11 +1921,25 @@ blocks of flats two or three big and one or two brown in a locked shed, shops an
 They stand on the building's own land near the street, clear of its paving, ways, doors, parked cars,
 plants, hedges, fences and walls and on level ground; where nothing fits there is none. The plan follows
 from the building alone and is not saved. It is made when first asked for, one building a frame on the
-simulation's thread, and again when what it was made from changes. About a third of the bins is full on a day, each at its own hour, and
-an emptied one stays empty for a day at least (`nodes/sim/core/garbage.rs`), which is forgotten with the city.
+simulation's thread, and again when what it was made from changes.
+
+- **Filling up** (`simulation/buildings/bin_fill.rs`). A small bin holds 240 l and a big one 660 l. Each
+  day a resident throws away 20 l of mixed and 5 l of food waste at home, the latter only where there is a
+  brown bin, and a worker 30 l at work; it is shared among the building's bins by their size. An empty
+  building makes none. A bin takes three times its size, and from a third over it 1 to 3 sacks lie beside
+  it, for a shed outside its door. Emptying it takes them along.
+- **When.** The sweep over households and buildings runs in slots over the day (`SimSystem::Garbage`),
+  wherever the view is, without planning where bins stand: O(households + buildings) a day.
+- **Saved** by building (`simulation/save/garbage.rs`): litres, when emptied and since when full. A save
+  without it loads with bins filled by chance, none over full. A demolished building's garbage goes too.
+- **How much stays.** In a saved town of 140 residents one waste station keeps 0 to 3 of 107 bins overfull
+  over 14 days, none for longer than two; without one 71 of 111 are, still growing.
+- **Shown** as sacks, as a yellow `Garbage` row in the building's card, and as
+  [signs](ui.md#signs-over-buildings). It has no effect on happiness, money or growth.
 
 `garbage_bins.gd` draws them round the camera in every mode: the full models to 32 m, simple ones to 240 m,
-nothing further away. It asks for one square of 64 m a frame at most.
+nothing further away, and sacks to 130 m. It asks for one square of 64 m a frame at most, and for
+those with sacks in reach again every few seconds.
 
 In the garbage truck, `garbage_round.gd` marks the full bins within 160 m, and the kerb beside them. Wherever
 the player stops with some within 20 m of the truck's rear, a helper gets out of the cab, brings them to the
@@ -1937,7 +1951,8 @@ counts with the second. They never walk through
 the truck, a wall, a hedge or a fence (`foot_way.gd`); bins without a way are passed over, with one line
 when that leaves none.
 
-A small bin fills the truck by 1, a big one by 4, and it is full at 40. Then the marks go and arrows lead
+A full small bin fills the truck by 1, a big one by 4, what lies beside them comes on top, and it is
+full at 40. Then the marks go and arrows lead
 to the nearest waste station and through its yard. The truck is emptied where it stands in the hall with its
 rear to the back wall, at any load, and pays 1 for each small bin's worth.
 

@@ -430,7 +430,7 @@ pub struct SimCore {
     /// Render IDs of the walkers drive mode's taxi draws itself (`taxi_api`), left out of the
     /// snapshot. Presentation only: never saved, and the simulation never reads it.
     pub(crate) taxi_riders: Vec<i64>,
-    /// Where the garbage bins stand and which were emptied. Never saved.
+    /// Where the garbage bins stand, which is never saved, and how full they are.
     pub(crate) garbage: super::garbage::GarbageBook,
     /// The street sweepers and garbage trucks out in the city. Never saved.
     pub(crate) services: super::service_fleet::ServiceFleet,

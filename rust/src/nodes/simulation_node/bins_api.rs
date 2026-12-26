@@ -14,9 +14,9 @@ use crate::simulation::buildings::bins::BinKind;
 #[godot_api(secondary)]
 impl SimulationNode {
     /// The bins of the buildings whose middle lies in the square of `side_m` from `corner`:
-    /// `bins`, five floats each: x, y, z, the turn (0 has the front along +Z) and the kind
-    /// ([`BinKind`]); and `whole`, whether all are planned: the simulation plans the others one
-    /// after the other, for a later call. `O(buildings of the chunks it touches)`.
+    /// `bins`, six floats each: x, y, z, the turn (0 has the front along +Z), the kind
+    /// ([`BinKind`]) and the sacks beside it; and `whole`, whether all are planned: the simulation
+    /// plans the others one after the other, for a later call. `O(buildings of the chunks it touches)`.
     #[func]
     pub fn get_garbage_bins(&self, corner: Vector2, side_m: f32) -> Variant {
         let Some(mut core) = self.try_lock_core() else {
@@ -25,8 +25,11 @@ impl SimulationNode {
         core.prepare_site_queries();
         let mut rows = Vec::new();
         let whole = each_planned(&mut core, corner, corner + Vector2::splat(side_m), |core, i| {
-            for bin in core.garbage_of(i).2 {
-                rows.extend([bin.at.x, bin.at.y, bin.at.z, bin.yaw, bin.kind as u8 as f32]);
+            let (key, _, bins) = core.garbage_of(i);
+            let bins = bins.to_vec();
+            for (k, bin) in bins.iter().enumerate() {
+                let (kind, sacks) = (bin.kind as u8 as f32, core.bin_sacks_and_load(key, k).0);
+                rows.extend([bin.at.x, bin.at.y, bin.at.z, bin.yaw, kind, sacks as f32]);
             }
         });
         vdict! { "bins": PackedFloat32Array::from(rows), "whole": whole }.to_variant()
@@ -34,8 +37,9 @@ impl SimulationNode {
 
     /// The buildings within `radius_m` of `near` with a full bin, nearest first and at most `most`:
     /// `key` (the same for as long as it stands), `kerb` (where its way meets the street), `stop`
-    /// (the lane beside it), `shed` (whether the bins stand in one) and `bins`, the full ones, six
-    /// floats each: x, y, z, turn, kind and the place to give to [`Self::empty_garbage_bin`].
+    /// (the lane beside it), `shed` (whether the bins stand in one) and `bins`, the full ones, eight
+    /// floats each: x, y, z, turn, kind, the place to give to [`Self::empty_garbage_bin`], the sacks
+    /// beside it and what it fills of a truck with them, in small bins.
     /// Buildings no call has planned yet may be missing.
     #[func]
     pub fn get_full_bins(&self, near: Vector3, radius_m: f32, most: i64) -> Variant {
@@ -69,7 +73,9 @@ impl SimulationNode {
             for (k, bin) in bins.iter().enumerate() {
                 if bin.kind != BinKind::Shed && core.bin_is_full(key, k) {
                     let kind = bin.kind as u8 as f32;
+                    let (sacks, load) = core.bin_sacks_and_load(key, k);
                     rows.extend([bin.at.x, bin.at.y, bin.at.z, bin.yaw, kind, k as f32]);
+                    rows.extend([sacks as f32, load as f32]);
                 }
             }
             if rows.is_empty() {
@@ -90,7 +96,7 @@ impl SimulationNode {
         out.to_variant()
     }
 
-    /// Empties the bin at `place` of the building of `key`, for one day of the game at least.
+    /// Empties the bin at `place` of the building of `key` and takes the sacks beside it along.
     /// `false` when it could not be done now.
     #[func]
     pub fn empty_garbage_bin(&self, key: i64, place: i64) -> bool {
@@ -99,6 +105,59 @@ impl SimulationNode {
         };
         core.empty_bin(key, usize::try_from(place).unwrap_or(usize::MAX));
         true
+    }
+
+    /// How the city's garbage stands: `bins`, how many of them are `full` and `overfull` (with
+    /// sacks beside them), and `streets`, at most `most` between two crossings where they are
+    /// overfull, the longest waiting first: `at`, the middle of its buildings' kerbs, how many
+    /// `buildings` and the most `days` since one of their bins was emptied. `O(buildings)`, for when somebody asks.
+    #[func]
+    pub fn get_garbage_overview(&self, most: i64) -> Variant {
+        let Some(core) = self.try_lock_core() else {
+            return false.to_variant();
+        };
+        let overview = core.garbage_overview();
+        let streets: Array<VarDictionary> = (overview.streets.iter())
+            .take(usize::try_from(most).unwrap_or(0))
+            .map(|street| {
+                let y = core.get_world_surface_height_internal(street.at);
+                vdict! {
+                    "at": Vector3::new(street.at.x, y, street.at.y),
+                    "buildings": street.buildings as i64,
+                    "days": i64::from(street.days),
+                }
+            })
+            .collect();
+        vdict! {
+            "bins": overview.bins as i64,
+            "full": overview.full as i64,
+            "overfull": overview.overfull as i64,
+            "streets": streets,
+        }
+        .to_variant()
+    }
+
+    /// The buildings to put a sign over, for garbage that has lain beside their bins for
+    /// `min_days`: six floats each: x and z of the building's middle with the height of its roof
+    /// between them, the days since the bins were emptied, its street's number while the roads
+    /// stay, and the kind of trouble (0, garbage). `O(buildings)`, for a call a second.
+    #[func]
+    pub fn get_building_signs(&self, min_days: i64) -> Variant {
+        let Some(core) = self.try_lock_core() else {
+            return false.to_variant();
+        };
+        let mut rows = Vec::new();
+        for (i, street, days) in core.neglected_buildings(min_days.max(0) as u32) {
+            let building = &core.allocator.buildings[i];
+            let entry = core.allocator.registry.get(&building.asset_id);
+            let roof = (entry.iter().flat_map(|entry| &entry.manifest.mesh_parts))
+                .filter_map(|part| Some(part.position[1] + part.imported_bounds?[1][1] * part.scale))
+                .fold(0.0, f32::max);
+            let top = building.support_height_m + roof;
+            rows.extend([building.center_x, top, building.center_y]);
+            rows.extend([days as f32, street as f32, 0.0]);
+        }
+        PackedFloat32Array::from(rows).to_variant()
     }
 
     /// The waste station nearest `near` that can be driven to: `id`, `way`, `place` and `stop` as

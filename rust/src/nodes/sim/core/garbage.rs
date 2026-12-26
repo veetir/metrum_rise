@@ -1,30 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The city's garbage (`docs/vehicles.md` "Garbage collection"): where each building's bins stand,
-//! by [`crate::simulation::buildings::bins`], and which are full.
+//! by [`crate::simulation::buildings::bins`], and how full they are
+//! ([`crate::simulation::buildings::bin_fill`]).
 //!
-//! A third of the bins is full at a time, each for one day of three, from the building and the
-//! clock alone. What a truck emptied is remembered while the city is open and never saved; the
-//! simulation reads none of it. A building's plan is kept until the building or its way changes.
+//! Everybody's day of garbage goes into the bins of where they live and work once a day, in a
+//! sweep over the day that no camera and no truck changes, and stays until a truck takes it. That
+//! is saved; the simulation reads none of it. Where the bins stand is planned when somebody first
+//! asks and kept until the building or its way changes.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use godot::prelude::{Vector2, Vector3};
 
 use super::SimCore;
 use crate::assets::AnchorType;
 use crate::nodes::simulation_node::vegetation_api::yard_plants;
-use crate::simulation::buildings::allocator::{Building, LandKind, building_local_xz_pos};
+use crate::simulation::buildings::allocator::{LandKind, building_local_xz_pos};
+use crate::simulation::buildings::bin_fill::{BinStore, FilledBin};
 use crate::simulation::buildings::bins::{BinKind, Household, Yard, place_bins};
+use crate::simulation::core::handles::Handle;
+use crate::simulation::core::scheduler::SLOTS_PER_DAY;
 use crate::simulation::network::graph::RegionGraph;
 use crate::simulation::parcels::hash::mix;
+use crate::simulation::save::garbage::SavedGarbage;
 use crate::simulation::zoning::ZoneType;
 
 /// The building that takes the garbage.
 const STATION: &str = "building.government.jateasema";
-/// How long an emptied bin stays empty at least, and the share of days a bin is full: one of these.
-const EMPTY_MIN: u64 = 1_440;
-const DAYS: u64 = 3;
 /// The ground may differ by this much under a row of bins.
 const LEVEL_M: f32 = 0.2;
 /// How near its middle a bin may stand to a way, a plant and a hedge's middle line.
@@ -60,23 +63,56 @@ struct Plan {
     bins: Vec<StandingBin>,
 }
 
-/// The plans of the buildings looked at, and when their bins were emptied, by [`key_of`].
+/// The plans of the buildings looked at and what is in the bins, by [`SimCore::building_key`].
 #[derive(Default)]
 pub(crate) struct GarbageBook {
     plans: HashMap<i64, Plan>,
-    // By building and place in its plan: the minute since the first day.
-    emptied: HashMap<(i64, usize), u64>,
-    // The keys and places of the buildings somebody asked for that have no plan.
-    wanted: VecDeque<(i64, Vector2)>,
+    // A building without one has empty bins. Those of buildings that are gone go once a day.
+    stores: HashMap<i64, BinStore>,
+    // The buildings and households at the start of the day's sweep.
+    sweep: Option<(u64, u64)>,
+    // The buildings somebody asked for that have no plan.
+    wanted: VecDeque<i64>,
 }
 
-/// A building's number for as long as it stands, positive: its index moves, its place does not.
-pub(crate) fn key_of(building: &Building) -> i64 {
-    let (x, z) = (building.center_x.to_bits(), building.center_y.to_bits());
-    (mix(mix(u64::from(x)) ^ u64::from(z)) >> 1) as i64
+/// The city's garbage at a time.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct GarbageOverview {
+    pub(crate) bins: usize,
+    pub(crate) full: usize,
+    /// Those with sacks beside them.
+    pub(crate) overfull: usize,
+    /// The streets with overfull bins, the longest waiting first.
+    pub(crate) streets: Vec<NeglectedStreet>,
+}
+
+/// A street between two crossings where garbage piles up.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct NeglectedStreet {
+    /// The middle of its buildings' kerbs.
+    pub(crate) at: Vector2,
+    pub(crate) buildings: usize,
+    /// The most days since an overfull bin there was emptied.
+    pub(crate) days: u32,
 }
 
 impl SimCore {
+    /// The number of building `i` for as long as it stands, its handle; negative for one so new
+    /// that it has none yet. No other building ever has it, and a save keeps it.
+    pub(crate) fn building_key(&self, i: usize) -> i64 {
+        self.allocator.building_handles.handle(i).to_bits() as i64
+    }
+
+    /// The building of `key`, unless it is gone.
+    pub(super) fn building_of(&self, key: i64) -> Option<usize> {
+        self.allocator.building_handles.resolve(Handle::from_bits(key as u64))
+    }
+
+    // The bins of building `i`, once it has some.
+    fn store_of(&self, i: usize) -> Option<&BinStore> {
+        self.garbage.stores.get(&self.building_key(i))
+    }
+
     /// The indices of the buildings with their middle in the square from `low` to `high`.
     /// O(buildings of the 512 m chunks it touches).
     pub(crate) fn buildings_in(&self, low: Vector2, high: Vector2) -> Vec<usize> {
@@ -99,10 +135,18 @@ impl SimCore {
     /// Where the kerb and the bins of building `i` are, the bins empty where it has none. Planned
     /// anew when something it was planned from changed.
     pub(crate) fn garbage_of(&mut self, i: usize) -> (i64, Vector3, &[StandingBin]) {
-        let key = key_of(&self.allocator.buildings[i]);
+        let key = self.building_key(i);
         let stamp = self.garbage_stamp(i);
         if self.garbage.plans.get(&key).is_none_or(|plan| plan.stamp != stamp) {
             let (kerb, bins) = plan(self, i).unwrap_or_default();
+            // What had no room is not there to be filled.
+            let kinds: Vec<BinKind> = (bins.iter().map(|bin| bin.kind))
+                .filter(|&kind| kind != BinKind::Shed)
+                .collect();
+            let now = self.minutes();
+            if let Some(store) = self.garbage_store(i) {
+                store.fit(&kinds, now);
+            }
             self.garbage.plans.insert(key, Plan { stamp, kerb, bins });
         }
         let plan = &self.garbage.plans[&key];
@@ -112,14 +156,13 @@ impl SimCore {
     /// Whether building `i` has a plan that still holds, so that [`Self::garbage_of`] is O(1). One
     /// without gets it from [`Self::plan_wanted_garbage`] soon.
     pub(crate) fn garbage_is_planned(&mut self, i: usize) -> bool {
-        let building = &self.allocator.buildings[i];
-        let (key, at) = (key_of(building), Vector2::new(building.center_x, building.center_y));
+        let key = self.building_key(i);
         if (self.garbage.plans.get(&key)).is_some_and(|plan| plan.stamp == self.garbage_stamp(i)) {
             return true;
         }
         let wanted = &mut self.garbage.wanted;
-        if wanted.len() < MOST_WANTED && !wanted.contains(&(key, at)) {
-            wanted.push_back((key, at));
+        if wanted.len() < MOST_WANTED && !wanted.contains(&key) {
+            wanted.push_back(key);
         }
         false
     }
@@ -127,14 +170,11 @@ impl SimCore {
     /// Plans the bins of the building asked for first, on the simulation's thread, as it takes
     /// some milliseconds.
     pub(super) fn plan_wanted_garbage(&mut self) {
-        let Some((key, at)) = self.garbage.wanted.pop_front() else {
+        let Some(key) = self.garbage.wanted.pop_front() else {
             return;
         };
         self.prepare_site_queries();
-        let near = Vector2::splat(0.5);
-        let found = (self.buildings_in(at - near, at + near).into_iter())
-            .find(|&i| key_of(&self.allocator.buildings[i]) == key);
-        if let Some(i) = found {
+        if let Some(i) = self.building_of(key) {
             self.garbage_of(i);
         }
     }
@@ -160,35 +200,195 @@ impl SimCore {
         stamp
     }
 
+    // Bin `place` of the plan of the building of `key`, whose shed is the first where it has one.
+    fn filled_bin(&self, key: i64, place: usize) -> Option<&FilledBin> {
+        self.garbage.stores.get(&key)?.bins.get(place.checked_sub(self.sheds(key))?)
+    }
+
+    fn sheds(&self, key: i64) -> usize {
+        let plan = self.garbage.plans.get(&key);
+        usize::from(plan.is_some_and(|p| p.bins.first().is_some_and(|b| b.kind == BinKind::Shed)))
+    }
+
     /// Whether bin `place` of the plan of the building of `key` is full now.
     pub(crate) fn bin_is_full(&self, key: i64, place: usize) -> bool {
-        let now = self.minutes();
-        let draw = mix(key as u64 ^ (0x100 + place as u64));
-        // Not all at midnight: each at its own hour.
-        let day = (now + (draw / DAYS) % EMPTY_MIN) / EMPTY_MIN;
-        (day + draw % DAYS).is_multiple_of(DAYS)
-            && (self.garbage.emptied.get(&(key, place))).is_none_or(|&at| now >= at + EMPTY_MIN)
+        self.filled_bin(key, place).is_some_and(FilledBin::is_full)
     }
 
     /// Whether bin `place` of the building of `key` has been full for `min_minutes` or longer.
-    pub(crate) fn bin_is_left(&self, key: i64, place: usize, min_minutes: u64) -> bool {
-        let draw = mix(key as u64 ^ (0x100 + place as u64));
-        let since = (self.minutes() + (draw / DAYS) % EMPTY_MIN) % EMPTY_MIN;
-        since >= min_minutes && self.bin_is_full(key, place)
+    pub(crate) fn bin_is_left(&self, key: i64, place: usize, min_minutes: u32) -> bool {
+        let since = self.minutes().saturating_sub(min_minutes);
+        self.filled_bin(key, place).is_some_and(|bin| bin.is_full() && bin.full_since <= since)
+    }
+
+    /// The sacks beside bin `place` of the building of `key`, and what it fills of a truck.
+    pub(crate) fn bin_sacks_and_load(&self, key: i64, place: usize) -> (u32, u32) {
+        self.filled_bin(key, place).map_or((0, 0), |bin| (bin.sacks(), bin.load()))
+    }
+
+    /// Since when a bin of the building of `key` is full, the first of them; `None` when none is.
+    pub(super) fn full_since(&self, key: i64) -> Option<u32> {
+        let bins = &self.garbage.stores.get(&key)?.bins;
+        bins.iter().filter(|bin| bin.is_full()).map(|bin| bin.full_since).min()
     }
 
     /// Empties bin `place` of the building of `key`.
     pub(crate) fn empty_bin(&mut self, key: i64, place: usize) {
-        let now = self.minutes();
-        // Those that may be full again are forgotten.
-        if self.garbage.emptied.len() >= 4_096 {
-            self.garbage.emptied.retain(|_, at| now < *at + EMPTY_MIN);
+        let (now, sheds) = (self.minutes(), self.sheds(key));
+        if let Some((store, k)) = self.garbage.stores.get_mut(&key).zip(place.checked_sub(sheds)) {
+            store.empty(k, now);
         }
-        self.garbage.emptied.insert((key, place), now);
     }
 
-    fn minutes(&self) -> u64 {
-        u64::from(self.time.day_index) * 1_440 + u64::from(self.time.minute_of_day)
+    // Minutes since the first day began.
+    pub(super) fn minutes(&self) -> u32 {
+        self.time.day_index * 1_440 + u32::from(self.time.minute_of_day)
+    }
+
+    // The bins of building `i`, empty ones where it had none yet; `None` where it has none.
+    fn garbage_store(&mut self, i: usize) -> Option<&mut BinStore> {
+        let (key, now) = (self.building_key(i), self.minutes());
+        if key < 0 {
+            return None;
+        }
+        let Some(who) = household(self, i) else {
+            self.garbage.stores.remove(&key);
+            return None;
+        };
+        let empty = || BinStore::new(who, key as u64, now);
+        let store = self.garbage.stores.entry(key).or_insert_with(empty);
+        store.belong_to(who, key as u64, now);
+        Some(store)
+    }
+
+    /// Slot `slot`'s share of the day's garbage: that of its part of the households, at home, and
+    /// of the workers of its part of the buildings. Somebody moved in the sweep's order by a
+    /// removal may miss a day. O((households + buildings) / slots per day), and O(buildings) once a
+    /// day for those that are gone.
+    pub(super) fn throw_garbage_away(&mut self, slot: u64) {
+        let chunk = slot % SLOTS_PER_DAY;
+        self.allocator.building_handles.register_appended(self.allocator.buildings.len());
+        let live = (self.allocator.buildings.len(), self.households.households.len());
+        if chunk == 0 {
+            self.garbage.sweep = None;
+            if self.garbage.stores.len() > live.0 {
+                let handles = &self.allocator.building_handles;
+                self.garbage.stores.retain(|&key, _| {
+                    handles.resolve(Handle::from_bits(key as u64)).is_some()
+                });
+            }
+        }
+        let (buildings, households) =
+            *self.garbage.sweep.get_or_insert((live.0 as u64, live.1 as u64));
+        let part = |count: u64, live: usize| {
+            let at = |chunk: u64| ((chunk * count / SLOTS_PER_DAY) as usize).min(live);
+            at(chunk)..at(chunk + 1)
+        };
+        let now = self.minutes();
+        for i in part(buildings, live.0) {
+            let workers = self.allocator.buildings[i].worker_count;
+            if let Some(store) = self.garbage_store(i) {
+                store.throw_away(0, workers, now);
+            }
+        }
+        for h in part(households, live.1) {
+            let home = &self.households.households[h];
+            let (i, residents) = (home.home_building_id, u32::from(home.member_count));
+            if i < live.0
+                && let Some(store) = self.garbage_store(i)
+            {
+                store.throw_away(residents, 0, now);
+            }
+        }
+    }
+
+    /// The bins as a save keeps them. O(buildings).
+    pub(crate) fn saved_garbage(&self) -> SavedGarbage {
+        let stores = (0..self.allocator.buildings.len())
+            .filter_map(|i| Some((i, self.store_of(i)?.clone())))
+            .collect();
+        SavedGarbage {
+            sweep: self.garbage.sweep,
+            stores,
+        }
+    }
+
+    /// Puts back the bins of a loaded city; those of a save without them are filled by chance.
+    /// O(buildings + households).
+    pub(crate) fn adopt_loaded_garbage(&mut self, saved: Option<SavedGarbage>) {
+        if let Some(saved) = saved {
+            self.garbage.sweep = saved.sweep;
+            self.garbage.stores = (saved.stores.into_iter())
+                .map(|(i, store)| (self.building_key(i), store))
+                .collect();
+            return;
+        }
+        let mut residents = vec![0; self.allocator.buildings.len()];
+        for home in &self.households.households {
+            if let Some(count) = residents.get_mut(home.home_building_id) {
+                *count += u32::from(home.member_count);
+            }
+        }
+        let now = self.minutes();
+        for (i, residents) in residents.into_iter().enumerate() {
+            let (key, workers) = (self.building_key(i) as u64, self.allocator.buildings[i].worker_count);
+            if let Some(store) = self.garbage_store(i) {
+                store.fill_by_chance(key, residents, workers, now);
+            }
+        }
+    }
+
+    /// The bins of building `i` for its card: how many, how many are full, and the days since the
+    /// longest overfull one was emptied. `None` where it has none.
+    pub(crate) fn garbage_card(&mut self, i: usize) -> Option<(usize, usize, Option<u32>)> {
+        // It is planned if nobody looked before, as one may have no room for its bins.
+        self.garbage_is_planned(i);
+        let store = self.store_of(i)?;
+        let full = store.bins.iter().filter(|bin| bin.is_full()).count();
+        (!store.bins.is_empty()).then(|| (store.bins.len(), full, store.days_overfull(self.minutes())))
+    }
+
+    /// How the city's garbage stands. O(buildings), for when somebody asks.
+    pub(crate) fn garbage_overview(&self) -> GarbageOverview {
+        let now = self.minutes();
+        let mut overview = GarbageOverview::default();
+        let mut streets: BTreeMap<usize, NeglectedStreet> = BTreeMap::new();
+        for i in 0..self.allocator.buildings.len() {
+            let Some(store) = self.store_of(i) else {
+                continue;
+            };
+            overview.bins += store.bins.len();
+            overview.full += store.bins.iter().filter(|bin| bin.is_full()).count();
+            overview.overfull += store.bins.iter().filter(|bin| bin.sacks() > 0).count();
+            let entrance = self.allocator.entrances.get(i).filter(|e| e.edge_idx != usize::MAX);
+            if let Some((days, entrance)) = store.days_overfull(now).zip(entrance) {
+                let street = streets.entry(entrance.edge_idx).or_default();
+                street.buildings += 1;
+                street.days = street.days.max(days);
+                street.at += entrance.curb_pos;
+            }
+        }
+        overview.streets = streets.into_values().collect();
+        for street in &mut overview.streets {
+            street.at /= street.buildings as f32;
+        }
+        (overview.streets).sort_by_key(|street| std::cmp::Reverse((street.days, street.buildings)));
+        overview
+    }
+
+    /// The buildings where garbage has lain beside a bin that is full for `min_days` or longer: each
+    /// one's index, its street's edge and the days since that bin was emptied. O(buildings).
+    pub(crate) fn neglected_buildings(&self, min_days: u32) -> Vec<(usize, usize, u32)> {
+        let now = self.minutes();
+        let entrances = &self.allocator.entrances;
+        (entrances.iter().enumerate())
+            .filter(|(_, entrance)| entrance.edge_idx != usize::MAX)
+            .filter_map(|(i, entrance)| {
+                let store = self.store_of(i)?;
+                let is_left = store.bins.iter().any(|bin| bin.is_left(min_days, now));
+                is_left.then_some((i, entrance.edge_idx, store.days_overfull(now)?))
+            })
+            .collect()
     }
 
     /// The indices of the city's waste stations. O(buildings).
@@ -282,7 +482,7 @@ fn plan(core: &SimCore, i: usize) -> Option<(Vector3, Vec<StandingBin>)> {
         out: client.front_dir.try_normalized()?,
     };
     let height = |at: Vector2| core.get_world_surface_height_internal(at);
-    let key = key_of(building) as u64;
+    let key = core.building_key(i) as u64;
     let bins = place_bins(&yard, who, key, |quad| {
         if quad.iter().any(|&p| core.lot_fences.clearance.covers_point(p)) {
             return false;

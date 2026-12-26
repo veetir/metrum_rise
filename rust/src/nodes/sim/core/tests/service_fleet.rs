@@ -6,16 +6,15 @@ use std::collections::{HashMap, HashSet};
 
 use godot::prelude::Vector2;
 
-use super::super::garbage::key_of;
 use super::super::service_fleet::Duty;
 use super::super::street_scene::{add_street, blank_world_of, place_explicit, plane};
 use super::SimCore;
 
-const DEPOT: &str = "upkeep:building.government.katuvarikko";
-const STATION: &str = "upkeep:building.government.jateasema";
+pub(super) const DEPOT: &str = "upkeep:building.government.katuvarikko";
+pub(super) const STATION: &str = "upkeep:building.government.jateasema";
 
 // Six streets in two blocks, with the depot and the waste station on the outer ones.
-fn town() -> SimCore {
+pub(super) fn town() -> SimCore {
     let mut core = blank_world_of(1024.0, |core| plane(core, Vector2::ZERO));
     let mods = concat!(env!("CARGO_MANIFEST_DIR"), "/../godot/bootstrap/mods");
     super::strand_dump::use_packs(&mut core, mods);
@@ -33,7 +32,7 @@ fn town() -> SimCore {
     core
 }
 
-fn put(core: &mut SimCore, asset: &str, z: f32) -> usize {
+pub(super) fn put(core: &mut SimCore, asset: &str, z: f32) -> usize {
     let mut why = String::new();
     for k in 0..12 {
         match place_explicit(core, asset, Vector2::new(-150.0 + 25.0 * k as f32, z)) {
@@ -119,7 +118,7 @@ fn the_fleet_in_a_saved_city() {
             })
             .collect();
         let placed = spots.into_iter().find_map(|p| place_explicit(&mut core, asset, p).ok());
-        eprintln!("{asset}: {:?}", placed.map(|i| key_of(&core.allocator.buildings[i])));
+        eprintln!("{asset}: {:?}", placed.map(|i| core.building_key(i)));
     }
     core.time.speed_multiplier = 1.0;
     // By vehicle: the frames it stood since it last moved, and its longest stand.

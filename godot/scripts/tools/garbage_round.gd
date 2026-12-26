@@ -26,10 +26,12 @@ signal emptied(load: int)
 
 enum Step { IN_CAB, GETTING_OUT, SEARCHING, TO_BIN, GRAB, TO_LIFT, HANG, LIFT, UNHANG, TO_PLACE, SET_DOWN, TO_CAB, GETTING_IN, LEFT }
 
-## What the truck holds, and what a small and a big bin fill.
+## What the truck holds, in small bins.
 const FULL := 40
-const SMALL := 1
-const BIG := 4
+# How the simulation gives each full bin, and where one of its sacks rides on it.
+const BIN_FLOATS := 8
+const SACK_ON_SMALL := Vector3(0.0, 1.02, 0.0)
+const SACK_ON_BIG := Vector3(0.1, 1.12, 0.0)
 # Marks are looked for this often and this near.
 const LOOK_S := 0.5
 const LOOK_M := 160.0
@@ -92,11 +94,15 @@ class Bin:
 	var kind := 0
 	var at := Vector3.ZERO
 	var yaw := 0.0
+	# The sacks beside it, and what it fills of the truck with them.
+	var sacks := 0
+	var load := 1
 	# Where its shed stands, or not finite.
 	var shed := Vector4.INF
 	# While it is moved about, and which side of the lifter it hangs on.
 	var model: Node3D
 	var lid: Node3D
+	var sack: Node3D
 	var slot := 0.0
 
 	func is_big() -> bool:
@@ -303,13 +309,15 @@ func _look_beside() -> void:
 func _read(place: Dictionary) -> Vector4:
 	var rows: PackedFloat32Array = place["bins"]
 	var sum := Vector4.ZERO
-	for i in range(0, rows.size(), 6):
+	for i in range(0, rows.size(), BIN_FLOATS):
 		var bin := Bin.new()
 		bin.key = place["key"]
 		bin.at = Vector3(rows[i], rows[i + 1], rows[i + 2])
 		bin.yaw = rows[i + 3]
 		bin.kind = int(rows[i + 4])
 		bin.place = int(rows[i + 5])
+		bin.sacks = int(rows[i + 6])
+		bin.load = int(rows[i + 7])
 		if place["shed"]:
 			bin.shed = place["shed_at"]
 		if not _is_done(bin):
@@ -620,6 +628,10 @@ func _take_hold() -> void:
 		bin.model = GarbageBins.make(bin.kind)
 		add_child(bin.model)
 		bin.lid = bin.model.find_child("*_lid*", true, false)
+		if bin.sacks > 0:
+			bin.sack = GarbageBins.make_sack()
+			bin.sack.position = SACK_ON_BIG if bin.is_big() else SACK_ON_SMALL
+			bin.model.add_child(bin.sack)
 		# From behind the truck the right one hangs on the right.
 		bin.slot = 0.0 if bin.is_big() else Facts.SMALL_HANGS.x
 	if _held.size() == 2:
@@ -684,7 +696,11 @@ func _empty_held() -> void:
 
 func _count(bin: Bin) -> void:
 	if not _to_empty.has([bin.key, bin.place]):
-		cargo = mini(cargo + (BIG if bin.is_big() else SMALL), FULL)
+		cargo = mini(cargo + bin.load, FULL)
+		bins.clear_sacks(bin.at)
+		if bin.sack != null:
+			bin.sack.queue_free()
+			bin.sack = null
 		_to_empty.append([bin.key, bin.place])
 		_look_s = 0.0
 
@@ -695,6 +711,7 @@ func _put_all_back(all := true) -> void:
 		if bin.model != null:
 			bin.model.queue_free()
 			bin.model = null
+			bin.sack = null
 			bins.take(bin.at, false)
 	_held.clear()
 	if all and _shed != null:

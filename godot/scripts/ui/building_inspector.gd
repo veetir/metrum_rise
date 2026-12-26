@@ -259,6 +259,7 @@ func _populate(entry: Dictionary, info: Dictionary) -> void:
 		_add_goods(card, info)
 		_add_utility(card, info)
 		_add_site(card, info)
+		_add_garbage(card, info)
 		_add_facts(card, info)
 	if entry.has("body"):
 		_fit_window(entry["window"], entry["body"])
@@ -438,6 +439,15 @@ func _add_site(card: Card, info: Dictionary) -> void:
 			card.button("Edit field", func() -> void: get_node("../InputManager").edit_farm_field(info))
 		else:
 			card.notice("No field")
+
+# How full its bins are, in yellow while garbage lies beside them.
+func _add_garbage(card: Card, info: Dictionary) -> void:
+	if not info.has("garbage_bins"):
+		return
+	var days := int(info["garbage_days"])
+	card.row("Garbage", "%d of %d bins full" % [int(info["garbage_full"]), int(info["garbage_bins"])], null, "", "",
+		Card.Tone.WARN if days >= 0 else Card.Tone.PLAIN,
+		"Not emptied for %d %s" % [days, "day" if days == 1 else "days"] if days > 0 else "")
 
 # Money, power, parking and loading bays.
 func _add_facts(card: Card, info: Dictionary) -> void:

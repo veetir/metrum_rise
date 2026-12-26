@@ -51,6 +51,7 @@ mod camera;
 mod census_inputs;
 mod congestion;
 mod demand_queues;
+pub(crate) mod garbage;
 pub(crate) mod gridlock;
 mod handles;
 pub mod network;
@@ -85,6 +86,8 @@ pub(crate) struct SaveGameView<'a> {
     pub vegetation_edits: &'a VegetationEdits,
     pub time: &'a TimeSystem,
     pub weather: &'a WeatherState,
+    /// How full the garbage bins are.
+    pub garbage: &'a garbage::SavedGarbage,
     pub terrain: &'a TerrainSystem,
     pub water: &'a WaterSystem,
     pub resource_deposits: &'a ResourceDepositSystem,
@@ -128,6 +131,8 @@ pub(crate) struct LoadedSimulation {
     pub time: TimeSystem,
     /// Saved deterministic weather and cloud-drift state.
     pub weather: WeatherState,
+    /// How full the garbage bins are, absent in a save from before they were kept.
+    pub garbage: Option<garbage::SavedGarbage>,
     pub terrain: TerrainSystem,
     pub water: WaterSystem,
     pub resource_deposits: ResourceDepositSystem,
@@ -449,6 +454,7 @@ fn write_snapshot(
     )?;
     vegetation::save(tx, view.vegetation_edits)?;
     weather::save_weather_state(tx, view.weather)?;
+    garbage::save(tx, view.garbage)?;
     tx.execute("INSERT INTO time_state(time_elapsed, speed_multiplier, day_index, minute_of_day, seconds_per_day, agent_sim_time) VALUES (?1, ?2, ?3, ?4, ?5, ?6)", params![view.time.time_elapsed, view.time.speed_multiplier, i64::from(view.time.day_index), i64::from(view.time.minute_of_day), view.time.seconds_per_day, view.agents.sim_time])?;
     tx.execute(
         "INSERT INTO city_treasury(balance, lifetime_build_cost, lifetime_tax_revenue, last_daily_upkeep, last_daily_income_tax, last_daily_household_vat, last_daily_business_profit_tax, last_daily_property_tax, last_daily_residential_property_tax, last_daily_commercial_property_tax, last_daily_industrial_property_tax, pending_income_tax, pending_household_vat, pending_business_profit_tax, pending_property_tax, pending_residential_property_tax, pending_commercial_property_tax, pending_industrial_property_tax, ledger_build_cost) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)",
@@ -685,6 +691,7 @@ pub(crate) fn load_from_sqlite(
     };
     validate_time_state(&time, time_r.5)?;
     let weather = weather::load_weather_state(&conn)?;
+    let garbage = garbage::load(&conn)?;
 
     let terrain = world::load_terrain(&conn, &config)?;
     let water = world::load_water(&conn, &config, terrain.width, terrain.height)?;
@@ -947,6 +954,7 @@ pub(crate) fn load_from_sqlite(
         config,
         time,
         weather,
+        garbage,
         terrain,
         water,
         resource_deposits,

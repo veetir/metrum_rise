@@ -732,6 +732,7 @@ impl SimCore {
         self.camera_aabb = (0.0, 0.0, 0.0, 0.0);
         self.render_camera_position = None;
         self.agent_draw_eye = None;
+        self.garbage = Default::default();
     }
 
     fn snap_world_position_to_terrain_cell(&self, pos: Vector2) -> (f32, f32) {

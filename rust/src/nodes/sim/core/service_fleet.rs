@@ -14,12 +14,10 @@ use std::collections::HashMap;
 use godot::prelude::{Vector2, Vector3};
 
 use super::SimCore;
-use super::garbage::key_of;
 use crate::assets::AnchorType;
 use crate::nodes::sim::render::lane_pose::sample_lane_pose;
 use crate::nodes::sim::render::vehicle_catalogue::TIERS;
 use crate::simulation::buildings::allocator::building_local_xz_pos;
-use crate::simulation::buildings::bins::BinKind;
 use crate::simulation::economy::agents::tick::connector_turn_speed;
 use crate::simulation::economy::agents::{BodySource, RoadBody};
 use crate::simulation::network::graph::RegionGraph;
@@ -81,6 +79,8 @@ pub(crate) const STATION_WAY: [[f32; 3]; 5] = [
 const SPEED_UP_MS2: f32 = 1.2;
 const BRAKE_MS2: f32 = 2.0;
 const YARD_MS: f32 = 2.5;
+/// How fast a truck comes into the street where it seeks bins.
+const SEEK_MS: f32 = 5.0;
 /// Left before the end of a street that ends there, to turn round in.
 const TURN_ROOM_M: f32 = 6.0;
 /// Left between it and what stands in front.
@@ -97,6 +97,8 @@ const LOOK_M: f32 = 6.0;
 /// How far ahead of its middle, and how far from its lane.
 const LOOK_AHEAD_M: f32 = 26.0;
 const KERB_REACH_M: f32 = 9.0;
+/// How far past the bins it may still stop.
+const LATE_M: f32 = 7.0;
 /// How far a building's middle may be from the kerb its bins are asked for at.
 pub(crate) const LAND_M: f32 = 45.0;
 const TRIP_S: f32 = 9.0;
@@ -104,7 +106,9 @@ const TIP_S: f32 = 14.0;
 /// Loads as the player's truck counts them.
 const FULL_LOAD: u32 = 40;
 /// Bins are left to the player for this long after they are full.
-const LEFT_FULL_MIN: u64 = 480;
+const LEFT_FULL_MIN: u32 = 480;
+/// A truck sets out for the same building again after this long.
+const SEEK_AGAIN_MIN: u32 = 1_440;
 /// The vehicles come out this long after each other.
 const APART_S: f32 = 45.0;
 /// Above every agent's render id, and still exact as one.
@@ -149,8 +153,11 @@ struct ServiceVehicle {
     bins: Vec<(i64, usize)>,
     bins_load: u32,
     load: u32,
-    // The edges home, the last first, and where it turns off to its base there: lane and place.
-    home: Vec<usize>,
+    // The edges to where it is going, the last first; on its way home also where it turns off to
+    // its base there: lane and place.
+    route: Vec<usize>,
+    // The lane it seeks bins in.
+    goal: Option<usize>,
     gate: Option<(usize, f32)>,
 }
 
@@ -165,6 +172,8 @@ pub(crate) struct ServiceFleet {
     // When a street was last served by duty and [`street_key`], as a count of choices.
     served: HashMap<(u8, u64), u64>,
     choices: u64,
+    // The buildings a truck set out for in the last day, and the minute it did.
+    sought: HashMap<i64, u32>,
     next_id: u32,
     /// The player collects the garbage: the trucks drive by.
     pub(crate) player_collects: bool,
@@ -254,7 +263,14 @@ fn lane_back(lanes: &LaneSystem, id: usize) -> Option<usize> {
     let lane = &lanes.lanes[id];
     (lanes.edge_lanes.get(&lane.edge_id)?.iter().copied())
         .filter(|&back| is_road_lane(&lanes.lanes[back]) && lanes.lanes[back].is_fwd != lane.is_fwd)
-        .max_by_key(|&back| lanes.lanes[back].lane_idx)
+        .max_by_key(|&back| from_middle(&lanes.lanes[back]))
+}
+
+// How many lanes of its direction are nearer the middle of the road: forward ones count 0, 1, and
+// backward ones -1, -2.
+fn from_middle(lane: &Lane) -> i32 {
+    let n = i32::from(lane.lane_idx);
+    if n < 0 { -1 - n } else { n }
 }
 
 fn is_road_lane(lane: &Lane) -> bool {
@@ -333,6 +349,7 @@ impl SimCore {
             if fleet.buildings.is_some_and(|(epoch, _)| epoch != self.world_epoch) {
                 fleet.vehicles.clear();
                 fleet.served.clear();
+                fleet.sought.clear();
             }
             fleet.buildings = Some(buildings);
             let mut bases = Vec::new();
@@ -341,7 +358,7 @@ impl SimCore {
                     .into_iter()
                     .find(|&duty| building.asset_id.ends_with(TRADES[duty as usize].base));
                 if let Some(duty) = duty {
-                    bases.push((key_of(building), i, duty, building.is_under_construction()));
+                    bases.push((self.building_key(i), i, duty, building.is_under_construction()));
                 }
             }
             fleet.vehicles.retain(|v| bases.iter().any(|&(key, ..)| key == v.base));
@@ -382,7 +399,8 @@ impl SimCore {
                         bins: Vec::new(),
                         bins_load: 0,
                         load: 0,
-                        home: Vec::new(),
+                        route: Vec::new(),
+                        goal: None,
                         gate: None,
                     });
                 }
@@ -398,7 +416,8 @@ impl SimCore {
             v.next = usize::MAX;
             v.stop = None;
             v.bins.clear();
-            v.home.clear();
+            v.goal = None;
+            v.route.clear();
             v.gate = None;
             if let Place::Lane { lane, d } = &mut v.place {
                 match nearest_lane(&self.region_graph, lanes, flat(v.at), Some(v.dir), 12.0) {
@@ -418,7 +437,7 @@ impl SimCore {
             if v.id != id {
                 return true;
             }
-            let Some(legs) = self.base_index(v.base).and_then(|i| self.way_out(i, v.duty)) else {
+            let Some(legs) = self.building_of(v.base).and_then(|i| self.way_out(i, v.duty)) else {
                 return false;
             };
             let (at, dir) = along(&legs[0].line, 0.0);
@@ -624,17 +643,22 @@ impl SimCore {
 
     fn drive_lane(&mut self, fleet: &mut ServiceFleet, k: usize, id: usize, d: f32, dt: f32) {
         let full = fleet.vehicles[k].load >= FULL_LOAD;
-        // Planned at each street's start while there is no way home.
+        // Planned at each street's start while there is no way there.
         let ends = self.transit_network.lane_system.lanes[id].next_lanes.is_empty();
         let chosen = fleet.vehicles[k].next != usize::MAX || ends;
-        if full && fleet.vehicles[k].home.is_empty() && !chosen {
-            self.plan_home(&mut fleet.vehicles[k], id);
+        let v = &mut fleet.vehicles[k];
+        if full && (v.route.is_empty() || v.gate.is_none()) && !chosen {
+            self.plan_home(v, id);
+        }
+        let collects = v.duty == Duty::Collect && !full && !fleet.player_collects;
+        if collects && v.route.is_empty() && !chosen {
+            self.seek_bins(fleet, k, id);
         }
         if !chosen {
             let next = self.choose(fleet, k, id);
             fleet.vehicles[k].next = next;
         }
-        if fleet.vehicles[k].duty == Duty::Collect && !full && !fleet.player_collects {
+        if collects {
             self.look_for_bins(&mut fleet.vehicles[k], id, d);
         }
         let v = &mut fleet.vehicles[k];
@@ -659,7 +683,7 @@ impl SimCore {
             {
                 v.place = Place::Yard { legs, d: 0.0 };
                 v.turns = true;
-                v.home.clear();
+                v.route.clear();
                 v.gate = None;
                 v.stop = None;
                 v.bins.clear();
@@ -673,6 +697,10 @@ impl SimCore {
                 if !agents.connector_may_enter(v.next, half, &self.transit_network, graph) {
                     free = free.min(front + STAND_OFF_M - 0.5);
                 }
+            }
+            // The bins may stand right behind the corner.
+            if v.goal == Some(v.next) {
+                most = most.min(brake_from(SEEK_MS, front));
             }
             // What stands in the next lane; its own body reaches into it by now.
             let ahead = agents.road_gap_ahead(v.next, 0.0, 0.0, v.id, &self.transit_network);
@@ -702,12 +730,12 @@ impl SimCore {
             v.stand_s = TRIP_S * (v.bins.len() as f32 * 0.5).ceil().min(2.0);
         }
         if gate.is_some_and(|leave| d >= leave)
-            && let Some(base) = self.base_index(v.base)
+            && let Some(base) = self.building_of(v.base)
             && let Some((at, way)) = sample_lane_pose(lane, d)
             && let Some(legs) = self.way_through(base, flat(at), flat(way).normalized_or_zero())
         {
             v.place = Place::Yard { legs, d: 0.0 };
-            v.home.clear();
+            v.route.clear();
             v.gate = None;
             v.next = usize::MAX;
             return;
@@ -716,6 +744,7 @@ impl SimCore {
         if d >= lane.length && v.next != usize::MAX {
             d -= lane.length;
             now = v.next;
+            v.looked_m = f32::MIN;
             // A connector leads to one lane.
             v.next = if lanes.lanes[now].edge_id == usize::MAX {
                 lanes.lanes[now].next_lanes.first().copied().unwrap_or(usize::MAX)
@@ -732,8 +761,7 @@ impl SimCore {
         }
     }
 
-    // The connector to take at the end of road lane `id`: towards home when it is on its way
-    // there, else to the street served longest ago, near its base. O(connectors of the lane).
+    // The connector to take at the end of road lane `id`: along its route when it has one, else to the street served longest ago, near its base. O(connectors of the lane).
     fn choose(&self, fleet: &mut ServiceFleet, k: usize, id: usize) -> usize {
         let system = &self.transit_network.lane_system;
         let lanes = &system.lanes;
@@ -754,13 +782,15 @@ impl SimCore {
                 Some((next, exit))
             })
         };
-        if let Some(&edge) = v.home.last() {
-            if let Some((next, _)) = exits().find(|&(_, exit)| lanes[exit].edge_id == edge) {
-                v.home.pop();
+        if let Some(&edge) = v.route.last() {
+            // The kerb lane, where the bins are.
+            let there = exits().filter(|&(_, exit)| lanes[exit].edge_id == edge);
+            if let Some((next, _)) = there.max_by_key(|&(_, exit)| from_middle(&lanes[exit])) {
+                v.route.pop();
                 return next;
             }
             // Its lane does not lead there: planned anew from the next street.
-            v.home.clear();
+            v.route.clear();
         }
         let base = v.base_at;
         let far = |lane: usize| {
@@ -773,7 +803,7 @@ impl SimCore {
                 let away = far(exit) > REACH_M && far(exit) > here;
                 let served = fleet.served.get(&(duty, street_key(&lanes[exit])));
                 // The kerb lane of a wide street, then the id.
-                (trap, away, served.copied().unwrap_or(0), -i32::from(lanes[exit].lane_idx), next)
+                (trap, away, served.copied().unwrap_or(0), -from_middle(&lanes[exit]), next)
             });
         let Some((next, exit)) = chosen else { return usize::MAX };
         // From now on, so one of its kind close behind takes another street.
@@ -781,18 +811,61 @@ impl SimCore {
         next
     }
 
-    // O(buildings).
-    fn base_index(&self, base: i64) -> Option<usize> {
-        (self.allocator.buildings.iter()).position(|b| key_of(b) == base)
+    // Plans the way to the bins that have been full for longest, of those no truck set out for in
+    // the last day: some stand where none can stop. O(buildings), at a street's start without a
+    // route.
+    fn seek_bins(&mut self, fleet: &mut ServiceFleet, k: usize, id: usize) {
+        let now = self.minutes();
+        fleet.sought.retain(|_, since| now.saturating_sub(*since) < SEEK_AGAIN_MIN);
+        let longest = (0..self.allocator.buildings.len())
+            .map(|i| (i, self.building_key(i)))
+            .filter(|(_, key)| !fleet.sought.contains_key(key))
+            .filter_map(|(i, key)| Some((self.full_since(key)?, i, key)))
+            .filter(|&(since, ..)| since + LEFT_FULL_MIN <= now)
+            .min();
+        let Some((_, i, key)) = longest else { return };
+        fleet.sought.insert(key, now);
+        // Its bins are planned by the time the truck is there.
+        self.garbage_is_planned(i);
+        let entrance = &self.allocator.entrances[i];
+        let lanes = &self.transit_network.lane_system;
+        let kerb = (lanes.edge_lanes.get(&entrance.edge_idx).into_iter().flatten().copied())
+            .filter(|&lane| is_road_lane(&lanes.lanes[lane]))
+            .filter(|&lane| {
+                let lane = &lanes.lanes[lane];
+                sample_lane_pose(lane, beside(lane, entrance.curb_pos).0).is_some_and(|(on, way)| {
+                    (entrance.curb_pos - flat(on)).dot(Vector2::new(-way.z, way.x)) > 0.0
+                })
+            })
+            .max_by_key(|&lane| from_middle(&lanes.lanes[lane]));
+        if let Some(goal) = kerb.filter(|&goal| goal != id) {
+            let route = self.route_to(id, goal).unwrap_or_default();
+            let v = &mut fleet.vehicles[k];
+            (v.route, v.goal) = (route, Some(goal));
+        }
     }
 
     // The quickest way from the end of lane `id` to the lane at the base's gate.
     fn plan_home(&self, v: &mut ServiceVehicle, id: usize) {
         let (lanes, graph) = (&self.transit_network.lane_system, &self.region_graph);
-        let lane = &lanes.lanes[id];
-        if lane.edge_id == usize::MAX {
+        if lanes.lanes[id].edge_id == usize::MAX {
             return;
         }
+        let Some(goal) = (self.building_of(v.base))
+            .and_then(|i| self.yard_points(i, Duty::Collect))
+            .and_then(|yard| nearest_lane(graph, lanes, yard[0], None, 40.0))
+        else {
+            return;
+        };
+        v.gate = Some((goal.0, (goal.1 - TURN_IN_M).max(0.0)));
+        v.route = self.route_to(id, goal.0).unwrap_or_default();
+    }
+
+    // The edges of the quickest way from the end of road lane `id` along road lane `goal`, the
+    // last first.
+    fn route_to(&self, id: usize, goal: usize) -> Option<Vec<usize>> {
+        let (lanes, graph) = (&self.transit_network.lane_system, &self.region_graph);
+        let (lane, goal) = (&lanes.lanes[id], &lanes.lanes[goal]);
         let ends = |lane: &Lane| {
             let edge = graph.edge(lane.edge_id);
             if lane.is_fwd {
@@ -801,33 +874,23 @@ impl SimCore {
                 (edge.end_node, edge.start_node)
             }
         };
-        let Some(goal) = (self.base_index(v.base))
-            .and_then(|i| self.yard_points(i, Duty::Collect))
-            .and_then(|yard| nearest_lane(graph, lanes, yard[0], None, 40.0))
-        else {
-            return;
-        };
-        v.gate = Some((goal.0, (goal.1 - TURN_IN_M).max(0.0)));
-        let goal = &lanes.lanes[goal.0];
         let (from, to) = (ends(lane).1, ends(goal).0);
         let mut edges = vec![goal.edge_id];
         if from != to {
-            let Some((_, _, path)) = self.transit_network.cch_graph.find_path(
+            let (_, _, path) = self.transit_network.cch_graph.find_path(
                 from,
                 to,
                 lane.edge_id,
                 goal.edge_id,
                 graph,
                 TransitFlags::CAR,
-            ) else {
-                return;
-            };
+            )?;
             edges.extend(
                 (path.windows(2).rev())
                     .filter_map(|pair| graph.get_edge_between_nodes(pair[0], pair[1])),
             );
         }
-        v.home = edges;
+        Some(edges)
     }
 
     // Looks for bins on the right-hand kerb ahead that have been full for a while, and plans to
@@ -859,11 +922,12 @@ impl SimCore {
                 continue;
             };
             let right = Vector2::new(-way.z, way.x);
-            let stop = at + TRADES[v.duty as usize].half_length;
-            let brakes = v.speed * v.speed / (2.0 * BRAKE_MS2) + 1.0;
+            let beside = at + TRADES[v.duty as usize].half_length;
+            // Bins just past a crossing are seen late: it stops a little further on.
+            let stop = beside.max(d + v.speed * v.speed / (2.0 * BRAKE_MS2) + 1.0);
             if off <= KERB_REACH_M
                 && (kerb - flat(on)).dot(right) > 0.0
-                && stop >= d + brakes
+                && stop <= beside + LATE_M
                 && stop <= lane.length - 1.0
                 && best.is_none_or(|(least, _)| stop < least)
             {
@@ -874,18 +938,13 @@ impl SimCore {
             return;
         };
         let (key, _, bins) = self.garbage_of(i);
-        let kinds: Vec<BinKind> = bins.iter().map(|bin| bin.kind).collect();
+        let count = bins.len();
         v.stop = Some(stop);
         v.bins_load = 0;
-        for (n, kind) in kinds.into_iter().enumerate() {
-            let load = match kind {
-                BinKind::Shed => continue,
-                kind if kind.is_big() => 4,
-                _ => 1,
-            };
+        for n in 0..count {
             if self.bin_is_full(key, n) {
                 v.bins.push((key, n));
-                v.bins_load += load;
+                v.bins_load += self.bin_sacks_and_load(key, n).1;
             }
         }
     }

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Where a building's garbage bins stand (`docs/vehicles.md` "Garbage collection"): which it has,
-//! and the first free place on its own land for them. Scenery the player's garbage truck empties:
-//! derived from the building alone, never simulated and never saved.
+//! and the first free place on its own land for them. Derived from the building alone and never saved;
+//! how full they are is in `bin_fill.rs`.
 //!
 //! Bins stand in one row, their fronts one way. A house's row stands beside its drive or path,
 //! near the street; everybody else's has its back to a wall. Blocks of flats get a shed where one
@@ -33,6 +33,15 @@ impl BinKind {
     /// Whether it is one of the big bins, which hold as much as four small ones.
     pub fn is_big(self) -> bool {
         self == BinKind::BigGreen
+    }
+
+    /// What it holds.
+    pub fn litres(self) -> f32 {
+        match self {
+            BinKind::SmallGreen | BinKind::SmallBrown => 240.0,
+            BinKind::BigGreen => 660.0,
+            BinKind::Shed => 0.0,
+        }
     }
 
     // Width and depth on the ground, metres.

@@ -90,6 +90,7 @@ impl SimCore {
         );
         let path = PathBuf::from(path);
         let events = self.aligned_events();
+        let garbage = self.saved_garbage();
         save_to_sqlite(
             &path,
             SaveGameView {
@@ -100,6 +101,7 @@ impl SimCore {
                 vegetation_edits: &self.vegetation_edits,
                 time: &self.time,
                 weather: &self.weather,
+                garbage: &garbage,
                 terrain: &self.heightmap,
                 water: &self.watermap,
                 resource_deposits: &self.resource_deposits,
@@ -278,6 +280,7 @@ impl SimCore {
         self.time.speed_multiplier = 0.0;
         self.transit_network.flow_fields.mark_all_dirty();
         self.clear_world_transient_state();
+        self.adopt_loaded_garbage(loaded.garbage);
         self.heightmap.mark_all_render_patches_dirty();
         // A load is a world-scale road change: the reset below takes every road, not the
         // first road edit after it.

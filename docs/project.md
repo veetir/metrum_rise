@@ -26,6 +26,9 @@ and terrain, and a strip in its place while the player builds ([bottom toolbar](
 The five main menu buttons play [`ui.move`](sound.md) when the pointer enters each row.
 [Vehicle audio](sound.md#traffic) uses a separate engine loop for truck models when available.
 A successful service or industry placement plays [`world.building_place`](sound.md) at the site.
+The city's bins fill by who lives and works there, waste station trucks empty those full longest, and garbage left
+lying gets sacks, a card row and the first [sign over buildings](ui.md#signs-over-buildings)
+([garbage collection](vehicles.md#garbage-collection)).
 [World sounds](sound.md#where-sounds-are-heard) use the active camera for stereo and distance.
 Clock controls have dedicated cues. [Building hums](sound.md#ambience) fade out by 36 m.
 

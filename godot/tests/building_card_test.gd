@@ -48,6 +48,7 @@ func _run() -> void:
 	_entry = _inspector._create_window_entry("test")
 
 	_test_home()
+	_test_garbage()
 	_test_flats()
 	_test_business()
 	_test_states()
@@ -131,6 +132,14 @@ func _test_home() -> void:
 	_expect(not _texts().has("Homes") and not _texts().has("Workers"), "A single home has no homes count and no workers")
 	_fill(home({"household_stock_days_avg": 5.1, "household_replenishment_state": "Stable", "household_power_arrears": 12.0}))
 	_expect(_toned(Card.Tone.WARN) == PackedStringArray(["Unpaid power bills"]) and _value("Unpaid power bills") == "$12", "Only the unpaid bill is marked")
+
+func _test_garbage() -> void:
+	_fill(home())
+	_expect(not _texts().has("Garbage"), "A building without bins says nothing of garbage")
+	_fill(home({"household_stock_days_avg": 5.1, "garbage_bins": 2, "garbage_full": 1, "garbage_days": -1}))
+	_expect(_value("Garbage") == "1 of 2 bins full" and _toned(Card.Tone.WARN).is_empty(), "A full bin is plain")
+	_fill(home({"household_stock_days_avg": 5.1, "garbage_bins": 2, "garbage_full": 2, "garbage_days": 5}))
+	_expect(_toned(Card.Tone.WARN) == PackedStringArray(["Garbage"]) and _texts().has("Not emptied for 5 days"), "Garbage beside the bins is marked")
 
 func _test_flats() -> void:
 	_fill(home({"adult_count": 38, "child_count": 16, "elder_count": 6, "household_count": 28, "household_capacity": 72,
