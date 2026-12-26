@@ -33,6 +33,14 @@ class Ground extends Node:
 		return below if absf(at.x) < bore * 0.5 else NAN
 	func get_camera_water_surface_at(at: Vector2) -> float: return water.call(at)
 	func get_terrain_world_size() -> Vector2: return Vector2(4000.0, 4000.0)
+	# Where the player's car is for the traffic, and who waits behind it.
+	var met := []
+	var held := PackedFloat32Array()
+	func set_player_vehicle(at: Vector3, yaw: float, long: float, wide: float, mps: float, siren: bool) -> void:
+		met = [at, yaw, long, wide, mps, siren]
+	func clear_player_vehicle() -> void: met = []
+	func set_player_collects_garbage(_collects: bool) -> bool: return true
+	func get_driver_held_up() -> Variant: return held
 	func get_vehicle_catalogue() -> Dictionary: return {"revision": 1, "looks": []}
 	func get_hovered_edge(_x: float, _z: float) -> int: return 0
 	func pick_building_at(_x: float, _z: float) -> Variant: return null
@@ -224,6 +232,26 @@ func _hold(button: JoyButton, down: bool) -> void:
 	event.pressed = down
 	Input.parse_input_event(event)
 	Input.flush_buffered_events()
+
+
+# The traffic hears where the car is, and a driver held up long enough toots.
+func _test_traffic(mode: DriveMode, ground: Ground) -> void:
+	mode._meet_traffic(0.1)
+	expect(ground.met.size() == 6 and ground.met[0] == mode.car_position and ground.met[2] > ground.met[3],
+		"the traffic is told where the car is")
+	var waiting: DriveMode.ImpatientDrivers = mode._waiting
+	waiting.calm()
+	ground.held = PackedFloat32Array([1.0, 0.0, 6.0, 5.0])
+	waiting.advance(1.0, false)
+	expect(waiting.toots == 0, "nobody toots at once")
+	ground.held[3] = 16.0
+	waiting.advance(1.0, false)
+	expect(waiting.toots == 1, "a driver held up toots")
+	waiting.advance(1.0, false)
+	expect(waiting.toots == 1, "and leaves a pause")
+	waiting.advance(1.0, true)
+	expect(waiting.toots == 0, "nobody toots at a truck at work")
+	ground.held = PackedFloat32Array()
 
 
 func _run() -> void:
@@ -575,7 +603,9 @@ func _run() -> void:
 	_test_ground(mode, ground)
 	_test_cars(mode)
 	expect(not DriveMode.SceneLighting.window_spill, "driving draws no window spill")
+	_test_traffic(mode, ground)
 	mode.stop()
+	expect(ground.met.is_empty(), "a car put away is out of the traffic's way")
 	expect(not mode.is_driving() and not mode._car.visible, "stop puts the car away")
 	expect(DriveMode.SceneLighting.window_spill, "the map view draws window spill again")
 	print("drive_mode_test: %s" % ("OK" if failures == 0 else "%d failures" % failures))

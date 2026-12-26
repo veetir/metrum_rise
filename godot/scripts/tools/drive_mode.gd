@@ -2,8 +2,8 @@
 
 ## Drive mode (docs/vehicles.md "Drive mode"): Tools > Drive, a click on a road puts a car there,
 ## and the player drives it from behind until Esc. Tools > Walk puts a person where the click falls
-## (on_foot.gd), Tools > Fly a helicopter (flying.gd). A view only: the car is not in the simulation,
-## so traffic does not see it and it drives through traffic, and no save holds it. Deep water, the
+## (on_foot.gd), Tools > Fly a helicopter (flying.gd). A view only, which no save holds; the traffic is
+## told where the car is and waits for it or passes it, but the car itself drives through traffic. Deep water, the
 ## world's edge and what `drive_obstacles.gd` reads stop it.
 ##
 ## Gamepad: the bottom button or right trigger accelerates, the left button or left trigger brakes
@@ -31,7 +31,8 @@
 ##
 ## Rust methods called: get_vehicle_catalogue(), intersect_world_surface(), hover_world_surface(),
 ## get_world_surface_height(), get_camera_water_surface_at(), get_hovered_edge(),
-## get_edge_geometry_3d(), get_edge_width(), get_terrain_world_size()
+## get_edge_geometry_3d(), get_edge_width(), get_terrain_world_size(), set_player_vehicle(),
+## clear_player_vehicle(), get_driver_held_up(), set_player_collects_garbage()
 extends Node3D
 
 const VehicleResources := preload("res://scripts/renderers/vehicle_resources.gd")
@@ -58,6 +59,7 @@ const CarDirt := preload("res://scripts/tools/car_dirt.gd")
 const CarWash := preload("res://scripts/tools/car_wash.gd")
 const StreetSweeper := preload("res://scripts/tools/street_sweeper.gd")
 const DriveSounds := preload("res://scripts/audio/drive_sounds.gd")
+const ImpatientDrivers := preload("res://scripts/audio/impatient_drivers.gd")
 const DriveCrossings := preload("res://scripts/tools/drive_crossings.gd")
 const CityGarbage := preload("res://scripts/tools/city_garbage.gd")
 const GarbageBins := preload("res://scripts/renderers/garbage_bins.gd")
@@ -291,6 +293,9 @@ var _has_brushes := false
 var _sweeper: StreetSweeper
 # The garbage truck is driven; and the bins of the city, drawn whether anyone drives or not.
 var _has_lifter := false
+# What the simulation was last told: the player collects the garbage.
+var _collects := false
+var _waiting: ImpatientDrivers
 var _bins: GarbageBins
 var _city_garbage: CityGarbage
 var _tail_level := 1.0
@@ -434,6 +439,7 @@ func tend_streets(delta: float) -> void:
 	if camera == null or not simulation_node.has_method("get_edge_geometry_3d"):
 		return
 	_make_sweeper()
+	_leave_bins(false)
 	var view := camera.get_view_state()
 	_sweeper.follow(delta, Vector3(view[0], view[1], view[2]), view[5] < LITTER_FROM_M)
 	_city_garbage.advance(delta, camera.global_position)
@@ -455,6 +461,8 @@ func stop() -> void:
 		if is_instance_valid(node):
 			node.visible = true
 	_hidden.clear()
+	simulation_node.clear_player_vehicle()
+	_waiting.calm()
 	_rest_sweeper()
 	_wash.stop()
 	_dirt.keep()
@@ -1192,6 +1200,7 @@ func _process(delta: float) -> void:
 		return
 	if _city_garbage != null and _camera() != null:
 		_city_garbage.advance(delta, _camera().global_position)
+	_meet_traffic(delta)
 	var pedal := 0.0
 	var turn := 0.0
 	var handbrake := false
@@ -1226,6 +1235,24 @@ func _process(delta: float) -> void:
 			_get_out()
 			return
 	advance(minf(delta, 0.1), pedal, turn, handbrake)
+
+
+# Where the car is, for the traffic to keep clear of it, driven or left standing.
+func _meet_traffic(delta: float) -> void:
+	var driven := by == By.CAR
+	_leave_bins(driven and _has_lifter)
+	if driven or _car_waits:
+		simulation_node.set_player_vehicle(car_position, heading, _size.x * 0.5, _size.y * 0.5, speed,
+			driven and _has_beacon and _siren_on and _taxi.on_the_way())
+	else:
+		simulation_node.clear_player_vehicle()
+	_waiting.advance(delta, driven and (_has_lifter or _has_brushes or _has_beacon))
+
+
+# Tells the city's garbage trucks whether the bins are the player's.
+func _leave_bins(to_player: bool) -> void:
+	if to_player != _collects and simulation_node.set_player_collects_garbage(to_player):
+		_collects = to_player
 
 
 # The rotor of a helicopter left standing runs down.
@@ -1844,6 +1871,8 @@ func _build() -> void:
 		_grooves = TyreMarks.new(TyreMarks.SAND, 4, 8192, 120.0)
 		add_child(_grooves)
 		_sounds = DriveSounds.new()
+		_waiting = ImpatientDrivers.new(simulation_node)
+		add_child(_waiting)
 		add_child(_sounds)
 		_taxi = DriveTaxi.new()
 		_taxi.simulation_node = simulation_node

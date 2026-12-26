@@ -164,6 +164,9 @@ Drive mode ([`vehicles.md`](vehicles.md#drive-mode)) has its own sounds under `w
   is held. `siren` runs while the ambulance is on its way to a call or to the hospital, unless the
   player has switched it off. Under the air horn it steps back and turns to `siren_fast`, for
   2.5 s after the blast too.
+- **Impatient drivers.** Someone held up by the player's standing car plays the same `car_horn` from
+  where they are, 9 dB lower: a short toot after 8 to 15 s, later two or a longer one, every 7 to 16 s
+  (`impatient_drivers.gd`).
 - **Street sweeper.** `sweeper_fan` is its motor and suction fan, in place of the car's engine, and
   `sweeper_brush` the brushes while they are down: quiet, as they are heard for minutes on end.
 - **Knocks.** `shift`, `crash`, `bump`, `fence`, `sign` and `hedge`.

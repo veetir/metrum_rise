@@ -1540,9 +1540,12 @@ Tools > Drive lets the player drive one vehicle through the city in third person
 (`godot/scripts/tools/drive_mode.gd`). A click on a road places the car in the lane on that side;
 Esc or the gamepad's Start puts it away and gives the camera and the interface back.
 
-- **Presentation only.** The car is not an agent. The simulation, the save and the traffic do not
-  know about it. Traffic does not see it either: a car that comes up to it from behind while it
-  waits drives through it instead of stopping.
+- **Presentation only.** The car is not an agent, and neither the simulation nor the save knows
+  about it. The [traffic](traffic.md#external-vehicles) is told where it is, driven or left
+  standing: cars wait behind it, pass it when the other side is free, and make room for the
+  ambulance on a call. Where it holds up a driver though the street before it is free, they toot
+  after 8 to 15 s and again after a pause (`impatient_drivers.gd`), but never at the ambulance, the
+  sweeper or the garbage truck. The driven car itself is not stopped by the traffic.
 - **Collisions** (`godot/scripts/tools/drive_obstacles.gd`). A building is solid where its mesh
   has a wall 0.6 m above its ground (`get_building_part_rows` places the parts), so parking bays,
   paved yards and the ground under a canopy are open. Buildings, trees, large rocks, hedges,

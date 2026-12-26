@@ -32,6 +32,14 @@ class Ground extends Node:
 		return top.call(at) if top.call(at) <= from_y else NAN
 	func get_camera_water_surface_at(at: Vector2) -> float: return water.call(at)
 	func get_terrain_world_size() -> Vector2: return Vector2(1000.0, 1000.0)
+	# Where the player's car is for the traffic, and who waits behind it.
+	var met := []
+	var held := PackedFloat32Array()
+	func set_player_vehicle(at: Vector3, yaw: float, long: float, wide: float, mps: float, siren: bool) -> void:
+		met = [at, yaw, long, wide, mps, siren]
+	func clear_player_vehicle() -> void: met = []
+	func set_player_collects_garbage(_collects: bool) -> bool: return true
+	func get_driver_held_up() -> Variant: return held
 	func get_drive_ground(_at: Vector3) -> String: return kind
 	func get_vehicle_catalogue() -> Dictionary: return {"revision": 1, "looks": []}
 	func pick_building_at(_x: float, _z: float) -> Variant: return null

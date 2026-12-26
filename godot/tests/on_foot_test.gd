@@ -30,6 +30,15 @@ class Ground extends Node:
 		return 0.0 if absf(at.x) < bore * 0.5 else NAN
 	func get_camera_water_surface_at(at: Vector2) -> float: return water.call(at)
 	func get_terrain_world_size() -> Vector2: return Vector2(400.0, 400.0)
+	func get_road_paint(_at: Vector2, _radius: float) -> Variant: return false
+	# Where the player's car is for the traffic, and who waits behind it.
+	var met := []
+	var held := PackedFloat32Array()
+	func set_player_vehicle(at: Vector3, yaw: float, long: float, wide: float, mps: float, siren: bool) -> void:
+		met = [at, yaw, long, wide, mps, siren]
+	func clear_player_vehicle() -> void: met = []
+	func set_player_collects_garbage(_collects: bool) -> bool: return true
+	func get_driver_held_up() -> Variant: return held
 	func get_vehicle_catalogue() -> Dictionary: return {"revision": 1, "looks": []}
 	func get_hovered_edge(_x: float, _z: float) -> int: return 0
 	func pick_building_at(_x: float, _z: float) -> Variant: return null
