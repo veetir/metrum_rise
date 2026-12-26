@@ -59,6 +59,18 @@ fn solids(model: &Model, p: f32) -> Vec<[Vec2; 2]> {
 }
 
 impl Draw {
+    // Five numbers a site: the middle of its street side, x and z, the way to the street and its progress.
+    pub(crate) fn site_mouths(&self, eye: Vec3, reach: f32) -> PackedFloat32Array {
+        self.seen.iter().filter(|site| site.at.distance(eye) < reach).filter_map(|site| {
+            let model = self.models.get(&site.asset)?.get()?;
+            let [[left, half], [right, _], ..] = model.plan.fence_lines;
+            let at = Vec3::new((left.x + right.x) * 0.5, 0.0, left.y + half.y);
+            let turn = Quat::from_rotation_y(site.facing[0].atan2(site.facing[1]));
+            let (at, out) = (site.at + turn * at, turn * Vec3::Z);
+            Some([at.x, at.z, out.x, out.z, site.p])
+        }).flatten().collect()
+    }
+
     /// The sites within `reach` of `eye`, the nearest first. O(active sites) and the things on those.
     pub(crate) fn sites_near(&self, eye: Vec3, reach: f32) -> VarArray {
         let mut near: Vec<(f32, &Seen, &Model)> = self.seen.iter()

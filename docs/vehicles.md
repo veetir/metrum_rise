@@ -1906,6 +1906,10 @@ goes at most 4 m/s. It takes no passengers, so nobody waves at it; its phone off
   paving that is still dirty (`get_yards_to_sweep`); homes are left alone. From the gate on, the card shows
   how much is swept. It is clean at 80 % of the paving, or 700 m2 of a large yard, and pays one coin for
   every 40 m2 besides the way there.
+- **Sand from construction sites** (`street_sand.gd`) lies on the sidewalk and the near lane before a
+  site's gate, more as the building grows, and thins out within 22 m each way. Sweeping takes it like
+  the rest. What a finished site left fades over a day of the city's clock. The shaders draw the
+  nearest four sites'; it is only drawn, not saved, and calls no sweeper.
 - **Leaves and stones** (`street_litter.gd`) lie along the kerbs within 85 m and leaves on the sidewalks,
   against their backs, and on every yard's paving within 48 m, most along its edges
   (`get_paved_lot`); the same ones every time. Each flies to the suction mouth when the ground under it is swept.
