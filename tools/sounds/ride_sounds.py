@@ -6,7 +6,9 @@ from pathlib import Path
 import numpy as np
 
 from drive_sounds import SR, bed, circle, freqs, high, low, noise, peak_at, slow, write
-from helicopter_sounds import BLADES, TURNS_S
+
+# What a small circular saw's teeth sing at, unloaded.
+SAW_HZ = 1320
 
 
 def band(rng, n, bottom, top):
@@ -39,20 +41,23 @@ def bell():
 
 
 def cut(rng, seconds):
+    # A circular saw through wood: the blade's whine sags as it bites and climbs back as it is through,
+    # the teeth rasp at the same pitch, and wood dust hisses under it. No pitch stands pure or steady.
     n = round(seconds * SR)
     t = np.arange(n) / SR
-    leaves = band(rng, n, 245, 1690)
-    branch = band(rng, n, 108, 475)
-    y = np.zeros(n)
-    for at in np.arange(.006, seconds - .045, 1 / (TURNS_S * BLADES)):
-        u = np.maximum(0, t - at)
-        env = (1 - np.exp(-u / .002)) * np.exp(-u / rng.uniform(.009, .021))
-        y += env * rng.uniform(.38, 1) * (branch + .84 * leaves)
-        if rng.random() < .44:
-            v = np.maximum(0, u - rng.uniform(.001, .014))
-            crack = np.sin(2 * np.pi * rng.uniform(340, 820) * v) + .38 * leaves
-            y += 1.65 * crack * (1 - np.exp(-v / .0005)) * np.exp(-v / .005)
-    return y * np.minimum(1, t / .026) * np.minimum(1, (seconds - t) / (.22 * seconds))
+    share = t / seconds
+    bite = np.clip(share / .16, 0, 1) * np.clip((1 - share) / .30, 0, 1)
+    bite = bite**.7 * (1 + .16 * slow(rng, n, 9))
+    whine = SAW_HZ * rng.uniform(.96, 1.05) * (1.10 - .22 * bite + .012 * slow(rng, n, 24))
+    turn = 2 * np.pi * np.cumsum(whine) / SR
+    blade = sum(level * np.sin(k * turn + rng.uniform(0, 6.28))
+                for k, level in [(.5, .34), (1, 1), (1.5, .16), (2, .36), (3, .12)])
+    blade *= 1 + .22 * band(rng, n, 20, 90)
+    rasp = band(rng, n, 1100, 4200) * (.55 + .45 * np.sin(turn * .5))
+    wood = band(rng, n, 260, 900)
+    y = blade * (.42 + .30 * bite) + rasp * (.10 + .62 * bite) + wood * .34 * bite
+    y = circle(y, low(freqs(n), 5200, 3))
+    return y * np.minimum(1, t / .05) * np.minimum(1, (seconds - t) / (.30 * seconds))
 
 
 def main(out):
@@ -63,7 +68,7 @@ def main(out):
     ]:
         write(out, name, x, {"loop": "true", "volume_db": db}, rms=.18)
     write(out, "bell", bell(), {"volume_db": -16, "max_voices": 2}, peak=.55)
-    rng = np.random.default_rng(741)
+    rng, saw = np.random.default_rng(741), np.random.default_rng(742)
     for i in range(1, 4):
         t = np.arange(int(.24 * SR)) / SR
         tyre = band(rng, len(t), 250, 1220) * np.sin(np.pi * t / .24)**1.4
@@ -74,7 +79,7 @@ def main(out):
                   peak=.48, name=f"{name}_{i}")
         for size, seconds in enumerate((.4, .65, .9, 1.2)):
             name = f"cut_{size}"
-            write(out, name, cut(rng, seconds), {"volume_db": -7, "max_voices": 1},
+            write(out, name, cut(saw, seconds), {"volume_db": -12, "max_voices": 1},
                   peak=.68, name=f"{name}_{i}")
 
 

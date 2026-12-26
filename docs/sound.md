@@ -239,7 +239,8 @@ out would come back with each loop.
 For contact, `HelicopterBody.tree_cut` identifies tree bumps separately from the shake signal.
 Route it to `cut_tree(into)` in place of the general impact sound. The four events `cut_0`
 through `cut_3` last 0.4, 0.65, 0.9 and 1.2 s, stepping up at 3, 7 and 13 m/s. Each has three
-variants of leaf bursts at 26 blade passes per second with irregular twig breaks. A new burst
+variants of a circular saw in wood: a whine near 1.3 kHz that sags as it bites and climbs back, with the
+rasp of its teeth and the hiss of dust. A new one
 requires both the previous sound to finish and at least 320 ms clear of branches.
 `tools/sounds/ride_sounds.py` renders these and the scooter into `godot/assets/sounds/world/drive`.
 
