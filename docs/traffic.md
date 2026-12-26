@@ -5432,6 +5432,13 @@ indexed the agents past their end, a panic in the snapshot).
   it and fading to nothing at 700 m. In full, two adults in five train and harder than elsewhere, the
   heavy are half as heavy and one in 150 is a giant. `snapshot/gyms.rs` keeps the gyms' places and
   measures from the walker's home; nothing is saved and the simulation never reads it.
+- **Umbrellas.** In rain 72 % of the walkers, by their look, hold an umbrella; each opens its own as
+  the rain (`weather_rain.x`) goes from 0.02 to 0.16. The figure bends its right arm by a second
+  baked walk (`<figure>_vat_umbrella.exr`, blended in by how far the umbrella is open), and
+  `umbrellas.gd` draws one 96-triangle mesh per walker from the walkers' own rows, in ten
+  cloth colours. `umbrella.gdshaderinc` holds the rule both shaders share. Nothing is drawn or
+  uploaded for them in dry weather; they cast no shadow, as the sun is behind the deck. Riders,
+  the player's own figure and people at work have none.
 - **What it does not do.** Children are the adult model scaled down.
   The palettes are shader constants, not pack data. On a crossing
   (a junction's foot connector) walkers coming the other way do not make room: a connector has

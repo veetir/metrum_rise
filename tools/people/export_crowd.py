@@ -3,13 +3,16 @@
 "Walker drawing"): a rest mesh standing, the walk as a texture of offsets, the palette, and
 `<name>_shapes.exr`, the offsets of the three body shapes, a row each: heavy, old, muscular. The ride,
 `<name>_vat_ride.exr`, is one turn of the cranks from the right pedal up, on the places of
-tools/bicycles.py RIDER, with `<name>_ride_shapes.exr` for the seated body.
+tools/bicycles.py RIDER, with `<name>_ride_shapes.exr` for the seated body. `<name>_vat_umbrella.exr` is the
+walk with an umbrella in the right hand, which keeps still; printed is where it holds it (umbrella.gdshader).
 
-    blender -b --factory-startup -P tools/people/export_crowd.py -- godot/assets/models/people/crowd
+    blender -b --factory-startup -P tools/people/export_crowd.py -- godot/assets/models/people/crowd [umbrella]
+
+With `umbrella` that walk alone is baked.
 """
 import sys, os; HERE = os.path.dirname(os.path.abspath(__file__)); sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import bpy, json; import numpy as np; import crowd; from people import SI; from pose import *; from clips import gait, leg; from bicycles import RIDER
-OUT = sys.argv[sys.argv.index("--")+1]; os.makedirs(OUT, exist_ok=True); FRAMES = 30
+OUT = sys.argv[sys.argv.index("--")+1]; os.makedirs(OUT, exist_ok=True); FRAMES = 30; ONLY = sys.argv[-1] == "umbrella"
 # sRGB: what the game does not recolour keeps these; the top, trousers and hair are each walker's own
 PALETTE = dict(skin=(.86, .69, .60), top=(.36, .42, .52), layer=(.82, .82, .80), trousers=(.24, .28, .36), shoes=(.17, .16, .16), sole=(.72, .71, .68), hair=(.36, .27, .19), white=(.86, .85, .83), iris=(.34, .42, .48), pupil=(.06, .06, .06), band=(.8, .8, .8), trim=(.15, .15, .16))
 def write(path, clip):
@@ -34,6 +37,14 @@ def ride(b, n):
             al = np.arccos(np.clip((l1*l1+D*D-l2*l2)/(2*l1*D), -1, 1)); w = A([sd*.55, .35, -1.]); w = unit(w-d*(w@d)); e = l1*(d*np.cos(al)+w*np.sin(al)); U, L = between(u, e), between(v, d*D-e); R["arm"+s], R["fore"+s] = G.T@U, U.T@L
         out.append((R, hips-base))
     print("RIDE short of the pedals by %.0f mm, of the grips by %.0f mm" % tuple(1000*b.size*max(q, 0) for q in short)); return out
+def umbrella(b, G):
+    """The walk `G` with the right hand held before the shoulder; also the middle of its grip, in metres."""
+    k = b.SH[2]/1.404; wrist = A([-.17, -.235, 1.10])*k; m = A([-1, 1, 1]); out = []; grips = []
+    for R, mv in G:
+        R = dict(R); R["clav.R"] = rot(Y, -6); M = matrices(b, R, mv); sh = M["clav.R"][0]@(b.SH*m)+M["clav.R"][1]; u, v = (b.EL-b.SH)*m, (b.WR-b.EL)*m; l1, l2 = np.linalg.norm(u), np.linalg.norm(v)
+        d = wrist-sh; D = min(np.linalg.norm(d), (l1+l2)*.998); d = unit(d); al = np.arccos(np.clip((l1*l1+D*D-l2*l2)/(2*l1*D), -1, 1)); w = A([-.35, .5, -1.]); w = unit(w-d*(w@d)); e = l1*(d*np.cos(al)+w*np.sin(al))
+        U, L = between(u, e), between(v, d*D-e); C = M["clav.R"][0]; R["arm.R"], R["fore.R"] = C.T@U, U.T@L; out.append((R, mv)); grips.append(wrist+unit(d*D-e)*.085*k)
+    g = np.mean(grips, 0)*b.size; print("GRIP right %.3f up %.3f forward %.3f, strays %.0f mm" % (-g[0], g[2], -g[1], 1000*np.ptp(grips, 0).max())); return out
 flip = lambda P: np.stack([P[:, 0], P[:, 2], -P[:, 1]], 1).astype("f4")
 for who, outfit, hair, stride in crowd.WHO:
     name = f"{who}_{outfit}"; bpy.ops.wm.read_factory_settings(use_empty=True); b, P, F, S, C, W = crowd.figure(who, outfit, hair); z = b.size; R, mv = poses(b)["stand"]
@@ -43,9 +54,11 @@ for who, outfit, hair, stride in crowd.WHO:
     for f, s in zip(me.polygons, S):
         for l, v in zip(f.loop_indices, f.vertices): u0.data[l].uv = ((s+.5)/16, .5); u1.data[l].uv = ((v+.5)/n, .5)
     me.materials.append(bpy.data.materials.new("cloth")); ob = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(ob); ob.select_set(True)
-    bpy.ops.export_scene.gltf(filepath=f"{OUT}/{name}_walk_rest.gltf", export_format="GLTF_SEPARATE", export_yup=True, use_selection=True, export_animations=False, export_vertex_color="ACTIVE", export_all_vertex_colors=False)
+    if not ONLY: bpy.ops.export_scene.gltf(filepath=f"{OUT}/{name}_walk_rest.gltf", export_format="GLTF_SEPARATE", export_yup=True, use_selection=True, export_animations=False, export_vertex_color="ACTIVE", export_all_vertex_colors=False)
     # the walk begins as the left foot lands, one row more than the cycle so that the last is the first again
-    G = gait(b, "walk", stride/z, FRAMES-1); G.append(G[0]); write(f"{OUT}/{name}_vat_walk.exr", np.stack([flip(at(P, r, m)-rest) for r, m in G]))
+    G = gait(b, "walk", stride/z, FRAMES-1); G.append(G[0]); H = umbrella(b, G); write(f"{OUT}/{name}_vat_umbrella.exr", np.stack([flip(at(P, r, m)-rest) for r, m in H]))
+    if ONLY: continue
+    write(f"{OUT}/{name}_vat_walk.exr", np.stack([flip(at(P, r, m)-rest) for r, m in G]))
     write(f"{OUT}/{name}_shapes.exr", np.stack([flip(at(P+d, R, mv)-rest) for d in (b.heavy(P), b.old(P), b.muscular(P))]))
     G = ride(b, FRAMES); write(f"{OUT}/{name}_vat_ride.exr", np.stack([flip(at(P, r, m)-rest) for r, m in G]))
     write(f"{OUT}/{name}_ride_shapes.exr", np.stack([np.mean([flip(at(P+d, r, m)-at(P, r, m)) for r, m in G[:-1:4]], 0) for d in (b.heavy(P), b.old(P), b.muscular(P))]))

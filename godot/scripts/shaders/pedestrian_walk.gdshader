@@ -6,6 +6,9 @@ render_mode cull_back;
 uniform sampler2D vat_texture : hint_default_black, filter_nearest;
 // Offsets of the body shapes in the same space, a row each: heavy, old, muscular.
 uniform sampler2D shapes_texture : hint_default_black, filter_nearest;
+// The same walk with an umbrella held in the right hand, for those on foot.
+uniform sampler2D umbrella_texture : hint_default_black, filter_nearest;
+uniform bool      on_foot = false;
 uniform sampler2D albedo_texture : source_color, filter_nearest;
 uniform float     num_frames  = 30.0;
 // Palette texels recoloured per walker from INSTANCE_CUSTOM.y: top, trousers, hair (-1: none).
@@ -47,6 +50,7 @@ uniform float specular = 0.5;
 // Godot's lighting with the cloud shadow on the sun; reads `specular`.
 #include "res://scripts/shaders/standard_light.gdshaderinc"
 #include "res://scripts/shaders/agent_draw_fade.gdshaderinc"
+#include "res://scripts/shaders/umbrella.gdshaderinc"
 
 // Phase [0,1] → a position between two baked rows; blend the pair so the legs move
 // smoothly between the cycle's 30 baked poses instead of snapping from one to the next.
@@ -70,6 +74,10 @@ void vertex() {
 	// UV2.x is the vertex's index over their count (tools/people/export_crowd.py).
 	float vat_u = UV2.x;
 	vec3 offset = walk_offset(vat_u, phase);
+	float held = on_foot ? umbrella_open(INSTANCE_CUSTOM.y) : 0.0;
+	if (held > 0.0) {
+		offset = mix(offset, clip_offset(umbrella_texture, vat_u, phase), smoothstep(0.0, 0.6, held));
+	}
 	// The body: .z heavy above 0 and old below, .w muscular, up to 2 (walker_gait.rs `walker_build`).
 	if (INSTANCE_CUSTOM.z != 0.0) {
 		float row = INSTANCE_CUSTOM.z > 0.0 ? 0.5 : 1.5;

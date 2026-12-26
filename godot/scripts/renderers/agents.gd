@@ -42,6 +42,10 @@ var walker_mmis: Dictionary = {}
 var bicycle_mmis: Dictionary = {}
 # Key: car bucket (look * 4 + tier), Value: MultiMeshInstance3D
 var car_mmis: Dictionary = {}
+# Key: a walker bucket on foot, Value: the MultiMeshInstance3D of their umbrellas, drawn from the same
+# rows while it rains.
+var umbrella_mmis: Dictionary = {}
+var _raining := false
 ## The drawn buffers per bucket as Rust installed them (walker type, car type key).
 var walker_buffers: Dictionary = {}
 var car_buffers: Dictionary = {}
@@ -53,6 +57,7 @@ const CROWD_FIGURES: Array[String] = ["man_jacket", "man_hoodie", "woman_coat", 
 # Palette texels the shader recolours per walker: top, trousers and hair.
 const GARMENT_SLOTS := Vector3i(1, 3, 6)
 const FIGURE_COUNT := 4
+const Umbrellas := preload("res://scripts/renderers/umbrellas.gd")
 const BICYCLE_SHADER := preload("res://scripts/shaders/bicycle.gdshader")
 const BICYCLE_DIR := "res://assets/models/bicycles/"
 # Each figure's bicycle (tools/bicycles.py).
@@ -91,7 +96,8 @@ static func pipeline_prewarm_surfaces() -> Array:
 	var format := (Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FORMAT_COLOR
 		| Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2)
 	return [[PipelineTemplate.format_mesh(format, true), PipelineTemplate.bare(WALK_SHADER)],
-		[_load_bicycle("city_far"), PipelineTemplate.bare(BICYCLE_SHADER)]]
+		[_load_bicycle("city_far"), PipelineTemplate.bare(BICYCLE_SHADER)],
+		[Umbrellas.mesh(), PipelineTemplate.bare(Umbrellas.SHADER)]]
 
 func _ready():
 	# --- Walker MultiMeshes — VAT (Vertex Animation Texture) pipeline ---
@@ -104,6 +110,7 @@ func _ready():
 	# The VAT debug view index is the shader's `debug_mode`.
 	var pedestrian_vat_debug_mode := MetrumDebug.visual_mode_index("pedestrian_vat")
 
+	var umbrella := Umbrellas.mesh()
 	for p_type in FIGURE_COUNT:
 		var figure := CROWD_DIR + CROWD_FIGURES[p_type]
 		var mesh := _load_gltf_mesh(figure + "_walk_rest.gltf")
@@ -112,7 +119,8 @@ func _ready():
 
 		var walk_tex := _load_vat(figure + "_vat_walk.exr")
 		var ride_tex := _load_vat(figure + "_vat_ride.exr")
-		if walk_tex == null or ride_tex == null:
+		var umbrella_tex := _load_vat(figure + "_vat_umbrella.exr")
+		if walk_tex == null or ride_tex == null or umbrella_tex == null:
 			continue
 		# On foot, on a bicycle, on a bicycle near the camera.
 		for bucket in [p_type, p_type + FIGURE_COUNT, p_type + 2 * FIGURE_COUNT]:
@@ -128,6 +136,14 @@ func _ready():
 			mat.set_shader_parameter("draw_fade_m",    Vector2(draw[0], draw[1]))
 			walker_mmis[bucket] = _add_walker_node(mesh, mat)
 			if not rides:
+				mat.set_shader_parameter("on_foot", true)
+				mat.set_shader_parameter("umbrella_texture", umbrella_tex)
+				var grip := Umbrellas.WOMAN_GRIP if CROWD_FIGURES[p_type].begins_with("woman") else Umbrellas.MAN_GRIP
+				var held := _add_walker_node(umbrella, Umbrellas.paint(grip, Vector2(draw[0], draw[1])))
+				# Rain falls from a closed sky: no sun to throw their shadows.
+				held.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				held.visible = false
+				umbrella_mmis[bucket] = held
 				continue
 			var detail := "near" if bucket >= 2 * FIGURE_COUNT else "far"
 			var bicycle := _load_bicycle("%s_%s" % [BICYCLES[p_type], detail])
@@ -246,6 +262,9 @@ func update_swarm(delta: float = 0.0):
 		var rows: PackedFloat32Array = walker_buffers.get(p_type, PackedFloat32Array())
 		_upload(walker_mmis.get(p_type), rows, WALKER_STRIDE)
 		_upload(bicycle_mmis.get(p_type), rows, WALKER_STRIDE)
+		if _raining:
+			_upload(umbrella_mmis.get(p_type), rows, WALKER_STRIDE)
+	_follow_rain()
 	var walkers_us := Time.get_ticks_usec()
 	car_buffers = frame["cars"]
 	for type_key in frame["changed_cars"]:
@@ -283,6 +302,19 @@ func update_swarm(delta: float = 0.0):
 	else:
 		if _debug_overlay_visible:
 			clear_debug_overlay()
+
+# The umbrellas are drawn, and their rows written, only while it rains.
+func _follow_rain() -> void:
+	var lighting: Node = get_node_or_null("../SceneLighting")
+	var raining: bool = lighting != null and lighting.rain > 0.0
+	if raining == _raining:
+		return
+	_raining = raining
+	for bucket: int in umbrella_mmis:
+		umbrella_mmis[bucket].visible = raining
+		if raining:
+			_upload(umbrella_mmis[bucket], walker_buffers.get(bucket, PackedFloat32Array()), WALKER_STRIDE)
+
 
 # Writes `buffer` (`stride` floats an instance) into a bucket node's MultiMesh.
 func _upload(mmi: MultiMeshInstance3D, buffer: PackedFloat32Array, stride: int) -> void:
