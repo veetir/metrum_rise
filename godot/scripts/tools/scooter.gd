@@ -93,6 +93,9 @@ const FOLDED := deg_to_rad(88.0)
 const PARKED_LEAN := 0.09
 const LAMP_IN_STEER := Vector3(0.0, 0.60, 0.07)
 
+## A kerb gone over, up or down, so high.
+signal kerb(height_m: float)
+
 var simulation_node: Node
 var obstacles: DriveObstacles
 
@@ -290,9 +293,11 @@ func _roll(way: float) -> void:
 		else:
 			if _kerb > KERB_FELT_M:
 				_jolt(_kerb)
+				kerb.emit(_kerb)
 			_kerb = 0.0
 			if rise < -KERB_FELT_M:
 				_jolt(-rise)
+				kerb.emit(-rise)
 		at.x += step.x
 		at.z += step.y
 		rolled = fposmod(rolled + part / WHEEL_M, TAU)

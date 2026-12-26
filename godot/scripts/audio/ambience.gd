@@ -10,9 +10,14 @@
 ## `sky` follows the camera's height alone.
 ## The layer says how it follows the zoom: `far` layers come in as the camera pulls back, `sky`
 ## layers are there only high up, and every other layer is a near layer that fades as the
-## camera pulls back. A layer's level is its event's volume_db plus the mix's gain, eased over
+## camera pulls back. The rain has its own mixer (rain_sounds.gd), told here where it is heard. A layer's level is its event's volume_db plus the mix's gain, eased over
 ## EASE_S so a pan or a zoom never jumps. Layers play only while a world is loaded.
 extends Node
+
+const RainSounds := preload("res://scripts/audio/rain_sounds.gd")
+## The eye this far over the ground hears the rain from above, and this far under it from a tunnel.
+const RAIN_HIGH_M := 160.0
+const RAIN_UNDER_M := 1.0
 
 ## How each kind of layer follows the camera distance; every ramp follows the distance's
 ## logarithm. Near layers fade out between NEAR_FADE_M. Far layers come in over FAR_IN_M, and
@@ -53,11 +58,14 @@ var _needs_hum := false
 var _zoom := 0.0
 var _distance := 100.0
 var _active := false
+var _rain: RainSounds
 
 func setup(sound: Node) -> void:
 	_sound = sound
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_sound.bank_reloaded.connect(_on_bank_reloaded)
+	_rain = RainSounds.new()
+	add_child(_rain)
 
 ## Ground cover and nearby building gains, zoom in [0, 1] (0 near, 1 far) and each
 ## layer's current gain in dB, for the console and the playground.
@@ -78,14 +86,16 @@ func _process(delta: float) -> void:
 		else:
 			_stop_layers()
 	if not _active:
+		_rain.rain(delta, 0.0, "open", 0.0)
 		return
+	_hear_rain(delta, simulation, camera.global_position)
 	var view: PackedFloat32Array = camera.get_view_state()
 	var distance := maxf(view[5], 1.0) if view.size() >= 6 else NEAR_FADE_M.x
 	var focus := Vector2(view[0], view[2]) if view.size() >= 3 else Vector2.ZERO
 	_distance = distance
 	_zoom = _rise(distance, ZOOM_SPAN_M)
 	_sample_elapsed += delta
-	if _needs_ground and _sample_elapsed >= SAMPLE_INTERVAL_S:
+	if (_needs_ground or _rain.is_heard()) and _sample_elapsed >= SAMPLE_INTERVAL_S:
 		_sample_elapsed = 0.0
 		var span := clampf(distance * 1.5, MIN_SPAN_M, MAX_SPAN_M)
 		var fresh: PackedFloat32Array = simulation.get_ambience_sample(focus, span)
@@ -108,6 +118,21 @@ func _process(delta: float) -> void:
 				for i in 3:
 					_sample[3 + i] = 0.0
 	_mix(delta)
+
+func _hear_rain(delta: float, simulation: Node, eye: Vector3) -> void:
+	var lighting := simulation.get_node_or_null("../SceneLighting")
+	var amount: float = lighting.rain if lighting != null else 0.0
+	var place := "open"
+	if amount > 0.0:
+		var input := simulation.get_node_or_null("../InputManager")
+		var height: float = eye.y - simulation.get_world_surface_height(Vector2(eye.x, eye.z))
+		if height < -RAIN_UNDER_M:
+			place = "under"
+		elif height > RAIN_HIGH_M:
+			place = "high"
+		elif input != null and input.drive_mode != null and input.drive_mode.is_inside():
+			place = "car"
+	_rain.rain(delta, amount, place, clampf(_sample[0], 0.0, 1.0))
 
 func _mix(delta: float) -> void:
 	var high := 1.0 - _rise(_distance, HIGH_FADE_M)

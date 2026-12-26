@@ -431,6 +431,11 @@ func wants_sky() -> bool:
 	return state != State.OFF and (by == By.AIR or _heli_waits)
 
 
+## Whether the player sits in a vehicle, out of the rain.
+func is_inside() -> bool:
+	return state != State.OFF and by != By.FOOT
+
+
 ## Waits for the click that places the car or the walker.
 func begin(what := By.CAR) -> void:
 	if state == State.OFF:
@@ -1193,6 +1198,7 @@ func _step_on(at: Vector3, yaw: float) -> void:
 	_stepping_off = false
 	_leave_standing()
 	_scooter.begin(at, yaw)
+	_sounds.begin()
 	_ride(0.0, 0.0, 0.0)
 	_show_in_menu()
 
@@ -1202,6 +1208,9 @@ func _step_off() -> void:
 	_stepping_off = false
 	_rides = false
 	_scooter_waits = true
+	# A helicopter running down near by is heard on.
+	if not _heli_waits:
+		_sounds.end()
 	_scooter.park()
 	_leave_standing()
 	_keep_view()
@@ -1211,6 +1220,8 @@ func _step_off() -> void:
 
 
 func _drop_scooter() -> void:
+	if _rides:
+		_sounds.end()
 	_rides = false
 	_scooter_waits = false
 	_stepping_off = false
@@ -1226,6 +1237,7 @@ func _ride(delta: float, pedal: float, turn: float, look := Vector2.ZERO, leanin
 			return
 	var before := _scooter.heading
 	_scooter.advance(delta, pedal, turn, leaning, handbrake, boost and pedal > 0.0)
+	_sounds.ride(delta, _scooter.speed, pedal, _scooter.slide, _horn_held())
 	var body := _foot.body
 	body.at = _scooter.at
 	body.heading = _scooter.heading
@@ -1495,7 +1507,7 @@ func _wind_down(delta: float) -> void:
 		_sweeper.follow(delta, _foot.body.at)
 	if _heli_waits:
 		_air.body.idle(delta)
-		if by == By.FOOT:
+		if by == By.FOOT and not _rides:
 			_hear_helicopter(delta)
 
 
@@ -2154,11 +2166,14 @@ func _build() -> void:
 		_foot.visible = false
 		add_child(_foot)
 		_scooter = Scooter.new(simulation_node, _obstacles)
+		_scooter.kerb.connect(_sounds.scooter_kerb)
 		add_child(_scooter)
 		_air = Flying.new(simulation_node, _obstacles)
 		_air.visible = false
 		_air.body.bumped.connect(_shake)
 		_air.body.bumped.connect(_sounds.hit)
+		_air.body.tree_cut.connect(_shake)
+		_air.body.tree_cut.connect(_sounds.cut_tree)
 		add_child(_air)
 		_make_sweeper()
 		_taxi.take_garbage(_bins)

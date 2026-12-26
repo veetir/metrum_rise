@@ -17,7 +17,7 @@ const HelicopterBody := preload("res://scripts/tools/helicopter_body.gd")
 
 const PREFIX := "world.drive."
 const BEDS: Array[String] = ["screech", "scrub", "dirt", "grass", "forest", "roll", "wind", "scrape",
-	"turbo", "heli_rotor", "siren", "siren_fast",
+	"turbo", "hub", "regen", "small_roll", "heli_rotor", "siren", "siren_fast",
 	"sweeper_brush", "sweeper_fan", "air_horn", "car_horn", "truck_horn"]
 # These answer the button at once.
 const HORNS: Array[String] = ["air_horn", "car_horn", "truck_horn"]
@@ -37,7 +37,7 @@ const RAYS := 24
 const RAYS_A_FRAME := 4
 const ECHO_M := DriveObstacles.WALLS_AHEAD_M
 # The echo's level beside a wall, and how it falls with the distance: 1 is evenly.
-const ECHO_LEVEL := 0.7
+const ECHO_LEVEL := 0.32
 const ECHO_FALL := 1.3
 # What is left of an echo's highs: hard, smooth walls, and homes with their wood, plaster and gardens.
 const HARD_ECHO_HZ := 18000.0
@@ -52,12 +52,12 @@ const NEAREST := 0.75
 const ECHO_SHOTS := 4
 # Wind and tyre noise are heard for minutes on end at speed: the wind's level, and what is left of
 # the road's roar there.
-const WIND := 0.2
+const WIND := 0.045
 const FAST_ROLL := 0.6
 const GROUND_INTERVAL_S := 0.12
 # Milliseconds to a wall's echo on the left and the right; unequal, so they don't merge.
-const LEFT_ECHO_MS := 68.0
-const RIGHT_ECHO_MS := 109.0
+const LEFT_ECHO_MS := 41.0
+const RIGHT_ECHO_MS := 63.0
 # Beds that fall otherwise than the car as the camera leaves it.
 const FALLS_DB: Dictionary[String, float] = {
 	"grass": ECHO_FALL_DB, "forest": ECHO_FALL_DB, "dirt": ECHO_FALL_DB, "wind": 0.0}
@@ -74,6 +74,8 @@ const CRASH_MPS := 6.0
 const FIRM_KERB_MPS := 8.0
 # A fence is heard again only after the car has been off it this long.
 const FENCE_REST_S := 0.5
+# Each recording plus a short gap.
+const CUT_REST_S := [0.46, 0.71, 0.96, 1.26]
 
 # A door is heard shutting as it falls to, just before it stands still.
 const SHUT_AT := 0.06
@@ -99,6 +101,13 @@ var _delay: AudioEffectDelay
 var _dull: AudioEffectLowPassFilter
 var _reverb: AudioEffectReverb
 var _running := false
+var _bell_down := false
+var _sliding := false
+var _cut_rest := 0.0
+var _water := 0.0
+var _water_target := 0.0
+var _tunnel := 0.0
+var _all: Array[Loop] = []
 var _siren_fast_s := 0.0
 var _boost := 0.0
 # The boost while the engine last pulled, 0 once it is let out.
@@ -138,7 +147,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
-	for loop in _loops():
+	for loop in _all:
 		for player: AudioStreamPlayer in [loop.player, loop.echo]:
 			player.stop()
 			player.stream = null
@@ -150,6 +159,17 @@ func _exit_tree() -> void:
 ## Starts the engine; the sounds fade in.
 func begin() -> void:
 	_running = _sound != null
+	if not _running:
+		return
+	_dry()
+	_open = Vector4.ZERO
+	_homely = 0.0
+	_tunnel = 0.0
+	_water = 0.0
+	_away = 0.0
+	_cut_rest = 0.0
+	_sliding = false
+	_bell_down = false
 	_boost = 0.0
 	_held_boost = 0.0
 	_scrape = 0.0
@@ -289,25 +309,71 @@ func warn(delta: float, name: String, held: bool, siren: bool) -> void:
 	_bed("siren_fast", level if fast else 0.0, 1.0)
 
 
+## Wheel speed in m/s, signed pull (negative to brake) and rear slip in radians.
+func ride(delta: float, speed: float, pull: float, slide: float, held_bell: bool) -> void:
+	if not _running:
+		return
+	_hear_from(delta, 1.0)
+	_dry()
+	var pace := absf(speed)
+	var moving := smoothstep(0.1, 2.4, pace)
+	# Eight turns a second at the reference pitch on a 135 mm radius wheel.
+	var pitch := pace / (TAU * 0.135 * 8.0)
+	_bed("hub", moving * maxf(pull, 0.0), pitch, 0.12)
+	_bed("regen", moving * maxf(-pull, 0.0) if speed > 0.0 else 0.0, pitch, 0.12)
+	_bed("small_roll", moving * minf(pace / 10.0, 1.0), 0.67 + pace * 0.047)
+	if not _sliding and absf(slide) > 0.12 and pace > 1.2:
+		_sliding = true
+		_shot("small_scrub", linear_to_db(minf(pace / 7.0, 1.0)), "World")
+	elif absf(slide) < 0.04:
+		_sliding = false
+	if held_bell and not _bell_down:
+		_shot("bell", 0.0, "World")
+	_bell_down = held_bell
+
+
+func scooter_kerb(height_m: float) -> void:
+	if absf(height_m) > 0.0:
+		_shot("small_kerb", linear_to_db(minf(absf(height_m) / 0.16, 1.0)), "World")
+
+
+## One pass through a crown. Stay quiet until clear even across strength bands.
+func cut_tree(into: float) -> void:
+	if not _running or into <= 0.0:
+		return
+	var touching := _cut_rest > 0.0
+	_cut_rest = maxf(_cut_rest, 0.32)
+	if touching:
+		return
+	var size := 0 if into < 3.0 else (1 if into < 7.0 else (2 if into < 13.0 else 3))
+	_cut_rest = CUT_REST_S[size]
+	_shot("cut_%d" % size, linear_to_db(clampf(into / 14.0, 0.36, 1.0)), "World")
+
+
 ## One frame of a helicopter, flown or running down where it stands: its rotor and nothing else. `reach` is the camera's distance
 ## as a share of the usual one.
 func fly(delta: float, machine: HelicopterBody, reach: float) -> void:
 	if not _running:
 		return
 	_hear_from(delta, reach)
-	for loop in _loops():
+	_dry()
+	_bed("heli_rotor", machine.rotor * machine.rotor * lerpf(0.6, 1.0, machine.load), machine.rotor)
+
+
+func _dry() -> void:
+	for loop in _all:
 		loop.target = 0.0
 	# Without an echo, whose second beat would tick.
 	_reverb.wet = 0.0
 	_delay.tap1_level_db = -80.0
 	_delay.tap2_level_db = -80.0
-	_bed("heli_rotor", machine.rotor * machine.rotor * lerpf(0.6, 1.0, machine.load), machine.rotor)
 
 
 func _process(delta: float) -> void:
 	if _sound == null:
 		return
-	for loop in _loops():
+	_cut_rest = maxf(0.0, _cut_rest - delta)
+	for loop in _all:
 		var blend := 1.0 - exp(-loop.rate * delta)
 		loop.gain = lerpf(loop.gain, loop.target if _running else 0.0, blend)
 		if loop.gain < SILENT and loop.target < SILENT or loop.gain < SILENT and not _running:
@@ -351,11 +417,11 @@ func _mix_revs(name: String, rpm: float, level: float) -> void:
 		loop.player.pitch_scale = clampf(rpm / loop.rpm, PITCH_BOUNDS.x, PITCH_BOUNDS.y)
 
 
-func _bed(name: String, level: float, pitch: float) -> void:
+func _bed(name: String, level: float, pitch: float, minimum := PITCH_BOUNDS.x) -> void:
 	var loop: Loop = _beds.get(name)
 	if loop != null:
 		loop.target = clampf(level, 0.0, 1.0)
-		loop.player.pitch_scale = clampf(pitch, PITCH_BOUNDS.x, PITCH_BOUNDS.y)
+		loop.player.pitch_scale = clampf(pitch, minimum, PITCH_BOUNDS.y)
 
 
 func _shot(name: String, gain_db := 0.0, bus := BUS) -> void:
@@ -409,10 +475,11 @@ func _hear_from(delta: float, reach: float) -> void:
 
 
 # A few rays a frame to the walls round the car, the trees near it and what is overhead, turned into
-# the echo: walls answer from their own side, trees with a short dull tail, a tunnel with a long one.
+# the echo: walls answer from their own side, trees with a diffuse dull tail, a tunnel with a long one.
 # `share` is how much of the walls is heard.
 func _look_round(delta: float, from: Vector3, heading: float, simulation: Node, obstacles: DriveObstacles, share: float) -> void:
 	var at := Vector2(from.x, from.z)
+	var right := Vector2(cos(heading), -sin(heading))
 	for i in RAYS_A_FRAME:
 		_ray = (_ray + 1) % RAYS
 		var way := Vector2.from_angle(TAU * _ray / RAYS)
@@ -423,7 +490,11 @@ func _look_round(delta: float, from: Vector3, heading: float, simulation: Node, 
 	if _ground_elapsed >= GROUND_INTERVAL_S:
 		_ground_elapsed = 0.0
 		_covered = simulation.get_world_surface_height(at) > from.y + DriveGround.STEP_UP_M
-	var right := Vector2(cos(heading), -sin(heading))
+		_water_target = 0.0
+		for side in range(-1, 2, 2):
+			var surface: float = simulation.get_camera_water_surface_at(at + right * 15.0 * side)
+			if is_finite(surface):
+				_water_target += 0.5 * (1.0 - smoothstep(4.0, 25.0, absf(surface - from.y)))
 	var left_wall := 0.0
 	var right_wall := 0.0
 	var walls := 0.0
@@ -438,28 +509,23 @@ func _look_round(delta: float, from: Vector3, heading: float, simulation: Node, 
 			left_wall = maxf(left_wall, _walls[i])
 	var trees := obstacles.trees_near(at) * share
 	var now := Vector4(left_wall, right_wall, minf(walls * 2.0, 1.0), trees)
-	if _covered:
-		now = Vector4(1.0, 1.0, 1.0, 0.0)
 	var blend := 1.0 - exp(-4.0 * delta)
 	_open = _open.lerp(now, blend)
-	if walls > 0.0 or _covered:
-		_homely = lerpf(_homely, 0.0 if _covered else homes / walls, blend)
+	_tunnel = lerpf(_tunnel, float(_covered), blend)
+	_water = lerpf(_water, _water_target, blend)
+	_homely = lerpf(_homely, homes / walls if walls > 0.0 else 0.0, blend)
 	var level := ECHO_LEVEL * lerpf(1.0, HOME_ECHO, _homely)
-	# Even steps to the ear.
 	_dull.cutoff_hz = HARD_ECHO_HZ * pow(HOME_ECHO_HZ / HARD_ECHO_HZ, _homely)
 	_delay.tap1_level_db = linear_to_db(0.0001 + level * pow(_open.x, ECHO_FALL))
 	_delay.tap2_level_db = linear_to_db(0.0001 + level * pow(_open.y, ECHO_FALL))
-	_reverb.wet = 0.03 + 0.36 * _open.z * lerpf(1.0, HOME_REVERB, _homely) + 0.22 * _open.w + (0.18 if _covered else 0.0)
-	_reverb.room_size = lerpf(0.35, 0.8, _open.z)
-	_reverb.damping = maxf(lerpf(0.35, 0.85, _open.w / (_open.w + _open.z + 0.05)), 0.9 * _homely)
-
-
-func _loops() -> Array[Loop]:
-	var all: Array[Loop] = []
-	all.append_array(_beds.values())
-	for name in _engines:
-		all.append_array(_engines[name])
-	return all
+	# Only walls have distinct early returns. The open lake has a little bright wash.
+	var street := _open.z
+	var wood := sqrt(_open.w) * (1.0 - street)
+	var wet := 0.015 + 0.34 * street * lerpf(1.0, HOME_REVERB, _homely)
+	wet += 0.49 * wood + 0.13 * _water * (1.0 - street - wood)
+	_reverb.wet = lerpf(wet, 0.61, _tunnel)
+	_reverb.room_size = lerpf(0.28 + 0.18 * street + 0.26 * wood, 0.74, _tunnel)
+	_reverb.damping = lerpf(0.32 + 0.39 * street * _homely + 0.56 * wood, 0.48, _tunnel)
 
 
 func _player(bus: String) -> AudioStreamPlayer:
@@ -517,9 +583,10 @@ func _on_bank_reloaded(changed: PackedStringArray) -> void:
 
 
 func _load() -> void:
-	for loop in _loops():
+	for loop in _all:
 		loop.player.queue_free()
 		loop.echo.queue_free()
+	_all.clear()
 	_beds.clear()
 	_engines.clear()
 	for id: String in _sound.bank.ids():
@@ -527,6 +594,7 @@ func _load() -> void:
 			continue
 		var parts := id.trim_prefix(PREFIX).split(".")
 		var loop := Loop.new()
+		_all.append(loop)
 		loop.player = _player(BUS)
 		loop.player.stream = _sound.loop_stream(id)
 		loop.echo = _player(ECHO_BUS)
@@ -537,6 +605,7 @@ func _load() -> void:
 		loop.base_db = _sound.bank.events[id].settings.volume_db
 		if parts.size() == 2 and parts[1].is_valid_int():
 			loop.rpm = float(parts[1])
+			loop.rate = 28.0
 			_engines.get_or_add(parts[0], []).append(loop)
 		else:
 			_beds[parts[0]] = loop

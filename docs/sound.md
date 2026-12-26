@@ -125,6 +125,28 @@ at half level at most, from 400 m to 2 km. Far and sky layers fade out again fro
 sky layers have no sounds yet and stay silent. The console's
 `sound ambience` shows the sample, the zoom and every layer's level.
 
+## Rain
+
+`Ambience` owns `scripts/audio/rain_sounds.gd` and calls `rain(delta, amount, place, trees)`
+each frame, dry ones too, with the rain of `SceneLighting` and the share of forest it samples. Use 0 for dry, 0.6 for steady rain and 1 for a downpour.
+The mixer follows the city pause and sends `weather.rain.*` to Ambience. Keeping the events
+outside `ambience.*` lets the rain mixer alone start and stop them.
+
+- `open` blends wet ground into slower leaf patter as tree cover rises from 0 to 1.
+- `car` puts roof and windscreen impacts over a quieter distant bed.
+- `under` and `high` keep only faint distant rain, quietest high above the city.
+
+Levels travel 95% of the way in half a second. At zero rain the loops stop within about
+three seconds, then dry calls return immediately. Work is constant per frame, with four
+loop players and at most one new close drop per call. Close impacts use twelve variants per
+surface with independent timing, level and pitch. The beds fall away faster in light rain.
+
+Run `python3 tools/sounds/rain_sounds.py godot/assets/sounds/weather/rain` to regenerate
+the bank. Impacts wrap across each stereo loop boundary before filtering. The four loops
+last 37, 41, 43 and 47 seconds and start at independent offsets. Set `RAIN_LISTEN` to an
+absolute directory when running `rain_sound_test` to record twelve seconds each of walking,
+car, forest and downpour from Ambience.
+
 ## Traffic
 
 The agent renderer shares eight engine voices between nearby vehicles. Each time the vehicle
@@ -152,10 +174,15 @@ Drive mode ([`vehicles.md`](vehicles.md#drive-mode)) has its own sounds under `w
 - **Engine.** Loops at fixed revs, once pulling and once rolling, for a car and for a truck
   (`car_on.3300`, `truck_off.1050`). The two nearest the gearbox's revs play together, bent to
   them, and the accelerator fades between pulling and rolling. A folder with another number adds
-  another step.
+  another step. Car loops hold about eight seconds and close on pairs of engine cycles so both
+  banks keep the same firing rate across the blend. The engine gains follow at 28/s and the
+  road beds at 14/s. Overrun pops and the narrow tone in the turbo sit behind the exhaust.
 - **Tyres and wind.** `screech` follows the drift and locked tyres, `scrub` hard bends, braking and
   setting off, `roll` the road, `scrape` a wall alongside, `wind` the speed. Wind and road are heard
-  for minutes on end, so both stay low at speed (`WIND`, `FAST_ROLL`).
+  for minutes on end. The wind has no imposed gust envelope and rolls off above 360 Hz.
+  The road rolls off above 405 Hz with little slow variation. At 100 km/h the wind alone is
+  about −63.5 dBFS RMS and the road about −36 dBFS before camera and room effects.
+  Neither scrub nor screech runs at steady straight cruise.
 - **Ground.** Off the road the biome under the car picks the loop: `grass` in a meadow, `forest` on
   a forest floor, `dirt` elsewhere and under a slide.
 - **Turbo.** `turbo` rises with the boost, which builds up under power. `blow_off` lets it out:
@@ -178,13 +205,28 @@ Drive mode ([`vehicles.md`](vehicles.md#drive-mode)) has its own sounds under `w
   8 m/s, where the suspension is heard too. `paint` is a tyre on the line between two lanes, or on a
   zebra once a metre: faint. `drive_crossings.gd` finds a kerb as a step in the ground under a wheel
   and asks `get_road_paint` for the paint near the car.
-- **Echo.** All of it plays on the `Drive` bus, made under World when the mode starts. Four rays a
-  frame look for building walls up to 96 m away: a wall answers from its own side with a delay,
-  walls all round and trees add reverb, and a tunnel or a deck overhead adds the most. The fence skips it:
-  repeated, its jingle sounds like several. The echo is a second copy of the sounds on the
-  `DriveEcho` bus, so homes can answer duller and softer than hard walls.
+- **Echo.** The `Drive` bus under World carries the car and diffuse reverb. Four rays per frame
+  probe for walls out to 96 m. Only walls get distinct early returns on `DriveEcho` (41 and
+  63 ms, softer and darker for homes). Fences bypass both. A field is nearly dry. Water
+  adds a faint bright return, sampled 15 m to either side every 120 ms. A tunnel or overhead
+  deck gives the longest tail. All surroundings blend with a 250 ms time constant.
+- **Forest.** The nine cached 32 m obstacle cells span 96 m. Even with 10 m cleared on
+  either side, the test stand at 7 m spacing has 154 trunks (full at 150). The square root
+  of density brings up sparse stands. Openings between walls admit a diffuse, more damped
+  and slightly longer return than the street. This works on pavement independently of the
+  forest-floor loop. Work stays constant with city size.
+
 - **Camera.** The car gets quieter as the camera moves away from it; its echo and the ground much
   less, the wind not at all, so `WIND` is low enough for a truck's farther camera.
+
+### The scooter
+
+The mixer entry point is `ride(delta, speed, pull, slide, held_bell)` between `begin()` and `end()`.
+Speed in m/s turns a 135 mm radius wheel. The hub hum follows 18 cycles per turn (147 Hz
+at 25 km/h, 248 Hz at 42). Positive pull raises `hub`, braking raises `regen`, and `small_roll`
+follows speed. Slip past 0.12 radians starts one `small_scrub`, rearmed below 0.04. Each press
+starts a single two-strike `bell`. Pass a step in metres to `scooter_kerb` for `small_kerb`.
+All three loops fade out at rest. The scooter needs no car or helicopter update.
 
 ### The helicopter
 
@@ -193,6 +235,17 @@ or echo, as anything else beats or ticks all the flight. Pitch and level follow 
 runs down by ear too, and it fades with the camera's distance when the player walks away.
 `tools/sounds/helicopter_sounds.py` computes it, every beat as loud as the others: a grain that stands
 out would come back with each loop.
+
+For contact, `HelicopterBody.tree_cut` identifies tree bumps separately from the shake signal.
+Route it to `cut_tree(into)` in place of the general impact sound. The four events `cut_0`
+through `cut_3` last 0.4, 0.65, 0.9 and 1.2 s, stepping up at 3, 7 and 13 m/s. Each has three
+variants of leaf bursts at 26 blade passes per second with irregular twig breaks. A new burst
+requires both the previous sound to finish and at least 320 ms clear of branches.
+`tools/sounds/ride_sounds.py` renders these and the scooter into `godot/assets/sounds/world/drive`.
+
+For listening comparisons, set `RIDE_LISTEN` to an absolute output filename prefix when running
+`ride_sound_test`. It captures the actual stereo World mix at the engine rate with scripted
+speed, load and surroundings. Each run uses the installed bank and mixer, with no normalization.
 
 ## Settings
 
@@ -225,4 +278,4 @@ bank's problems.
   log of events as they fire, and a step that moves a finished sound into the game.
 - Sounds for the forest, water, city and sky layers, the walkers' voices and opening windows.
 - Hooks for the simulation's events (a building finished) and for walkers.
-- Day and night, weather and season in the ambience.
+- Day and night, other weather and season in the ambience.

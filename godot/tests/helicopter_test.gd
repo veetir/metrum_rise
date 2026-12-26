@@ -246,6 +246,8 @@ func _run() -> void:
 	_fly(body, 3.0, _order(0.0, 0.0, 0.0, 1.0))
 	expect(body.at.y > 8.0, "and starts from it (%.1f)" % body.at.y)
 
+	var cuts: Array[float] = []
+	body.tree_cut.connect(func(mps: float) -> void: cuts.append(mps))
 	# Flown into the building's side: a bump, and the rotor stays out of the wall.
 	bumps.clear()
 	body.stand(Vector3(16.0, 0.0, 60.0), 0.0, true)
@@ -259,6 +261,8 @@ func _run() -> void:
 	print("wall: %d bumps, the first at %.1f m/s, nearest %.2f m" % [bumps.size(), bumps[0] if not bumps.is_empty() else 0.0, nearest])
 	expect(not bumps.is_empty() and nearest > HelicopterBody.ROTOR_REACH_M - 0.4, "the wall stops it (%.2f m)" % nearest)
 
+	expect(cuts.is_empty(), "a wall cuts no branches")
+
 	# A hill ahead lifts it over; a tree holds it up; the lake is no place to land.
 	ground.top = func(at: Vector2) -> float: return clampf((-at.y - 100.0) * 0.6, 0.0, 60.0)
 	_airborne(body, Vector3(-200.0, 0.0, 0.0))
@@ -271,6 +275,11 @@ func _run() -> void:
 	var tree := obstacles._circle(Vector2(-200.0, 0.0), 0.3, 0.0)
 	tree.tall = 15.0
 	obstacles._add(tree, obstacles._key(tree.centre))
+	_airborne(body, Vector3(-200.0, 0.0, 40.0))
+	body.at = Vector3(-200.0, 6.0, HelicopterBody.TREE_REACH_M - 0.1)
+	body.velocity = Vector3(0, 0, -8)
+	body._move(Vector3.ZERO)
+	expect(cuts == [8.0], "one cut at the speed into the tree")
 	_airborne(body, Vector3(-200.0, 0.0, 40.0))
 	body.at = Vector3(-199.0, 25.0, 0.0)
 	_fly(body, 15.0, _order(0.0, 0.0, 0.0, -1.0))

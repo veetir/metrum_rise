@@ -75,6 +75,9 @@ def engine(rpm, load, cylinders, diesel=False, seconds=3.0, seed=1):
     """An engine held at `rpm`; `load` 1 is full throttle, 0 rolling on a closed one."""
     rng = np.random.default_rng(seed + int(rpm) + int(load * 100000))
     cycles = round(rpm / 120 * seconds)       # a cylinder fires every second turn
+    if not diesel:
+        # A pair of cycles closes both banks at the exact firing rate.
+        cycles += cycles % 2
     n = round(cycles * 120 / rpm * SR)
     fires = cycles * cylinders
     gap = n / fires
@@ -84,7 +87,7 @@ def engine(rpm, load, cylinders, diesel=False, seconds=3.0, seed=1):
         def unit(v):
             return v / v.std()
 
-        fires = 2 * round(1.5 * cycles)
+        fires = 3 * cycles
         gap = n / fires
         idle = np.clip((1900-rpm)/950, 0, 1)
         surge = slow(rng,n,4)
@@ -134,7 +137,7 @@ def engine(rpm, load, cylinders, diesel=False, seconds=3.0, seed=1):
                 for offset in (0, rng.integers(1200, 4200)):
                     pops[(t+offset+r)%n] += rng.uniform(0.4, 2.4)*np.exp(-r/(0.012*SR))*(
                         np.sin(2*np.pi*(105*r/SR+1.4*(1-np.exp(-r/310)))) + rng.standard_normal(len(r)))
-            y += (0.35+2.25*rev)*circle(pops, high(f, 65)*low(f, 1350, 2)*pipe(f, 1.5, 0.43, 950))
+            y += (0.23+1.15*rev)*circle(pops, high(f, 65)*low(f, 1350, 2)*pipe(f, 1.5, 0.43, 950))
         y *= 1 + idle*(0.21*lope + 0.08*np.tanh(surge))
         return circle(y, high(f, 38)*low(f, 850+330*load, 3))
 
@@ -297,30 +300,30 @@ def main():
     out = Path(sys.argv[1])
     loop = {"loop": "true"}
     for rpm in (950, 2000, 3300, 4900, 6800):
-        write(out, f"car_on/{rpm}", engine(rpm, 1.0, 4), {**loop, "volume_db": -9.0}, rms=0.2)
-        write(out, f"car_off/{rpm}", engine(rpm, 0.0, 4), {**loop, "volume_db": -13.0}, rms=0.2)
+        write(out, f"car_on/{rpm}", engine(rpm, 1.0, 4, seconds=8), {**loop, "volume_db": -9.0}, rms=0.2)
+        write(out, f"car_off/{rpm}", engine(rpm, 0.0, 4, seconds=8), {**loop, "volume_db": -13.0}, rms=0.2)
     for rpm in (600, 1050, 1600, 2300):
         write(out, f"truck_on/{rpm}", engine(rpm, 1.0, 6, True), {**loop, "volume_db": -8.0}, rms=0.2)
         write(out, f"truck_off/{rpm}", engine(rpm, 0.0, 6, True), {**loop, "volume_db": -12.0}, rms=0.2)
     write(out, "screech", screech(5), {**loop, "volume_db": -9.0}, rms=0.2)
-    write(out, "scrub", bed(6, 4, lambda f: peak_at(f, 380, 1.3, 4) * high(f, 130) * low(f, 1100, 2), 0.25, 14),
-          {**loop, "volume_db": -11.0}, rms=0.2)
+    write(out, "scrub", bed(6, 9, lambda f: peak_at(f, 380, 1.3, 4) * high(f, 130) * low(f, 1100, 2), 0.13, 14),
+          {**loop, "volume_db": -14.0}, rms=0.2)
     write(out, "dirt", dirt(7), {**loop, "volume_db": -9.0}, rms=0.2)
-    write(out, "roll", bed(8, 6, lambda f: peak_at(f, 160, 1, 2.5) * high(f, 50) * low(f, 700, 1)),
-          {**loop, "volume_db": -13.0}, rms=0.2)
-    write(out, "wind", bed(9, 7, lambda f: peak_at(f, 520, 0.8, 2.5) * high(f, 180) * low(f, 1500, 1), 0.2, 1.5),
+    write(out, "roll", bed(8, 13, lambda f: peak_at(f, 150, 1, 1.65) * high(f, 55) * low(f, 405, 3), 0.025, 2),
+          {**loop, "volume_db": -18.0}, rms=0.2)
+    write(out, "wind", bed(9, 17, lambda f: high(f, 76) * low(f, 360, 4), 0),
           {**loop, "volume_db": -14.0}, rms=0.2)
     write(out, "scrape", bed(10, 4, lambda f: peak_at(f, 870, 5, 5) * peak_at(f, 1630, 7, 4) * high(f, 250) * low(f, 3000, 2), 0.5, 18),
           {**loop, "volume_db": -12.0}, rms=0.2)
-    n = 3 * SR
+    n = 11 * SR
     t = np.arange(n) / SR
     rng_air = np.random.default_rng(11)
-    phase = 2*np.pi*1820*t + 1.7*slow(rng_air,n,12)
+    phase = 2*np.pi*1450*t + 1.7*slow(rng_air,n,12)
     whistle = np.sin(phase)*(0.85+0.15*slow(rng_air,n,6))
     f = freqs(n)
-    air = circle(noise(rng_air,n), high(f,860)*low(f,4200,3)
-                 *peak_at(f,1820,9,6)*peak_at(f,2700,2,1.7))
-    write(out, "turbo", 0.95*whistle + air/air.std(), {**loop, "volume_db": -28.0}, rms=0.2)
+    air = circle(noise(rng_air,n), high(f,860)*low(f,2450,3)
+                 *peak_at(f,1450,3,2)*peak_at(f,2700,2,1.7))
+    write(out, "turbo", 0.22*whistle + air/air.std(), {**loop, "volume_db": -32.0}, rms=0.2)
     once = {"pitch_semitones": 0.8, "max_voices": 2}
     for v in range(1, 5):
         rng = np.random.default_rng(100 + v)

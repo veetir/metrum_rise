@@ -104,6 +104,8 @@ class Command:
 
 ## Something solid met, at so many m/s, and the skids on the ground.
 signal bumped(into: float)
+## The rotor went into a tree at so many m/s.
+signal tree_cut(into: float)
 signal landed(at_mps: float)
 
 var simulation_node: Node
@@ -367,14 +369,14 @@ func _move(step: Vector3) -> void:
 		var contacts := _contacts(at)
 		if contacts.is_empty():
 			break
-		for contact: Vector3 in contacts:
+		for contact: Vector4 in contacts:
 			var away := Vector2(contact.x, contact.y)
 			at.x += away.x * contact.z
 			at.z += away.y * contact.z
-			_bounce(away)
+			_bounce(away, contact.w > 0.0)
 
 
-func _bounce(away: Vector2) -> void:
+func _bounce(away: Vector2, tree := false) -> void:
 	var into := -Vector2(velocity.x, velocity.z).dot(away)
 	if into <= 0.0:
 		return
@@ -385,12 +387,15 @@ func _bounce(away: Vector2) -> void:
 	var nose := Vector2(-sin(heading), -cos(heading))
 	var knock := minf(into, 12.0) * 0.12
 	_tilt_speed += Vector2(-away.dot(nose), away.dot(Vector2(-nose.y, nose.x))) * knock
-	bumped.emit(into)
+	if tree:
+		tree_cut.emit(into)
+	else:
+		bumped.emit(into)
 
 
-# What it touches at `where`: the way out and how far, x and y the way.
-func _contacts(where: Vector3) -> Array[Vector3]:
-	var found: Array[Vector3] = []
+# What it touches at `where`: xy is the way out, z the depth, w is 1 for a tree.
+func _contacts(where: Vector3) -> Array[Vector4]:
+	var found: Array[Vector4] = []
 	var flat := Vector2(where.x, where.z)
 	# The rotor's disc, and the body under it, against the buildings' walls.
 	for ring: Array in [[ROTOR_UP_M, ROTOR_REACH_M], [0.7, BODY_REACH_M]]:
@@ -405,17 +410,17 @@ func _contacts(where: Vector3) -> Array[Vector3]:
 				deepest = (1.0 - share) * reach
 				out = -way
 		if deepest > 0.02:
-			found.append(Vector3(out.x, out.y, deepest))
+			found.append(Vector4(out.x, out.y, deepest, 0.0))
 	# Trunks and crowns it is down among.
 	for tree: DriveObstacles.Shape in obstacles.trees_round(flat, TREE_REACH_M):
 		var away := flat - tree.centre
 		var gap := away.length()
 		if where.y < tree.base_y + tree.tall - INTO_CROWNS_M - 0.4 and gap < TREE_REACH_M and gap > 0.01:
-			found.append(Vector3(away.x / gap, away.y / gap, minf(TREE_REACH_M - gap, 0.4)))
+			found.append(Vector4(away.x / gap, away.y / gap, minf(TREE_REACH_M - gap, 0.4), 1.0))
 	if where.y - _floor < LOW_M:
 		var contact := obstacles.hit(flat, BODY_REACH_M, where.y)
 		if not contact.is_empty() and contact.shape.tall <= 0.0:
-			found.append(Vector3(contact.normal.x, contact.normal.y, contact.depth))
+			found.append(Vector4(contact.normal.x, contact.normal.y, contact.depth, 0.0))
 	return found
 
 
