@@ -2,7 +2,8 @@
 
 ## The dirty streets round the player and the work of the driven street sweeper (docs/vehicles.md
 ## "Street sweeper"): remembers where its brushes have been, for the road's sand and water (`street_sweep.gdshaderinc`) and for the litter
-## lying about (`street_litter.gd`). The ground is kept in tiles for as long as the city is open; the
+## lying about (`street_litter.gd`). The city's own sweepers leave the same trails, and swept ground is
+## dirty again after some hours. The ground is kept in tiles for as long as the city is open; the
 ## square of tiles round the machine is on the graphics card, and only the tiles under the brushes are
 ## sent again. O(texels under the brushes) a step. Nothing saves it.
 extends Node3D
@@ -26,6 +27,15 @@ const BRUSH_M := SweeperFacts.BRUSH_RADIUS_M + 0.1
 const TURN_RATE := 11.0
 const SPIN_UP := 3.0
 const LOWER_RATE := 2.5
+# How dirty the streets are without and with a depot's sweepers in the city, and how fast that comes.
+const DIRT := 0.8
+const DIRT_TENDED := 0.55
+const DIRT_RATE := 0.02
+# The city's sweepers are asked for this often, and a trail breaks where one is further on than this.
+const CITY_S := 0.1
+const CITY_GAP_M := 8.0
+# As SWEEP_FADE_S in street_sweep.gdshaderinc: from then on ground counts as swept anew.
+const FADE_S := 1400.0
 
 var litter: StreetLitter
 var spray: StreetSpray
@@ -37,7 +47,7 @@ var turning := 0.0
 var brush_angle := 0.0
 var lift_m := SweeperFacts.BRUSH_LIFT_M
 ## How dirty the streets are, 0 to 1 (the shaders' `street_dirt`).
-var dirt := 0.8:
+var dirt := DIRT:
 	set(value):
 		dirt = value
 		RenderingServer.global_shader_parameter_set("street_dirt", dirt)
@@ -52,10 +62,15 @@ var _middle := Vector2i.MAX
 var _clock := 1.0
 var _was := Vector2.INF
 var _at := Vector3.INF
+var _simulation: Object
+var _city_s := 0.0
+# By vehicle: where the city's sweepers were.
+var _city_was: Dictionary[int, Vector2] = {}
 
 
 func _init(simulation_node: Object) -> void:
 	name = "StreetSweeper"
+	_simulation = simulation_node
 	litter = StreetLitter.new(simulation_node)
 	add_child(litter)
 	spray = StreetSpray.new()
@@ -81,7 +96,10 @@ func rest() -> void:
 func dirt_at(at: Vector2) -> float:
 	var cell := Vector2i((at / TEXEL_M).floor())
 	var ground: Image = _tiles.get(Vector2i(cell.x >> 7, cell.y >> 7))
-	return 0.0 if ground != null and ground.get_pixel(cell.x & 127, cell.y & 127).r > 0.0 else dirt
+	if ground == null:
+		return dirt
+	var swept := ground.get_pixel(cell.x & 127, cell.y & 127)
+	return 0.0 if swept.r > 0.0 and _clock - swept.g < FADE_S else dirt
 
 
 ## Whether the brushes are on the ground.
@@ -97,9 +115,47 @@ func follow(delta: float, at: Vector3, near := true) -> void:
 
 func _show_round(at: Vector3, near := true) -> void:
 	_centre_on(at)
+	_sweep_city(at)
 	if near:
 		litter.follow(at)
 	RenderingServer.global_shader_parameter_set("street_sweep", Vector4(at.x, _clock, at.z, REACH_M))
+
+
+# Lays the trails of the city's sweepers round `at`. O(vehicles + texels under their brushes).
+func _sweep_city(at: Vector3) -> void:
+	if _clock < _city_s or not _simulation.has_method("get_service_vehicles"):
+		return
+	var rows: Variant = _simulation.get_service_vehicles()
+	if rows is bool:
+		return
+	_city_s = _clock + CITY_S
+	var was := _city_was
+	_city_was = {}
+	var touched: Dictionary[Vector2i, bool] = {}
+	var tended := false
+	for i in range(0, rows.size(), 8):
+		if int(rows[i + 1]) != 0:
+			continue
+		tended = true
+		var here := Vector2(rows[i + 2], rows[i + 4])
+		if int(rows[i + 7]) & 1 == 0 or maxf(absf(here.x - at.x), absf(here.y - at.z)) > REACH_M:
+			continue
+		var id := int(rows[i])
+		_city_was[id] = here
+		var from: Vector2 = was.get(id, here)
+		if from.distance_to(here) > CITY_GAP_M:
+			continue
+		var turn := Basis(Vector3.UP, rows[i + 5])
+		var steps := maxi(ceili(from.distance_to(here) / STEP_M), 1)
+		for step in steps:
+			for brush: Vector3 in SweeperFacts.BRUSHES:
+				var off := turn * Vector3(brush.x, 0.0, brush.z)
+				_sweep(from.lerp(here, float(step + 1) / steps) + Vector2(off.x, off.z), touched, false)
+	var level := DIRT_TENDED if tended else DIRT
+	if dirt != level:
+		dirt = move_toward(dirt, level, DIRT_RATE * CITY_S)
+	for tile in touched:
+		_send(tile)
 
 
 ## Moves the machine to `at`.
@@ -146,6 +202,7 @@ func clear() -> void:
 		for layer in SIDE * SIDE:
 			_map.update_layer(_blank, layer)
 	_was = Vector2.INF
+	_city_was.clear()
 	litter.clear()
 	RenderingServer.global_shader_parameter_set("street_sweep", Vector4.ZERO)
 
@@ -193,7 +250,7 @@ func _send(tile: Vector2i) -> void:
 
 
 # One brush, standing at `at`.
-func _sweep(at: Vector2, touched: Dictionary[Vector2i, bool]) -> void:
+func _sweep(at: Vector2, touched: Dictionary[Vector2i, bool], own := true) -> void:
 	var middle := at / TEXEL_M - Vector2(0.5, 0.5)
 	var reach := BRUSH_M / TEXEL_M
 	for y in range(ceili(middle.y - reach), floori(middle.y + reach) + 1):
@@ -205,9 +262,11 @@ func _sweep(at: Vector2, touched: Dictionary[Vector2i, bool]) -> void:
 			if ground == null:
 				ground = _blank.duplicate()
 				_tiles[tile] = ground
-			var first := ground.get_pixel(x & 127, y & 127).r
-			if first <= 0.0:
+			var had := ground.get_pixel(x & 127, y & 127)
+			var first := had.r
+			if first <= 0.0 or _clock - had.g > FADE_S:
 				first = _clock
-				swept_m2 += TEXEL_M * TEXEL_M
+				if own:
+					swept_m2 += TEXEL_M * TEXEL_M
 			ground.set_pixel(x & 127, y & 127, Color(first, _clock, 0.0))
 			touched[tile] = true

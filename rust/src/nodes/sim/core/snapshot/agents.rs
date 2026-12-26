@@ -524,8 +524,29 @@ impl SimCore {
             .iter()
             .fold([0; 2], |sum, far| [sum[0] + far[0], sum[1] + far[1]]);
         bucket_posed_agents(&scratch.chunks, snapshot);
+        self.push_service_vehicles(view, snapshot);
         self.ground_off_lane_cars_cached(snapshot, &mut scratch.ground);
         self.snapshot_agent_scratch = scratch;
+    }
+
+    // The service vehicles after the cars of their buckets. O(service vehicles).
+    fn push_service_vehicles(&self, view: AgentView, snapshot: &mut RenderSnapshot) {
+        let distance_sq = |at: Vector3, off_lane: bool| {
+            let y = (!off_lane).then_some(at.y);
+            let cut = view.cut_point(at.x, y, at.z, true);
+            cut.is_none().then(|| view.eye.map_or(0.0, |eye| eye.distance_sq(at.x, y, at.z)))
+        };
+        self.service_rows(distance_sq, |key, off_lane, id, at, nose, custom| {
+            let y = if off_lane { 0.0 } else { at.y + AGENT_SURFACE_CLEARANCE_M };
+            let row = transform_floats(
+                model_basis(-nose),
+                Vector3::new(at.x, y, at.z),
+            );
+            snapshot.car_transforms.entry(key).or_default().extend(row);
+            snapshot.car_custom.entry(key).or_default().extend(custom);
+            snapshot.car_render_ids.entry(key).or_default().push(id);
+            snapshot.car_ground_flags.entry(key).or_default().push(u8::from(off_lane));
+        });
     }
 
     // Whether drive mode draws walker `i` itself. O(riders): none but while the taxi is driven.

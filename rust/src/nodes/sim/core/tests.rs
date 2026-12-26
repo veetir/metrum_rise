@@ -36,6 +36,7 @@ mod road_over_tunnels;
 mod road_over_zoning;
 mod surface_over_tunnels;
 mod road_tunnels;
+mod service_fleet;
 mod strand_dump;
 mod stranded_fixture;
 mod starting_roads;

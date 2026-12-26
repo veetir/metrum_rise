@@ -14,6 +14,7 @@ mod entity_days;
 mod entity_phases;
 mod frame;
 pub(crate) mod garbage;
+pub(crate) mod service_fleet;
 mod graded_edits;
 mod graded_stage;
 mod household_requests;

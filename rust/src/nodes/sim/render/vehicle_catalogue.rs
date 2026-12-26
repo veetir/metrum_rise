@@ -285,6 +285,18 @@ impl VehicleCatalogue {
         })
     }
 
+    /// What vehicle `identity` of `model` is drawn as, whatever traffic it belongs to.
+    pub(crate) fn look_of(&self, model: u8, identity: u64) -> Option<DrawnVehicle> {
+        let hash = mix(identity);
+        let entry = self.models.get(usize::from(model))?;
+        Some(DrawnVehicle {
+            look: entry.first_look + entry.variants.rem(hash >> 24) as u8,
+            model,
+            paint: entry.paint.pick(mix(hash)) as u8,
+            blink: (hash >> 60) as u8,
+        })
+    }
+
     /// The model [`Self::pick`] gives a vehicle, alone (a parked car's ground support). O(models
     /// of the class).
     pub(crate) fn model(&self, class: BodyClass, identity: u64) -> Option<u8> {

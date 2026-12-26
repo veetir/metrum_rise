@@ -16,6 +16,8 @@ global uniform float street_dirt;
 const float SWEEP_TEXEL_M = 0.25;
 // The water dries over this long.
 const float SWEEP_DRY_S = 75.0;
+// Swept ground is getting dirty from here on (FADE_S in street_sweeper.gd), and is so after twice as long.
+const float SWEEP_FADE_S = 1400.0;
 
 vec2 sweep_texel(ivec2 cell) {
 	ivec2 slot = (cell >> ivec2(7)) & ivec2(7);
@@ -29,7 +31,11 @@ bool sweep_reaches(vec2 world_xz) {
 
 // When the ground here was first swept, or 0.
 float swept_at(vec2 world_xz) {
-	return sweep_reaches(world_xz) ? sweep_texel(ivec2(floor(world_xz / SWEEP_TEXEL_M))).x : 0.0;
+	if (!sweep_reaches(world_xz)) {
+		return 0.0;
+	}
+	vec2 texel = sweep_texel(ivec2(floor(world_xz / SWEEP_TEXEL_M)));
+	return street_sweep.y - texel.y < SWEEP_FADE_S ? texel.x : 0.0;
 }
 
 // x: how clean it is swept, y: how wet that left it, both 0 to 1 and smooth between texels.
@@ -46,7 +52,8 @@ vec2 street_swept(vec2 world_xz) {
 		vec2 texel = sweep_texel(i + o);
 		float share = (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
 		if (texel.x > 0.0) {
-			sum += share * vec2(1.0, 1.0 - smoothstep(0.15, 1.0, (street_sweep.y - texel.y) / SWEEP_DRY_S));
+			float age = street_sweep.y - texel.y;
+			sum += share * vec2(1.0 - smoothstep(SWEEP_FADE_S, 2.0 * SWEEP_FADE_S, age), 1.0 - smoothstep(0.15, 1.0, age / SWEEP_DRY_S));
 		}
 	}
 	return sum;

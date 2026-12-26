@@ -170,6 +170,13 @@ impl SimCore {
             && (self.garbage.emptied.get(&(key, place))).is_none_or(|&at| now >= at + EMPTY_MIN)
     }
 
+    /// Whether bin `place` of the building of `key` has been full for `min_minutes` or longer.
+    pub(crate) fn bin_is_left(&self, key: i64, place: usize, min_minutes: u64) -> bool {
+        let draw = mix(key as u64 ^ (0x100 + place as u64));
+        let since = (self.minutes() + (draw / DAYS) % EMPTY_MIN) % EMPTY_MIN;
+        since >= min_minutes && self.bin_is_full(key, place)
+    }
+
     /// Empties bin `place` of the building of `key`.
     pub(crate) fn empty_bin(&mut self, key: i64, place: usize) {
         let now = self.minutes();

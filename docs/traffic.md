@@ -56,6 +56,32 @@ approach within reach. For K affected bucket entries and R retained responses,
 updates cost O((K + R) log(K + R)) plus the lane projections. Multiple sirens pick
 the stronger response. These temporary offsets are keyed by runtime render id.
 
+Of two vehicles that overlap, as after a join, the one whose middle is ahead goes first. A car
+leaves its yard only where no body stands or arrives within 2.5 s (`join_clear`).
+
+### Service vehicles
+
+A depot (`katuvarikko`) keeps two street sweepers out and a waste station (`jateasema`) two garbage
+trucks, day and night (`rust/src/nodes/sim/core/service_fleet.rs`). They are no agents, cost
+nothing, and are not saved: a loaded city sends them out again.
+
+- **Driving.** They move on the lanes after the agents' step, publish themselves as external
+  vehicles, and are drawn with the cars. A sweeper drives 3 m/s, a truck 9 m/s, both within the
+  street's limit, the bends' speed and the gap ahead. They enter a junction when
+  `connector_may_enter` allows it, wait in their gate for a gap, and turn round in three moves where
+  a street ends.
+- **Where to.** At a lane's end a vehicle takes the street its kind served longest ago. Beyond 700 m
+  from its base it prefers streets that lead back.
+- **Garbage.** A truck stops with its rear beside bins on its right that have been full for 8 hours
+  (`LEFT_FULL_MIN`), so the player finds full ones too, and empties them after 9 s a trip. While the
+  view is near, a helper carries them (`city_garbage.gd`) and the truck waits. With 40 aboard it takes the quickest way home, drives through the
+  station's yard and tips. While the player drives a garbage truck, the city's leave the bins alone.
+- **Dirt.** Near the view the sweepers clean what their brushes touch. Swept ground is dirty again
+  after 1,400 to 2,800 s of play, and a city with a depot is less dirty overall (0.55 instead of 0.8),
+  never clean.
+- **Cost.** A frame is O(vehicles), with O(connectors) at a lane's end, one route search for a full
+  truck, O(buildings near) every 6 m for a truck, and O(buildings) when a building came or went.
+
 ### Shared lane occupancy contract (TRAFFIC-02)
 
 All live lane acquisitions use `agents/lane_state.rs`: building egress and ingress rollback,

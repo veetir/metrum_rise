@@ -142,6 +142,7 @@ mod agent_inspection_api;
 mod road_paint_api;
 mod bins_api;
 mod road_bodies_api;
+mod service_api;
 mod taxi_api;
 mod asset_api;
 pub(crate) mod async_backdrop;

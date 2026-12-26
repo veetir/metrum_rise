@@ -30,6 +30,11 @@ pub enum BinKind {
 }
 
 impl BinKind {
+    /// Whether it is one of the big bins, which hold as much as four small ones.
+    pub fn is_big(self) -> bool {
+        self == BinKind::BigGreen
+    }
+
     // Width and depth on the ground, metres.
     fn size(self) -> Vector2 {
         match self {
