@@ -988,10 +988,18 @@ func _tend_door(delta: float) -> void:
 
 
 func _show_door() -> void:
+	_sounds.door("driver", _door_sound(), _driver.open)
 	if _door_of_air:
 		_air.body.open_crew(_driver.open)
 	elif _car.multimesh != null:
 		VehicleResources.open_driver(_car.multimesh.mesh, _car_door().get("hinge", Vector2.ZERO), _driver.open)
+
+
+# What the driver's door sounds like.
+func _door_sound() -> String:
+	if _door_of_air:
+		return "door_heli"
+	return "door_sweeper" if _has_brushes else "door_van" if _has_beacon else "door_truck" if _is_truck() else "door_car"
 
 
 # Shut at once, with nobody in it.
@@ -999,6 +1007,7 @@ func _drop_door() -> void:
 	if not _driver.is_busy() and _driver.open <= 0.0:
 		return
 	_driver.clear()
+	_sounds.forget_doors()
 	_show_door()
 	_foot.body.figure().fade(0.0)
 
@@ -1260,6 +1269,7 @@ func _fly(delta: float, pads: Array[int], steering: bool) -> void:
 		command.climb = minf(command.climb, 0.0)
 	_air.advance(delta, command)
 	_air.body.open_rear(_taxi.rear_open, _taxi.bay_is_empty)
+	_sounds.door("cabin", "door_heli", _taxi.rear_open)
 	_hear_helicopter(delta)
 	_sweeper.follow(delta, _air.body.at, _air.body.height < LITTER_FROM_M)
 	_tell_landing(delta, command.climb)
@@ -1926,15 +1936,19 @@ func _draw_car() -> void:
 	_car.global_transform = Transform3D(frame, car_position)
 	if _has_beacon:
 		VehicleResources.open_rear(_car.multimesh.mesh, _taxi.rear_open, _taxi.bay_is_empty)
+		_sounds.door("rear", "door_rear", _taxi.rear_open)
 	VehicleResources.leave_seat(_car.multimesh.mesh, _car_waits)
 	if _has_lifter:
 		VehicleResources.turn_loader(_car.multimesh.mesh, _taxi.garbage.tailgate, _taxi.garbage.lifter)
 	if _taxi.has_shutter:
 		VehicleResources.open_shutter(_car.multimesh.mesh, _taxi.shutter_open)
+		_sounds.door("shutter", "shutter", _taxi.shutter_open)
 	var body := _springs()
 	RenderingServer.global_shader_parameter_set("driven_body", body)
 	if _taxi.seat.has_doors():
 		VehicleResources.open_back(_car.multimesh.mesh, _taxi.seat.open)
+		_sounds.door("left", "door_car", _taxi.seat.open.x)
+		_sounds.door("right", "door_car", _taxi.seat.open.y)
 		_taxi.seat.draw(_car.global_transform * _on_springs(body))
 	var lamps := DRIVEN | _indicators | (0 if _car_waits else LIGHTS_ON)
 	var flashing := _has_beacon and _taxi.on_job()
@@ -2092,6 +2106,7 @@ func _show_car(look: int, paint: int) -> void:
 	_paint = paint
 	if same:
 		return
+	_sounds.forget_doors()
 	_built_revision = _resources.revision
 	var mesh := _resources.driven_mesh(look)
 	var multimesh := MultiMesh.new()

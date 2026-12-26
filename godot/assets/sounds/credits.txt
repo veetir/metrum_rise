@@ -44,6 +44,18 @@ world.drive.car_on.6800
 world.drive.car_on.950
 world.drive.crash
 world.drive.dirt
+world.drive.door_car_close
+world.drive.door_car_open
+world.drive.door_heli_close
+world.drive.door_heli_open
+world.drive.door_rear_close
+world.drive.door_rear_open
+world.drive.door_sweeper_close
+world.drive.door_sweeper_open
+world.drive.door_truck_close
+world.drive.door_truck_open
+world.drive.door_van_close
+world.drive.door_van_open
 world.drive.fence
 world.drive.forest
 world.drive.grass
@@ -57,6 +69,8 @@ world.drive.scrape
 world.drive.screech
 world.drive.scrub
 world.drive.shift
+world.drive.shutter_close
+world.drive.shutter_open
 world.drive.sign
 world.drive.siren
 world.drive.siren_fast

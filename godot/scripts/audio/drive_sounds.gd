@@ -75,6 +75,9 @@ const FIRM_KERB_MPS := 8.0
 # A fence is heard again only after the car has been off it this long.
 const FENCE_REST_S := 0.5
 
+# A door is heard shutting as it falls to, just before it stands still.
+const SHUT_AT := 0.06
+
 # One loop and the level it is moving to.
 class Loop:
 	var player: AudioStreamPlayer
@@ -111,6 +114,8 @@ var _away := 0.0
 var _echo_shots: Array[AudioStreamPlayer] = []
 var _shot_echoes := false
 var _shot_db := 0.0
+# How far each door was open when last told.
+var _doors: Dictionary[String, float] = {}
 var _ground_elapsed := 0.0
 var _paved := true
 var _ground := "dirt"
@@ -359,6 +364,33 @@ func _shot(name: String, gain_db := 0.0, bus := BUS) -> void:
 		_shot_db = gain_db
 		_sound.play(PREFIX + name, gain_db - CAR_FALL_DB * _away, bus)
 		_shot_echoes = false
+
+
+## The door `which` stands `open`, 0 to 1, and sounds like `name` ("door_car", "shutter"): it is heard as
+## it opens and as it falls to, whether the engine runs or not. A shutter rolls all the way down, so it is
+## heard from the start.
+func door(which: String, name: String, open: float) -> void:
+	var before: float = _doors.get(which, 0.0)
+	if open == before:
+		return
+	_doors[which] = open
+	if before <= 0.0:
+		_door_shot(name + "_open")
+	elif name == "shutter":
+		if before >= 1.0:
+			_door_shot(name + "_close")
+	elif open <= SHUT_AT and before > SHUT_AT:
+		_door_shot(name + "_close")
+
+
+## Every door is shut without a sound, as when another vehicle takes its place.
+func forget_doors() -> void:
+	_doors.clear()
+
+
+func _door_shot(name: String) -> void:
+	if _sound != null and _sound.bank.events.has(PREFIX + name):
+		_sound.play(PREFIX + name, -CAR_FALL_DB * _away, BUS)
 
 
 # The echo of a knock that has just started: the same recording on the echo's bus.

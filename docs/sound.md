@@ -63,7 +63,7 @@ godot/assets/sounds/world/drive` renders the driven vehicle's, `tools/sounds/gro
 godot/assets/sounds` its fence, meadow and forest floor, `tools/sounds/hover_sounds.py
 godot/assets/sounds` the hover sounds, and `tools/sounds/taxi_sounds.py
 godot/assets/sounds/world/taxi` the taxi's. `tools/sounds/horn_sounds.py
-godot/assets/sounds/world/drive` renders the horns and the siren, `sweeper_sounds.py` the street sweeper's,
+godot/assets/sounds/world/drive` renders the horns and the siren, `sweeper_sounds.py` the street sweeper's, `door_sounds.py` the doors,
 `crossing_sounds.py` the kerbs and the paint, and `police_sounds.py
 godot/assets/sounds/world/police_shout` the officer's shouts. A new event needs a line in
 `credits.txt`. `tools/sounds/drive_preview.py` mixes a short drive without the
@@ -169,6 +169,10 @@ Drive mode ([`vehicles.md`](vehicles.md#drive-mode)) has its own sounds under `w
   (`impatient_drivers.gd`).
 - **Street sweeper.** `sweeper_fan` is its motor and suction fan, in place of the car's engine, and
   `sweeper_brush` the brushes while they are down: quiet, as they are heard for minutes on end.
+- **Doors.** `door_car`, `door_van`, `door_truck`, `door_sweeper` and `door_heli` are the driver's doors,
+  `door_car` a passenger's too, `door_rear` the ambulance's back and `shutter` the lorry's; each has an
+  `_open` and a `_close`. `door` in `drive_sounds.gd` is told how far each stands open and plays them as it
+  starts to open and as it falls to, with the engine off too. `tools/sounds/door_sounds.py` computes them.
 - **Knocks.** `shift`, `crash`, `bump`, `fence`, `sign` and `hedge`.
 - **Kerbs and paint.** Each axle knocks on a kerb by itself: `kerb_soft`, and `kerb_firm` above
   8 m/s, where the suspension is heard too. `paint` is a tyre on the line between two lanes, or on a
