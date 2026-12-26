@@ -868,6 +868,24 @@ Zoning overlay is a separate mesh toggled with the Zoning tool or `View → Togg
 Traffic overlay is not currently implemented in the terrain renderer; do not expose it in the
 menu until a real renderer path exists.
 
+### Signs over buildings
+
+`building_signs.gd` puts a yellow symbol over a building with a trouble that lasts. The only one so far
+is garbage that has lain beside its bins for two days
+([vehicles.md](vehicles.md#garbage-collection)), an overfull bin; `get_building_signs` gives each row its
+kind of trouble. A city whose garbage is collected has next to none.
+
+- **Near and far.** One over each building where the signs of a street have room on the screen, else one
+  for the street with the number of its buildings, and further out one for several streets. What has
+  split up joins again only when it is clearly closer together, so nothing flickers at the edge.
+- **Look.** 32 px at any distance, scaled with the interface, faded in and out in 0.3 s, dimmer at night,
+  drawn over everything in the city and under every window. It never moves or blinks.
+- **Clicking**, with no tool in use: a building's opens its card, a group's moves the camera there. The
+  symbol is no control, so the wheel and gestures over it stay the camera's.
+- **Hidden** while anything is built, while the player drives, walks or flies, and under the pause menu.
+- **Cost.** One call a second, skipped while the simulation is busy, grouping five times a second, and
+  O(signs) a frame.
+
 ### 6. Debug Console
 
 The debug console is an autoload (`DebugConsole`) available in every scene and build. The key

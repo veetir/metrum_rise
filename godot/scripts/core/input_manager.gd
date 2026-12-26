@@ -67,6 +67,7 @@ var undo_notice: CanvasLayer
 ## Drive mode: a car the player drives from behind (docs/vehicles.md "Drive mode").
 const DriveMode := preload("res://scripts/tools/drive_mode.gd")
 var drive_mode: DriveMode
+var building_signs: BuildingSigns
 const StandingHelicopter := preload("res://scripts/tools/standing_helicopter.gd")
 var standing_helicopter: StandingHelicopter
 
@@ -200,6 +201,15 @@ func _ready():
 		standing_helicopter.simulation_node = simulation_node
 		standing_helicopter.drive_mode = drive_mode
 		add_child(standing_helicopter)
+		building_signs = BuildingSigns.new()
+		building_signs.simulation_node = simulation_node
+		building_signs.input_manager = self
+		var sign_layer := CanvasLayer.new()
+		sign_layer.name = "BuildingSigns"
+		# Under every window and menu.
+		sign_layer.layer = 0
+		sign_layer.add_child(building_signs)
+		add_child(sign_layer)
 
 	if has_node("../BuildingInspector"):
 		building_inspector = get_node("../BuildingInspector")
@@ -982,6 +992,8 @@ func _handle_mouse(event):
 func _handle_inspect_click(mouse_pos: Vector2) -> void:
 	var camera := get_viewport().get_camera_3d()
 	if not camera:
+		return
+	if building_signs != null and building_signs.click(mouse_pos):
 		return
 	# The click waits for the core, so a click during a frame is not taken for one on nothing
 	# (`CODE-25`).
