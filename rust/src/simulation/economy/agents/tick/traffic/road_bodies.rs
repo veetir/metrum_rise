@@ -96,6 +96,20 @@ impl Span {
 // A car leaves its yard only when a body on the lane is this far away in time, seconds.
 const JOIN_S: f32 = 2.5;
 
+/// Where a road body is on a lane.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OnLane {
+    /// Its middle along the lane, metres.
+    pub(crate) d: f32,
+    /// Half of what it covers along the lane.
+    pub(crate) half: f32,
+    /// How far right of the lane's middle it is, and half its width across.
+    pub(crate) side: f32,
+    pub(crate) width: f32,
+    /// Its speed along the lane, m/s.
+    pub(crate) speed: f32,
+}
+
 /// Transient input and reusable traffic projection buffers.
 #[derive(Default)]
 pub(crate) struct RoadBodies {
@@ -103,6 +117,8 @@ pub(crate) struct RoadBodies {
     spans: Vec<Span>,
     passes: Vec<Pass>,
     guards: Vec<(usize, f32, f32)>,
+    // Stretches of lanes that vehicles outside the agent tick pass others in.
+    held: Vec<(usize, f32, f32)>,
     dirty: bool,
     sirens: siren::Sirens,
 }
@@ -171,6 +187,59 @@ impl AgentSystem {
         rows.clear();
         rows.extend_from_slice(bodies);
         self.road_bodies.dirty = true;
+    }
+
+    /// Keeps cars out of the stretches `held` (lane, from, to) that service vehicles pass others in.
+    pub(crate) fn hold_lanes(&mut self, held: impl Iterator<Item = (usize, f32, f32)>) {
+        self.road_bodies.held.clear();
+        self.road_bodies.held.extend(held);
+    }
+
+    /// The player's vehicle, driven or left standing.
+    pub(crate) fn player_body(&self) -> Option<&RoadBody> {
+        self.road_bodies.sources[BodySource::Player as usize].first()
+    }
+
+    /// The player's vehicle where it is in the way on `lane`. O(points of the lane).
+    pub(crate) fn player_on_lane(&self, lane: usize, network: &TransitNetwork) -> Option<OnLane> {
+        let s = Span::project(*self.player_body()?, network.lane_system.lanes.get(lane)?, lane)?;
+        s.blocks(0.).then_some(OnLane {
+            d: s.d, half: s.half, side: s.side, width: s.width, speed: s.along * s.body.speed,
+        })
+    }
+
+    /// `road_gap_ahead` for service vehicle `ignore` as it drives round the player's vehicle.
+    /// O(bodies + log cars).
+    pub(crate) fn road_gap_past_player(
+        &self, lane: usize, d: f32, half: f32, ignore: u32, network: &TransitNetwork,
+    ) -> f32 {
+        let l = &network.lane_system.lanes[lane];
+        let cars = self.lane_buckets.get(lane).map_or(f32::MAX, |bucket| {
+            let at = bucket.partition_point(|entry| entry.0 < d);
+            bucket.get(at).map_or(f32::MAX, |&(x, _, h)| (x - d - h - half).max(0.))
+        });
+        self.road_bodies.sources[BodySource::Service as usize].iter().filter(|b| b.id != ignore)
+            .filter_map(|&b| Span::project(b, l, lane)).filter(|s| s.blocks(0.))
+            .map(|s| s.gap(d, half)).fold(cars, f32::min)
+    }
+
+    /// Whether no car and no body but those of `ignore` is on `lane` from `from` to `to`, and nobody
+    /// passes in it. O(bodies + log cars).
+    pub(crate) fn lane_stretch_is_free(
+        &self, lane: usize, from: f32, to: f32, ignore: &[u32], network: &TransitNetwork,
+    ) -> bool {
+        let l = &network.lane_system.lanes[lane];
+        let bodies = &self.road_bodies;
+        let cars = self.lane_buckets.get(lane).is_some_and(|bucket| {
+            let first = bucket.partition_point(|&(x, _, h)| x + h < from);
+            bucket.get(first).is_some_and(|&(x, _, h)| x - h <= to)
+        });
+        !cars && !bodies.passes.iter().any(|p| p.home == lane || p.borrowed == lane)
+            && !bodies.held.iter().any(|h| h.0 == lane)
+            && !bodies.sirens.corridor(lane)
+            && !bodies.sources.iter().flatten().filter(|b| !ignore.contains(&b.id))
+                .filter_map(|&b| Span::project(b, l, lane))
+                .any(|s| s.blocks(0.) && s.d + s.half >= from && s.d - s.half <= to)
     }
 
     /// Free metres from the caller's front bumper. Excludes the caller's
@@ -386,6 +455,7 @@ impl RoadBodies {
     pub(crate) fn changing_clear(&self, from: usize, to: usize, d: f32, half: f32, length: f32) -> bool {
         !self.sirens.corridor(from) && !self.sirens.corridor(to)
             && !self.passes.iter().any(|p| p.home == from || p.home == to || p.borrowed == to)
+            && !self.held.iter().any(|h| h.0 == to)
             && !self.on(to).iter().chain(self.on(from)).any(|s| {
                 s.blocks(0.) && s.d + s.half >= d - half && s.d - s.half <= d + length + half
             })
@@ -562,6 +632,7 @@ impl RoadBodies {
                     || (lane.lane_idx as i16 - target.lane_idx as i16).abs() != 1
                     || (opposed && edge.median.is_some())
                     || self.passes.iter().any(|p| p.home == other || p.borrowed == other)
+                    || self.held.iter().any(|h| h.0 == other || h.0 == id)
                 {
                     return None;
                 }
@@ -597,6 +668,7 @@ impl RoadBodies {
         self.passes.sort_unstable_by_key(|p| p.home);
         self.guards.clear();
         self.guards.extend(self.passes.iter().filter(|p| p.out()).map(|p| (p.borrowed, p.guard.0, p.guard.1)));
+        self.guards.extend_from_slice(&self.held);
         self.guards.sort_unstable_by_key(|g| g.0);
     }
 }

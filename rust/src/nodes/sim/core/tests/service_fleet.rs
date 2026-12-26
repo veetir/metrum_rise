@@ -4,11 +4,13 @@
 
 use std::collections::{HashMap, HashSet};
 
-use godot::prelude::Vector2;
+use godot::prelude::{Vector2, Vector3};
 
 use super::super::service_fleet::{Doing, Duty};
 use super::super::street_scene::{add_street, blank_world_of, place_explicit, plane};
 use super::SimCore;
+use crate::nodes::sim::render::lane_pose::sample_lane_pose;
+use crate::simulation::economy::agents::{BodySource, RoadBody};
 
 pub(super) const DEPOT: &str = "upkeep:building.government.katuvarikko";
 pub(super) const STATION: &str = "upkeep:building.government.jateasema";
@@ -97,6 +99,82 @@ fn a_base_that_goes_takes_its_vehicles_along() {
     core.allocator.building_ref_revision += 1;
     core.step_frame(0.05);
     assert_eq!(core.seen_services().count(), 0);
+}
+
+// How far apart two rectangles on the ground are along the axis that parts them most.
+fn apart(a: &RoadBody, b: &RoadBody) -> f32 {
+    let off = Vector2::new(b.pos.x - a.pos.x, b.pos.z - a.pos.z);
+    let reach = |r: &RoadBody, way: Vector2| {
+        r.dir.dot(way).abs() * r.half_length + r.dir.cross(way).abs() * r.half_width
+    };
+    [a.dir, a.dir.orthogonal(), b.dir, b.dir.orthogonal()].into_iter()
+        .map(|way| off.dot(way).abs() - reach(a, way) - reach(b, way))
+        .fold(f32::MIN, f32::max)
+}
+
+// The player stops well ahead of a truck (0) or right before its bumper (1), or drives on as it
+// comes out beside them (2).
+#[test]
+fn a_garbage_truck_gets_past_the_player_or_goes_back_behind() {
+    for case in 0..3 {
+        let mut core = town();
+        put(&mut core, STATION, -180.0);
+        core.time.speed_multiplier = 1.0;
+        // The trucks have nothing to stop for.
+        core.services.player_collects = true;
+        let mut player: Option<RoadBody> = None;
+        let (mut truck, mut waited, mut held) = (0, 0.0_f32, false);
+        let (mut out, mut past, mut away) = (0.0_f32, false, false);
+        for frame in 0..6_000 {
+            core.step_frame(0.05);
+            let Some(p) = &mut player else {
+                let found = core.service_on_lane().into_iter()
+                    .find(|&(_, _, d, left, speed)| d > 25.0 && left > 110.0 && speed > 8.0);
+                let Some((id, lane, d, ..)) = found else { continue };
+                let gap = if case == 1 { 0.0 } else { 26.0 };
+                let lane = &core.transit_network.lane_system.lanes[lane];
+                let (pos, way) = sample_lane_pose(lane, d + 4.0 + 2.3 + 1.2 + gap).unwrap();
+                let body = RoadBody {
+                    id: u32::MAX, pos, dir: Vector2::new(way.x, way.z).normalized(),
+                    half_length: 2.3, half_width: 0.92, speed: 0.0, siren: false,
+                };
+                truck = id;
+                core.agents.set_road_bodies(BodySource::Player, &[body]);
+                player = Some(body);
+                continue;
+            };
+            let v = core.seen_services().find(|v| v.id == truck).unwrap();
+            let body = RoadBody {
+                id: truck, pos: v.at, dir: v.dir, half_length: 4.0, half_width: 1.28, speed: v.speed, siren: false,
+            };
+            let off = Vector2::new(v.at.x - p.pos.x, v.at.z - p.pos.z);
+            let (ahead, side) = (off.dot(p.dir), p.dir.cross(off).abs());
+            if let Some((_, s, heavy)) = core.driver_held_up() {
+                (held, waited) = (heavy, waited.max(s));
+            }
+            if ahead.abs() < 25.0 {
+                out = out.max(side);
+                assert!(apart(&body, p) > 0.1, "{case}: {} m apart at {frame}", apart(&body, p));
+            }
+            past |= ahead > 7.5;
+            if case == 2 && (away || side > 1.5) {
+                away = true;
+                p.speed = (p.speed + 0.1).min(8.0);
+                let step = p.dir * p.speed * 0.05;
+                p.pos += Vector3::new(step.x, 0.0, step.y);
+                core.agents.set_road_bodies(BodySource::Player, &[*p]);
+                if side < 0.05 && ahead < -8.0 {
+                    break;
+                }
+            } else if past && side < 0.05 {
+                break;
+            }
+            assert!(frame < 5_990, "{case}: never done: {ahead} ahead, {side} aside");
+        }
+        assert!(held && (1.0..12.0).contains(&waited), "{case}: honks after {waited}");
+        assert!(out > if case == 2 { 1.5 } else { 3.3 }, "{case}: {out} m aside");
+        assert_eq!(past, case != 2, "{case}");
+    }
 }
 
 // What the fleet and the bins do in a saved city: `METRUM_SERVICE_SAVE`, `METRUM_SERVICE_MODS`.

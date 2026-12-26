@@ -28,16 +28,16 @@ impl SimulationNode {
     }
 
     /// The driver whom the player's standing car holds up though the street before it is free:
-    /// where they are and for how many seconds, or empty. `false` while the simulation holds the
+    /// where they are, for how many seconds and whether in one of the city's own vehicles (1), or empty. `false` while the simulation holds the
     /// core. `O(road bodies)`.
     #[func]
     pub fn get_driver_held_up(&self) -> Variant {
         let Some(core) = self.try_lock_core() else {
             return false.to_variant();
         };
-        (core.agents.driver_held_by(u32::MAX, &core.transit_network))
-            .map_or_else(PackedFloat32Array::new, |(at, s)| {
-                PackedFloat32Array::from([at.x, at.y, at.z, s])
+        core.driver_held_up()
+            .map_or_else(PackedFloat32Array::new, |(at, s, heavy)| {
+                PackedFloat32Array::from([at.x, at.y, at.z, s, f32::from(u8::from(heavy))])
             })
             .to_variant()
     }

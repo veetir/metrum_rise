@@ -8,6 +8,7 @@
 extends AudioStreamPlayer3D
 
 const SOUND := "world.drive.car_horn"
+const HEAVY_SOUND := "world.drive.truck_horn"
 const LEVEL_DB := -6.0
 const HEAR_M := 12.0
 const ASK_S := 0.25
@@ -21,6 +22,9 @@ const GAP_S := 0.16
 var toots := 0
 
 var _simulation: Object
+# The horn that is loaded.
+var _loaded := ""
+var _heavy := false
 var _ask_s := 0.0
 var _until_s := 0.0
 # What is left of the call: seconds of horn and of silence in turn, the horn first.
@@ -65,11 +69,12 @@ func advance(delta: float, patient: bool) -> void:
 	hear(held)
 
 
-## Someone at the first three of `held` has waited for its last, in seconds.
+## Someone at the first three of `held` has waited for the fourth, in seconds; the last is 1 in a lorry.
 func hear(held: PackedFloat32Array) -> void:
 	position = Vector3(held[0], held[1] + 1.0, held[2])
 	if held[3] < _until_s or not _call.is_empty():
 		return
+	_heavy = held.size() > 4 and held[4] > 0.5
 	_until_s = held[3] + randf_range(PAUSE_S.x, PAUSE_S.y)
 	if toots == 0:
 		_call = [TOOT_S]
@@ -85,9 +90,11 @@ func _sound(delta: float) -> void:
 		return
 	var horn := _call.size() % 2 == 1
 	if horn and not playing:
-		if stream == null:
+		var wanted := HEAVY_SOUND if _heavy else SOUND
+		if _loaded != wanted:
 			var sound := get_node_or_null(^"/root/Sound")
-			stream = sound.loop_stream(SOUND) if sound != null else null
+			stream = sound.loop_stream(wanted) if sound != null else null
+			_loaded = wanted if stream != null else ""
 		volume_db = LEVEL_DB
 		if stream != null:
 			play()

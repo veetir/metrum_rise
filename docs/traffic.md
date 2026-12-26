@@ -88,6 +88,12 @@ nothing, and are not saved: a loaded city sends them out again.
   from its base it prefers streets that lead back. A garbage truck with room instead sets out by the
   quickest way for the bins that have been full for longest, anywhere in the city, and no truck sets out
   for the same building twice in a day.
+- **The player in the way.** One stops 4.5 m behind the player's standing vehicle, honks (a truck with a
+  truck's horn), and after 3 s steers round it at up to 4.5 m/s through the lane beside, when that is free
+  for the whole pass (`service_fleet/passing.rs`). Cars keep out of the stretch it needs (`hold_lanes`).
+  With less room it first backs off, unless somebody stands behind; then it steers out sharply after
+  9 s. If the player drives on, it falls back and turns in behind. It gives up a stop at bins it is held
+  up before. A pass costs O(bodies + log cars), and nothing is read while no player's vehicle is within 45 m.
 - **Garbage.** The traffic leaves 2.5 m more behind a truck in a lane, where the helper tips the
   bins. A truck stops with its rear beside bins on its right that have been full for 8 hours
   (`LEFT_FULL_MIN`), so the player finds full ones too, and empties them after 9 s a trip.

@@ -9,6 +9,8 @@
 //! quickest way home. Nothing of it is saved: a loaded city sends its vehicles out again.
 //! A frame costs O(vehicles), and O(buildings) when a building came or went.
 
+mod passing;
+
 use std::collections::HashMap;
 
 use godot::prelude::{Vector2, Vector3};
@@ -161,6 +163,9 @@ struct ServiceVehicle {
     // The building it last set out for.
     sought: Option<i64>,
     gate: Option<(usize, f32)>,
+    // How long the player's standing vehicle has held it up, and its way round that.
+    waited_s: f32,
+    pass: Option<passing::Pass>,
 }
 
 /// The vehicles out in the city.
@@ -369,6 +374,8 @@ impl SimCore {
         if had || !fleet.bodies.is_empty() {
             self.agents.set_road_bodies(BodySource::Service, &fleet.bodies);
         }
+        let borrowed = fleet.vehicles.iter().filter_map(|v| v.pass.as_ref().map(|pass| pass.needs));
+        self.agents.hold_lanes(borrowed);
         self.services = fleet;
     }
 
@@ -434,6 +441,8 @@ impl SimCore {
                         goal: None,
                         sought: None,
                         gate: None,
+                        waited_s: 0.0,
+                        pass: None,
                     });
                 }
             }
@@ -451,6 +460,7 @@ impl SimCore {
             v.goal = None;
             v.route.clear();
             v.gate = None;
+            v.pass = None;
             if let Place::Lane { lane, d } = &mut v.place {
                 match nearest_lane(&self.region_graph, lanes, flat(v.at), Some(v.dir), 12.0) {
                     Some(found) => (*lane, *d) = found,
@@ -476,6 +486,7 @@ impl SimCore {
             (v.at, v.dir) = (Vector3::new(at.x, 0.0, at.y), dir);
             v.place = Place::Yard { legs, d: 0.0 };
             v.turns = false;
+            v.pass = None;
             v.speed = 0.0;
             v.load = 0;
             true
@@ -673,7 +684,7 @@ impl SimCore {
         ])
     }
 
-    fn drive_lane(&mut self, fleet: &mut ServiceFleet, k: usize, id: usize, d: f32, dt: f32) {
+    fn drive_lane(&mut self, fleet: &mut ServiceFleet, k: usize, id: usize, mut d: f32, dt: f32) {
         let full = fleet.vehicles[k].load >= FULL_LOAD;
         // Planned at each street's start while there is no way there.
         let ends = self.transit_network.lane_system.lanes[id].next_lanes.is_empty();
@@ -690,7 +701,7 @@ impl SimCore {
             let next = self.choose(fleet, k, id);
             fleet.vehicles[k].next = next;
         }
-        if collects {
+        if collects && fleet.vehicles[k].pass.is_none() {
             self.look_for_bins(&mut fleet.vehicles[k], id, d);
         }
         let v = &mut fleet.vehicles[k];
@@ -706,7 +717,16 @@ impl SimCore {
             connector_turn_speed(lane)
         });
         let agents = &self.agents;
-        let mut free = agents.road_gap_ahead(id, d, half, v.id, &self.transit_network);
+        let player = self.player_before(v, id, d);
+        let (pace, past) = self.pass_player(v, id, &mut d, player, dt);
+        most = most.min(pace);
+        let mut free = past.unwrap_or_else(|| {
+            // Behind the player's vehicle it keeps room to steer out.
+            let room = player.filter(|p| p.d - p.half > d + half).map_or(f32::MAX, |p| {
+                p.d - p.half - d - half - (passing::PLAYER_ROOM_M - STAND_OFF_M)
+            });
+            agents.road_gap_ahead(id, d, half, v.id, &self.transit_network).min(room)
+        });
         let front = lane.length - d - half;
         if v.next == usize::MAX {
             free = free.min(front - TURN_ROOM_M + STAND_OFF_M);
@@ -756,7 +776,12 @@ impl SimCore {
         }
         v.slows = most < v.speed - 0.05 || most < 0.3;
         v.speed = (v.speed + SPEED_UP_MS2 * dt).min(most);
-        let mut d = d + (v.speed * dt).min((free - 0.3).max(0.0));
+        let drove = (v.speed * dt).min((free - 0.3).max(0.0));
+        d += drove;
+        if v.pass.as_mut().is_some_and(|pass| !pass.steer(drove)) {
+            v.pass = None;
+            v.waited_s = 0.0;
+        }
         if let Some(stop) = v.stop && d >= stop - 0.2 {
             v.stop = None;
             v.stand_s = TRIP_S * (v.bins.len() as f32 * 0.5).ceil().min(2.0);
@@ -781,6 +806,7 @@ impl SimCore {
         if d >= lane.length && v.next != usize::MAX {
             d -= lane.length;
             now = v.next;
+            v.pass = None;
             v.looked_m = f32::MIN;
             // A connector leads to one lane.
             v.next = if lanes.lanes[now].edge_id == usize::MAX {
@@ -795,6 +821,11 @@ impl SimCore {
             v.at = at;
             v.dir = flat(way).try_normalized().unwrap_or(v.dir);
             v.rise = way.y / flat(way).length().max(1e-3);
+            if let Some(pass) = &v.pass {
+                let right = Vector2::new(-v.dir.y, v.dir.x);
+                v.at += Vector3::new(right.x, 0.0, right.y) * pass.offset();
+                v.dir = (v.dir + right * pass.slope()).normalized();
+            }
         }
     }
 
@@ -1078,6 +1109,20 @@ impl SimCore {
             let nose = Vector3::new(v.dir.x, v.rise, v.dir.y).normalized();
             visit(bucket, off_lane, id, v.at, nose, drawn.custom(0.0, lamps));
         }
+    }
+
+    /// The vehicles on streets: id, lane, how far along it, how much of it is left, and speed.
+    #[cfg(test)]
+    pub(crate) fn service_on_lane(&self) -> Vec<(u32, usize, f32, f32, f32)> {
+        let lanes = &self.transit_network.lane_system.lanes;
+        (self.services.vehicles.iter())
+            .filter_map(|v| match v.place {
+                Place::Lane { lane, d } if lanes[lane].edge_id != usize::MAX => {
+                    Some((v.id, lane, d, lanes[lane].length - d, v.speed))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// Where each vehicle on a street is in its lane, and what holds it.

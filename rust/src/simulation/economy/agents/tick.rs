@@ -54,6 +54,7 @@ mod speed;
 mod stranded;
 mod traffic;
 pub(crate) use traffic::{Junctions, RoadBodies};
+pub(crate) use traffic::road_bodies::OnLane;
 pub use traffic::road_bodies::{BodySource, RoadBody};
 mod trip_failures;
 mod walk_lanes;
