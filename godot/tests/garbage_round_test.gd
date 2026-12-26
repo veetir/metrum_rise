@@ -43,6 +43,14 @@ class Clear extends DriveObstacles:
 	func hit(_at: Vector2, _radius: float, _y: float) -> Dictionary: return {}
 
 
+# A hedge along x = 5 with the bin's front right against it.
+class Hedge extends Clear:
+	func hit(at: Vector2, radius: float, _y: float) -> Dictionary:
+		if absf(at.x - 5.0) >= 0.3 + radius or absf(at.y - 4.0) > 4.0:
+			return {}
+		return {"shape": Shape.new(), "normal": Vector2.LEFT, "depth": 0.1}
+
+
 func _initialize() -> void:
 	call_deferred("_run")
 
@@ -55,6 +63,7 @@ func expect(value: bool, message: String) -> void:
 
 func _run() -> void:
 	_test_bins()
+	_test_hedge()
 	_test_shed()
 	_test_leaves()
 	_test_station()
@@ -117,6 +126,14 @@ func _test_bins() -> void:
 	expect(round_._held.is_empty() and round_.bins._taken.is_empty(), "every bin stands in its place")
 	expect(round_.lifter == 0.0, "the lifter is down")
 	print("two trips took %.1f s" % took)
+	round_.queue_free()
+
+
+func _test_hedge() -> void:
+	var round_ := _round([_place(9, [5.95, 0.0, 4.0, -PI / 2, 0, 0])])
+	round_.obstacles = Hedge.new()
+	_serve(round_)
+	expect(round_.cargo == 1, "a bin with its front in the hedge is taken from the side")
 	round_.queue_free()
 
 

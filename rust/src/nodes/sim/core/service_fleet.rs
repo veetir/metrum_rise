@@ -93,6 +93,8 @@ const LOOK_M: f32 = 6.0;
 /// How far ahead of its middle, and how far from its lane.
 const LOOK_AHEAD_M: f32 = 26.0;
 const KERB_REACH_M: f32 = 9.0;
+/// How far a building's middle may be from the kerb its bins are asked for at.
+pub(crate) const LAND_M: f32 = 45.0;
 const TRIP_S: f32 = 9.0;
 const TIP_S: f32 = 14.0;
 /// Loads as the player's truck counts them.
@@ -825,8 +827,6 @@ impl SimCore {
             return;
         }
         let ahead = flat(v.at) + v.dir * LOOK_AHEAD_M;
-        // The kerb is asked for, not the middle: large land reaches far back.
-        const LAND_M: f32 = 45.0;
         let reach = Vector2::splat(LAND_M);
         let mut best: Option<(f32, usize)> = None;
         for i in self.buildings_in(ahead - reach, ahead + reach) {

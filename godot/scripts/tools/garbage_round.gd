@@ -43,18 +43,18 @@ const STAND_S := 0.4
 const SEARCH_US := 4000
 const DETOUR_M := 25.0
 # On foot, without and with a bin.
-const RUN_MPS := 3.6
-const PUSH_MPS := 3.0
-const CLIMB_MPS := 1.2
+const RUN_MPS := 4.8
+const PUSH_MPS := 4.0
+const CLIMB_MPS := 1.8
 const TURN_RATE := 9.0
 # The bin's middle from whoever pushes or pulls it, and from where they take hold of it.
 const HOLD_M := 0.80
 const TAKE_M := 1.05
-const GRAB_S := 0.6
-const HANG_S := 0.4
-const UP_S := 1.6
-const SHAKE_S := 0.5
-const DOWN_S := 1.3
+const GRAB_S := 0.4
+const HANG_S := 0.25
+const UP_S := 1.0
+const SHAKE_S := 0.4
+const DOWN_S := 0.9
 # A small bin is tipped onto its two wheels to be rolled, about their axle.
 const TILT := 0.42
 const AXLE := Vector3(0.0, 0.1, -0.28)
@@ -385,7 +385,8 @@ func _move_helper(delta: float) -> void:
 			_swing_round()
 			if _step_s >= GRAB_S:
 				if _way == null:
-					_find_way(_van * Vector3(0.0, 0.0, Facts.BEHIND_Z), _goal())
+					_find_way([_van * Vector3(0.0, 0.0, Facts.BEHIND_Z)],
+							_shed_front() if _held[0].shed.is_finite() else _helper.at)
 				elif _way.search(SEARCH_US):
 					_leave_with_bins()
 		Step.TO_LIFT:
@@ -501,7 +502,7 @@ func _seek() -> void:
 				break
 		_way = null
 	if _way == null:
-		_find_way(_goal(), _helper.at)
+		_find_way([_shed_front()] if _held[0].shed.is_finite() else _beside_bins(), _helper.at)
 		return
 	if not _way.search(SEARCH_US):
 		return
@@ -518,22 +519,23 @@ func _seek() -> void:
 	_way = null
 	if _held[0].shed.is_finite():
 		_line.append(_in_shed(_held[0].shed, Facts.SHED_SILL))
-		_line.append(_beside_bins())
+		_line.append(_beside_bins()[0])
 	_go(Step.TO_BIN)
 
 
-# Before the bins, on the side of their fronts.
-func _beside_bins() -> Vector3:
+# Where the bins can be taken from: before their fronts, or beside them where a hedge is in the way.
+func _beside_bins() -> PackedVector3Array:
 	var middle := _middle()
-	return middle + Vector3(sin(_held[0].yaw), 0.0, cos(_held[0].yaw)) * TAKE_M
+	var turn := Basis(Vector3.UP, _held[0].yaw)
+	return PackedVector3Array([middle + turn.z * TAKE_M, middle + turn.x * TAKE_M, middle - turn.x * TAKE_M])
 
 
 func _middle() -> Vector3:
 	return _held[0].at if _held.size() == 1 else _held[0].at.lerp(_held[1].at, 0.5)
 
 
-func _goal() -> Vector3:
-	return _in_shed(_held[0].shed, Facts.SHED_FRONT) if _held[0].shed.is_finite() else _beside_bins()
+func _shed_front() -> Vector3:
+	return _in_shed(_held[0].shed, Facts.SHED_FRONT)
 
 
 static func _in_shed(shed: Vector4, at: Vector3) -> Vector3:
@@ -541,18 +543,19 @@ static func _in_shed(shed: Vector4, at: Vector3) -> Vector3:
 
 
 # Begins a search round the truck, the shed and the bins that stay; false until the ground is read.
-func _find_way(goal: Vector3, from: Vector3) -> bool:
-	var middle := from.lerp(goal, 0.5)
-	if not obstacles.read_round(Vector2(middle.x, middle.z), from.distance_to(goal) * 0.5 + 12.0):
+func _find_way(goals: PackedVector3Array, from: Vector3) -> bool:
+	var middle := from.lerp(goals[0], 0.5)
+	if not obstacles.read_round(Vector2(middle.x, middle.z), from.distance_to(goals[0]) * 0.5 + 12.0):
 		return false
 	var keep_off: Array[FootWay.KeepOff] = [_keep_off(_van.origin, _van.basis.get_euler().y, Facts.TRUCK)]
 	if _held[0].shed.is_finite():
 		var shed := _held[0].shed
 		keep_off.append(_keep_off(Vector3(shed.x, shed.y, shed.z), shed.w, Facts.SHED))
 	for bin in _full:
-		if not bin.shed.is_finite() and not _held.has(bin) and bin.at.distance_to(goal) > TAKE_M + 0.3:
+		# Nor through those to be fetched; once they are held they are out of the way.
+		if not bin.shed.is_finite() and (bin.model == null or not _held.has(bin)):
 			keep_off.append(_keep_off(bin.at, bin.yaw, Rect2(-0.9, -0.7, 1.8, 1.4) if bin.is_big() else Rect2(-0.5, -0.6, 1.0, 1.2)))
-	_way = FootWay.new(simulation_node, obstacles, from, PackedVector3Array([goal]), keep_off, DETOUR_M)
+	_way = FootWay.new(simulation_node, obstacles, from, goals, keep_off, DETOUR_M)
 	return true
 
 

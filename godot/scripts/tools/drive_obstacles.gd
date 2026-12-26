@@ -133,6 +133,14 @@ var _fence_boxes: Dictionary[int, AABB] = {}
 
 ## Forgets the last drive's shapes and reads the squares round `at`.
 func begin(simulation: Node, tree: SceneTree, at: Vector2) -> void:
+	forget(simulation, tree)
+	for x in range(-1, 2):
+		for z in range(-1, 2):
+			_read(_key(at) + Vector2i(x, z))
+
+
+## Forgets every shape and reads none; `read_round` does, a square a call.
+func forget(simulation: Node, tree: SceneTree) -> void:
 	simulation_node = simulation
 	_signs = tree.root.find_child("RoadSigns", true, false)
 	_lamps = tree.root.find_child("StreetLights", true, false)
@@ -155,9 +163,6 @@ func begin(simulation: Node, tree: SceneTree, at: Vector2) -> void:
 	_fence_rows.clear()
 	_fence_boxes.clear()
 	_find_fences(tree.root.find_child("LotFences", true, false))
-	for x in range(-1, 2):
-		for z in range(-1, 2):
-			_read(_key(at) + Vector2i(x, z))
 
 
 ## Reads the nearest square not read yet round `at` and where the car is about to be. High over the

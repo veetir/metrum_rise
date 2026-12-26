@@ -7,7 +7,7 @@
 
 use super::taxi_api::{PAVEMENT_REACH_M, nearest_road, place_by_road};
 use super::*;
-use crate::nodes::sim::core::service_fleet::STATION_WAY;
+use crate::nodes::sim::core::service_fleet::{LAND_M, STATION_WAY};
 use crate::simulation::buildings::allocator::building_local_xz_pos;
 use crate::simulation::buildings::bins::BinKind;
 
@@ -44,7 +44,8 @@ impl SimulationNode {
         };
         core.prepare_site_queries();
         let near = Vector2::new(near.x, near.z);
-        let reach = Vector2::splat(radius_m);
+        // The kerb is asked for, not the middle: large land reaches far back.
+        let reach = Vector2::splat(radius_m + LAND_M);
         let mut found: Vec<(f32, usize)> = Vec::new();
         each_planned(&mut core, near - reach, near + reach, |core, i| {
             let (key, kerb, bins) = core.garbage_of(i);

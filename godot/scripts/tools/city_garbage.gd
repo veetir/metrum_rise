@@ -8,6 +8,7 @@
 ## Rust methods called: get_service_vehicles(), hold_service_vehicle()
 extends Node3D
 
+const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
 const Facts := preload("res://scripts/tools/garbage_facts.gd")
 const GarbageBins := preload("res://scripts/renderers/garbage_bins.gd")
 const GarbageRound := preload("res://scripts/tools/garbage_round.gd")
@@ -84,7 +85,10 @@ func _look(eye: Vector3) -> void:
 			_seat.hinges = Facts.CAB_HINGES
 			_round = GarbageRound.new(_simulation, _bins, _seat, Callable(), Callable())
 			_round.is_city = true
+			_round.obstacles = DriveObstacles.new()
 			add_child(_round)
+		# Hedges, cars and houses may have changed since the last stop.
+		_round.obstacles.forget(_simulation, get_tree())
 		_worked_s = 0.0
 		_id = int(rows[found])
 	_truck = Transform3D(Basis(Vector3.UP, rows[found + 5]), Vector3(rows[found + 2], rows[found + 3], rows[found + 4]))

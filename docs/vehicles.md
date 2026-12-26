@@ -1927,7 +1927,8 @@ nothing further away. It asks for one square of 64 m a frame at most.
 
 In the garbage truck, `garbage_round.gd` marks the full bins within 160 m, and the kerb beside them. Wherever
 the player stops with some within 20 m of the truck's rear, a helper gets out of the cab, brings them to the
-lifter, nearest first and two small ones together, and takes them back. The truck is held only while a bin
+lifter, nearest first and two small ones together, and takes them back. They take a bin from its front, or
+from beside it where a hedge stands before it. The truck is held only while a bin
 hangs on it. Of a shed two trips are walked and the rest counts with the second. If the truck drives off,
 the bin is back in its place and the helper in the cab once they are out of reach. They never walk through
 the truck, a wall, a hedge or a fence (`foot_way.gd`); bins without a way are passed over, with one line
