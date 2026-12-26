@@ -190,6 +190,14 @@ street_sweeper_mouth={
 "type": "vec4",
 "value": Vector4(0, 0, 0, 0)
 }
+street_stir={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+street_stir_clock={
+"type": "float",
+"value": 0.0
+}
 street_dirt={
 "type": "float",
 "value": 0.0

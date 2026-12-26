@@ -116,7 +116,7 @@ const SUNK_M := 0.04
 # their model name less its index: the lakeshore's upright plants. The heath's dwarf shrubs are
 # stiff woody mats a hand high, which a grass's bend would move by under a centimetre; the
 # forest floor's bilberry and fern sway already through their card material
-# (TreeSpecies.SHRUB_SWAY_PER_M). Lilies float and keep still.
+# (TreeSpecies.SHRUB_SWAY_PER_M). Lilies float and move only under a helicopter (rotor_wind_float).
 const SWAY_FORMS := ["shore_reed", "shore_sedge", "shore_meadowsweet", "shore_gale",
 	"shore_willow", "shore_green", "shore_loosestrife", "reed", "clubrush", "fensedge"]
 # The span, either side, over which a lying form reads the ground's slope.

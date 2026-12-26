@@ -4,6 +4,9 @@
 ## (tools/scooter_model.py) and the rider's place on it. A view only, as the driven car. It reads no
 ## controls: drive_mode.gd steers it, puts the rider on and off, and tells the traffic where it is.
 ##
+## Held, its boost takes it to 42 km/h on a road, and its handbrake locks the rear wheel, which slides out.
+## It stands on springs: they give at kerbs, to the brake and to the rider's weight.
+##
 ## What it feels comes from the ground under its front wheel, read every few centimetres: a lowered
 ## kerb is a slope, a full one a step that takes most of its pace, a higher one a wall.
 ##
@@ -22,7 +25,9 @@ const SIZE_M := Vector2(0.5, 1.2)
 
 ## 25 km/h, the most one of these may do in Finland.
 const TOP_MPS := 25.0 / 3.6
+const BOOST_MPS := 42.0 / 3.6
 const ACCELERATION := 2.6
+const BOOST_ACCELERATION := 4.2
 const BRAKING := 5.5
 const COASTING := 0.7
 # Pushed backwards with a foot.
@@ -32,6 +37,8 @@ const GROUND_MPS: Dictionary[String, float] = {
 	"road": TOP_MPS, "yard": 4.6, "kept_lawn": 4.4, "verge": 4.2, "lawn": 4.0, "meadow": 2.8, "beach": 2.0}
 const SOFTEST_MPS := 1.6
 const SOFT_DRAG := 2.0
+# How much faster than there the boost goes off the road.
+const SOFT_BOOST := 1.35
 # The share of its pace lost for each metre risen per metre, and the least it keeps.
 const CLIMB_COST := 2.6
 const LEAST_CLIMB := 0.35
@@ -40,6 +47,13 @@ const TIGHTEST_M := 1.2
 # The sideways acceleration it takes in a bend.
 const BEND_GRIP := 5.5
 const TURN_RATE := 7.0
+# With the rear wheel locked: how fast it comes round, how far out it goes, how soon the way it goes
+# follows, held and let go, 1/s, and what it costs, m/s².
+const SLIDE_RATE := 2.7
+const SLIDE_MOST := 1.4
+const SLIDE_GRIP := Vector2(1.1, 5.0)
+const SLIDE_DRAG := 3.4
+const SLIDE_FROM_MPS := Vector2(1.2, 2.6)
 
 const BASE_M := 0.93
 const AXLE_M := BASE_M * 0.5
@@ -63,6 +77,18 @@ const KNEE_SPRING := 130.0
 const KNEE_DAMPING := 13.0
 const KNEE_MOST_M := 0.14
 
+# The springs at each end: how far they give, what a pull of 1 m/s² and all of the rider's weight press
+# them, metres, and how high soft ground is uneven under them, by the pace it allows.
+const SPRING := 170.0
+const SPRING_DAMPING := 9.0
+const SPRING_MOST_M := 0.032
+const PULL_DIP_M := 0.0035
+const WEIGHT_DIP_M := 0.012
+const UNEVEN_M := 0.012
+# How fast the rider's weight moves, 1/s, and how much of it a pull of 1 m/s² takes along.
+const WEIGHT_RATE := 6.0
+const PULL_WEIGHT := 0.09
+
 const FOLDED := deg_to_rad(88.0)
 const PARKED_LEAN := 0.09
 const LAMP_IN_STEER := Vector3(0.0, 0.60, 0.07)
@@ -80,6 +106,10 @@ var rolled := 0.0
 ## How far the rider's knees give after a jolt, metres.
 var knees := 0.0
 var is_ridden := false
+## How far the rider leans forward, -1 (back) to 1.
+var weight := 0.0
+## How far the rear has slid out: the way it points less the way it goes, radians.
+var slide := 0.0
 
 var _turning := 0.0
 var _pitch := 0.0
@@ -89,11 +119,19 @@ var _rear_y := 0.0
 var _kerb := 0.0
 var _knee_speed := 0.0
 var _fall := 0.0
+# Of the front and the rear: how far the springs are pressed, how fast, the wheels' height and its rate.
+var _dips := Vector2.ZERO
+var _dip_speeds := Vector2.ZERO
+var _wheel_ys := Vector2.ZERO
+var _wheel_speeds := Vector2.ZERO
+var _soft := 0.0
+var _locked := false
+var _rear_rolled := 0.0
 var _root := Node3D.new()
 var _steer: Node3D
 var _steer_rest := Basis.IDENTITY
 var _wheels: Array[Node3D] = []
-var _wheel_rests: Array[Basis] = []
+var _wheel_rests: Array[Transform3D] = []
 var _stand: Node3D
 var _lamp: SpotLight3D
 
@@ -119,6 +157,13 @@ func begin(where: Vector3, yaw: float) -> void:
 	_feel_wheels(at.y)
 	at.y = (_front_y + _rear_y) * 0.5
 	_pitch = atan2(_front_y - _rear_y, BASE_M)
+	slide = 0.0
+	weight = 0.0
+	_locked = false
+	_dips = Vector2.ZERO
+	_dip_speeds = Vector2.ZERO
+	_wheel_speeds = Vector2.ZERO
+	_wheel_ys = _wheels_now()
 	is_ridden = true
 	visible = true
 	_draw()
@@ -130,39 +175,68 @@ func park() -> void:
 	speed = 0.0
 	_turning = 0.0
 	knees = 0.0
+	slide = 0.0
+	weight = 0.0
+	_dips = Vector2.ZERO
 	_draw()
 
 
-## One step: `pedal` 1 goes and -1 brakes, then pushes back; `turn` 1 is full left. A ground height per
-## wheel and the obstacles near it for every `MOVE_M` it goes.
-func advance(delta: float, pedal: float, turn: float) -> void:
+## One step: `pedal` 1 goes and -1 brakes, then pushes back; `turn` 1 is full left; `leaning` 1 puts the
+## rider's weight forward and -1 back. A ground height per wheel and the obstacles near it for every
+## `MOVE_M` it goes.
+func advance(delta: float, pedal: float, turn: float, leaning := 0.0, handbrake := false, boost := false) -> void:
 	obstacles.see_cars(at, delta)
-	obstacles.follow(Vector2(at.x, at.z), _ahead() * speed)
-	_pace(delta, pedal)
+	obstacles.follow(Vector2(at.x, at.z), _way() * speed)
+	var before := speed
+	_pace(delta, pedal, boost)
+	_slip(delta, turn, handbrake)
+	var pull := clampf((speed - before) / maxf(delta, 0.001), -BRAKING, BRAKING)
+	weight = lerpf(weight, clampf(leaning + pull * PULL_WEIGHT, -1.0, 1.0), 1.0 - exp(-WEIGHT_RATE * delta))
 	var tightest := minf(absf(speed) / TIGHTEST_M, BEND_GRIP / maxf(absf(speed), 0.5))
 	_turning = lerpf(_turning, turn * tightest * signf(speed), 1.0 - exp(-TURN_RATE * delta))
 	heading = wrapf(heading + _turning * delta, -PI, PI)
 	_roll(speed * delta)
 	_settle(delta)
+	_spring(delta, pull)
 	_draw()
 
 
 ## How far it leans into a bend, left positive.
 func lean() -> float:
-	return atan(speed * _turning / GRAVITY)
+	return atan(speed * _turning / GRAVITY) + slide * 0.22
 
 
 ## Puts `figure` on it with the hands on the bars.
 func seat(figure: WalkerFigure) -> void:
 	figure.global_transform = _root.global_transform
-	figure.ride(_steer.transform, knees)
+	figure.ride(_steer.transform, knees, weight)
 
 
 func _ahead() -> Vector2:
 	return Vector2(-sin(heading), -cos(heading))
 
 
-func _pace(delta: float, pedal: float) -> void:
+# The way it goes.
+func _way() -> Vector2:
+	return Vector2(-sin(heading - slide), -cos(heading - slide))
+
+
+# The locked rear wheel swings out the way the bars point, and it goes on the way it went until the tyre
+# grips again.
+func _slip(delta: float, turn: float, handbrake: bool) -> void:
+	_locked = handbrake and absf(speed) > 0.05
+	if _locked:
+		var out := turn * SLIDE_RATE * smoothstep(SLIDE_FROM_MPS.x, SLIDE_FROM_MPS.y, speed) * delta
+		heading = wrapf(heading + out, -PI, PI)
+		slide = clampf(slide + out, -SLIDE_MOST, SLIDE_MOST)
+		speed = move_toward(speed, 0.0, SLIDE_DRAG * delta)
+	slide *= exp(-(SLIDE_GRIP.x if _locked else SLIDE_GRIP.y) * delta)
+	if absf(slide) < 0.002 or speed < 0.3:
+		slide = 0.0
+	speed *= 1.0 - minf(sin(absf(slide)) * 0.8 * delta, 1.0)
+
+
+func _pace(delta: float, pedal: float, boost: bool) -> void:
 	var ground := "road"
 	if simulation_node.has_method("get_drive_ground"):
 		ground = simulation_node.get_drive_ground(at)
@@ -170,12 +244,15 @@ func _pace(delta: float, pedal: float) -> void:
 		if ground.ends_with("_forest") and not obstacles.in_stand(Vector2(at.x, at.z)):
 			ground = "meadow"
 	var most: float = GROUND_MPS.get(ground, SOFTEST_MPS)
+	_soft = 1.0 - minf(most / TOP_MPS, 1.0)
+	if boost:
+		most = BOOST_MPS if ground == "road" else most * SOFT_BOOST
 	most *= clampf(1.0 - CLIMB_COST * _grade, LEAST_CLIMB, 1.0)
 	if pedal > 0.0:
 		var wanted := most * pedal
 		if speed < wanted:
 			# Softly near its top.
-			speed = minf(speed + ACCELERATION * clampf((most - speed) * 0.8, 0.15, 1.0) * delta, wanted)
+			speed = minf(speed + (BOOST_ACCELERATION if boost else ACCELERATION) * clampf((most - speed) * 0.8, 0.15, 1.0) * delta, wanted)
 	elif pedal < 0.0:
 		speed = move_toward(speed, 0.0, -pedal * BRAKING * delta) if speed > 0.0 \
 			else maxf(speed - ACCELERATION * delta, pedal * BACK_MPS)
@@ -194,11 +271,11 @@ func _roll(way: float) -> void:
 			_push_out()
 			return
 		var from := Vector2(at.x, at.z)
-		var step := _ahead() * part
+		var step := _way() * part
 		if not _is_free(from, step):
 			_stop_at(1.0)
 			return
-		var lead := from + step + _ahead() * AXLE_M * signf(part)
+		var lead := from + step + _way() * AXLE_M * signf(part)
 		var was := _front_y if part > 0.0 else _rear_y
 		var y := _ground(lead, was)
 		var rise := y - was
@@ -219,6 +296,8 @@ func _roll(way: float) -> void:
 		at.x += step.x
 		at.z += step.y
 		rolled = fposmod(rolled + part / WHEEL_M, TAU)
+		if not _locked:
+			_rear_rolled = fposmod(_rear_rolled + part / WHEEL_M, TAU)
 		_feel_wheels(maxf(at.y, y))
 		_push_out()
 
@@ -230,7 +309,7 @@ func _push_out() -> void:
 		var contact := obstacles.hit(here, RADIUS_M, at.y)
 		if contact.is_empty():
 			return
-		var into := -_ahead().dot(contact.normal) * signf(speed)
+		var into := -_way().dot(contact.normal) * signf(speed)
 		if into > 0.0:
 			if into > 0.5 and absf(speed) > 1.5:
 				_jolt(0.12)
@@ -300,15 +379,52 @@ func _settle(delta: float) -> void:
 		left -= step
 
 
+# The wheels' heights, the front's and the rear's.
+func _wheels_now() -> Vector2:
+	var up := sin(_pitch) * AXLE_M
+	# Lawns and forest floors are never even.
+	var along := Vector2(at.x + at.z, at.x - at.z)
+	var uneven := Vector2(sin(along.x * 4.1) + sin(along.y * 5.3), sin(along.x * 4.7 + 1.9) + sin(along.y * 3.9 + 0.8)) \
+		* 0.5 * UNEVEN_M * _soft
+	return Vector2(at.y + up, at.y - up) + uneven
+
+
+# What it stands on follows the wheels a moment later, and swings.
+func _spring(delta: float, pull: float) -> void:
+	if delta <= 0.0:
+		return
+	var now := _wheels_now()
+	var speeds := (now - _wheel_ys) / delta
+	_dip_speeds += (speeds - _wheel_speeds).limit_length(1.2)
+	_wheel_ys = now
+	_wheel_speeds = speeds
+	var press := weight * WEIGHT_DIP_M - pull * PULL_DIP_M
+	var rest := Vector2(press, -press)
+	var left := delta
+	while left > 0.0:
+		var step := minf(left, 0.01)
+		_dip_speeds -= ((_dips - rest) * SPRING + _dip_speeds * SPRING_DAMPING) * step
+		_dips += _dip_speeds * step
+		left -= step
+	var held := _dips.clampf(-SPRING_MOST_M, SPRING_MOST_M)
+	for end in 2:
+		if held[end] != _dips[end]:
+			_dip_speeds[end] = 0.0
+	_dips = held
+
+
 func _draw() -> void:
 	# The model faces +Z.
 	var roll := -lean() if is_ridden else -PARKED_LEAN
-	_root.transform = Transform3D(Basis(Vector3.UP, heading + PI) * Basis(Vector3.RIGHT, -_pitch)
-		* Basis(Vector3.BACK, roll), at)
-	var bars := atan(_turning * BASE_M / maxf(absf(speed), 0.8)) * signf(speed) if is_ridden else 0.35
+	var pitch := _pitch - (_dips.x - _dips.y) / BASE_M
+	_root.transform = Transform3D(Basis(Vector3.UP, heading + PI) * Basis(Vector3.RIGHT, -pitch)
+		* Basis(Vector3.BACK, roll), at - Vector3.UP * (_dips.x + _dips.y) * 0.5)
+	# Into the slide, as a rider holds them.
+	var bars := atan(_turning * BASE_M / maxf(absf(speed), 0.8)) * signf(speed) - slide * 0.6 if is_ridden else 0.35
 	_steer.basis = _steer_rest * Basis(Vector3.UP, clampf(bars, -0.7, 0.7))
 	for i in _wheels.size():
-		_wheels[i].basis = _wheel_rests[i] * Basis(Vector3.RIGHT, rolled)
+		_wheels[i].transform = Transform3D(_wheel_rests[i].basis * Basis(Vector3.RIGHT, rolled if i == 0 else _rear_rolled),
+			_wheel_rests[i].origin + Vector3.UP * _dips[i])
 	_stand.basis = Basis(Vector3.RIGHT, FOLDED if is_ridden else 0.0)
 	_lamp.visible = is_ridden and SceneLighting.current_sun_elevation_deg < 2.0
 
@@ -327,7 +443,7 @@ func _build() -> void:
 	_stand = model.find_child("stand", true, false)
 	for wheel: String in ["wheel_front", "wheel_rear"]:
 		_wheels.append(model.find_child(wheel, true, false))
-		_wheel_rests.append(_wheels[-1].basis)
+		_wheel_rests.append(_wheels[-1].transform)
 	_lamp = SpotLight3D.new()
 	_lamp.position = LAMP_IN_STEER
 	_lamp.basis = Basis.looking_at(Vector3(0.0, -0.16, 1.0))

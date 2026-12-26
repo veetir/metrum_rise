@@ -270,6 +270,9 @@ void vertex() {
 		// levels float over. Standing, the near half of a pad's image sank under the surface and
 		// the far half stood up to a tenth of a metre above it.
 		VERTEX += view * clamp(-VERTEX.y / max(view.y, 0.02), -FLOAT_SLIDE * size, FLOAT_SLIDE * size);
+		if (rotor_wind.w > 0.0) {
+			VERTEX += inverse(mat3(MODEL_MATRIX)) * rotor_wind_float((MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz);
+		}
 	} else if (INSTANCE_CUSTOM.y > 0.5) {
 		// A low mat that lies along the ground (lichen, moss, litter; INSTANCE_CUSTOM.y, its
 		// transform already tilted to the slope): standing, a grazing view sank most of the quad

@@ -1647,9 +1647,15 @@ they are. The right button or F stops it and steps off, and it stays on its stan
 on again within a metre of it. It is `scooter.gd`, steered by `drive_mode.gd` with the car's controls.
 The rider is the person on foot, so the view, the menu and the jobs treat them as walking.
 
-- **Pace.** 25 km/h at most, softly up to it, less uphill, 4 m/s on grass and 2 on sand
+- **Pace.** 25 km/h at most, 42 while the left shoulder button or Shift is held, softly up to it, less uphill, 4 m/s on grass and 2 on sand
   (`GROUND_MPS`, from `get_drive_ground`), and it rolls to a stop when let go. It turns within 1.2 m at low
   pace, leans into bends and never falls.
+- **Handbrake.** The right shoulder button or Space locks the rear wheel: with the stick aside the tail
+  comes round until the scooter points back the way it came, slowing as it slides, and it grips again
+  when let go.
+- **Weight and springs.** The left stick up and down shifts the rider's weight forward and back; pulling
+  away and braking do so too. Both wheels are sprung: the deck dips and tips on kerbs, on uneven ground
+  and as the weight moves. None of it changes how it steers.
 - **Kerbs** come from the ground read every 6 cm under the front wheel, with no list of their own: up to
   4.5 cm is not felt, a full kerb jolts the rider's knees and takes most of the pace, and one over 21 cm
   is a wall. Down a kerb is only a jolt.
@@ -1758,13 +1764,14 @@ last, with its paints. It holds its height and hovers when the controls are let 
   double flash on the tail. They light nothing round them.
 - **Landing.** It sinks at up to 19 m/s, brakes by itself near the ground and settles at 0.7 m/s (34 m
   in 3.9 s, 150 m in 11 s), on any ground up to 16° and on flat roofs, not on a ridge, water or
-  treetops. On the ground the rotor idles and is ready to lift off at once; it winds down after the player gets out, which only works on the ground.
+  treetops. The ground is the uppermost thing there, bare rock included (`get_surface_below`). On the
+  ground the rotor idles and is ready to lift off at once; it winds down after the player gets out, which only works on the ground.
 - **No landing.** Where it cannot stand, holding down says why in one plain line (`no_landing`): too
   steep, too uneven, water or trees. Let go and the line goes.
 - **The rotor's wind** is one shader input, the hub and how hard it blows (`rotor_wind.gdshaderinc`,
   set by `helicopter_body.gd`). It runs outward along the ground, strongest at a low hover and gone
   about 34 m up. Grass, reeds, sedge and floor plants lean from it, shrubs, hedges, flowers and the
-  branches of trees shake by their own sway weight, water takes outward rings with a
+  branches of trees shake by their own sway weight, lily pads drift and lift at their edges, water takes outward rings with a
   little froth on their crests, and dry sand gives a
   little low dust (`rotor_dust.gd`). Measured on an M2 Pro, a low hover
   costs 0.3 to 0.8 ms a frame; with no helicopter the shaders test one uniform, 0.1 to 0.2 ms.
@@ -1941,6 +1948,8 @@ goes at most 4 m/s. It takes no passengers, so nobody waves at it; its phone off
 - **Leaves and stones** (`street_litter.gd`) lie along the kerbs within 85 m and leaves on the sidewalks,
   against their backs, and on every yard's paving within 48 m, most along its edges
   (`get_paved_lot`); the same ones every time. Each flies to the suction mouth when the ground under it is swept.
+  Whoever passes, on foot, riding or driving, stirs the leaves within 1.5 to 3.7 m: they tip, shiver and
+  slide a hand's width, and lie as they lay a moment later (`street_stir`, one input to the shader).
 - **Grit, dust and water** (`street_spray.gd`) fly off the brushes, as much as there is dirt under them.
 
 Nothing of it is simulated: every piece follows from its numbers and the sweeper's clock.
@@ -2077,6 +2086,8 @@ fetch whoever is ill on a stretcher, and the machine takes them to the hospital'
   seconds. The phone says why there are none: no hospital, no helipad, or no open ground.
 - **Where to land.** Two rings on the ground round whoever is ill show how near is near enough: the
   medics come from anywhere within 90 m, and landing within the inner ring, 30 m, pays a little more.
+- **It waits for its crew.** While the medics are out the helicopter stays on the ground, and holding up
+  says why in one line.
 - **The mark** (`sky_mark.gd`): a circle of light on the ground, a column of light that shows over the
   roofs, and a turning stone that keeps its size from far off; yellow over whoever is ill, and in the
   colour of the finish line, with its checks, on the pad. The card at the top has an arrow beside the distance.
@@ -2125,7 +2136,7 @@ Only the taxi's tips use the points; the screen does not show them.
 | Accelerate | bottom button, right trigger | W, up |
 | Brake, then reverse | left button, left trigger | S, down |
 | Steer | left stick | A and D, left and right |
-| Handbrake; in the street sweeper its brushes down or up | right shoulder button | Space |
+| Handbrake, also the scooter's; in the street sweeper its brushes down or up | right shoulder button | Space |
 | Car menu | top button | C |
 | Look round | right stick: the view sets off gently, stays where it is held, up to 109° aside; on foot also 54° up, where the view widens (`stick_look.gd`) | middle-button drag |
 | Look back | press the right stick | none |
@@ -2134,6 +2145,7 @@ Only the taxi's tips use the points; the screen does not show them.
 | The ambulance's siren on or off, remembered | Select | G |
 | Camera distance | pad up and down | wheel |
 | Jobs phone | left shoulder button | Tab |
+| The scooter's boost | left shoulder button, held | Shift |
 | Give the job up, let the passenger out | right button | F |
 | Leave | Start | Esc |
 

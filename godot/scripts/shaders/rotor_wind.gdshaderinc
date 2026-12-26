@@ -59,4 +59,17 @@ vec3 rotor_wind_push(vec3 point, float weight) {
 	return vec3(aside.x, -0.3 * length(wash), aside.y) * give;
 }
 
+// How a pad floating at `point` moves in the wash, metres: out along the water, up over the ripples
+// (water.gdshader rotor_ripples) and its edges lifting. Never under where it floats: the water's own
+// surface is drawn flat.
+vec3 rotor_wind_float(vec3 point) {
+	vec2 wash = rotor_wind_at(point);
+	float force = length(wash);
+	float away = length(point.xz - rotor_wind.xz);
+	float swell = 0.5 + 0.5 * sin(away * 2.5 - rotor_wind_clock * 9.0);
+	float edge = max(sin(dot(point.xz, vec2(9.7, 7.3)) - rotor_wind_clock * 13.0), 0.0);
+	vec2 aside = wash * 0.34 + vec2(-wash.y, wash.x) * 0.10 * rotor_wind_flutter(point);
+	return vec3(aside.x, force * (0.05 * swell + 0.09 * edge * edge), aside.y);
+}
+
 #endif

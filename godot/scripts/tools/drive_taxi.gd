@@ -1884,6 +1884,11 @@ func holds_still() -> bool:
 	return seat.phase in [TaxiSeat.Phase.ENTERING, TaxiSeat.Phase.LEAVING] or (_loader != null and _loader.holds_lorry()) or _all_crews().any(func(crew: MedicCrew) -> bool: return crew.in_doorway())
 
 
+## Whether the helicopter waits on the ground for its medics, who are out for whoever is ill.
+func waits_for_medics() -> bool:
+	return _work == Work.HELICOPTER and state == State.BOARDING and _crew != null and not _crew.no_way
+
+
 ## The driver wants to go on.
 func call_back() -> void:
 	if _work == Work.GARBAGE and garbage != null:

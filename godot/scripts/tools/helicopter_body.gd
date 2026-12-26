@@ -463,11 +463,10 @@ func _feel() -> void:
 
 # The ground or roof at `point`, the nearest below the machine.
 func _solid_y(point: Vector2) -> float:
-	var top: float = simulation_node.get_world_surface_height(point)
-	if top > at.y + DriveGround.STEP_UP_M:
-		var below: float = simulation_node.get_surface_below(point, at.y + DriveGround.STEP_UP_M)
-		if is_finite(below):
-			top = below
+	# With the bare rock that stands on the ground, which the surface's own height leaves out.
+	var top: float = simulation_node.get_surface_below(point, at.y + DriveGround.STEP_UP_M)
+	if not is_finite(top):
+		top = simulation_node.get_world_surface_height(point)
 	return maxf(top, obstacles.roof_below(Vector3(point.x, at.y + DriveGround.STEP_UP_M, point.y)))
 
 

@@ -463,7 +463,7 @@ func tend_streets(delta: float) -> void:
 	_make_sweeper()
 	_leave_bins(false)
 	var view := camera.get_view_state()
-	_sweeper.follow(delta, Vector3(view[0], view[1], view[2]), view[5] < LITTER_FROM_M)
+	_sweeper.follow(delta, Vector3(view[0], view[1], view[2]), view[5] < LITTER_FROM_M, false)
 	_city_garbage.advance(delta, camera.global_position)
 
 
@@ -560,7 +560,7 @@ func _driving_input(event: InputEvent) -> void:
 				KEY_E when by == By.CAR: _indicate(INDICATOR_RIGHT)
 				KEY_F: _step_out_or_in()
 				KEY_G when by == By.CAR and _has_beacon: _toggle_siren()
-				KEY_H when by == By.FOOT: _foot.body.shout()
+				KEY_H when by == By.FOOT and not _rides: _foot.body.shout()
 				KEY_SPACE when by == By.CAR and _has_brushes: _sweeper.lower(not _sweeper.is_down)
 	elif event is InputEventJoypadButton:
 		if event.button_index == JOY_BUTTON_RIGHT_STICK:
@@ -571,7 +571,7 @@ func _driving_input(event: InputEvent) -> void:
 				JOY_BUTTON_LEFT_SHOULDER: _open_menu(false)
 				JOY_BUTTON_START: stop()
 				JOY_BUTTON_BACK when by == By.CAR and _has_beacon: _toggle_siren()
-				JOY_BUTTON_LEFT_STICK when by == By.FOOT: _foot.body.shout()
+				JOY_BUTTON_LEFT_STICK when by == By.FOOT and not _rides: _foot.body.shout()
 				JOY_BUTTON_RIGHT_SHOULDER when by == By.CAR and _has_brushes: _sweeper.lower(not _sweeper.is_down)
 				JOY_BUTTON_B: _step_out_or_in()
 				JOY_BUTTON_DPAD_LEFT: _indicate(INDICATOR_LEFT)
@@ -1217,21 +1217,22 @@ func _drop_scooter() -> void:
 	_scooter.visible = false
 
 
-func _ride(delta: float, pedal: float, turn: float, look := Vector2.ZERO) -> void:
+func _ride(delta: float, pedal: float, turn: float, look := Vector2.ZERO, leaning := 0.0, handbrake := false,
+		boost := false) -> void:
 	if _stepping_off:
 		pedal = -1.0 if _scooter.speed > 0.0 else 0.0
 		if absf(_scooter.speed) < 0.4:
 			_step_off()
 			return
 	var before := _scooter.heading
-	_scooter.advance(delta, pedal, turn)
+	_scooter.advance(delta, pedal, turn, leaning, handbrake, boost and pedal > 0.0)
 	var body := _foot.body
 	body.at = _scooter.at
 	body.heading = _scooter.heading
 	body.velocity = Vector2.ZERO
 	_scooter.seat(body.figure())
 	_foot.carry(delta, angle_difference(before, _scooter.heading),
-		lerpf(SCOOTER_BACK.x, SCOOTER_BACK.y, absf(_scooter.speed) / Scooter.TOP_MPS), look)
+		lerpf(SCOOTER_BACK.x, SCOOTER_BACK.y, minf(absf(_scooter.speed) / Scooter.TOP_MPS, 1.5)), look)
 
 
 # --- Flying ------------------------------------------------------------------------------------
@@ -1334,20 +1335,22 @@ func _fly(delta: float, pads: Array[int], steering: bool) -> void:
 	command.aside = clampf(command.aside, -1.0, 1.0)
 	command.climb = clampf(command.climb, -1.0, 1.0)
 	_air.look = Vector2(_look_yaw + (PI if _look_back else 0.0), _look_pitch)
-	if _taxi.holds_still():
+	var wanted := command.climb
+	if _taxi.holds_still() or _taxi.waits_for_medics():
 		command.climb = minf(command.climb, 0.0)
 	_air.advance(delta, command)
 	_air.body.open_rear(_taxi.rear_open, _taxi.bay_is_empty)
 	_sounds.door("cabin", "door_heli", _taxi.rear_open)
 	_hear_helicopter(delta)
-	_sweeper.follow(delta, _air.body.at, _air.body.height < LITTER_FROM_M)
-	_tell_landing(delta, command.climb)
+	_sweeper.follow(delta, _air.body.at, _air.body.height < LITTER_FROM_M, false)
+	_tell_landing(delta, wanted)
 	_taxi.advance_flight(delta, _air.body)
 
 
-# Why it does not land here, while the player holds it down.
+# Why it does not land here or lift off, while the player holds it down or up.
 func _tell_landing(delta: float, climb: float) -> void:
-	var line := _air.body.no_landing() if climb < -0.3 else ""
+	var line := _air.body.no_landing() if climb < -0.3 \
+		else "Waiting for the medics" if climb > 0.3 and _taxi.waits_for_medics() else ""
 	_held_down = _held_down + delta if line else 0.0
 	if _held_down < HELD_DOWN_S:
 		_landing_line.visible = false
@@ -1508,18 +1511,21 @@ func _walk(delta: float, pads: Array[int]) -> void:
 	var stick := Vector2.ZERO
 	var look := Vector2.ZERO
 	var held := false
+	var leaning := 0.0
 	if not _menu.visible:
 		stick = Vector2(_key(KEY_D, KEY_RIGHT) - _key(KEY_A, KEY_LEFT), _key(KEY_W, KEY_UP) - _key(KEY_S, KEY_DOWN))
 	for pad in pads:
 		if not _menu.visible:
 			stick += _stick(pad, JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y)
 		look += _stick(pad, JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y)
+		leaning -= _past_deadzone(Input.get_joy_axis(pad, JOY_AXIS_LEFT_Y))
 		held = held or Input.is_joy_button_pressed(pad, JOY_BUTTON_A)
 	if _rides:
 		if _menu.visible:
 			_ride(delta, 0.0, 0.0, look.limit_length(1.0))
 		else:
-			_ride(delta, _pedal(pads), _turn(pads), look.limit_length(1.0))
+			_ride(delta, _pedal(pads), _turn(pads), look.limit_length(1.0), clampf(leaning, -1.0, 1.0),
+				_handbrake_held(pads), _boost_held(pads))
 		return
 	_wait_for_release = _wait_for_release and held
 	var jog := Input.is_key_pressed(KEY_SHIFT) or (held and not _wait_for_release)
@@ -1603,6 +1609,12 @@ func _lift(pads: Array[int]) -> float:
 func _handbrake_held(pads: Array[int]) -> bool:
 	return Input.is_physical_key_pressed(KEY_SPACE) \
 		or pads.any(func(pad: int) -> bool: return Input.is_joy_button_pressed(pad, JOY_BUTTON_RIGHT_SHOULDER))
+
+
+# The scooter's.
+func _boost_held(pads: Array[int]) -> bool:
+	return Input.is_key_pressed(KEY_SHIFT) \
+		or pads.any(func(pad: int) -> bool: return Input.is_joy_button_pressed(pad, JOY_BUTTON_LEFT_SHOULDER))
 
 
 # The left stick pressed in.

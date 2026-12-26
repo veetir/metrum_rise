@@ -8,6 +8,12 @@
 ## sent again. O(texels under the brushes) a step. Nothing saves it.
 extends Node3D
 
+# The wind of whoever passes: how far it lags behind them, the speed that stirs most, how long it
+# takes to come and go, and its reach at a walk and what speed adds.
+const STIR_LAG_S := 0.12
+const STIR_FULL_MPS := 6.0
+const STIR_CALMS_S := 0.7
+const STIR_M := Vector2(1.5, 2.2)
 const StreetLitter := preload("res://scripts/tools/street_litter.gd")
 const SweeperFacts := preload("res://scripts/tools/sweeper_facts.gd")
 const StreetSpray := preload("res://scripts/tools/street_spray.gd")
@@ -60,6 +66,9 @@ var _blank: Image
 var _in_layer: Array[Vector2i] = []
 var _middle := Vector2i.MAX
 var _clock := 1.0
+var _stirred_from := Vector2.INF
+var _stir_at := Vector2.INF
+var _stir := 0.0
 var _was := Vector2.INF
 var _at := Vector3.INF
 var _simulation: Object
@@ -108,9 +117,27 @@ func is_sweeping() -> bool:
 
 
 ## The streets round `at`, where nobody sweeps; from far off the litter is left as it is.
-func follow(delta: float, at: Vector3, near := true) -> void:
+## Somebody who `passes` there stirs the leaves.
+func follow(delta: float, at: Vector3, near := true, passes := true) -> void:
 	_clock += delta
+	_stir_leaves(delta, at, near and passes)
 	_show_round(at, near)
+
+
+# The air whoever passes stirs, just behind them: the leaves there move a little and lie down again.
+func _stir_leaves(delta: float, at: Vector3, near: bool) -> void:
+	var here := Vector2(at.x, at.z)
+	var pace := here.distance_to(_stirred_from) / maxf(delta, 0.001) if _stirred_from.is_finite() else 0.0
+	_stirred_from = here
+	# A jump to another place is no wind.
+	if not near or pace > 60.0:
+		pace = 0.0
+		_stir_at = here
+	_stir_at = here if not _stir_at.is_finite() else _stir_at.lerp(here, 1.0 - exp(-delta / STIR_LAG_S))
+	_stir = move_toward(_stir, clampf(pace / STIR_FULL_MPS, 0.0, 1.0), delta / STIR_CALMS_S)
+	RenderingServer.global_shader_parameter_set("street_stir",
+		Vector4(_stir_at.x, _stir_at.y, STIR_M.x + minf(pace / 12.0, 1.0) * STIR_M.y, _stir))
+	RenderingServer.global_shader_parameter_set("street_stir_clock", _clock)
 
 
 func _show_round(at: Vector3, near := true) -> void:
@@ -204,10 +231,19 @@ func clear() -> void:
 	_was = Vector2.INF
 	_city_was.clear()
 	litter.clear()
+	_calm_leaves()
 	RenderingServer.global_shader_parameter_set("street_sweep", Vector4.ZERO)
 
 
+func _calm_leaves() -> void:
+	_stir = 0.0
+	_stirred_from = Vector2.INF
+	_stir_at = Vector2.INF
+	RenderingServer.global_shader_parameter_set("street_stir", Vector4.ZERO)
+
+
 func _exit_tree() -> void:
+	_calm_leaves()
 	RenderingServer.global_shader_parameter_set("street_dirt", 0.0)
 	RenderingServer.global_shader_parameter_set("street_sweep", Vector4.ZERO)
 

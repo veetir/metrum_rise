@@ -147,6 +147,9 @@ void vertex() {
 		vec3 bend = floor_wind_bend(MODEL_MATRIX[3].xyz, VERTEX.y * scale, floor_sway_height_m * scale,
 			distance(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz), VIEWPORT_SIZE);
 		VERTEX += transpose(mat3(MODEL_MATRIX)) * bend / (scale * scale);
+	} else if (floor_open_sky && rotor_wind.w > 0.0) {
+		// The floating lilies.
+		VERTEX += inverse(mat3(MODEL_MATRIX)) * rotor_wind_float((MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz);
 	}
 	// The floor stands on the ground as terrain strokes leave it (`TERRAIN-105`): a sheet left at
 	// its built height hangs over lowered ground and hides the plants that went down with it. Water

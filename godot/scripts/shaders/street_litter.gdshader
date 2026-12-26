@@ -11,6 +11,11 @@ render_mode cull_disabled;
 
 // The suction mouth in the world.
 global uniform vec4 street_sweeper_mouth;
+// The driven vehicle, the scooter or the person: where (xy = world x, z), how far round it the air
+// is stirred (z, metres) and how much (w, 0 to 1; zero: nobody passes).
+global uniform vec4 street_stir;
+// Its clock, seconds: leaves settle over a paused city too.
+global uniform float street_stir_clock;
 uniform float specular = 0.35;
 #include "res://scripts/shaders/standard_light.gdshaderinc"
 
@@ -30,6 +35,26 @@ void vertex() {
 	is_leaf = INSTANCE_CUSTOM.w;
 	vec3 lies = MODEL_MATRIX[3].xyz;
 	float first = swept_at(lies.xz);
+	if (street_stir.w > 0.0 && is_leaf > 0.5) {
+		// A leaf by the passing player lifts at one edge, shivers and slides a hand's width, and
+		// lies as it lay once they are past.
+		vec2 from = lies.xz - street_stir.xy;
+		float away = length(from) / street_stir.z;
+		float near = 1.0 - smoothstep(0.25, 1.0, away);
+		float force = street_stir.w * near * mix(0.35, 1.0, INSTANCE_CUSTOM.x);
+		if (force > 0.0) {
+			float beat = street_stir_clock * mix(7.0, 12.0, INSTANCE_CUSTOM.y) + INSTANCE_CUSTOM.z * 6.283;
+			vec2 way = from / max(length(from), 0.05);
+			vec2 slide = (way * 0.22 + vec2(-way.y, way.x) * 0.09 * sin(beat * 0.6)) * force;
+			vec3 hinge = normalize(vec3(-way.y, 0.0, way.x) + vec3(0.0, 0.3 * (INSTANCE_CUSTOM.z - 0.5), 0.0));
+			mat3 tip = turned(hinge, -force * (0.42 + 0.3 * sin(beat)));
+			mat3 rests = mat3(MODEL_MATRIX);
+			mat3 back = inverse(rests);
+			float lift = force * (0.05 + 0.035 * sin(beat + 1.0));
+			VERTEX = back * (tip * rests * VERTEX + vec3(slide.x, lift, slide.y));
+			NORMAL = normalize(back * (tip * rests * NORMAL));
+		}
+	}
 	if (first > 0.0) {
 		float life = mix(0.45, 0.95, INSTANCE_CUSTOM.x);
 		float age = (street_sweep.y - first) / life;

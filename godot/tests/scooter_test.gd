@@ -68,6 +68,32 @@ func _run() -> void:
 		scooter.advance(1.0 / 30.0, 0.0, 0.0)
 	_expect(scooter.speed == 0.0, "it rolls to a stop")
 
+	scooter.begin(Vector3.ZERO, 0.0)
+	for i in 300:
+		scooter.advance(1.0 / 30.0, 1.0, 0.0, 0.0, false, true)
+	_expect(scooter.speed > 40.0 / 3.6, "the boost takes it over 40 km/h: %.1f" % (scooter.speed * 3.6))
+	for i in 60:
+		scooter.advance(1.0 / 30.0, 1.0, 0.0)
+	_expect(scooter.speed < 25.0 / 3.6 + 0.3, "and let go it is back at 25")
+
+	scooter.begin(Vector3.ZERO, 0.0)
+	for i in 150:
+		scooter.advance(1.0 / 30.0, 1.0, 0.0)
+	var most_out := 0.0
+	for i in 30:
+		scooter.advance(1.0 / 30.0, 0.0, 1.0, 0.0, true)
+		most_out = maxf(most_out, scooter.slide)
+	_expect(absf(scooter.heading) > 2.2, "a second of handbrake turns it round: %.2f" % scooter.heading)
+	_expect(most_out > 0.6, "the rear slides out: %.2f" % most_out)
+	for i in 30:
+		scooter.advance(1.0 / 30.0, 0.5, 0.0)
+	_expect(scooter.slide < 0.02, "it grips again")
+
+	scooter.begin(Vector3.ZERO, 0.0)
+	for i in 60:
+		scooter.advance(1.0 / 30.0, 0.0, 0.0, 1.0)
+	_expect(scooter.weight > 0.95 and scooter._dips.x > 0.005 and scooter._dips.y < 0.0, "weight forward presses the front")
+
 	var past := func(kerb: float) -> Vector2:
 		ground.height = func(ahead: float) -> float: return kerb if ahead > 20.0 else 0.0
 		scooter.begin(Vector3.ZERO, 0.0)
@@ -101,10 +127,11 @@ func _run() -> void:
 		var figure := WalkerFigure.new(who["figure"])
 		root.add_child(figure)
 		var skeleton: Skeleton3D = figure.find_children("*", "Skeleton3D", true, false)[0]
-		for turn: float in [0.0, 1.0, -1.0]:
+		for way: Vector2 in [Vector2.ZERO, Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
+			var turn := way.x
 			scooter.begin(Vector3.ZERO, 0.0)
 			for i in 40:
-				scooter.advance(1.0 / 30.0, 0.15, turn)
+				scooter.advance(1.0 / 30.0, 0.15, turn, way.y)
 			scooter.seat(figure)
 			var bars: Transform3D = scooter._steer.global_transform
 			for side: String in ["L", "R"]:

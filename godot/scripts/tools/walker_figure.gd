@@ -52,6 +52,8 @@ const RIDE_HANDS: Dictionary[String, Transform3D] = {
 const RIDE_FEET: Dictionary[String, Transform3D] = {
 	"L": Transform3D(Basis(Quaternion(-0.7062, 0.0353, 0.0353, 0.7062)), Vector3(0.043, 0.0, 0.065)),
 	"R": Transform3D(Basis(Quaternion(-0.6916, -0.1474, -0.1474, 0.6916)), Vector3(-0.043, 0.0, -0.235))}
+# How far the back bends with all of the weight forward, and back.
+const RIDE_BOW := Vector2(0.34, 0.26)
 const RIDE_DECK_M := 0.1625
 # The man's hips at rest over his soles.
 const MAN_HIPS_M := 0.96
@@ -193,14 +195,18 @@ func act(which: String, share: float) -> void:
 
 
 ## Stands on the scooter whose bars are at `bars` in this figure's frame, the knees `bent` metres lower. O(bones).
-func ride(bars: Transform3D, bent: float) -> void:
+func ride(bars: Transform3D, bent: float, weight := 0.0) -> void:
 	for bone in _skeleton.get_bone_count():
 		_skeleton.set_bone_pose_rotation(bone, RIDE.get(_skeleton.get_bone_name(bone),
 			_skeleton.get_bone_rest(bone).basis.get_rotation_quaternion()))
 	var tall := _skeleton.get_bone_rest(_hips).origin.y / MAN_HIPS_M
 	var hips := RIDE_HIPS
 	hips.y = RIDE_DECK_M + (RIDE_HIPS.y - RIDE_DECK_M) * tall - bent
+	# Forward over the bars on straight legs, or back and low behind them with the arms out.
+	hips += Vector3(0.0, -0.03 if weight > 0.0 else -0.11, 0.07 if weight > 0.0 else 0.17) * Vector3(1.0, absf(weight), weight)
 	_skeleton.set_bone_pose_position(_hips, hips)
+	_bend(_loins, RIDE_BOW.x * maxf(weight, 0.0) + RIDE_BOW.y * maxf(-weight, 0.0))
+	_bend(_chest, 0.4 * RIDE_BOW.x * maxf(weight, 0.0))
 	for side: String in ["L", "R"]:
 		_reach("arm_" + side, "fore_" + side, "hand_" + side, bars * RIDE_HANDS[side])
 		var foot := RIDE_FEET[side]
