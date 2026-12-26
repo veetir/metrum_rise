@@ -1962,7 +1962,8 @@ blocks of flats two or three big and one or two brown in a locked shed, shops an
 They stand on the building's own land near the street, clear of its paving, ways, doors, parked cars,
 plants, hedges, fences and walls and on level ground; where nothing fits there is none. The plan follows
 from the building alone and is not saved. It is made when first asked for, one building a frame on the
-simulation's thread, and again when what it was made from changes.
+simulation's thread, and again when what it was made from changes. The ground 6 m before a shed's door and
+1.5 m round it is kept mown (`shed_mown`): a new plan restales the vegetation patches it touches.
 
 - **Filling up** (`simulation/buildings/bin_fill.rs`). A small bin holds 240 l and a big one 660 l. Each
   day a resident throws away 20 l of mixed and 5 l of food waste at home, the latter only where there is a

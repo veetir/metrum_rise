@@ -180,6 +180,8 @@ pub(crate) struct VegetationPatchInputs {
     road_chunks: RoadChunkMap,
     sites: SiteSnapshot,
     lots: std::sync::OnceLock<built::Lots>,
+    // The ground kept mown about the garbage sheds that reach into the window.
+    shed_lawns: Vec<[Vector2; 4]>,
     index: TerrainQueryIndex,
     fields: FieldClearanceIndex,
     // the houses' yard props' grown footprints (round P13x)
@@ -242,6 +244,7 @@ impl VegetationPatchInputs {
             road_chunks: core.cached_road_mesh_chunks.clone(),
             sites,
             lots: Default::default(),
+            shed_lawns: core.shed_lawns(low, high),
             index: core.terrain_query_index.window(tiles),
             fields: core.allocator.field_clearance.window(low, high),
             props: core.lot_fences.clearance.window(low, high),
@@ -251,6 +254,14 @@ impl VegetationPatchInputs {
             origin,
             span,
         })
+    }
+
+    pub(super) fn has_shed_lawns(&self) -> bool {
+        !self.shed_lawns.is_empty()
+    }
+
+    pub(super) fn on_shed_lawn(&self, pos: Vector2) -> bool {
+        (self.shed_lawns.iter()).any(|&quad| bedrock::cut::contains(quad, pos))
     }
 
     pub(super) fn lots(&self) -> &built::Lots {

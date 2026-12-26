@@ -110,6 +110,9 @@ const NEAR_PAVING_M: f32 = 0.9;
 const NEAR_WALL_M: f32 = 0.7;
 // Free ground before a shed's door.
 const DOOR_ROOM_M: f32 = 1.6;
+// The grass is kept short this far round a shed, and this far before its door.
+const MOWN_ROUND_M: f32 = 1.5;
+const MOWN_BEFORE_M: f32 = 6.0;
 
 /// The bins the building of `key` has, before a place is looked for.
 pub fn bins_of(who: Household, key: u64) -> Vec<BinKind> {
@@ -205,6 +208,15 @@ fn in_shed(at: Vector2, front: Vector2, bins: &[BinKind]) -> Vec<Bin> {
 }
 
 /// The model's +X where its front (+Z) looks along `front`.
+/// The corners of the ground kept mown about a shed at `at`, most of it before the door.
+pub fn shed_mown(at: Vector2, yaw: f32) -> [Vector2; 4] {
+    let front = Vector2::new(yaw.sin(), yaw.cos());
+    let half = BinKind::Shed.size() * 0.5;
+    let side = right_of(front) * (half.x + MOWN_ROUND_M);
+    let (back, ahead) = (-front * (half.y + MOWN_ROUND_M), front * (half.y + MOWN_BEFORE_M));
+    [back - side, back + side, ahead + side, ahead - side].map(|corner| at + corner)
+}
+
 fn right_of(front: Vector2) -> Vector2 {
     Vector2::new(front.y, -front.x)
 }
@@ -397,6 +409,11 @@ mod tests {
     fn flats_get_a_shed_only_where_it_fits() {
         let wide = place(Household::Flats, &quad(-30.0, -30.0, 30.0, 10.0), Vec::new());
         assert_eq!(wide[0].kind, BinKind::Shed);
+        // Mown before its door for longer than behind it.
+        let mown = shed_mown(wide[0].at, wide[0].yaw);
+        let middle = mown.iter().fold(Vector2::ZERO, |sum, &corner| sum + corner) * 0.25;
+        let front = Vector2::new(wide[0].yaw.sin(), wide[0].yaw.cos());
+        assert!((middle - wide[0].at - front * 2.25).length() < 0.01, "{mown:?}");
         assert!(wide.len() >= 4);
         for bin in &wide[1..] {
             assert!(bin.at.distance_to(wide[0].at) < 2.6, "{bin:?}");

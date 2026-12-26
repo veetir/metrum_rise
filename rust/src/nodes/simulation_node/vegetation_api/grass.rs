@@ -54,7 +54,7 @@ pub(super) fn bake(world: &VegetationPatchInputs, origin: Vector2, span: f32) ->
         |_| true,
     );
     let beach = BeachField::over(map, (low.x, low.y), (high.x, high.y));
-    if !painted && lots.is_empty() && !paved && beach.is_none() {
+    if !painted && lots.is_empty() && !world.has_shed_lawns() && !paved && beach.is_none() {
         return Vec::new();
     }
     let stride = width * N * 4;
@@ -100,7 +100,7 @@ pub(super) fn bake(world: &VegetationPatchInputs, origin: Vector2, span: f32) ->
                                     STRIP,
                                     |_| true,
                                 );
-                            if care[0] == 0 && (verge || world.on_lot(p)) {
+                            if care[0] == 0 && (verge || world.on_lot(p) || world.on_shed_lawn(p)) {
                                 care = if verge { VERGE } else { Biome::Lawn.grass_care() };
                             }
                             let k = j * stride + 4 * (x * N + i);

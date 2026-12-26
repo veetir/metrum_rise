@@ -18,7 +18,7 @@ use crate::assets::AnchorType;
 use crate::nodes::simulation_node::vegetation_api::yard_plants;
 use crate::simulation::buildings::allocator::{LandKind, building_local_xz_pos};
 use crate::simulation::buildings::bin_fill::{BinStore, FilledBin};
-use crate::simulation::buildings::bins::{BinKind, Household, Yard, place_bins};
+use crate::simulation::buildings::bins::{BinKind, Household, Yard, place_bins, shed_mown};
 use crate::simulation::core::handles::Handle;
 use crate::simulation::core::scheduler::SLOTS_PER_DAY;
 use crate::simulation::network::graph::RegionGraph;
@@ -61,6 +61,14 @@ struct Plan {
     stamp: u64,
     kerb: Vector3,
     bins: Vec<StandingBin>,
+}
+
+impl Plan {
+    // The ground kept mown about the shed, where there is one.
+    fn mown(&self) -> Option<[Vector2; 4]> {
+        let shed = self.bins.first().filter(|bin| bin.kind == BinKind::Shed)?;
+        Some(shed_mown(Vector2::new(shed.at.x, shed.at.z), shed.yaw))
+    }
 }
 
 /// The plans of the buildings looked at and what is in the bins, by [`SimCore::building_key`].
@@ -147,10 +155,31 @@ impl SimCore {
             if let Some(store) = self.garbage_store(i) {
                 store.fit(&kinds, now);
             }
-            self.garbage.plans.insert(key, Plan { stamp, kerb, bins });
+            let new = Plan { stamp, kerb, bins };
+            let mown = new.mown();
+            let before = (self.garbage.plans.insert(key, new)).and_then(|old| old.mown());
+            if mown != before {
+                for quad in before.into_iter().chain(mown) {
+                    self.invalidate_vegetation_over(bounds(&quad));
+                }
+            }
         }
         let plan = &self.garbage.plans[&key];
         (key, plan.kerb, &plan.bins)
+    }
+
+    /// The ground kept mown about the sheds that reach into the square from `low` to `high`, of
+    /// the buildings planned so far; a later plan restales the patches it touches.
+    /// O(buildings of the 512 m chunks within [`PLANTS_M`]).
+    pub(crate) fn shed_lawns(&self, low: Vector2, high: Vector2) -> Vec<[Vector2; 4]> {
+        let reach = Vector2::splat(PLANTS_M);
+        (self.buildings_in(low - reach, high + reach).into_iter())
+            .filter_map(|i| self.garbage.plans.get(&self.building_key(i))?.mown())
+            .filter(|quad| {
+                let (from, to) = bounds(quad);
+                from.x <= high.x && from.y <= high.y && to.x >= low.x && to.y >= low.y
+            })
+            .collect()
     }
 
     /// Whether building `i` has a plan that still holds, so that [`Self::garbage_of`] is O(1). One
@@ -399,6 +428,13 @@ impl SimCore {
     }
 }
 
+fn bounds(points: &[Vector2]) -> (Vector2, Vector2) {
+    points.iter().fold(
+        (Vector2::splat(f32::MAX), Vector2::splat(f32::MIN)),
+        |(low, high), &p| (low.coord_min(p), high.coord_max(p)),
+    )
+}
+
 // Who lives or works in building `i`, or `None` for one without bins.
 fn household(core: &SimCore, i: usize) -> Option<Household> {
     let building = &core.allocator.buildings[i];
@@ -460,10 +496,7 @@ fn plan(core: &SimCore, i: usize) -> Option<(Vector3, Vec<StandingBin>)> {
             keep_off.push((at(from), at(to), round));
         }
     }
-    let (low, high) = land.iter().fold(
-        (Vector2::splat(f32::MAX), Vector2::splat(f32::MIN)),
-        |(low, high), &p| (low.coord_min(p), high.coord_max(p)),
-    );
+    let (low, high) = bounds(&land);
     let span = (high.x - low.x).max(high.y - low.y).min(PLANTS_M);
     let plants = if who == Household::House {
         let middle = *way.last()? - client.front_dir * (HOUSE_PLANTS_M * 0.4);
