@@ -50,7 +50,8 @@ slow to at most 4 m/s and move right. Opposing cars take half the offset and kee
 three quarters of the speed limit. The travel lane reserves 1.1 m either side of a car
 or 1.35 m beside a longer freight vehicle, plus a 0.1 m margin. No new lane changes
 start in the corridor. The response moves at most 0.5 m/s sideways, including the
-return after a siren passes or disappears. The snapshot adds that offset along the
+return after a siren passes or disappears. A siren that overtakes in the oncoming lane counts
+the same way. The snapshot adds that offset along the
 right normal. Approaches hold for an emergency vehicle behind or on a conflicting
 approach within reach. For K affected bucket entries and R retained responses,
 updates cost O((K + R) log(K + R)) plus the lane projections. Multiple sirens pick

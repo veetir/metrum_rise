@@ -53,7 +53,10 @@ impl Sirens {
             row.target = 0.;
         }
         let old = self.rows.len();
-        for s in spans.iter().filter(|s| s.body.siren && s.along > 0. && s.side.abs() <= LANE_WIDTH * 0.5) {
+        // In the oncoming lane too: a siren that overtakes there still has the cars it passes ahead.
+        for s in spans.iter().filter(|s| {
+            s.body.siren && (s.along > 0. || s.along < -0.5) && s.side.abs() <= LANE_WIDTH * 0.5
+        }) {
             let from = &ls.lanes[s.lane];
             let Some(ids) = ls.edge_lanes.get(&from.edge_id) else { continue };
             for &id in ids {
@@ -61,7 +64,7 @@ impl Sirens {
                 if lane.lane_type != LaneType::Vehicle {
                     continue;
                 }
-                let opposing = lane.is_fwd != from.is_fwd;
+                let opposing = (lane.is_fwd == from.is_fwd) != (s.along > 0.);
                 let origin = if id == s.lane { s.d } else {
                     let p = s.body.pos;
                     BuildingAllocator::project_point_to_polyline_s(&lane.geometry, Vector2::new(p.x, p.z))

@@ -307,6 +307,26 @@ fn traffic_siren_eases_both_directions_aside_and_back() {
 }
 
 #[test]
+fn a_siren_in_the_oncoming_lane_still_has_the_car_it_overtakes_aside() {
+    let mut hub = Hub::new(4, false);
+    hub.graph.edge_mut(0).speed_limit = 12.;
+    let car = hub.add(0, 2, 65.);
+    let lane = hub.cars.current_lane_id[car];
+    let ls = &hub.network.lane_system;
+    let other = ls.edge_lanes[&0].iter().copied()
+        .find(|&id| id != lane && ls.lanes[id].lane_type == LaneType::Vehicle).unwrap();
+    let mut siren = hub.body(lane, 45., 14.);
+    siren.siren = true;
+    siren.pos = hub.body(other, ls.lanes[other].length - 45., 0.).pos;
+    hub.cars.set_road_bodies(BodySource::Player, &[siren]);
+    for _ in 0..12 {
+        hub.step();
+    }
+    assert!(hub.cars.road_offset(car) > 0.4, "{}", hub.cars.road_offset(car));
+    assert!(hub.cars.speed[car] <= 4.01);
+}
+
+#[test]
 fn junction_siren_holds_crossing_and_car_in_front() {
     let mut hub = Hub::new(4, false);
     let car = hub.add(0, 2, 9.);

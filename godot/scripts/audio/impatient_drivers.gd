@@ -12,7 +12,7 @@ const LEVEL_DB := -9.0
 const HEAR_M := 9.0
 const ASK_S := 0.5
 # The patience before the first toot, and the pause to the next.
-const PATIENCE_S := Vector2(8.0, 15.0)
+const PATIENCE_S := Vector2(5.0, 10.0)
 const PAUSE_S := Vector2(7.0, 16.0)
 const TOOT_S := 0.22
 const LONG_S := 0.7
