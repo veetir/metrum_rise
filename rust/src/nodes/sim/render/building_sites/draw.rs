@@ -186,7 +186,7 @@ const DIGGER: [SiteModel; machines::DIGGER_PARTS] = [
 ];
 
 // What stands still on the plot at progress `p`.
-fn furnish(rows: &mut Batches, model: &Model, pose: Mat4, seen: &Seen, vehicles: &VehicleCatalogue, distance_sq: f32) {
+fn furnish(rows: &mut Batches, model: &Model, pose: Mat4, seen: &Seen, vehicles: &VehicleCatalogue) {
     let (p, tier) = (seen.p, seen.tier);
     if p < 0.985 && tier < 2 {
         for &panel in &model.plan.fence {
@@ -195,8 +195,11 @@ fn furnish(rows: &mut Batches, model: &Model, pose: Mat4, seen: &Seen, vehicles:
     }
     let mut vehicle = |class: BodyClass, which: u64, at: Mat4| {
         let Some(drawn) = vehicles.pick(class, seen.key.wrapping_add(which)) else { return };
-        let bucket = usize::from(drawn.look) * TIERS + usize::from(vehicles.tier(drawn.model, distance_sq));
-        rows.push([VEHICLE, bucket as i32, 0], at, drawn.custom(0.0, 0));
+        // Every tier: each one's material draws it at its own distances alone.
+        for tier in 0..TIERS {
+            let bucket = usize::from(drawn.look) * TIERS + tier;
+            rows.push([VEHICLE, bucket as i32, 0], at, drawn.custom(0.0, 0));
+        }
     };
     for thing in &model.plan.things {
         if let Thing::Van | Thing::Car(_) = thing.thing {
@@ -413,7 +416,7 @@ impl SpatialBatches {
             sand(rows, pose, core.allocator.sites().lot_of(b, core.config.zone_cell_m), site.p);
             let (Some(model), Some(entry)) = (model, core.allocator.registry.get(&b.asset_id)) else { continue };
             stage(rows, model, pose, site.p, site.tier, cut);
-            furnish(rows, model, pose, site, &core.vehicle_catalogue, site.at.distance_squared(eye));
+            furnish(rows, model, pose, site, &core.vehicle_catalogue);
             if cut <= 0.0 {
                 continue;
             }

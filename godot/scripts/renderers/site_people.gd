@@ -336,9 +336,8 @@ static func _crown(figure: WalkerFigure) -> Transform3D:
 # Their colours are in the vertices; `over` paints all of it.
 static func _paint(model: Node3D, over := Color.WHITE) -> void:
 	for part: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
-		var paint: BaseMaterial3D = part.mesh.surface_get_material(0)
+		var paint: BaseMaterial3D = part.mesh.surface_get_material(0).duplicate()
+		paint.vertex_color_use_as_albedo = over == Color.WHITE
 		if over != Color.WHITE:
-			paint = paint.duplicate()
-			paint.vertex_color_use_as_albedo = false
 			paint.albedo_color = over
 		part.set_surface_override_material(0, WindowMaterials.create(paint))
