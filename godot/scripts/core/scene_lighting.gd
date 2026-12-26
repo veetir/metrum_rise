@@ -668,7 +668,7 @@ func _apply_rain(falling: float, clock_s: float, wind: Vector2, light: Color) ->
 	var height_m := eye.y
 	if _simulation != null and _simulation.has_method("get_world_surface_height"):
 		height_m -= _simulation.get_world_surface_height(Vector2(eye.x, eye.z))
-	_rain_fall.fall(rain, wind, light, eye, height_m, passed_s, get_process_delta_time())
+	_rain_fall.fall(rain, wind, light, eye, height_m, passed_s)
 
 # The weather snapshot supplies this day's strength in the high layer's spare
 # channel. Use the same clock as the light, including a pinned preview hour.

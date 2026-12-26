@@ -26564,12 +26564,13 @@ Weather, clouds and the night sky (`RENDER-16`, `RENDER-17`, `RENDER-20`, `RENDE
   base luminance falls from 0.4 to 0.18 of the ambient and the ambient itself by a further 35%,
   on top of the storm darkening by depth.
   - **Drops** (`rain_fall.gd`, `rain_fall.gdshader`). A flat, animated streak layer was tried and removed on
-    2026-10-07, as it read as fake. These are drops with a place in the world: three boxes about the camera (9, 26 and
-    76 m wide, 17,100 drops) that they fall through and wrap round in, on the wind clock and slanted by the
-    wind. Each is drawn as the line it covers in 28 ms as the camera sees it, so driving turns
-    them towards the viewer. One thinner than a pixel is drawn a pixel wide and fainter. They take the haze's colour,
-    so they show against the ground and hardly against the sky, and the light of lamps and headlights by vertex.
-    They fade out with the camera 50 to 180 m over the ground and are off under it; rain also draws the far
+    2026-10-07, as it read as fake. These are drops with a place in the world: three boxes about the camera (16, 26 and
+    76 m wide, 34,200 drops) that they fall through and wrap round in, on the wind clock and slanted by the
+    wind. Each is drawn as the line it falls in 28 ms in the world, whatever the camera does: drawn as the
+    camera sees them, a fast pan laid them all aslant. None is drawn within 1.8 m of the camera, where it would hang on
+    the glass, and all are from 4.5 m. One thinner than a pixel is drawn a pixel wide and fainter. They take four fifths
+    of the haze's colour, so they show against the ground and hardly against the sky, and the light of lamps and
+    headlights by vertex. They fade out with the camera 30 to 110 m over the ground and are off under it; rain also draws the far
     fade in to the eye, which is how it shows from above. One quad a drop, three draws, nothing without rain.
   - **Wet ground** (`weather_rain.gdshaderinc`). `weather_rain.y` is how wet the ground is: it soaks in 30 s of rain and dries in
     four minutes of the wind clock (`scene_lighting.gd`), and after a load or a skipped hour is as wet as that

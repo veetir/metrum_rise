@@ -9,14 +9,12 @@ extends Node3D
 const FALL := preload("res://scripts/shaders/rain_fall.gdshader")
 ## A layer's box in metres, its drops, how fast they fall, how wide and how strong they are drawn.
 const LAYERS := [
-	{"box": Vector3(9, 7, 9), "drops": 2600, "falls": 7.6, "width": 0.0030, "most": 0.54},
-	{"box": Vector3(26, 16, 26), "drops": 6500, "falls": 8.4, "width": 0.0045, "most": 0.67},
-	{"box": Vector3(76, 34, 76), "drops": 8000, "falls": 9.2, "width": 0.0090, "most": 0.80},
+	{"box": Vector3(16, 9, 16), "drops": 5200, "falls": 7.6, "width": 0.0032, "most": 0.36},
+	{"box": Vector3(26, 16, 26), "drops": 13000, "falls": 8.4, "width": 0.0052, "most": 0.50},
+	{"box": Vector3(76, 34, 76), "drops": 16000, "falls": 9.2, "width": 0.0110, "most": 0.62},
 ]
 ## Heights of the eye over the ground between which the drops fade out.
-const FADE_HEIGHTS_M := Vector2(50.0, 180.0)
-## An eye faster than this was moved, not driven.
-const JUMP_MS := 150.0
+const FADE_HEIGHTS_M := Vector2(30.0, 110.0)
 ## The wind carries drops this fast in fair weather's wind, and never faster than the cap.
 const WIND_MS := 1.7
 const MOST_WIND_MS := 6.0
@@ -26,8 +24,6 @@ const UNDER_M := -0.5
 var _materials: Array[ShaderMaterial] = []
 # How far each layer has fallen, wrapped at its box; in doubles, as a float forgets a long rain's metres.
 var _fallen: Array[PackedFloat64Array] = []
-var _eye := Vector3.INF
-var _eye_velocity := Vector3.ZERO
 
 
 func _init() -> void:
@@ -50,16 +46,10 @@ static func pipeline_prewarm_surfaces() -> Array:
 
 
 ## Moves the rain on. `rain` from 0 to 1, `wind` the way it blows times its strength, `light` the sky's,
-## linear, `height_m` the eye's over the ground, `passed_s` of the wind's clock and `delta` of real time.
-func fall(rain: float, wind: Vector2, light: Color, eye: Vector3, height_m: float, passed_s: float, delta: float) -> void:
+## linear, `height_m` the eye's over the ground and `passed_s` of the wind's clock.
+func fall(rain: float, wind: Vector2, light: Color, eye: Vector3, height_m: float, passed_s: float) -> void:
 	var shown := (1.0 - smoothstep(FADE_HEIGHTS_M.x, FADE_HEIGHTS_M.y, height_m)) if height_m > UNDER_M else 0.0
 	visible = rain > 0.0 and shown > 0.0
-	var moved := (eye - _eye) / maxf(delta, 0.001) if _eye.is_finite() else Vector3.ZERO
-	_eye = eye
-	if moved.length() > JUMP_MS:
-		moved = Vector3.ZERO
-	# A frame that came late must not make the streaks jump.
-	_eye_velocity = _eye_velocity.lerp(moved, 1.0 - exp(-delta / 0.08))
 	if not visible:
 		return
 	global_position = eye
@@ -72,7 +62,6 @@ func fall(rain: float, wind: Vector2, light: Color, eye: Vector3, height_m: floa
 		var paint := _materials[i]
 		paint.set_shader_parameter("fallen", Vector3(_fallen[i][0], _fallen[i][1], _fallen[i][2]))
 		paint.set_shader_parameter("velocity", velocity)
-		paint.set_shader_parameter("eye_velocity", _eye_velocity)
 		paint.set_shader_parameter("sky_light", Vector3(light.r, light.g, light.b))
 		paint.set_shader_parameter("shown", shown)
 
