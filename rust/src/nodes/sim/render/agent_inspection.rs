@@ -111,6 +111,7 @@ pub(crate) fn inspection_details(core: &SimCore, idx: usize) -> VarDictionary {
         "speed_mps": agents.speed[idx],
         "activity": activity_label(agents.activity[idx]),
         "freight": agents.freight_shipment_id[idx] != u64::MAX,
+        "figure": i64::from(agents.pedestrian_type[idx] & 3),
         "home": building_details(core, agents.home_building[idx]),
         "work": building_details(core, agents.work_building[idx]),
         "destination": building_details(core, agents.target_building[idx]),
@@ -329,6 +330,7 @@ fn building_details(core: &SimCore, building_id: usize) -> VarDictionary {
         "id": building_id as i64,
         "kind": kind,
         "profile": profile,
+        "name": core.allocator.registry.display_name(&building.asset_id),
         "position": on_ground(core, Vector2::new(building.center_x, building.center_y), 0.0),
     }
 }

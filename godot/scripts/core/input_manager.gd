@@ -1009,7 +1009,7 @@ func _handle_inspect_click(mouse_pos: Vector2) -> void:
 	if junction_debug_overlay and junction_debug_overlay.try_focus_at(pos):
 		return
 	# A click on an agent inspects it; any other click ends that inspection.
-	if agent_inspector and agent_inspector.try_inspect_at(pos, mouse_pos):
+	if agent_inspector and agent_inspector.try_inspect_at(pos):
 		return
 	building_inspector.try_inspect(pos, mouse_pos)
 

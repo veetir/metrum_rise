@@ -11,7 +11,7 @@
 #![allow(clippy::redundant_field_names)]
 
 use super::household_members::HouseholdMembers;
-use super::inspection::{EndedInspection, InspectedAgent};
+use super::inspection::{EndedInspection, InspectedAgent, TripTrouble};
 use super::tick::{
     GridlockChecker, LaneBucketScratch, StrandedWalkers, TripFailureLog, TripQueryScratch,
 };
@@ -297,6 +297,8 @@ pub struct AgentSystem {
     pub(super) inspection_ended: Option<EndedInspection>,
     /// The inspected agent's latest trip failure line, if it failed since it was picked.
     pub(super) inspected_failure: Option<String>,
+    /// What that failure means to the player, until the agent is on its way again.
+    pub(super) inspected_trouble: Option<TripTrouble>,
     /// Trip failure flood control and collection buffer (`DEBUG-06`); never saved.
     pub(crate) trip_failures: TripFailureLog,
     /// The stranded walkers and where they wait (`ROAD-74`); derived, rebuilt on load.
@@ -397,6 +399,7 @@ impl AgentSystem {
             inspected: None,
             inspection_ended: None,
             inspected_failure: None,
+            inspected_trouble: None,
             trip_failures: TripFailureLog::default(),
             stranded: StrandedWalkers::default(),
             movement_query_shards: Vec::new(),

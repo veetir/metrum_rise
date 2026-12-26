@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## A click on a moving car inspects it: a window beside the cursor shows its trip and can be
-## dragged and resized without taking the keyboard, the route is drawn from the car to where it
+## A click on a moving car inspects it: a card at the left edge shows its trip and can be
+## dragged without taking the keyboard, the route is drawn from the car to where it
 ## ends, and the camera follows its drawn position while zoom and orbit change. Panning with
 ## WASD, or a building link (which also opens the building's inspector), stops the follow but
 ## keeps the inspection until Follow. Esc or a click on empty ground ends the inspection with
@@ -21,6 +21,7 @@ const SETTLE_S := 0.3
 # The window refreshes four times a second.
 const PANEL_WAIT_S := 0.3
 const UIStyle := preload("res://scripts/ui/ui_style.gd")
+const DriveTaxi := preload("res://scripts/tools/drive_taxi.gd")
 
 ## Stands in for the building inspector, which a click that misses every agent reaches.
 class BuildingInspectorStub extends Node:
@@ -95,7 +96,6 @@ func _run() -> void:
 	simulation.set_simulation_speed(0.0)
 	await create_timer(SETTLE_S).timeout
 	var car := await _drawn_car(simulation, render_id)
-	# Off the screen centre, so the window placement depends on where the click was.
 	camera.focus_on(car + Vector3(30.0, 0.0, 15.0), 40.0)
 	var click := camera.unproject_position(car)
 	await _click(simulation, camera, input, click, func() -> bool: return inspector.render_id == render_id)
@@ -111,17 +111,14 @@ func _run() -> void:
 	_expect(details["destination"].is_empty() and details["home"].is_empty(), "the debug car has no buildings")
 	_expect(int(details["path_length"]) >= 2 and int(details["lane"]) >= 0, "the car must have a path and a lane: %s" % details)
 	var panel = inspector.panel()
-	_expect(panel is Window and panel.visible and panel.title_text() == "Agent %d" % render_id, "the window must name the agent: %s" % panel.title_text())
-	var rect := Rect2(Vector2(panel.position), Vector2(panel.size))
-	_expect(not rect.has_point(click) and rect.grow(UIStyle.CURSOR_WINDOW_GAP + 1.0).has_point(click), "the window must open beside the click %s: %s" % [click, rect])
+	var name := DriveTaxi.name_of(render_id, details["figure"])
+	_expect(panel is Window and panel.visible and panel.title_text() == name, "the card must name them: %s" % panel.title_text())
+	_expect(panel.position.x < 20 and panel.position.y >= UIStyle.WINDOW_TOP_MARGIN, "the card must open at the left edge: %s" % panel.position)
+	_expect(panel.position.y + panel.size.y < root.size.y - UIStyle.WINDOW_BOTTOM_MARGIN, "the card must stay clear of the menu below")
 	_expect(not panel.has_focus(), "the window must not take the keyboard")
-	_expect(panel.value_text("Mode") == "car" and panel.value_text("Destination") == "none", "the panel must show the fields")
-	# The route rows fill at the first panel refresh after a route rebuild the core answered (`DEBUG-08`).
-	_expect(await _eventually(func() -> bool: return panel.value_text("Route end").begins_with("path ends at node")), "the panel must say where the route ends: %s" % panel.value_text("Route end"))
-	_expect(details.get("last_failure", null) == "" and panel.value_text("Last failure") == "none", "a car that has not failed must show no failure: %s" % details.get("last_failure"))
-	var failure := "trip failed: agent %d [row 0], resident, car, at node 3: no road path from node 3 to border node 1; retry in 5 s (failure 1 of 3)" % render_id
-	panel.show_agent(details.merged({"last_failure": failure}, true))
-	_expect(panel.value_text("Last failure") == failure, "the panel must show the agent's last trip failure")
+	_expect(panel.subtitle_text() == "By car", "the card must say how they travel: %s" % panel.subtitle_text())
+	_expect(details.get("last_failure", null) == "" and not details.has("trouble") and panel.trouble_text().is_empty(), "a car that has not failed must show no trouble")
+	_check_card(panel, details)
 
 	var route: Dictionary = await _route_lines(simulation, render_id)
 	var points: PackedVector3Array = route.get("points", PackedVector3Array())
@@ -135,21 +132,19 @@ func _run() -> void:
 	var remaining := float(route.get("remaining_m", 0.0))
 	_expect(remaining > 700.0 and remaining < 800.0, "the remaining route must be the rest of the road: %.1f m" % remaining)
 
-	# The player drags the window by its title bar and resizes it from its corner.
+	# The player drags the card by its title; it has one size.
 	var moved_from: Vector2i = panel.position
-	await _drag(Vector2(panel.position) + Vector2(100.0, -10.0), Vector2(-60.0, 40.0))
-	_expect(panel.position == moved_from + Vector2i(-60, 40), "the title bar must move the window: %s -> %s" % [moved_from, panel.position])
-	var sized_from: Vector2i = panel.size
-	await _drag(Vector2(panel.position + panel.size) - Vector2(4.0, 4.0), Vector2(50.0, 30.0))
-	_expect(panel.size.x > sized_from.x + 20 and panel.size.y > sized_from.y + 10, "the corner must resize the window: %s -> %s" % [sized_from, panel.size])
-	_expect(not panel.has_focus(), "using the window must not take the keyboard")
+	await _drag(Vector2(panel.position) + Vector2(60.0, 24.0), Vector2(70.0, 40.0))
+	_expect(panel.position == moved_from + Vector2i(70, 40), "the title must move the card: %s -> %s" % [moved_from, panel.position])
+	_expect(panel.unresizable, "the card must have one size")
+	_expect(not panel.has_focus(), "using the card must not take the keyboard")
 
 	# Links: the debug car has no buildings, so show a home for it, as the refresh would.
 	await create_timer(PANEL_WAIT_S).timeout
-	_expect(panel.link("Home").disabled and panel.link("Work").text == "none", "a missing building must not be a link")
+	_expect(panel.link("Home") == null and panel.link("Work") == null and panel.link("Going to") == null, "a missing building must have no row")
 	var home := Vector3(120.0, 0.0, 80.0)
-	panel.show_agent(details.merged({"home": {"id": 7, "kind": "residential", "profile": "house", "position": home}}, true))
-	_expect(panel.link("Home").text == "7 residential (house)" and not panel.link("Home").disabled, "a home must be a link")
+	panel.show_agent(details.merged({"home": {"id": 7, "kind": "residential", "profile": "house", "name": "Yellow House", "position": home}}, true), {})
+	_expect(panel.link("Home").text == "Yellow House", "a home must be a link")
 	panel.link("Home").pressed.emit()
 	_expect(not camera.is_following() and panel.follow_offered(), "a link must stop the follow and offer Follow")
 	_expect(Vector2(camera.get_focus_position().x, camera.get_focus_position().z) == Vector2(home.x, home.z), "a link must take the camera to the building")
@@ -245,6 +240,8 @@ func _run() -> void:
 	camera.focus_on(car, 40.0)
 	await _click(simulation, camera, input, camera.unproject_position(car), func() -> bool: return inspector.is_active())
 	_expect(inspector.is_active(), "the car must be inspected again")
+	var left_at := moved_from + Vector2i(70, 40)
+	_expect(await _eventually(func() -> bool: return panel.visible) and panel.position == left_at, "the card must stay where the player put it: %s" % panel.position)
 	var building_clicks := buildings.clicks
 	await _click(simulation, camera, input, camera.unproject_position(car + Vector3(0.0, 0.0, 30.0)), func() -> bool: return buildings.clicks > building_clicks)
 	_expect(not inspector.is_active() and buildings.clicks == 2 and buildings.last.get("toggle") == true, "a click beside the road must end the inspection and inspect buildings")
@@ -265,13 +262,44 @@ func _run() -> void:
 	_expect(camera.get_focus_position().distance_to(before_wasd) > 1.0, "WASD must move the camera with a building window open")
 
 	var events := _event_lines(first_seq)
-	_expect(events.any(func(line: String) -> bool: return line.begins_with("agent inspection: agent %d, car" % render_id)), "starting must log the agent on events")
+	_expect(events.any(func(line: String) -> bool: return line.begins_with("agent inspection: agent %d " % render_id) and line.contains(", car")), "starting must log the agent on events")
 
 	simulation.set_simulation_speed(0.0)
 	host.queue_free()
 	await process_frame
 	print("Agent inspector tests: %d failures" % _failures)
 	quit(0 if _failures == 0 else 1)
+
+# What the card says of a whole trip, from the same dictionaries Rust fills.
+func _check_card(panel: Window, details: Dictionary) -> void:
+	var building := func(id: int, kind: String, called: String) -> Dictionary:
+		return {"id": id, "kind": kind, "profile": "", "name": called, "position": Vector3.ZERO}
+	var home: Dictionary = building.call(1, "residential", "Yellow House")
+	var work: Dictionary = building.call(2, "office", "Office Block")
+	var shop: Dictionary = building.call(3, "commercial", "Grocery Store")
+	var trip := details.merged({"home": home, "work": work, "destination": shop, "path_index": 1, "path_length": 5}, true)
+	panel.show_agent(trip, {"remaining_m": 800.0})
+	_expect(panel.link("Going to").text == "Grocery Store" and panel.distance_text() == "800 m", "the card must say where to and how far: %s" % panel.distance_text())
+	_expect(absf(panel.progress() - 0.2) < 0.01, "the line must start at what is behind them: %f" % panel.progress())
+	panel.show_agent(trip, {"remaining_m": 500.0})
+	_expect(absf(panel.progress() - 0.5) < 0.01, "the line must follow them: %f" % panel.progress())
+	panel.show_agent(trip, {"remaining_m": 600.0})
+	_expect(absf(panel.progress() - 0.5) < 0.01, "the line must never go back: %f" % panel.progress())
+	_expect(panel.link("Home").text == "Yellow House" and panel.link("Work").text == "Office Block", "home and work must be named")
+	var tall: int = panel.size.y
+	panel.show_agent(trip.merged({"trouble": "no_way", "trouble_place": "Grocery Store"}, true), {"remaining_m": 600.0})
+	_expect(panel.trouble_text() == "No way to Grocery Store" and panel.size.y > tall, "trouble must have its row: %s" % panel.trouble_text())
+	for reason in ["stranded", "walks_home", "no_walk_from_bay", "no_way_out", "no_way_out_of_city", "no_way_to_home", "no_way_from_dock", "lost"]:
+		panel.show_agent(trip.merged({"trouble": reason, "trouble_place": ""}, true), {})
+		_expect(not panel.trouble_text().is_empty(), "%s must be told" % reason)
+	panel.show_agent(trip.merged({"state": "in a building", "inside": home}, true), {})
+	_expect(panel.subtitle_text() == "At home" and panel.link("Going to") == null and panel.size.y < tall, "someone at home goes nowhere: %s" % panel.subtitle_text())
+	panel.show_agent(trip.merged({"state": "in a building", "inside": shop}, true), {})
+	_expect(panel.subtitle_text() == "At Grocery Store", "someone in a shop is there: %s" % panel.subtitle_text())
+	panel.show_agent(trip.merged({"freight": true}, true), {"remaining_m": 1830.0})
+	_expect(panel.title_text() == "Lorry" and panel.subtitle_text() == "Delivery" and panel.distance_text() == "1.8 km", "a lorry delivers")
+	_expect(panel.link("Home") == null and panel.link("Work") == null, "a lorry has no home")
+	panel.show_agent(details, {})
 
 # The car's drawn position from the render snapshot, or INF if it never appears.
 func _drawn_car(simulation: Node, render_id: int) -> Vector3:

@@ -455,10 +455,7 @@ fn ambulance_yard(building: &Building, manifest: &AssetManifest) -> Option<[Vect
 }
 
 fn place_of<'a>(core: &'a SimCore, building: &Building) -> &'a str {
-    core.allocator
-        .registry
-        .get(&building.asset_id)
-        .map_or("", |entry| entry.manifest.display_name.as_str())
+    core.allocator.registry.display_name(&building.asset_id)
 }
 
 // `line`, driven along `edge` from its first point, moved to the middle of the right-hand side.

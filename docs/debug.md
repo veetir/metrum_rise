@@ -379,18 +379,25 @@ attempt 2 (tool, same_node_connection): reproduced, refused by tool [made on roa
 junction inspects its agent; a click on another agent switches to it. Rust keeps the selection,
 so it survives other agents being removed. While an agent is inspected:
 
-- A window opens beside the cursor, like the Building Inspector, and the player can drag it by
-  its title bar and resize it from its edges; its size is kept between sessions. It shows the
-  agent's render id (the `agent` of `events` lines), mode, state, speed, activity, home, work,
-  destination and the building it is in (id, zone kind and economy profile, or `none`), its
-  lane with the distance along it, the route (path node *i* of *n*, lanes ahead, metres
-  left and how the route ends) and its latest [trip failure](#trip-failures) line. Clicking another agent keeps the window where it is.
+- A card opens at the left edge of the screen, since the camera keeps the agent in the middle:
+  the building inspector's sheet (`building_card.gd`), light by day and dark by night. It has one
+  size; the player drags it by its title, and it stays there for whoever is picked next.
+- It says who it is (the first name the taxi fares use, or `Lorry` for freight) and how they
+  travel or where they are; where they are going, the metres left and a line with them on it;
+  one yellow row when something keeps them from the trip; their home and their work. A row with
+  nothing to say is left out.
+- Agents do not store where a trip began. The card judges the trip's length once per trip, from
+  the metres left and the share of the path nodes behind them, and its line never goes back.
+- The yellow row comes from `trouble` in `get_agent_inspection` (`TripTrouble`), set with the
+  latest [trip failure](#trip-failures) and dropped once the agent moves on.
+- Render id, row, state, speed, lane, path node, how the route ends and the raw failure line are
+  not on the card. They go to `events` when the agent is picked.
 - Home, work and destination are links. A link stops the follow, frames that building and
-  opens its Building Inspector beside the agent window (an inspector already open for it stays
+  opens its Building Inspector beside the card (an inspector already open for it stays
   open). The inspection and its route stay; a Follow button brings the camera back to the
   agent and follows it again.
-- The window takes the keyboard focus only while a mouse button is held inside it (so a resize
-  drag that leaves the window keeps working), then gives it back: zoom, orbit and Esc keep
+- The card takes the keyboard focus only while a mouse button is held inside it (so a drag
+  that leaves it keeps working), then gives it back: zoom, orbit and Esc keep
   reaching the game while it is open.
 - The route is drawn from the agent to its destination door, above buildings and terrain, as a
   6 px line inside a dark 2 px outline. The width stays the same on screen at any zoom, so the
@@ -399,8 +406,8 @@ so it survives other agents being removed. While an agent is inspected:
 - The camera pivot sits on the agent's drawn position every frame. Zoom and orbit work as
   usual. Inside a building the pivot stays at its door, and follows again when the agent comes
   out.
-- Panning (WASD) takes the camera back: the follow stops, but the inspection, its window and
-  its route stay, so the player can look along the route. Follow in the window returns to the
+- Panning (WASD) takes the camera back: the follow stops, but the inspection, its card and
+  its route stay, so the player can look along the route. Follow on the card returns to the
   agent. Esc, or a click that hits no agent, still ends the inspection.
 
 | Route color | Part |
@@ -419,7 +426,7 @@ lanes continue straight through degree-two splits, and the zero-hop connector le
 planned detach lane. Among equally short connectors it takes the stable pick, which is the one a
 car takes when the junction is free. Overtaking, returning to the outer lane, or waiting for a
 busy connector can put the car on another lane; the drawing then follows from that lane. The
-`Route end` row says how the route ends:
+`events` line says how the route ends:
 
 - `destination building N`: the agent leaves the road at its planned detach point and drives to
   the door.
@@ -429,12 +436,12 @@ busy connector can put the car on another lane; the drawing then follows from th
   this point.
 - `no route on the roads`: the agent is in a building or moving in from the world border.
 
-Starting logs the agent on `events`. The inspection ends on Esc, the window's close button, a
+Starting logs the agent on `events`. The inspection ends on Esc, the card's close button, a
 click that hits no agent (the click then reaches the building inspector), a world load, or the
 agent's removal; the camera stays where it is. A removal is explained on `events`:
 
 ```text
-agent inspection: agent 5120, car, on a road, home 12 residential (house_small), work 40 office (office_tower), destination 40 office (office_tower)
+agent inspection: agent 5120 [row 311], car, on a road, 9.8 m/s, home 12 residential (house_small), work 40 office (office_tower), destination 40 office (office_tower), inside none, lane 88 on edge 21 at 14.0 of 96.2 m, node 2 of 7, destination building 40, last failure: none
 agent inspection ended: agent 5120 left the city with its household
 ```
 
@@ -446,7 +453,7 @@ Limits:
 - An agent on a driveway (leaving or entering a building) or moving in from the world border is
   not on a lane and cannot be picked until it reaches a road. An agent already inspected stays
   inspected through those states.
-- The window has no source building. Agents do not store where a trip began, and `DEBUG-05`
+- The card has no source building. Agents do not store where a trip began, and `DEBUG-05`
   adds no per-agent field for it.
 
 Cost:
@@ -550,8 +557,8 @@ Flood control keeps the 4096-line log readable when a road edit strands many age
 trip failures: 212 more in the last simulated minute: no turn at a junction, 180 at node 12 (first agent 5120)
 ```
 
-The inspected agent's failures are never folded into a summary. The agent inspector shows its
-latest line in the `Last failure` row, which stays after a watchdog recovery moves the agent.
+The inspected agent's failures are never folded into a summary. The agent inspector says
+what the latest one means to the player in a yellow row, until the agent moves on.
 
 Cost:
 

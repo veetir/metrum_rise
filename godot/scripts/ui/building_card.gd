@@ -202,6 +202,27 @@ func cells(facts: Array, ruled := true, ratios := [1.0, 1.0, 1.0]) -> void:
 			cell.add_child(_text(fact[0], 14, FontRegular, _look["ink"]))
 			cell.add_child(_text(fact[1], 15, FontSemiBold, _look["text"]))
 
+## A full-width band to fill, for a part that is not made here.
+func band(above: float, below: float) -> VBoxContainer:
+	return _strip(Tone.PLAIN, above, below)
+
+## A text that leads somewhere: `size` and `font` as given, underlined under the mouse, cut when too long.
+func link(size: int, font: Font, pressed: Callable) -> Button:
+	var made := _Link.new()
+	made.focus_mode = Control.FOCUS_NONE
+	made.clip_text = true
+	made.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	made.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	made.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	made.add_theme_font_override("font", font)
+	UIStyle.set_font_size(made, size)
+	for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+		made.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_disabled_color"]:
+		made.add_theme_color_override(state, _look["text"])
+	made.pressed.connect(pressed)
+	return made
+
 ## A button across the sheet, outlined in the zone's colour.
 func button(text: String, pressed: Callable) -> Button:
 	var made := Button.new()
@@ -386,3 +407,16 @@ class _Meter extends Control:
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), Color(1, 1, 1, 0.17))
 		draw_rect(Rect2(Vector2.ZERO, Vector2(size.x * ratio, size.y)), Color.WHITE)
+
+
+# A button drawn as its text alone, with a line under it while the mouse is on it.
+class _Link extends Button:
+	func _draw() -> void:
+		if not is_hovered() or disabled:
+			return
+		var font := get_theme_font("font")
+		var font_size := get_theme_font_size("font_size")
+		var wide := minf(font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x, size.x)
+		var from := size.x - wide if alignment == HORIZONTAL_ALIGNMENT_RIGHT else 0.0
+		var y := (size.y + font.get_ascent(font_size) - font.get_descent(font_size)) * 0.5 + UIStyle.scaled_px(2.0)
+		draw_line(Vector2(from, y), Vector2(from + wide, y), get_theme_color("font_color"), maxf(1.0, UIStyle.scaled_px(1.0)))

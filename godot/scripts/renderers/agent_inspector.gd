@@ -8,13 +8,15 @@
 ## zoom and orbit still work. The route mesh (`get_agent_route_lines`) is rebuilt ten times a
 ## second, and at once when the agent changes lane or path. Panning the camera (WASD) stops the
 ## follow, and a home, work or destination link stops it, frames that building and asks for its
-## Building Inspector (`building_requested`); the inspection stays, and Follow resumes. Esc, the window's close button, a
-## click that hits no agent, a world load or the agent's removal end the inspection, and the
-## camera stays where it is. With nothing inspected it does no work.
+## Building Inspector (`building_requested`); the inspection stays, and Follow resumes. What only
+## helps debugging (rows, lanes, nodes, the raw failure) goes to the `events` log when someone is
+## picked, not to the card. Esc, the card's close button, a click that hits no agent, a world load
+## or the agent's removal end the inspection, and the camera stays where it is. With nothing
+## inspected it does no work.
 extends Node3D
 
 ## A building link was pressed: open the Building Inspector for the building at `world_pos`,
-## its window placed beside `screen_pos`.
+## its card placed beside `screen_pos`.
 signal building_requested(world_pos: Vector3, screen_pos: Vector2)
 
 const AgentInspectorPanel := preload("res://scripts/ui/agent_inspector_panel.gd")
@@ -65,10 +67,10 @@ func _ready() -> void:
 	add_child(_panel)
 	set_process(false)
 
-## Inspects the agent nearest `world_pos`; a newly opened window goes beside `screen_pos`.
+## Inspects the agent nearest `world_pos`.
 ## Returns `true` on a hit, so the click is consumed; a miss ends any inspection and leaves
 ## the click to the caller.
-func try_inspect_at(world_pos: Vector3, screen_pos := Vector2.ZERO) -> bool:
+func try_inspect_at(world_pos: Vector3) -> bool:
 	if simulation_node == null:
 		return false
 	var picked: int = simulation_node.pick_debug_agent(world_pos, _pick_radius())
@@ -76,25 +78,16 @@ func try_inspect_at(world_pos: Vector3, screen_pos := Vector2.ZERO) -> bool:
 		end_inspection()
 		return false
 	render_id = picked
+	last_route = {}
 	_route_key = ""
 	_route_elapsed_s = ROUTE_REFRESH_S
 	_panel_elapsed_s = PANEL_REFRESH_S
 	set_process(true)
 	_set_following(true)
-	# Switching agents leaves the window where the player put it.
-	if not _panel.visible:
-		_panel.open_near(screen_pos)
 	_refresh(0.0)
 	var details: Dictionary = simulation_node.get_agent_inspection(render_id)
 	if details.get("active", false):
-		MetrumDebug.log("events", "agent inspection: agent %d, %s, %s, home %s, work %s, destination %s" % [
-			render_id,
-			details["mode"],
-			details["state"],
-			AgentInspectorPanel.building_text(details["home"]),
-			AgentInspectorPanel.building_text(details["work"]),
-			AgentInspectorPanel.building_text(details["destination"]),
-		])
+		MetrumDebug.log("events", _debug_line(details))
 	return true
 
 ## Ends the inspection; `reason` is logged on `events` when given. Returns `true` if an agent
@@ -126,7 +119,7 @@ func panel() -> AgentInspectorPanel:
 	return _panel
 
 func _process(delta: float) -> void:
-	_panel.visible = not UIStyle.is_game_covered(get_tree())
+	_panel.visible = _panel.is_filled() and not UIStyle.is_game_covered(get_tree())
 	_refresh(delta)
 
 func _refresh(delta: float) -> void:
@@ -148,8 +141,7 @@ func _refresh(delta: float) -> void:
 		_rebuild_route(key)
 	if _panel_elapsed_s >= PANEL_REFRESH_S:
 		_panel_elapsed_s = 0.0
-		_panel.show_agent(details)
-		_panel.show_route(details, last_route)
+		_panel.show_agent(details, last_route)
 
 func _rebuild_route(key: String) -> void:
 	var data: Dictionary = simulation_node.get_agent_route_lines(render_id)
@@ -215,6 +207,22 @@ func _show_building(building: Dictionary) -> void:
 		camera.stop_follow()
 		camera.focus_on(target, BUILDING_FOCUS_RADIUS_M)
 	building_requested.emit(target, Vector2(_panel.position.x + _panel.size.x, _panel.position.y + 24.0))
+
+# What the card leaves out: ids, state, lane and route, for whoever is after a fault.
+func _debug_line(details: Dictionary) -> String:
+	return "agent inspection: agent %d [row %d], %s%s, %s, %.1f m/s, home %s, work %s, destination %s, inside %s, lane %d on edge %d at %.1f of %.1f m, node %d of %d, %s, last failure: %s" % [
+		render_id, details["row"], details["mode"], " (freight)" if details["freight"] else "", details["state"],
+		details["speed_mps"], _building_text(details["home"]), _building_text(details["work"]),
+		_building_text(details["destination"]), _building_text(details["inside"]), details["lane"],
+		details["lane_edge"], details["lane_distance_m"], details["lane_length_m"], details["path_index"],
+		details["path_length"], last_route.get("end", "no route"),
+		details["last_failure"] if not String(details["last_failure"]).is_empty() else "none",
+	]
+
+static func _building_text(building: Dictionary) -> String:
+	if building.is_empty():
+		return "none"
+	return "%d %s (%s)" % [building["id"], building["kind"], building["profile"]]
 
 func _pick_radius() -> float:
 	var camera := get_viewport().get_camera_3d()

@@ -2496,7 +2496,9 @@ reopening requires a current reproduction, not an assumption that the old geomet
   button, a miss, a world load or the agent's removal (explained on `events`). The selection
   lives in the agent system and is repaired in O(1) at swap-remove; picking reads the lane
   occupancy snapshot near the click. There is no source building: agents do not store where a
-  trip began. See [`debug.md`](debug.md#agent-inspector).
+  trip began. Since 2026-12-26 it is a card at the left edge like the building's: a name, how they
+  travel, where to and how far, what keeps them from it, home and work; the debug data goes to
+  `events`. See [`debug.md`](debug.md#agent-inspector).
 - Junction connector overlay (2026-10-13, `DEBUG-04`): the `junction_connectors` visual mode
   draws the connector arcs cars drive through junctions near the camera, straight from the lane
   geometry. Its views color them by whitelist (`arcs`), turn speed cap (`speed`) or cars on them
