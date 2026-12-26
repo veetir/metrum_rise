@@ -26,6 +26,9 @@ const LOOK_RATE := Vector2(2.9, 1.8)
 # Left alone this long, the view comes round behind a walker who turns, at most this fast, rad/s.
 const LOOK_REST_S := 1.2
 const FOLLOW_RATE := 0.9
+# The same on the scooter, 1/s.
+const RIDE_REST_S := 0.8
+const RIDE_FOLLOW := 3.0
 
 var simulation_node: Node
 var obstacles: WalkerBody.DriveObstacles
@@ -90,6 +93,19 @@ func lead(delta: float, way: Vector2, jog: bool, look := Vector2.ZERO) -> void:
 	obstacles.follow(Vector2(body.at.x, body.at.z), body.velocity)
 	body.advance(delta, way, WalkerBody.JOG_MPS if jog else WalkerBody.WALK_MPS)
 	_hold_camera(delta, way)
+
+
+## The view behind them while they ride, `turned` by their way since the last step and drawn out by `out`.
+func carry(delta: float, turned: float, out: float, look := Vector2.ZERO) -> void:
+	_turn_view(delta, look)
+	if _rest_s > RIDE_REST_S:
+		view_yaw = lerp_angle(view_yaw, body.heading, 1.0 - exp(-RIDE_FOLLOW * delta))
+	else:
+		view_yaw = wrapf(view_yaw + turned, -PI, PI)
+	var near := distance
+	distance *= out
+	_hold_camera(delta, Vector2.ZERO)
+	distance = near
 
 
 ## The view alone, while something else moves them.

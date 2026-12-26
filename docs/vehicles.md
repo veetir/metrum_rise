@@ -1640,6 +1640,26 @@ woman and a police officer after the cars, so the player can change to either at
 - **Solid things** are the car's (`drive_obstacles.gd`): buildings, fences, hedges, rocks, trunks,
   lamp posts and cars. The view shortens in front of a building or a tunnel's rock.
 
+### E-scooter
+
+The car menu lists an e-scooter after the helicopter; whoever the player is on foot rides it from where
+they are. The right button or F stops it and steps off, and it stays on its stand, solid, until they step
+on again within a metre of it. It is `scooter.gd`, steered by `drive_mode.gd` with the car's controls.
+The rider is the person on foot, so the view, the menu and the jobs treat them as walking.
+
+- **Pace.** 25 km/h at most, softly up to it, less uphill, 4 m/s on grass and 2 on sand
+  (`GROUND_MPS`, from `get_drive_ground`), and it rolls to a stop when let go. It turns within 1.2 m at low
+  pace, leans into bends and never falls.
+- **Kerbs** come from the ground read every 6 cm under the front wheel, with no list of their own: up to
+  4.5 cm is not felt, a full kerb jolts the rider's knees and takes most of the pace, and one over 21 cm
+  is a wall. Down a kerb is only a jolt.
+- **The rider** (`WalkerFigure.ride`) stands in one modelled pose; hands and feet are then held to the
+  bars and the deck, so every size of person fits and the hands follow the steering.
+- **Others.** The traffic is told of it as of the player's car, in its own small size; a car left standing
+  is not told of meanwhile. Solid things and water over 0.3 m stop it. Nobody is hurt.
+- **The model** is built by `tools/scooter_model.py`, with nothing taken from elsewhere:
+  `blender -b --factory-startup -P tools/scooter_model.py`. It has no sound yet.
+
 ### Bicycles
 
 Residents who cycle ([traffic](traffic.md#cycling-road-150)) ride one of two bicycles, built by

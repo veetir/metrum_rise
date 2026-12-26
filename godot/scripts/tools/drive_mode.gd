@@ -13,7 +13,8 @@
 ## left stick moves and the bottom, right or top button closes it. The right button stops the car and
 ## gets out of it, or in beside it; with a passenger aboard it lets them out first. On foot the left
 ## stick walks, the right stick turns the view, the bottom button jogs and a police officer shouts with
-## the left stick pressed. In the air the left stick
+## the left stick pressed. The e-scooter (scooter.gd) is steered as the car is, by whoever is on foot. In
+## the air the left stick
 ## flies ahead, back and turns, the bottom button or right trigger climbs, the left button or left
 ## trigger descends and the shoulders slide aside; landed, the right button gets out.
 ## Keyboard and mouse: W/S/A/D or the arrows, Space the handbrake, C the car menu, Q/E the
@@ -49,6 +50,7 @@ const StickLook := preload("res://scripts/tools/stick_look.gd")
 const Flying := preload("res://scripts/tools/flying.gd")
 const HelicopterBody := preload("res://scripts/tools/helicopter_body.gd")
 const HelicopterModel := preload("res://scripts/tools/helicopter_model.gd")
+const Scooter := preload("res://scripts/tools/scooter.gd")
 const OnFoot := preload("res://scripts/tools/on_foot.gd")
 const WalkerBody := preload("res://scripts/tools/walker_body.gd")
 const TyreMarks := preload("res://scripts/tools/tyre_marks.gd")
@@ -237,6 +239,9 @@ const NEAR_M := 3.5
 # Getting out: the room beside the car, and how near its side someone on foot gets in.
 const DOOR_M := 0.5
 const GET_IN_M := 1.6
+# How far the view draws back from the scooter at its top speed.
+const SCOOTER_REACH_M := 1.0
+const SCOOTER_BACK := Vector2(1.1, 1.5)
 const VIEW_EASE_S := 0.7
 # The view turned by the mouse, radians a pixel.
 const MOUSE_LOOK := 0.0026
@@ -380,6 +385,11 @@ var _gears := DriveGears.new()
 var _sounds: DriveSounds
 var _taxi: DriveTaxi
 var _foot: OnFoot
+# The e-scooter: the player on foot stands on it, or it waits where they stepped off.
+var _scooter: Scooter
+var _rides := false
+var _scooter_waits := false
+var _stepping_off := false
 var _air: Flying
 # The helicopter stands where the player got out of it.
 var _heli_waits := false
@@ -482,6 +492,7 @@ func stop() -> void:
 	_watching = 0.0
 	var here := _here()
 	_drop_door()
+	_drop_scooter()
 	_view_ease_s = 0.0
 	_foot.end()
 	_air.end()
@@ -809,6 +820,7 @@ func _enter(at: Vector3) -> bool:
 		_fov_before = camera.fov
 	_view_before = camera.get_view_state()
 	_drop_door()
+	_drop_scooter()
 	_view_ease_s = 0.0
 	_car_waits = false
 	_heli_waits = false
@@ -919,8 +931,12 @@ func _step_out_or_in() -> void:
 	if _driver.is_busy():
 		if _driver.phase == DriverSeat.Phase.COMING:
 			_driver.cancel()
+	elif _rides:
+		_stepping_off = true
 	elif by == By.FOOT:
-		if _car_waits and _reach_to(car_position, heading, Vector2(_size.y, _size.x)) < GET_IN_M:
+		if _scooter_waits and _reach_to(_scooter.at, _scooter.heading, Scooter.SIZE_M) < SCOOTER_REACH_M:
+			_step_on(_scooter.at, _scooter.heading)
+		elif _car_waits and _reach_to(car_position, heading, Vector2(_size.y, _size.x)) < GET_IN_M:
 			_go_to_door(false)
 		elif _heli_waits and _reach_to(_air.body.at, _air.body.heading, HelicopterModel.CABIN_M) < GET_IN_M:
 			_go_to_door(true)
@@ -1122,6 +1138,8 @@ func _leave_standing() -> void:
 		_add_standing(car_position, heading, Vector2(_size.y, _size.x))
 	if _heli_waits:
 		_add_standing(_air.body.at, _air.body.heading, HelicopterModel.CABIN_M)
+	if _scooter_waits:
+		_add_standing(_scooter.at, _scooter.heading, Scooter.SIZE_M)
 
 
 func _add_standing(at: Vector3, yaw: float, size: Vector2) -> void:
@@ -1147,7 +1165,7 @@ func _show_in_menu() -> void:
 	var cars: int = _resources.looks.size()
 	match by:
 		By.CAR: _menu.choose_quietly(_look, _paint)
-		By.FOOT: _menu.choose_quietly(cars + _person, 0)
+		By.FOOT: _menu.choose_quietly(cars + (WalkerBody.PEOPLE.size() + 1 if _rides else _person), 0)
 		By.AIR: _menu.choose_quietly(cars + WalkerBody.PEOPLE.size(), _air.body.paint)
 
 
@@ -1163,6 +1181,57 @@ func _get_in() -> void:
 	_gears.reset()
 	_show_in_menu()
 	advance(0.0, 0.0, 0.0)
+
+
+# --- The e-scooter -----------------------------------------------------------------------------
+
+# Whoever is on foot rides the scooter from `at`.
+func _step_on(at: Vector3, yaw: float) -> void:
+	_keep_view()
+	_rides = true
+	_scooter_waits = false
+	_stepping_off = false
+	_leave_standing()
+	_scooter.begin(at, yaw)
+	_ride(0.0, 0.0, 0.0)
+	_show_in_menu()
+
+
+# It stays on its stand, and they beside it; where nobody can stand there, they ride on.
+func _step_off() -> void:
+	_stepping_off = false
+	_rides = false
+	_scooter_waits = true
+	_scooter.park()
+	_leave_standing()
+	_keep_view()
+	if not _stand_beside(_scooter.at, _scooter.heading, Scooter.SIZE_M):
+		_step_on(_scooter.at, _scooter.heading)
+		_say("No room to step off here")
+
+
+func _drop_scooter() -> void:
+	_rides = false
+	_scooter_waits = false
+	_stepping_off = false
+	_scooter.visible = false
+
+
+func _ride(delta: float, pedal: float, turn: float, look := Vector2.ZERO) -> void:
+	if _stepping_off:
+		pedal = -1.0 if _scooter.speed > 0.0 else 0.0
+		if absf(_scooter.speed) < 0.4:
+			_step_off()
+			return
+	var before := _scooter.heading
+	_scooter.advance(delta, pedal, turn)
+	var body := _foot.body
+	body.at = _scooter.at
+	body.heading = _scooter.heading
+	body.velocity = Vector2.ZERO
+	_scooter.seat(body.figure())
+	_foot.carry(delta, angle_difference(before, _scooter.heading),
+		lerpf(SCOOTER_BACK.x, SCOOTER_BACK.y, absf(_scooter.speed) / Scooter.TOP_MPS), look)
 
 
 # --- Flying ------------------------------------------------------------------------------------
@@ -1296,10 +1365,15 @@ func _choose(look: int, paint: int) -> void:
 	_drop_door()
 	var cars: int = _resources.looks.size()
 	var flying := look == cars + WalkerBody.PEOPLE.size()
+	var riding := look == cars + WalkerBody.PEOPLE.size() + 1
 	if by == By.AIR and not flying and (not _air.body.on_ground or _air.body.on_roof()):
 		_say("Land on the ground first")
 		_show_in_menu()
 		return
+	if riding and _rides:
+		return
+	if not riding and _rides:
+		_drop_scooter()
 	if flying:
 		_air.body.wear(paint)
 		if by != By.AIR:
@@ -1326,13 +1400,17 @@ func _choose(look: int, paint: int) -> void:
 			_set_car(_foot.body.at, _foot.body.heading)
 			advance(0.0, 0.0, 0.0)
 		return
-	_person = look - cars
-	if by == By.FOOT:
-		_foot.body.become(_person)
-		return
-	_getting_out = false
-	_sounds.end()
-	_go_on_foot(car_position, heading)
+	if not riding:
+		_person = look - cars
+		if by == By.FOOT:
+			_foot.body.become(_person)
+			return
+	if by != By.FOOT:
+		_getting_out = false
+		_sounds.end()
+		_go_on_foot(car_position, heading)
+	if riding:
+		_step_on(_foot.body.at, _foot.body.heading)
 
 
 func _process(delta: float) -> void:
@@ -1388,7 +1466,10 @@ func _go_on(delta: float) -> void:
 func _meet_traffic(delta: float) -> void:
 	var driven := by == By.CAR
 	_leave_bins(driven and _has_lifter)
-	if driven or _car_waits:
+	if _rides:
+		simulation_node.set_player_vehicle(_scooter.at, _scooter.heading, Scooter.SIZE_M.y * 0.5, Scooter.SIZE_M.x * 0.5,
+			_scooter.speed, false)
+	elif driven or _car_waits:
 		# Behind a garbage truck the helper tips the bins: its footprint reaches back over that.
 		var room := GARBAGE_ROOM_M * 0.5 if driven and _has_lifter else 0.0
 		var middle := car_position + Vector3(sin(heading), 0.0, cos(heading)) * room
@@ -1434,6 +1515,12 @@ func _walk(delta: float, pads: Array[int]) -> void:
 			stick += _stick(pad, JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y)
 		look += _stick(pad, JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y)
 		held = held or Input.is_joy_button_pressed(pad, JOY_BUTTON_A)
+	if _rides:
+		if _menu.visible:
+			_ride(delta, 0.0, 0.0, look.limit_length(1.0))
+		else:
+			_ride(delta, _pedal(pads), _turn(pads), look.limit_length(1.0))
+		return
 	_wait_for_release = _wait_for_release and held
 	var jog := Input.is_key_pressed(KEY_SHIFT) or (held and not _wait_for_release)
 	_step_on_foot(delta, stick, jog, look.limit_length(1.0))
@@ -1441,7 +1528,9 @@ func _walk(delta: float, pads: Array[int]) -> void:
 
 # As the stick says, or to the door they have made for, or in the doorway.
 func _step_on_foot(delta: float, stick: Vector2, jog: bool, look := Vector2.ZERO) -> void:
-	if _driver.holds_figure():
+	if _rides:
+		_ride(delta, 0.0, 0.0, look)
+	elif _driver.holds_figure():
 		_foot.watch(delta, look)
 	elif _driver.is_busy():
 		_foot.lead(delta, _driver.way(_foot.body.at), jog, look)
@@ -2052,6 +2141,8 @@ func _build() -> void:
 		_foot = OnFoot.new(simulation_node, _obstacles)
 		_foot.visible = false
 		add_child(_foot)
+		_scooter = Scooter.new(simulation_node, _obstacles)
+		add_child(_scooter)
 		_air = Flying.new(simulation_node, _obstacles)
 		_air.visible = false
 		_air.body.bumped.connect(_shake)
@@ -2096,6 +2187,7 @@ func _build() -> void:
 	for person in WalkerBody.PEOPLE:
 		others.append({"name": person["name"], "palette": PackedColorArray()})
 	others.append({"name": "Helicopter", "palette": HelicopterModel.palette()})
+	others.append({"name": "E-scooter", "palette": PackedColorArray()})
 	_menu.fill(_resources.looks, _look, _paint, others)
 
 

@@ -35,6 +35,26 @@ const ARM_R: Array[String] = ["clav_R", "arm_R", "fore_R", "hand_R", "fing_R"]
 const ARM_L: Array[String] = ["clav_L", "arm_L", "fore_L", "hand_L", "fing_L"]
 # A bent back's share in the loins; the rest is in the chest.
 const LOINS := 0.6
+# How they stand on the scooter (scooter.gd), modelled on the man: each bone's turn and the hips. The hands
+# are held in the frame of its bars, and the feet on its deck, wherever these are and whatever their size.
+const RIDE: Dictionary[String, Quaternion] = {
+	"hips": Quaternion(-0.7049, 0.0452, 0.0561, 0.7057), "spine": Quaternion(0.0495, -0.0071, -0.0008, 0.9988),
+	"chest": Quaternion(0.0297, -0.0043, -0.0005, 0.9996), "neck": Quaternion(-0.0523, -0.0037, -0.0984, 0.9938),
+	"arm_L": Quaternion(-0.0764, 0.0307, -0.0496, 0.9954), "arm_R": Quaternion(0.0467, 0.0136, -0.0303, 0.9984),
+	"fore_L": Quaternion(-0.4400, 0.3070, -0.2959, 0.7903), "fore_R": Quaternion(-0.5442, -0.2456, 0.3358, 0.7285),
+	"fing_L": Quaternion(0.6660, 0.0376, 0.3797, 0.6410), "fing_R": Quaternion(0.6668, -0.1105, -0.3637, 0.6410),
+	"thigh_L": Quaternion(-0.3170, 0.0384, -0.0092, 0.9476), "thigh_R": Quaternion(-0.1205, 0.0442, 0.0018, 0.9917),
+	"shin_L": Quaternion(0.3787, 0.0592, 0.0047, 0.9236), "shin_R": Quaternion(0.3921, -0.1659, -0.0116, 0.9048)}
+const RIDE_HIPS := Vector3(0.0041, 1.0150, -0.12)
+const RIDE_HANDS: Dictionary[String, Transform3D] = {
+	"L": Transform3D(Basis(Quaternion(0.9300, -0.0451, 0.2532, -0.2625)), Vector3(0.216, 0.8173, -0.095)),
+	"R": Transform3D(Basis(Quaternion(0.9275, -0.0025, -0.2561, -0.2722)), Vector3(-0.216, 0.8173, -0.095))}
+const RIDE_FEET: Dictionary[String, Transform3D] = {
+	"L": Transform3D(Basis(Quaternion(-0.7062, 0.0353, 0.0353, 0.7062)), Vector3(0.043, 0.0, 0.065)),
+	"R": Transform3D(Basis(Quaternion(-0.6916, -0.1474, -0.1474, 0.6916)), Vector3(-0.043, 0.0, -0.235))}
+const RIDE_DECK_M := 0.1625
+# The man's hips at rest over his soles.
+const MAN_HIPS_M := 0.96
 # How fast hands go to a stretcher and leave it, 1/s.
 const GRIP_RATE := 5.0
 
@@ -170,6 +190,51 @@ func act(which: String, share: float) -> void:
 		var turn := clip.turn(bone, share, _skeleton.get_bone_rest(bone).basis.get_rotation_quaternion())
 		_skeleton.set_bone_pose_rotation(bone, _skeleton.get_bone_pose_rotation(bone).slerp(turn, full) if full < 1.0 else turn)
 	_skeleton.set_bone_pose_position(_hips, clip.lift(share, _skeleton.get_bone_rest(_hips).origin))
+
+
+## Stands on the scooter whose bars are at `bars` in this figure's frame, the knees `bent` metres lower. O(bones).
+func ride(bars: Transform3D, bent: float) -> void:
+	for bone in _skeleton.get_bone_count():
+		_skeleton.set_bone_pose_rotation(bone, RIDE.get(_skeleton.get_bone_name(bone),
+			_skeleton.get_bone_rest(bone).basis.get_rotation_quaternion()))
+	var tall := _skeleton.get_bone_rest(_hips).origin.y / MAN_HIPS_M
+	var hips := RIDE_HIPS
+	hips.y = RIDE_DECK_M + (RIDE_HIPS.y - RIDE_DECK_M) * tall - bent
+	_skeleton.set_bone_pose_position(_hips, hips)
+	for side: String in ["L", "R"]:
+		_reach("arm_" + side, "fore_" + side, "hand_" + side, bars * RIDE_HANDS[side])
+		var foot := RIDE_FEET[side]
+		foot.origin.y = RIDE_DECK_M + _skeleton.get_bone_global_rest(_skeleton.find_bone("foot_" + side)).origin.y
+		_reach("thigh_" + side, "shin_" + side, "foot_" + side, foot)
+	if _mouth >= 0:
+		_mesh.set_blend_shape_value(_mouth, 0.0)
+
+
+# Bends a limb the way it is bent already until its `end` is at `to` and turned like it.
+func _reach(upper: String, lower: String, end: String, to: Transform3D) -> void:
+	var bones: Array[int] = [_skeleton.find_bone(upper), _skeleton.find_bone(lower), _skeleton.find_bone(end)]
+	var root := _skeleton.get_bone_global_pose(bones[0])
+	var joint := _skeleton.get_bone_global_pose(bones[1]).origin
+	var first := root.origin.distance_to(joint)
+	var second := joint.distance_to(_skeleton.get_bone_global_pose(bones[2]).origin)
+	var way := to.origin - root.origin
+	var far := clampf(way.length(), absf(first - second) + 0.01, first + second - 0.002)
+	way = way.normalized()
+	var aside := (joint - root.origin).slide(way).normalized()
+	var along := (first * first + far * far - second * second) / (2.0 * far)
+	var bend := root.origin + way * along + aside * sqrt(maxf(first * first - along * along, 0.0))
+	_turn_bone(bones[0], Quaternion((joint - root.origin).normalized(), (bend - root.origin).normalized()))
+	var elbow := _skeleton.get_bone_global_pose(bones[1]).origin
+	var hand := _skeleton.get_bone_global_pose(bones[2]).origin
+	_turn_bone(bones[1], Quaternion((hand - elbow).normalized(), (root.origin + way * far - elbow).normalized()))
+	var parent := _skeleton.get_bone_global_pose(_skeleton.get_bone_parent(bones[2])).basis.get_rotation_quaternion()
+	_skeleton.set_bone_pose_rotation(bones[2], parent.inverse() * to.basis.get_rotation_quaternion())
+
+
+# Turns a bone by `by` in the skeleton's frame.
+func _turn_bone(bone: int, by: Quaternion) -> void:
+	var parent := _skeleton.get_bone_global_pose(_skeleton.get_bone_parent(bone)).basis.get_rotation_quaternion()
+	_skeleton.set_bone_pose_rotation(bone, parent.inverse() * by * parent * _skeleton.get_bone_pose_rotation(bone))
 
 
 func _mix(bones: Array[int], clip: Clip, share: float, amount: float) -> void:
