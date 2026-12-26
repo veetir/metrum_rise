@@ -138,7 +138,7 @@ impl AgentSystem {
                 }
 
                 let yielding = transit == TRANSIT_NETWORK && gap >= body_gap
-                    && self.junctions.blocker(lid, i, &transit_network.lane_system).is_some();
+                    && self.junctions.yields(lid, i, &transit_network.lane_system);
                 let stop = (transit_network.lane_system.lanes[lid].length - my_d - half).max(0.);
                 if yielding {
                     target_speed = target_speed.min(braking_speed_for_distance(0., stop));
@@ -255,7 +255,7 @@ impl AgentSystem {
         Some(SpeedOutlook {
             v_max,
             gap,
-            cap: if self.junctions.blocker(lid, i, &transit_network.lane_system).is_some() {
+            cap: if self.junctions.yields(lid, i, &transit_network.lane_system) {
                 let stop = (transit_network.lane_system.lanes[lid].length - my_d - half).max(0.);
                 cap.unwrap_or(f32::INFINITY).min(braking_speed_for_distance(0., stop))
             } else {

@@ -757,6 +757,24 @@ arrivals. The saved blocked timer counts this wait inside the no-overtake buffer
 A yielding head brakes to put its front at the mouth. The gridlock check follows the
 blocking lane at that line.
 
+**Jams.** The head of a standing queue, six more vehicles within 70 m of the junction (`JAM_BEHIND`,
+`JAM_M`), goes without regard to crossing vehicles, and so does a head that waited 12 s
+(`PATIENCE_S`). It still lets walkers over and follows in its own turn, and everybody else gives
+way to it. Without this, border roads bring in more vehicles than strict right of way lets
+through. One day from the same saved city, freight deliveries and vehicles stationary for an hour
+at its end (`traffic07_lane_entry_audit`, 2026-12-26):
+
+| Rule | 10k | 30k | Confirmed locks |
+| --- | --- | --- | --- |
+| No conflicts (before) | 1,932 | 5,650 / 322 | 0 |
+| Strict right of way | 1,130 | 3,711 / 2,576 | 1 |
+| With jams, 6 in 70 m, 12 s (chosen) | 1,865 / 123 | 5,469 / 338 | 0 |
+| 8 in 90 m, 20 s | 1,853 / 136 | 5,417 / 318 | 0 |
+| 12 in 130 m, 30 s | 1,810 / 139 | 4,781 / 745 | 1 |
+
+With the chosen values 3 % of the entries at 30k meet a vehicle on the shared stretch and drive
+through it, all of them out of jams.
+
 Grouping costs O(occupied lanes). Per approaching head the work is linear in local
 successors and conflicts, with binary search per zebra bucket. Breaking a cycle scans
 the remaining heads at that node. Scratch retains capacity across ticks.

@@ -9,14 +9,24 @@ use rayon::prelude::*;
 use std::cmp::Ordering;
 
 const NONE: usize = usize::MAX;
+// A jam: this many vehicles behind the head stand within this many metres of the junction. Its
+// head then goes without regard to crossing traffic, as does one that waited this long, seconds:
+// strict right of way passes far fewer vehicles than a border road brings in.
+const JAM_BEHIND: usize = 6;
+const JAM_M: f32 = 70.;
+const PATIENCE_S: f32 = 12.;
 
 /// First vehicle still short of clearing the shared stretch, including its rear
 /// after it has moved onto the exit. Buckets are sorted from the entry end.
 pub(crate) fn occupied(
-    id: usize, ls: &LaneSystem, buckets: &[Vec<LaneEntry>],
+    id: usize, half: f32, ls: &LaneSystem, buckets: &[Vec<LaneEntry>],
 ) -> Option<usize> {
-    let turn = ls.movement(id)?;
-    for &(walk, [start, end]) in &turn.zebras {
+    walked(id, ls, buckets).or_else(|| crossed(id, half, ls, buckets))
+}
+
+/// The walkers' lane with somebody on the zebra crossing `id` drives over.
+pub(crate) fn walked(id: usize, ls: &LaneSystem, buckets: &[Vec<LaneEntry>]) -> Option<usize> {
+    for &(walk, [start, end]) in &ls.movement(id)?.zebras {
         if let Some(bucket) = buckets.get(walk) {
             let at = bucket.partition_point(|&(d, _, h)| d + h < start);
             if bucket.get(at).is_some_and(|&(d, _, h)| d - h <= end) {
@@ -24,7 +34,13 @@ pub(crate) fn occupied(
             }
         }
     }
-    for zone in &turn.conflicts {
+    None
+}
+
+fn crossed(
+    id: usize, half: f32, ls: &LaneSystem, buckets: &[Vec<LaneEntry>],
+) -> Option<usize> {
+    for zone in &ls.movement(id)?.conflicts {
         let other = zone.other;
         if buckets.get(other).and_then(|b| b.first()).is_some_and(|&(d, _, h)| d - h <= zone.there[1]) {
             return Some(other);
@@ -32,7 +48,14 @@ pub(crate) fn occupied(
         let turn = &ls.lanes[other];
         let exit = turn.next_lanes[0];
         if buckets.get(exit).and_then(|b| b.first()).is_some_and(|&(d, _, h)| {
-            turn.length + d - h <= zone.there[1]
+            let ours = &ls.lanes[id];
+            if exit == ours.next_lanes[0] {
+                // On the common exit this is a leader, regardless of which
+                // connector it took. Measure room along our own path.
+                ours.length + d - h < half + crate::config::IDM_S_MIN
+            } else {
+                turn.length + d - h <= zone.there[1]
+            }
         }) {
             return Some(exit);
         }
@@ -50,6 +73,8 @@ struct Bid {
     eta: f32,
     speed: f32,
     blocker: usize,
+    following: bool,
+    presses: bool,
     pending: bool,
     owed: usize,
 }
@@ -60,6 +85,9 @@ impl Bid {
     }
 
     fn meets(self, other: Self, here: [f32; 2], there: [f32; 2]) -> bool {
+        if self.presses && other.presses {
+            return false;
+        }
         let enter = |b: Self, s: f32| b.eta + (s - b.half).max(0.) / b.speed;
         let leave = |b: Self, s: f32| b.eta + (s + b.half) / b.speed;
         enter(self, here[0]) <= leave(other, there[1])
@@ -96,7 +124,9 @@ impl Contest {
                 if !b.pending || b.turn != zone.other || !a.meets(b, zone.here, zone.there) {
                     continue;
                 }
-                let order = if aged(a) || aged(b) {
+                let order = if a.presses != b.presses {
+                    a.presses.cmp(&b.presses)
+                } else if aged(a) || aged(b) {
                     a.seniority(b)
                 } else {
                     zone.priority.then_with(|| a.seniority(b))
@@ -132,7 +162,9 @@ impl Contest {
                     if !c.pending || c.turn != z.other || !b.meets(c, z.here, z.there) {
                         continue;
                     }
-                    let order = if aged(b) || aged(c) {
+                    let order = if b.presses != c.presses {
+                        b.presses.cmp(&c.presses)
+                    } else if aged(b) || aged(c) {
                         b.seniority(c)
                     } else {
                         z.priority.then_with(|| b.seniority(c))
@@ -160,14 +192,33 @@ pub(crate) struct Junctions {
 }
 
 impl Junctions {
-    pub(crate) fn blocker(&self, from: usize, car: usize, ls: &LaneSystem) -> Option<usize> {
+    fn bid(&self, from: usize, car: usize, ls: &LaneSystem) -> Option<&Bid> {
         let slot = *self.slots.get(from)?;
         if slot == NONE {
             return None;
         }
         let node = ls.lanes[*ls.lanes.get(from)?.next_lanes.first()?].node_id;
         let bid = self.contests.get(*self.by_node.get(node)?)?.bids.get(slot)?;
-        (bid.car == car && bid.from == from && bid.blocker != NONE).then_some(bid.blocker)
+        (bid.car == car && bid.from == from).then_some(bid)
+    }
+
+    fn waiting(&self, from: usize, car: usize, ls: &LaneSystem) -> Option<&Bid> {
+        self.bid(from, car, ls).filter(|bid| bid.blocker != NONE)
+    }
+
+    pub(crate) fn blocker(&self, from: usize, car: usize, ls: &LaneSystem) -> Option<usize> {
+        self.waiting(from, car, ls).map(|bid| bid.blocker)
+    }
+
+    /// Whether the head goes on without regard to crossing vehicles.
+    pub(crate) fn presses(&self, from: usize, car: usize, ls: &LaneSystem) -> bool {
+        self.bid(from, car, ls).is_some_and(|bid| bid.presses)
+    }
+
+    // The usual connector slot brake already holds a follower. Only a
+    // separate conflicting stream needs a stop short of that entry.
+    pub(crate) fn yields(&self, from: usize, car: usize, ls: &LaneSystem) -> bool {
+        self.waiting(from, car, ls).is_some_and(|bid| !bid.following)
     }
 }
 
@@ -208,7 +259,7 @@ impl AgentSystem {
             work.slots[from] = bids.len();
             bids.push(Bid {
                 car, from, turn: NONE, half, speed: 0., eta: 0., wait: 0.,
-                blocker: NONE, pending: false, owed: 0,
+                blocker: NONE, following: false, presses: false, pending: false, owed: 0,
             });
         }
         let buckets = &self.lane_buckets;
@@ -223,13 +274,24 @@ impl AgentSystem {
                 if dist <= b.half + 0.1 {
                     b.wait = agents.overtake_blocked_time_s[b.car];
                 }
+                let queue = &buckets[b.from];
+                b.presses = b.wait >= PATIENCE_S || queue.len().checked_sub(1 + JAM_BEHIND)
+                    .is_some_and(|k| ls.lanes[b.from].length - queue[k].0 <= JAM_M);
                 let exit = ls.lanes[turn].next_lanes[0];
-                b.blocker = if !lane_entry_slot_clear(b.turn, b.half, buckets)
-                    || self.road_bodies.siren_behind(b.from)
+                b.blocker = if self.road_bodies.siren_behind(b.from)
                     || self.road_bodies.holds_turn(turn, ls)
                 {
                     b.turn
-                } else if buckets[exit].first().is_some_and(|&(d, i, h)| {
+                } else if let Some(other) = if b.presses {
+                    walked(turn, ls, buckets)
+                } else {
+                    occupied(turn, b.half, ls, buckets)
+                } {
+                    other
+                } else if !lane_entry_slot_clear(turn, b.half, buckets) {
+                    b.following = true;
+                    turn
+                } else if !b.presses && buckets[exit].first().is_some_and(|&(d, i, h)| {
                     agents.speed[i] == 0. && d < h + b.half + crate::config::IDM_S_MIN
                 }) && movement.conflicts.iter().any(|z| {
                     z.here[1] + b.half >= ls.lanes[turn].length
@@ -238,7 +300,7 @@ impl AgentSystem {
                     // A moving queue never reserves the box.
                     exit
                 } else {
-                    occupied(b.turn, ls, buckets).unwrap_or(NONE)
+                    NONE
                 };
                 b.pending = b.blocker == NONE;
             }

@@ -237,7 +237,7 @@ impl AgentSystem {
             || lane.next_lanes.is_empty()
             || (!buckets.is_empty() && (!lane_entry_slot_clear(connector, half, buckets)
                 || !ring_entry_clear(connector, half, ls, buckets)))
-            || occupied(connector, ls, buckets).is_some()
+            || occupied(connector, half, ls, buckets).is_some()
             || self.road_bodies.holds_turn(connector, ls)
         {
             return false;
@@ -250,7 +250,7 @@ impl AgentSystem {
             if z.priority.is_gt() || self.agents.current_lane_id[car] != other
                 || self.planned_connector(car, network, graph) != Some(z.other)
                 || !lane_entry_slot_clear(z.other, h, buckets)
-                || occupied(z.other, ls, buckets).is_some()
+                || occupied(z.other, h, ls, buckets).is_some()
             {
                 continue;
             }
