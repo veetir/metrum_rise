@@ -78,7 +78,8 @@ nothing, and are not saved: a loaded city sends them out again.
   from its base it prefers streets that lead back.
 - **Garbage.** A truck stops with its rear beside bins on its right that have been full for 8 hours
   (`LEFT_FULL_MIN`), so the player finds full ones too, and empties them after 9 s a trip. While the
-  view is near, a helper carries them (`city_garbage.gd`) and the truck waits. With 40 aboard it takes the quickest way home, drives through the
+  view is near, a helper carries them (`city_garbage.gd`) and the truck waits. It drives on past bins
+  that another truck emptied first. With 40 aboard it takes the quickest way home, drives through the
   station's yard and tips. While the player drives a garbage truck, the city's leave the bins alone.
 - **Dirt.** Near the view the sweepers clean what their brushes touch. Swept ground is dirty again
   after 1,400 to 2,800 s of play, and a city with a depot is less dirty overall (0.55 instead of 0.8),

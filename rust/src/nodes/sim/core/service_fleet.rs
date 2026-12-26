@@ -679,6 +679,12 @@ impl SimCore {
             gate = Some(leave);
             most = most.min(brake_from(YARD_MS, leave - d));
         }
+        // Another truck may have been there first.
+        if v.stop.is_some() && !v.bins.iter().any(|&(key, place)| self.bin_is_full(key, place)) {
+            v.stop = None;
+            v.bins.clear();
+            v.bins_load = 0;
+        }
         if let Some(stop) = v.stop {
             most = most.min(brake_from(0.0, stop - d).max(0.3));
         }
