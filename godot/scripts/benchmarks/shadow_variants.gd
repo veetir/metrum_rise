@@ -89,9 +89,9 @@ static func apply(lighting: Variant, sun: DirectionalLight3D, variant: String) -
 	for part in parts:
 		match part:
 			"filter2":
-				RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW)
+				SceneLighting.set_shadow_filter(RenderingServer.SHADOW_QUALITY_SOFT_LOW)
 			"filter3":
-				RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
+				SceneLighting.set_shadow_filter(RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
 			"no_pcss":
 				sun.light_angular_distance = 0.0
 			"no_blend":

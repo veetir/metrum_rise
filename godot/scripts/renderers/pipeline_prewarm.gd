@@ -37,6 +37,10 @@ const RainFall := preload("res://scripts/renderers/rain_fall.gd")
 const RotorDust := preload("res://scripts/tools/rotor_dust.gd")
 const StreetLitter := preload("res://scripts/tools/street_litter.gd")
 const StreetSpray := preload("res://scripts/tools/street_spray.gd")
+const Scooter := preload("res://scripts/tools/scooter.gd")
+const WaterScooter := preload("res://scripts/tools/water_scooter.gd")
+const WalkerFigure := preload("res://scripts/tools/walker_figure.gd")
+const BearerCrew := preload("res://scripts/tools/bearer_crew.gd")
 
 ## A group's name, its pairs' builder (a Callable answering `[Mesh, Material or null]` pairs) and
 ## whether the water mirror draws it (its pipelines are also wanted at the mirror's MSAA).
@@ -137,6 +141,8 @@ static func groups() -> Array[Dictionary]:
 			pairs.append([TreeSpecies.impostor_mesh(), TreeSpecies.impostor_material(species)])
 		pairs.append_array(BuildingLods.pipeline_prewarm_surfaces())
 		pairs.append_array(BuildingsRenderer.pipeline_prewarm_surfaces())
+		pairs.append_array(WaterScooter.pipeline_prewarm_surfaces())
+		pairs.append_array(WalkerFigure.pipeline_prewarm_surfaces())
 		return pairs
 	out.append(_group("mirror", mirror, true))
 	# What the player drives and flies, seconds after a load at the soonest (`TOOLS-77`).
@@ -149,6 +155,8 @@ static func groups() -> Array[Dictionary]:
 		pairs.append_array(RainFall.pipeline_prewarm_surfaces())
 		pairs.append_array(StreetSpray.pipeline_prewarm_surfaces())
 		pairs.append_array(StreetLitter.pipeline_prewarm_surfaces())
+		pairs.append_array(BearerCrew.pipeline_prewarm_surfaces())
+		pairs.append_array(Scooter.pipeline_prewarm_surfaces())
 		return pairs))
 	return out
 

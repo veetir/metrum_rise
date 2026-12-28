@@ -10,6 +10,7 @@ const Facts := preload("res://scripts/tools/hearse_facts.gd")
 const DriverSeat := preload("res://scripts/tools/driver_seat.gd")
 const LooseCoffin := preload("res://scripts/tools/loose_coffin.gd")
 const Coffin := preload("res://assets/models/coffin/coffin.glb")
+const PipelineTemplate := preload("res://scripts/renderers/pipeline_template.gd")
 
 enum Stage { SEATED, SEEKING, GETTING_OUT, WALKING, INSIDE, LIFTING, CARRYING, GETTING_IN, SEEKING_IN, GETTING_OUT_AGAIN, TO_REAR, CARRYING_IN, GONE }
 
@@ -79,6 +80,11 @@ var _loose: LooseCoffin
 var _is_in_street := false
 var _way_to_door := PackedVector3Array()
 var _seek_from := Vector3.ZERO
+
+
+## The menu's pipeline prewarm templates (`RENDER-43`): the coffin and the medics' stretcher.
+static func pipeline_prewarm_surfaces() -> Array:
+	return PipelineTemplate.of_scene(Coffin) + PipelineTemplate.of_scene(Stretcher)
 
 
 func _ready() -> void:

@@ -16,12 +16,13 @@ extends Node3D
 
 const DriveGround := preload("res://scripts/tools/drive_ground.gd")
 const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
+const PipelineTemplate := preload("res://scripts/renderers/pipeline_template.gd")
 const WalkerFigure := preload("res://scripts/tools/walker_figure.gd")
 const WindowMaterials := preload("res://scripts/renderers/window_materials.gd")
 const ScooterFall := preload("res://scripts/tools/scooter_fall.gd")
 const SceneLighting := preload("res://scripts/core/scene_lighting.gd")
 
-const MODEL := "res://assets/models/scooter/skuut.glb"
+const MODEL := preload("res://assets/models/scooter/skuut.glb")
 ## Its width and length on the ground, standing.
 const SIZE_M := Vector2(0.5, 1.2)
 
@@ -622,15 +623,24 @@ func _draw() -> void:
 	_lamp.visible = is_ridden and SceneLighting.current_sun_elevation_deg < 2.0
 
 
+static func _paint_of(mesh: Mesh) -> ShaderMaterial:
+	var paint: BaseMaterial3D = mesh.surface_get_material(0)
+	paint.vertex_color_use_as_albedo = true
+	return WindowMaterials.create(paint)
+
+
+## The menu's pipeline prewarm templates (`RENDER-43`).
+static func pipeline_prewarm_surfaces() -> Array:
+	return PipelineTemplate.of_scene(MODEL).map(func(pair: Array) -> Array: return [pair[0], _paint_of(pair[0])])
+
+
 func _build() -> void:
 	if _steer != null:
 		return
-	var model: Node3D = (load(MODEL) as PackedScene).instantiate()
+	var model: Node3D = MODEL.instantiate()
 	_root.add_child(model)
 	for part: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
-		var paint: BaseMaterial3D = part.mesh.surface_get_material(0)
-		paint.vertex_color_use_as_albedo = true
-		part.set_surface_override_material(0, WindowMaterials.create(paint))
+		part.set_surface_override_material(0, _paint_of(part.mesh))
 	_steer = model.find_child("steer", true, false)
 	_steer_rest = _steer.basis
 	_stand = model.find_child("stand", true, false)

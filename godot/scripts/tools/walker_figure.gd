@@ -8,6 +8,7 @@
 extends Node3D
 
 const PersonShader := preload("res://scripts/shaders/person_near.gdshader")
+const PipelineTemplate := preload("res://scripts/renderers/pipeline_template.gd")
 
 const SKIN := Color(0.88, 0.70, 0.61)
 const SAND := Color(0.50, 0.40, 0.28)
@@ -173,6 +174,11 @@ func _init(which: String, wears: Dictionary = {}) -> void:
 	material.set_shader_parameter("colours", colours)
 	_mesh.material_override = material
 	_cloth = material
+
+
+## The menu's pipeline prewarm templates (`RENDER-43`): one figure, as they share a vertex format.
+static func pipeline_prewarm_surfaces() -> Array:
+	return PipelineTemplate.of_scene(load("res://assets/models/people/man.glb"), PipelineTemplate.bare(PersonShader))
 
 
 ## The wind of going `mps` forward in their clothes.

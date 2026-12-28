@@ -9,12 +9,13 @@ extends Node3D
 const DriveGround := preload("res://scripts/tools/drive_ground.gd")
 const DriveObstacles := preload("res://scripts/tools/drive_obstacles.gd")
 const WalkerFigure := preload("res://scripts/tools/walker_figure.gd")
+const PipelineTemplate := preload("res://scripts/renderers/pipeline_template.gd")
 const WaterSurface := preload("res://scripts/tools/water_surface.gd")
 const WaterWake := preload("res://scripts/tools/water_wake.gd")
 const WaterSpray := preload("res://scripts/tools/water_spray.gd")
 const WaterMirrored := preload("res://scripts/tools/water_mirrored.gd")
 
-const MODEL := "res://assets/models/water_scooter/viri.glb"
+const MODEL := preload("res://assets/models/water_scooter/viri.glb")
 const WindowMaterials := preload("res://scripts/renderers/window_materials.gd")
 const SURFACE := preload("res://scripts/shaders/water_scooter.gdshader")
 ## Its width and length, metres.
@@ -188,6 +189,11 @@ func _init(simulation: Node, solid: DriveObstacles) -> void:
 	add_child(mirrored)
 	add_child(wake)
 	add_child(spray)
+
+
+## The menu's pipeline prewarm templates (`RENDER-43`): the hull, which the lakes' mirror draws too.
+static func pipeline_prewarm_surfaces() -> Array:
+	return PipelineTemplate.of_scene(MODEL, PipelineTemplate.bare(SURFACE))
 
 
 ## Whether it floats at `place`, all of it.
@@ -664,7 +670,7 @@ func _draw() -> void:
 func _build() -> void:
 	if _steer != null:
 		return
-	var model: Node3D = (load(MODEL) as PackedScene).instantiate()
+	var model: Node3D = MODEL.instantiate()
 	_root.add_child(model)
 	_surface.shader = SURFACE
 	for part: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):

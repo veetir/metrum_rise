@@ -1041,9 +1041,19 @@ static func apply_shadow_quality(sun: DirectionalLight3D, quality: int) -> void:
 	var atlas := SunShadowGrid.atlas_size(splits)
 	RenderingServer.directional_shadow_atlas_set_size(atlas,
 		ProjectSettings.get_setting_with_override("rendering/lights_and_shadows/directional_shadow/16_bits"))
-	RenderingServer.directional_soft_shadow_filter_set_quality(
-		RenderingServer.SHADOW_QUALITY_HARD if low
-		else soft_shadow_filter_quality(GameSettings.draws_motion_vectors((Engine.get_main_loop() as SceneTree).root)))
+	var filter := RenderingServer.SHADOW_QUALITY_HARD if low \
+		else soft_shadow_filter_quality(GameSettings.draws_motion_vectors((Engine.get_main_loop() as SceneTree).root))
+	set_shadow_filter(filter)
+
+# The filter Godot was last given, -1 before the first.
+static var _shadow_filter := -1
+
+## Gives Godot the sun's shadow filter when it is another one: it drops every compiled pipeline at each
+## call, even for the filter it already has.
+static func set_shadow_filter(filter: RenderingServer.ShadowQuality) -> void:
+	if filter != _shadow_filter:
+		_shadow_filter = filter
+		RenderingServer.directional_soft_shadow_filter_set_quality(filter)
 
 ## The filter behind soft sun shadows. Godot turns the filter's sample pattern every frame, so a
 ## temporal upscaler averages the medium filter's samples into the shadow the project's filter

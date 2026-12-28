@@ -35,6 +35,18 @@ static func format_mesh(format: int, compressed := false,
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, flags)
 	return mesh
 
+## Every mesh of a model's scene, drawn with its own materials and, when given, with `paint` in their
+## place. The meshes compile for their own materials as soon as the scene is loaded. O(nodes).
+static func of_scene(scene: PackedScene, paint: Material = null) -> Array:
+	var pairs := []
+	var model := scene.instantiate()
+	for part: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+		pairs.append([part.mesh, null])
+		if paint != null:
+			pairs.append([part.mesh, paint])
+	model.free()
+	return pairs
+
 ## A material with `shader` and nothing else.
 static func bare(shader: Shader) -> ShaderMaterial:
 	var material := ShaderMaterial.new()

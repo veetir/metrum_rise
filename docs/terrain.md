@@ -3005,6 +3005,18 @@ At one spot of the ridge road with forest on both sides (M2 Pro, 3456x2168 at re
 fell from 5.25 to 1.60 million, and the frame from 34.6 to 33.2 ms in clear weather and 35.7 to 34.4 ms in a
 storm. Tree shadows still take 4.0 ms there, so most of their cost is not the triangles. The pictures look alike.
 
+### The menu's pipelines outlive the menu (2026-12-28, `RENDER-43`)
+
+Godot drops every compiled pipeline whenever the sun's shadow filter is set, even to the filter it has. The world
+scene set it at its start, so what the menu had compiled was compiled again as the city, and then each vehicle,
+was first drawn. `SceneLighting.set_shadow_filter` sets it only when it changes, and the menu's view starts with
+the player's filter. That view also has a point light, which every city has and which selects one more variant.
+
+The water scooter, the people near the camera, the e-scooter, the coffin and the stretcher had no templates; they
+have now, the first two in the mirror's group too. Pipelines compiled at first use, before and after: the car 12 and
+0, the hearse 12 and 0, the water scooter 16 and 0. The frames those took, with the driver's cache warm: the hearse
+313 to 113 ms, the water scooter 282 ms to under 60. What is left there is the model's own setup.
+
 ### No sun shadows under a closed sky (2026-12-28, `RENDER-141`)
 
 Under an overcast, rainy or stormy sky the sun's shadow maps were still drawn and showed nothing.

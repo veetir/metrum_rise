@@ -45,6 +45,7 @@ signal finished
 
 const PipelinePrewarm := preload("res://scripts/renderers/pipeline_prewarm.gd")
 const WaterReflection := preload("res://scripts/renderers/water_reflection.gd")
+const GameSettings := preload("res://scripts/core/game_settings.gd")
 const DEFAULT_ENVIRONMENT := preload("res://default_environment.tres")
 # Smallest view that renders every pass; its size selects no pipeline.
 const VIEW_SIZE := Vector2i(64, 64)
@@ -96,7 +97,11 @@ func _ready() -> void:
 	add_child(environment)
 	var sun := DirectionalLight3D.new()
 	sun.shadow_enabled = true
+	# The game's shadow filter from the start: a change of it drops every compiled pipeline.
+	SceneLighting.apply_shadow_quality(sun, GameSettings.get_shadow_quality())
 	add_child(sun)
+	# A point light, as every city has, selects one more variant of each lit shader.
+	add_child(OmniLight3D.new())
 	_scenario = find_world_3d().scenario
 	RenderingServer.frame_post_draw.connect(_on_post_draw)
 

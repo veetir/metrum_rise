@@ -15,6 +15,9 @@ const StreetLights := preload("res://scripts/renderers/street_lights.gd")
 const RoadSigns := preload("res://scripts/renderers/road_signs.gd")
 const GrassRenderer := preload("res://scripts/renderers/grass.gd")
 const PipelineInventory := preload("res://scripts/benchmarks/pipeline_inventory.gd")
+const GameSettings := preload("res://scripts/core/game_settings.gd")
+const VehicleResources := preload("res://scripts/renderers/vehicle_resources.gd")
+const WaterScooter := preload("res://scripts/tools/water_scooter.gd")
 const MSAA_SETTING := "rendering/anti_aliasing/quality/msaa_3d"
 const MAX_FRAMES := 6000
 var _failures := 0
@@ -73,6 +76,34 @@ func _test_order_and_swing(setting: Variant, root_msaa: Viewport.MSAA) -> void:
 	_expect(int(report.finished_ms) >= int(report.groups.back().added_ms), "the report has the prewarm's end")
 	root.remove_child(view)
 	view.free()
+	await process_frame
+	await _test_kept()
+
+# The world scene sets the player's shadow quality too: what the menu compiled must outlive that.
+func _test_kept() -> void:
+	var world := Node3D.new()
+	root.add_child(world)
+	var camera := Camera3D.new()
+	world.add_child(camera)
+	camera.make_current()
+	var sun := DirectionalLight3D.new()
+	world.add_child(sun)
+	SceneLighting.apply_shadow_quality(sun, GameSettings.get_shadow_quality())
+	world.add_child(OmniLight3D.new())
+	for _frame in 5:
+		await process_frame
+	var before := Performance.get_monitor(Performance.PIPELINE_COMPILATIONS_SURFACE)
+	var pairs := VehicleResources.pipeline_prewarm_driven() + WaterScooter.pipeline_prewarm_surfaces()
+	for pair: Array in pairs:
+		var part := MeshInstance3D.new()
+		part.mesh = pair[0]
+		part.material_override = pair[1]
+		world.add_child(part)
+	for _frame in 5:
+		await process_frame
+	var late := Performance.get_monitor(Performance.PIPELINE_COMPILATIONS_SURFACE) - before
+	_expect(late == 0.0, "%d pipelines of the driven vehicles are compiled again in the world" % late)
+	world.queue_free()
 	await process_frame
 
 func _test_exit_in_mirror(setting: Variant, root_msaa: Viewport.MSAA) -> void:
