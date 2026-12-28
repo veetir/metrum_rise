@@ -17,7 +17,8 @@ const INCOME := [
 const EXPENSES := [
 	["construction_service_costs", "Construction and upkeep", []],
 	["city_wages", "City wages", []],
-	["benefits", "Benefits", [["pensions", "Pensions"], ["child_support", "Child support"], ["unemployment_benefits", "Unemployment"]]],
+	["benefits", "Benefits", [["pensions", "Pensions"], ["child_support", "Child support"], ["unemployment_benefits", "Unemployment"],
+		["food_aid", "Food aid"]]],
 	["fuel_input_purchases", "Fuel and supplies", []],
 	["imports_owa", "Power from outside", []],
 ]

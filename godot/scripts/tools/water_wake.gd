@@ -37,7 +37,7 @@ var _shore: RID
 var _sets: Array[RID] = [RID(), RID()]
 var _read := 0
 var _texture := Texture2DRD.new()
-var _shown := false
+var _bound := false
 var _corner := NONE
 var _left_s := 0.0
 var _look_s := 0.0
@@ -122,10 +122,10 @@ func _process(delta: float) -> void:
 	_corner = corner
 	_splash = Vector4(0.0, 0.0, 0.0, 1.0)
 	var side := CELLS * CELL_M
-	# Setting a texture global rebuilds every material that reads it, and the upscaler then draws all of
-	# those a second time that frame (5 ms on a wooded shore), so it is set once, when it has its grid.
-	if not _shown and _texture.texture_rd_rid.is_valid():
-		_shown = true
+	# Setting a texture global rebuilds every material that reads it, the plants' and the windows' too,
+	# so once, when the render thread has made it.
+	if not _bound and _texture.texture_rd_rid.is_valid():
+		_bound = true
 		RenderingServer.global_shader_parameter_set("water_wake_map", _texture)
 	RenderingServer.global_shader_parameter_set("water_wake_bounds", Vector4(corner.x * CELL_M, corner.y * CELL_M, side, 1.0))
 

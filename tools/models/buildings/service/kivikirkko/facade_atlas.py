@@ -357,7 +357,7 @@ def main():
         for sheet,cell in zip(sheets,paint_cell(name)):
             sheet[y*CELL:(y+1)*CELL,x*CELL:(x+1)*CELL]=cell
     for sheet,suffix in zip(sheets,("albedo_tahko_quartzite","orm","normal","emission")):
-        atlas.save(sheet,out/f"nilsia_church_{suffix}.png")
+        atlas.save(sheet,out/f"kivikirkko_{suffix}.png")
 
 
 if __name__=="__main__":

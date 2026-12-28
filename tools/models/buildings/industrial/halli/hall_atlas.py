@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
-"""The Neulamaki hall family's atlas kit. Coordinates are final pixels, V up.
+"""The hall family's atlas kit. Coordinates are final pixels, V up.
 
 Every hall of the family is built from the same parts at the same three
 heights (hall 6.6 m, two-storey office end 7.4 m, low corrugated wing 5.0 m),

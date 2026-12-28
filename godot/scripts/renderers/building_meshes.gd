@@ -1,13 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## Pack-generation mesh and colour-scheme texture cache. Imports and root-space baking happen
+## Pack-generation mesh and texture cache. Imports and root-space baking happen
 ## only at loading/reload, never while changing LODs or colour schemes. Authored surface
 ## materials, including emission, are preserved. A model's texture files are shared through
-## pack_textures.gd and, for an `is_lazy` cache, read when something that binds them is drawn.
+## pack_textures.gd and, for an `is_lazy` cache, read when something that binds them is drawn; pictures
+## inside a model get their mipmaps as it is read.
 extends RefCounted
 
 const WindowRooms := preload("res://scripts/renderers/window_rooms.gd")
 const PackTextures := preload("res://scripts/renderers/pack_textures.gd")
+const TextureRole := PackTextures.Role
+const SCHEME_ROLES := {"albedo": TextureRole.COLOR, "orm": TextureRole.COLOR,
+	"normal": TextureRole.NORMAL, "emission": TextureRole.EMISSION}
+const NORMAL_SLOTS := [BaseMaterial3D.TEXTURE_NORMAL, BaseMaterial3D.TEXTURE_DETAIL_NORMAL,
+	BaseMaterial3D.TEXTURE_BENT_NORMAL]
 # One white texel, in the place of each texture file while the importer runs: it would decode the file
 # again for every model and tier that names it.
 const TEXEL := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg=="
@@ -18,6 +24,7 @@ const READ_AHEAD := 64
 
 # A file as read: its surfaces as [primitive, arrays, format, material], and the texture files by image.
 class Model:
+	var document: GLTFDocument
 	var state: GLTFState
 	var files := PackedStringArray()
 	var surfaces: Array[Array] = []
@@ -27,21 +34,47 @@ var _textures: Dictionary = {}
 var imports := 0
 ## Whether textures wait until they are drawn; whoever draws them calls PackTextures.want().
 var is_lazy := false
+## Result of the last load_scene(), for the editor's file picker.
+var import_error := OK
 
 ## Shared per pack generation, so the same scheme texture is decoded once however many
 ## assets, tiers and chunks bind it. A failed decode caches null and is not retried.
-func load_texture(path: String, meanwhile := PackTextures.ALBEDO) -> Texture2D:
-	if _textures.has(path):
-		return _textures[path]
-	var texture: Texture2D = null
-	if FileAccess.file_exists(path):
-		var file := PackTextures.of(path, meanwhile, not is_lazy)
-		if is_lazy or PackTextures.read_texture(file):
-			texture = file
+func load_texture(path: String, role := TextureRole.COLOR, meanwhile := PackTextures.ALBEDO) -> Texture2D:
+	path = path.simplify_path()
+	var key := texture_key(path, role)
+	if _textures.has(key):
+		return _textures[key]
+	var texture := _file_texture(path, role, meanwhile)
 	if texture == null:
 		push_warning("Colour scheme texture could not be read; source material retained: " + path)
-	_textures[path] = texture
+	_textures[key] = texture
 	return texture
+
+# The shared texture of a file, null if there is none or, read at once, if it holds no picture.
+func _file_texture(path: String, role: TextureRole, meanwhile: Color) -> Texture2D:
+	if not FileAccess.file_exists(path):
+		return null
+	var texture := PackTextures.of(path, role, meanwhile, not is_lazy)
+	return texture if is_lazy or texture.is_read else null
+
+## An image used outside emission retains its authored alpha.
+static func texture_key(image: Variant, role: TextureRole) -> Array:
+	return [image, role == TextureRole.EMISSION]
+
+## A texture of a decoded image, prepared for `role` (pack_textures.gd `prepared`).
+static func mipmapped(image: Image, role: TextureRole) -> Texture2D:
+	var ready := PackTextures.prepared(image, role)
+	return ImageTexture.create_from_image(ready) if ready != null else null
+
+## A model with its authored nodes, for the editor and moving parts, null with `import_error` set if it
+## cannot be read. Its texture files are the ones load_mesh() binds.
+func load_scene(path: String) -> Node:
+	var model := Model.new()
+	import_error = _parse(path, model)
+	if import_error != OK:
+		return null
+	_bind_files(model.state, model.files)
+	return model.document.generate_scene(model.state)
 
 func load_mesh(path: String) -> ArrayMesh:
 	if not _meshes.has(path):
@@ -83,14 +116,8 @@ static func _read_on_every_core(paths: PackedStringArray, models: Array[Model]) 
 static func _read(path: String) -> Model:
 	if not FileAccess.file_exists(path):
 		return null
-	var is_fbx := path.get_extension().to_lower() == "fbx"
-	var document: GLTFDocument = FBXDocument.new() if is_fbx else GLTFDocument.new()
 	var model := Model.new()
-	model.state = FBXState.new() if is_fbx else GLTFState.new()
-	var glb := _with_texels(path, model.files) if path.get_extension().to_lower() == "glb" else PackedByteArray()
-	var error := document.append_from_buffer(glb, path.get_base_dir(), model.state) if not model.files.is_empty() \
-		else document.append_from_file(path, model.state)
-	if error != OK:
+	if _parse(path, model) != OK:
 		return null
 	# The importer's own arrays: its scene would first upload every mesh and then read it back.
 	var nodes := model.state.get_nodes()
@@ -99,12 +126,50 @@ static func _read(path: String) -> Model:
 		_bake_node(nodes, meshes, root, Transform3D.IDENTITY, model)
 	return model
 
+# Reads the file into `model`, a texel in the place of each texture file and the pictures inside it with
+# their mipmaps. Any thread may run it.
+static func _parse(path: String, model: Model) -> Error:
+	var type := path.get_extension().to_lower()
+	model.document = FBXDocument.new() if type == "fbx" else GLTFDocument.new()
+	model.state = FBXState.new() if type == "fbx" else GLTFState.new()
+	var bytes := _with_texels(path, model.files) if type != "fbx" else PackedByteArray()
+	# The slash: the importer takes the folder of what it is given, for the .bin beside a text glTF.
+	var error := model.document.append_from_buffer(bytes, path.get_base_dir() + "/", model.state) if not model.files.is_empty() \
+		else model.document.append_from_file(path, model.state)
+	if error == OK:
+		_prepare_own_pictures(model)
+	return error
+
+# The importer binds a model's own pictures without mipmaps. One picture is prepared once a use.
+static func _prepare_own_pictures(model: Model) -> void:
+	var images := model.state.get_images()
+	var texels := {}
+	for i in mini(images.size(), model.files.size()):
+		if images[i] != null and not model.files[i].is_empty():
+			texels[images[i]] = true
+	var ready := {}
+	for material: Material in model.state.get_materials():
+		if not material is BaseMaterial3D:
+			continue
+		for slot in BaseMaterial3D.TEXTURE_MAX:
+			var source: Texture2D = material.get_texture(slot)
+			if source == null or texels.has(source):
+				continue
+			var role := _role(slot)
+			var key := texture_key(source, role)
+			if not ready.has(key):
+				var texture := mipmapped(source.get_image(), role)
+				if texture == null:
+					push_warning("Could not mipmap texture on " + material.resource_name)
+					texture = source
+				ready[key] = texture
+			material.set_texture(slot, ready[key])
+
 # The model's mesh, on the main thread.
 func _built(model: Model) -> ArrayMesh:
 	if model == null or model.surfaces.is_empty():
 		return null
-	if not model.files.is_empty():
-		_bind_files(model.state, model.files)
+	_bind_files(model.state, model.files)
 	var mesh := ArrayMesh.new()
 	for surface: Array in model.surfaces:
 		mesh.add_surface_from_arrays(surface[0], surface[1], [], {}, surface[2])
@@ -150,14 +215,15 @@ static func _bake_node(nodes: Array[GLTFNode], meshes: Array[GLTFMesh], index: i
 	for child in node.children:
 		_bake_node(nodes, meshes, child, transform, model)
 
-# The GLB with a texel for each texture file, whose paths go in `files` by image, empty for an image
-# inside the GLB. `files` stays empty for a model without texture files.
+# The glTF with a texel for each texture file, whose paths go in `files` by image, empty for an image
+# inside the model. `files` stays empty for a model without texture files.
 static func _with_texels(path: String, files: PackedStringArray) -> PackedByteArray:
 	var glb := FileAccess.get_file_as_bytes(path)
-	if glb.size() < 20 or glb.decode_u32(0) != GLB_MAGIC or glb.decode_u32(16) != GLB_JSON:
+	var is_text := path.get_extension().to_lower() == "gltf"
+	if not is_text and (glb.size() < 20 or glb.decode_u32(0) != GLB_MAGIC or glb.decode_u32(16) != GLB_JSON):
 		return glb
-	var length := glb.decode_u32(12)
-	var described: Variant = JSON.parse_string(glb.slice(20, 20 + length).get_string_from_utf8())
+	var length := glb.size() if is_text else glb.decode_u32(12)
+	var described: Variant = JSON.parse_string((glb if is_text else glb.slice(20, 20 + length)).get_string_from_utf8())
 	if not described is Dictionary:
 		return glb
 	var found := false
@@ -173,6 +239,8 @@ static func _with_texels(path: String, files: PackedStringArray) -> PackedByteAr
 		files.clear()
 		return glb
 	var json := JSON.stringify(described, "", false, true).to_utf8_buffer()
+	if is_text:
+		return json
 	while json.size() % 4 != 0:
 		json.append(0x20)
 	var out := glb.slice(0, 20)
@@ -195,11 +263,20 @@ func _bind_files(state: GLTFState, files: PackedStringArray) -> void:
 		for slot in BaseMaterial3D.TEXTURE_MAX:
 			var bound: Texture2D = material.get_texture(slot)
 			if by_texel.has(bound):
-				material.set_texture(slot, PackTextures.of(by_texel[bound], _meanwhile(slot), not is_lazy))
+				var texture := _file_texture(by_texel[bound], _role(slot), _meanwhile(slot))
+				if texture == null:
+					push_warning("Texture of %s could not be read: %s" % [material.resource_name, by_texel[bound]])
+				material.set_texture(slot, texture)
+
+static func _role(slot: int) -> TextureRole:
+	if slot == BaseMaterial3D.TEXTURE_EMISSION:
+		return TextureRole.EMISSION
+	return TextureRole.NORMAL if slot in NORMAL_SLOTS else TextureRole.COLOR
 
 static func _meanwhile(slot: int) -> Color:
+	if slot in NORMAL_SLOTS:
+		return PackTextures.NORMAL
 	match slot:
 		BaseMaterial3D.TEXTURE_ALBEDO: return PackTextures.ALBEDO
-		BaseMaterial3D.TEXTURE_NORMAL: return PackTextures.NORMAL
 		BaseMaterial3D.TEXTURE_EMISSION: return PackTextures.EMISSION
 	return PackTextures.ORM

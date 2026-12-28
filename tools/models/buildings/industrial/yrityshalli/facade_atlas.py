@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
-"""Layout and atlas of neulamaki_yrityshalli: the 50 x 20 m tenant row: one long hall split
+"""Layout and atlas of yrityshalli: the 50 x 20 m tenant row: one long hall split
 into five 9 m units, each with its own goods door, door and window.
 
-The family's atlas and geometry live in ../neulamaki_halli (hall_atlas.py and
+The family's atlas and geometry live in ../halli (hall_atlas.py and
 hall_kit.py); this file only describes this hall's plan.
 
     python3 facade_atlas.py [variant ...]
@@ -13,11 +13,11 @@ from pathlib import Path
 import sys
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "neulamaki_halli"))
+sys.path.insert(0, str(HERE.parent / "halli"))
 from hall_atlas import *  # noqa: E402,F401,F403  (the family's regions and kit)
 from hall_atlas import Block, Layout, export  # noqa: E402
 
-NAME = "neulamaki_yrityshalli"
+NAME = "yrityshalli"
 D = Z0                                    # door sills sit on the asphalt
 
 UNIT = 9.0

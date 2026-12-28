@@ -427,7 +427,8 @@ func _scheme_bindings(part: int, lod: int, scheme: int) -> Dictionary:
 		for channel: String in MEANWHILE:
 			if not binding.has(channel):
 				continue
-			var texture: Texture2D = resources.load_texture(str(binding[channel]), MEANWHILE[channel])
+			var texture: Texture2D = resources.load_texture(str(binding[channel]),
+				BuildingMeshes.SCHEME_ROLES[channel], MEANWHILE[channel])
 			if texture != null:
 				textures[channel] = texture
 		if not textures.is_empty():

@@ -777,7 +777,9 @@ func _draw(person: Person) -> void:
 
 func _write(node: MultiMeshInstance3D, place: Transform3D, person: Person) -> void:
 	node.multimesh.set_instance_transform(0, place)
-	node.multimesh.set_instance_custom_data(0, Color(person.phase, person.look, person.row[14], person.row[15]))
+	# Who waits in a line stands there (pedestrian_walk.gdshader), and walks on being sent off.
+	var stands := floorf(floorf(person.home_phase) * (1.0 - smoothstep(0.05, 0.25, person.at.distance_to(person.home))))
+	node.multimesh.set_instance_custom_data(0, Color(fposmod(person.phase, 1.0) + stands, person.look, person.row[14], person.row[15]))
 
 
 static func _flat(point: Vector3) -> Vector2:

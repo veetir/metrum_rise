@@ -38,7 +38,7 @@ const LONGEST_NAME := 13
 # What Rust's words are called here.
 const CAUSES := {"inputs": "Short of supplies", "customers": "Too few customers", "costs": "Costs more than it earns"}
 const COSTS := {"electricity": "electricity", "roads": "road upkeep", "wages": "wages", "pensions": "pensions",
-	"unemployment": "unemployment", "children": "child benefits"}
+	"unemployment": "unemployment", "children": "child benefits", "food_aid": "food aid"}
 const WANTED := {"household_supplies": "a food shop", "health_essentials": "a pharmacy", "personal_services": "a barber",
 	"health_care": "a health centre", "car_services": "a car service"}
 const MOST_STREETS := 1000

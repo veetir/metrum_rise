@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
-"""Rebuild neulamaki_halli inside Blender, after running facade_atlas.py.
+"""Rebuild yrityshalli inside Blender, after running facade_atlas.py.
 
     blender --background source.blend --python-exit-code 1 --python build.py
 
@@ -14,7 +14,7 @@ import sys
 import bpy
 
 HERE = Path(__file__).resolve().parent
-sys.path[:0] = [str(HERE), str(HERE.parent / "neulamaki_halli"), str(HERE.parents[2] / "scripts")]
+sys.path[:0] = [str(HERE), str(HERE.parent / "halli"), str(HERE.parents[2] / "scripts")]
 import asset_build  # noqa: E402
 import facade_atlas as L  # noqa: E402
 import hall_kit  # noqa: E402

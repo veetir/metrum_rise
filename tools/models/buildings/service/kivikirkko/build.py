@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
-"""Nilsiä Church exterior. Run in background Blender, from the repository root."""
+"""Stone church exterior. Run in background Blender, from the repository root."""
 import math
 import sys
 from pathlib import Path
@@ -19,7 +19,7 @@ import roof_safety
 
 BLENDER_MIN = asset_build.BLENDER_MIN
 asset_build.check_toolchain()
-ASSET = "nilsia_church"
+ASSET = "kivikirkko"
 BUILD = asset_build.Asset(ASSET, str(HERE), ["tahko_quartzite"], "tahko_quartzite")
 TOWER_Y = -16.6
 FRONT = TOWER_Y - 3.5

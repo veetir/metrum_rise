@@ -19,13 +19,13 @@ use crate::simulation::economy::households::assert_worker_counts_match_assignmen
 use crate::simulation::parking::ParkingTripPhase;
 use std::collections::HashMap;
 
-const CHURCHYARD: &str = "graves:churchyard";
+pub(super) const CHURCHYARD: &str = "graves:churchyard";
 // Where the town's two churchyards stand: on the trunk west of the homes, and on a street of
 // their own north-east of them.
 const YARDS_AT: [(f32, f32); 2] = [(-450.0, 8.0), (208.0, 550.0)];
 
 // A churchyard of one line of three grave rows on a 30 x 30 m lot, or without its bed.
-fn churchyard(bed: bool) -> AssetManifest {
+pub(super) fn churchyard(bed: bool) -> AssetManifest {
     // A cemetery is placed only with a freight bay (`ECON-74`); [`cemetery`] states its own two.
     let toml = churchyard_toml(bed)
         + "\n[[anchors]]\ntype = \"loading_bay\"\nposition = [10, 0, 6]\nforward = [-1, 0, 0]\n\
@@ -156,7 +156,7 @@ fn town_with(asset: &str) -> GrowthScenario {
     with_yards(town(), asset)
 }
 
-fn with_yards(mut town: GrowthScenario, asset: &str) -> GrowthScenario {
+pub(super) fn with_yards(mut town: GrowthScenario, asset: &str) -> GrowthScenario {
     commit_road(&mut town.core, (200.0, 400.0), (200.0, 700.0));
     for (x, z) in YARDS_AT {
         town.core.place_service_building_internal(asset, x, z).unwrap();

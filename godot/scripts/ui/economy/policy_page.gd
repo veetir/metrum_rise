@@ -139,6 +139,7 @@ static func value_text(value: float, unit: String) -> String:
 	match unit:
 		"percent": return "%d%%" % roundi(value * 100.0)
 		"days": return "%d day%s" % [roundi(value), "" if roundi(value) == 1 else "s"]
+		"days_or_closed": return "Closed" if roundi(value) == 0 else value_text(value, "days")
 		"multiplier": return "×%.2f" % value
 		_: return Sheet.money(value)
 

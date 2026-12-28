@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
-"""The Neulamaki hall family's geometry kit, run inside Blender.
+"""The hall family's geometry kit, run inside Blender.
 
 Each hall's build.py hands its facade_atlas module (which carries the
 asset's Layout) to make(), and gets back the Asset and its build_all().
@@ -46,7 +46,7 @@ class HallAsset(asset_build.Asset):
         loading = [parking_pack.Bay(*lay.loading, *lay.loading_size)]
         surfaces = {"yard": [[x1, -y0], [x0, -y0], [x0, -y1], [x1, -y1]]}
         regions = prop_regions(lay) | end_block_regions(lay)
-        parking_pack.export(Path(self.here), "neulamaki", self.name, written,
+        parking_pack.export(Path(self.here), "halli", self.name, written,
                             regions, parking, loading, surfaces)
         return written
 

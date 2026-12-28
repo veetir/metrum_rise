@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
-"""Layout and atlas of neulamaki_halli: the 50 x 30 m workshop with a
+"""Layout and atlas of halli: the 50 x 30 m workshop with a
 two-storey office end, the hall and a low corrugated side wing.
 
 The family's atlas and geometry live in hall_atlas.py and hall_kit.py; this
@@ -13,11 +13,11 @@ from pathlib import Path
 import sys
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "neulamaki_halli"))
+sys.path.insert(0, str(HERE.parent / "halli"))
 from hall_atlas import *  # noqa: E402,F401,F403  (the family's regions and kit)
 from hall_atlas import Block, Layout, export  # noqa: E402
 
-NAME = "neulamaki_halli"
+NAME = "halli"
 D = Z0                                    # door sills sit on the asphalt
 
 LAYOUT = Layout(

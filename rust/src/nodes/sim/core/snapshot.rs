@@ -7,8 +7,11 @@ use std::sync::Arc;
 
 mod agents;
 mod clear_poles;
+mod door_steps;
 mod frame_queries;
 mod gyms;
+mod street_way;
+mod wait_lines;
 
 pub(crate) use agents::AgentPoseScratch;
 pub(crate) use frame_queries::{FrameQueries, FrameQueriesPublisher, SurfaceView};

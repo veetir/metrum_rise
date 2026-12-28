@@ -16,6 +16,7 @@ mod gridlock;
 mod lane_buckets;
 mod lane_nav;
 mod movement;
+pub(crate) use movement::WALK_PHASE_CYCLES_PER_METER;
 mod movement_pass;
 mod planning;
 mod parking;
@@ -49,7 +50,8 @@ mod schedule;
 #[cfg(test)]
 pub(crate) use schedule::agent_arrival_minute;
 pub(crate) use schedule::{
-    NoCarReturn, agent_shift_end_minutes, agent_shift_end_slot, car_return_minutes,
+    NoCarReturn, agent_out_for_work, agent_shift_end_minutes, agent_shift_end_slot,
+    car_return_minutes,
 };
 mod scrub;
 mod slices;
@@ -111,6 +113,29 @@ pub(crate) use trip_failures::TripFailureLog;
 pub(crate) use trip_failures::FailurePlaces;
 #[cfg(test)]
 pub(crate) use trip_failures::probe_tally;
+
+// A released visit names the store on the outward leg and leaves from it on the return.
+// The activity pair excludes employees at that same store. O(1), no saved trip flag.
+fn visit_requires_car(
+    current: usize,
+    activity: u8,
+    target: usize,
+    planned_activity: u8,
+    allocator: &BuildingAllocator,
+) -> bool {
+    use super::{ACTIVITY_HOME, ACTIVITY_SHOPPING};
+    use crate::simulation::economy::definitions::load_runtime_economy_catalog;
+    let store = match (activity, planned_activity) {
+        (ACTIVITY_HOME, ACTIVITY_SHOPPING) => target,
+        (ACTIVITY_SHOPPING, ACTIVITY_HOME) => current,
+        _ => return false,
+    };
+    let Some(building) = allocator.buildings.get(store) else { return false };
+    let catalog = load_runtime_economy_catalog()
+        .unwrap_or_else(|err| panic!("could not load built-in runtime economy catalog: {err}"));
+    catalog.profile_by_runtime_id(building.economy_profile_runtime_id)
+        .is_some_and(|profile| profile.visits_by_car)
+}
 
 impl AgentSystem {
     /// Advances the agent simulation by `delta` seconds.

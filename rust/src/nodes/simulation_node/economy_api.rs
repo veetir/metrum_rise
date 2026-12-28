@@ -116,14 +116,17 @@ impl SimulationNode {
     /// Returns the population page's figures: the housed residents by group (`children`,
     /// `adults`, `elders`), their `mean_age` in years, and the last closed day's `born`, `died`,
     /// `arrived`, `departed`, `came_of_age` and `retired`; of the `died`, those with a grave in the
-    /// city (`buried_in_city`) and the others (`buried_outside`). O(residents + cemeteries), for a
-    /// visible page only.
+    /// city (`buried_in_city`) and the others (`buried_outside`); and the housed `households`, with
+    /// those `on_food_aid` (`ECON-62`). O(residents + cemeteries), for a visible page only.
     #[func]
     pub fn get_population_overview(&self) -> VarDictionary {
         let core = self.lock_core();
-        let population =
-            core.households
-                .population_overview(&core.agents, &core.allocator, core.time.day_index);
+        let population = core.households.population_overview(
+            &core.agents,
+            &core.allocator,
+            core.time.day_index,
+            core.fiscal_policy.food_aid_days,
+        );
         let yesterday = &core.households.last_day_totals;
         let in_city = core.households.graveyards.buried_yesterday(core.time.day_index);
         vdict! {
@@ -139,6 +142,8 @@ impl SimulationNode {
             "departed": yesterday.departed as i64,
             "came_of_age": yesterday.came_of_age as i64,
             "retired": yesterday.retired as i64,
+            "households": i64::from(population.households),
+            "on_food_aid": i64::from(population.on_food_aid),
         }
     }
 
@@ -328,9 +333,10 @@ fn fiscal_policy_controls_array(
 fn fiscal_policy_control_impact(policy_id: &str) -> (&'static str, &'static str, &'static str) {
     use crate::simulation::economy::fiscal::{
         POLICY_BUSINESS_PROFIT_TAX, POLICY_CHILD_SUPPORT, POLICY_COMMERCIAL_PROPERTY_TAX,
-        POLICY_HOUSEHOLD_VAT, POLICY_INCOME_TAX, POLICY_INDUSTRIAL_PROPERTY_TAX, POLICY_PENSION,
-        POLICY_PROPERTY_TAX_LEVEL_MULTIPLIER, POLICY_RESIDENTIAL_PROPERTY_TAX,
-        POLICY_UNEMPLOYMENT_BENEFIT, POLICY_UNEMPLOYMENT_MAX_DAYS,
+        POLICY_FOOD_AID_DAYS, POLICY_HOUSEHOLD_VAT, POLICY_INCOME_TAX,
+        POLICY_INDUSTRIAL_PROPERTY_TAX, POLICY_PENSION, POLICY_PROPERTY_TAX_LEVEL_MULTIPLIER,
+        POLICY_RESIDENTIAL_PROPERTY_TAX, POLICY_UNEMPLOYMENT_BENEFIT,
+        POLICY_UNEMPLOYMENT_MAX_DAYS,
     };
 
     match policy_id {
@@ -339,6 +345,7 @@ fn fiscal_policy_control_impact(policy_id: &str) -> (&'static str, &'static str,
         }
         POLICY_PENSION => ("pensions", "Pensions", "expense"),
         POLICY_CHILD_SUPPORT => ("child_support", "Child Support", "expense"),
+        POLICY_FOOD_AID_DAYS => ("food_aid", "Food Aid", "expense"),
         POLICY_INCOME_TAX => ("income_tax", "Income Tax", "revenue"),
         POLICY_HOUSEHOLD_VAT => ("household_vat", "Household VAT", "revenue"),
         POLICY_BUSINESS_PROFIT_TAX => ("business_profit_tax", "Business Profit Tax", "revenue"),

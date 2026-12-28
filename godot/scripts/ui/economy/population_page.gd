@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-## The economy window's Population: the residents by age and yesterday's changes
+## The economy window's Population: the residents by age, the households on food aid and yesterday's changes
 ## (`get_population_overview`).
 extends VBoxContainer
 
@@ -16,6 +16,7 @@ const EVENTS := [["came_of_age", "Came of age"], ["retired", "Retired"], ["burie
 
 var _people: Array[Label]
 var _age: Array[Label]
+var _aid: Array[Label]
 var _bar := Meter.new(20.0)
 var _counts: Array[Label] = []
 var _shares: Array[Label] = []
@@ -31,6 +32,8 @@ func _init() -> void:
 	_people[1].text = "People"
 	_age = Sheet.figure(head, "Stat")
 	_age[1].text = "Mean age"
+	_aid = Sheet.figure(head, "Stat")
+	_aid[1].text = "On food aid"
 	Sheet.band(self, "Plain", _bar)
 	var groups := Sheet.across()
 	for group: Array in GROUPS:
@@ -59,6 +62,10 @@ func fill(population: Dictionary) -> void:
 		all += int(population.get(group[0], 0))
 	_people[0].text = UIStyle.thousands(all)
 	_age[0].text = "%d" % roundi(float(population.get("mean_age", 0.0)))
+	# A tenth of a percent: a well-run city has few of them.
+	var aided := int(population.get("on_food_aid", 0))
+	_aid[0].text = "%s %s (%.1f%%)" % [UIStyle.thousands(aided), "household" if aided == 1 else "households",
+		100.0 * aided / maxi(int(population.get("households", 0)), 1)]
 	var parts: Array[Array] = []
 	for i in GROUPS.size():
 		var count := int(population.get(GROUPS[i][0], 0))

@@ -179,6 +179,8 @@ pub(crate) struct DailyBudgetLedgerEntry {
     pub(crate) pensions: f64,
     /// Child-support expense paid from the treasury.
     pub(crate) child_support: f64,
+    /// Food aid baskets paid from the treasury, VAT included (`ECON-62`).
+    pub(crate) food_aid: f64,
     /// City-owned service payroll expense.
     pub(crate) city_wages: f64,
     /// Treasury-funded service input and fuel purchase expense.
@@ -774,6 +776,7 @@ impl SimCore {
             ("pensions", day.pensions),
             ("unemployment", day.unemployment_benefits),
             ("children", day.child_support),
+            ("food_aid", day.food_aid),
         ]
         .into_iter()
         .reduce(|most, next| if next.1 > most.1 { next } else { most })?;
@@ -795,6 +798,7 @@ impl SimCore {
         let unemployment_benefits = last_day.unemployment_benefits;
         let pensions = last_day.pensions;
         let child_support = last_day.child_support;
+        let food_aid = last_day.food_aid;
         let wages = self.households.last_city_service_wages();
         let city_wages = f64::from(wages.total);
         let power = self.households.last_power_settlement();
@@ -844,6 +848,7 @@ impl SimCore {
             unemployment_benefits,
             pensions,
             child_support,
+            food_aid,
             city_wages,
             fuel_input_purchases,
             imports_owa,

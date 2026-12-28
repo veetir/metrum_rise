@@ -105,6 +105,32 @@ fn catalog_rejects_invalid_units_batches_and_created_mass() {
     );
 }
 
+/// `ECON-62`: the hand-out of food aid keeps the hours its profile states, and one without them,
+/// or that ends before it begins, fails the load.
+#[test]
+fn food_aid_is_handed_out_in_the_hours_its_profile_states() {
+    let shipped = include_str!("../../../../../economy/profiles.toml");
+    let hours = "food_aid_hours = { start_minute = 600, end_minute = 960 }\n";
+    assert_eq!(shipped.matches(hours).count(), 1);
+    let compile = |stated: &str| {
+        let data: super::schema::ProfilesFile =
+            toml::from_str(&shipped.replacen(hours, stated, 1)).unwrap();
+        super::runtime_compile::compile_runtime_catalog(
+            &data.profiles,
+            &data.resources,
+            &data.runtime_tuning,
+        )
+    };
+    let open = |stated: &str| {
+        let aid = compile(stated).unwrap().profile_for_id("churchyard_basic").unwrap().food_aid;
+        aid.map(|aid| (aid.open_minute, aid.close_minute))
+    };
+    assert_eq!(open(hours), Some((600, 960)));
+    assert_eq!(open("food_aid_hours = { start_minute = 660, end_minute = 900 }\n"), Some((660, 900)));
+    assert!(compile("").is_err());
+    assert!(compile("food_aid_hours = { start_minute = 960, end_minute = 600 }\n").is_err());
+}
+
 /// A resource may name the truck and trailer as its carrier (`TRAFFIC-50`), which gives it that
 /// payload, or the same one with bulk bodies (`ECON-51`); any other word fails the load. Of the
 /// shipped resources `logs` names the first and `peat` the second.
@@ -885,6 +911,30 @@ fn the_visits_flag_compiles_onto_the_services_and_the_home_classes_rates() {
         panic!("a visited good must fail the load");
     };
     assert!(error.contains("resource 'household_supplies'.visits requires a service"), "{error}");
+}
+
+#[test]
+fn visits_by_car_requires_visits_and_an_unambiguous_store() {
+    let source = include_str!("../../../../../economy/profiles.toml");
+    let catalog = super::compile_test_catalog(source).unwrap();
+    for service in catalog.visited_services() {
+        let id = catalog.resource_id_for_runtime_id(service.resource).unwrap();
+        assert_eq!(service.by_car, id == "car_services", "{id}");
+    }
+    for id in ["service_station", "car_repair_small", "personal_service_small"] {
+        assert_eq!(catalog.profile_for_id(id).unwrap().visits_by_car, id != "personal_service_small");
+    }
+    let invalid = source.replace("visits = true\nvisits_by_car", "visits_by_car");
+    let error = super::compile_test_catalog(&invalid).unwrap_err();
+    assert!(error.contains("'car_services'.visits_by_car requires visits = true"), "{error}");
+
+    let mixed = source.replacen(
+        "resource = \"car_services\"",
+        "resource = \"dining\"\nunits_per_day = 1.0\n[[profiles.outputs]]\nresource = \"car_services\"",
+        1,
+    );
+    let error = super::compile_test_catalog(&mixed).unwrap_err();
+    assert!(error.contains("'service_station' mixes visited services"), "{error}");
 }
 
 // `ECON-74`: a cemetery hires and uses electricity, no more; one that buys, sells, serves a
