@@ -23,7 +23,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use godot::prelude::{Vector2, Vector2i, Vector3};
 
@@ -76,6 +76,30 @@ impl SurfaceView {
     pub(crate) fn surface_height_at(&self, pos: Vector2) -> f32 {
         self.with_graded_surface(|surface, scratch| {
             surface.surface_height_at(f64::from(pos.x), f64::from(pos.y), scratch) as f32
+        })
+    }
+
+    /// Reuse consecutive bridge reads under the same camera. A weak handle prevents address
+    /// reuse without retaining the old world's data. Every surface edit publishes a new Arc.
+    pub(crate) fn cached_surface_height(self: &Arc<Self>, pos: Vector2) -> f32 {
+        struct LastHeight {
+            view: Weak<SurfaceView>,
+            point: [u32; 2],
+            height: f32,
+        }
+        thread_local! {
+            static LAST: RefCell<Option<LastHeight>> = const { RefCell::new(None) };
+        }
+        let point = [pos.x.to_bits(), pos.y.to_bits()];
+        LAST.with(|slot| {
+            if let Some(last) = slot.borrow().as_ref()
+                && last.point == point && last.view.as_ptr() == Arc::as_ptr(self)
+            {
+                return last.height;
+            }
+            let height = self.surface_height_at(pos);
+            slot.replace(Some(LastHeight { view: Arc::downgrade(self), point, height }));
+            height
         })
     }
 

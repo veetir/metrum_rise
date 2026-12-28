@@ -940,9 +940,8 @@ impl SimulationNode {
     /// surface (`CODE-26`), never the core lock; zero before the first publication.
     #[func]
     pub fn get_world_surface_height(&self, pos: Vector2) -> f32 {
-        self.frame_queries()
-            .surface
-            .map_or(0.0, |surface| surface.surface_height_at(pos))
+        let surface = self.snapshot.read().unwrap().queries.surface.clone();
+        surface.map_or(0.0, |view| view.cached_surface_height(pos))
     }
 
     /// The surface a car at `from_y` stands on at a position: the visible one, or the road or

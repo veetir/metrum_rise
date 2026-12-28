@@ -3664,6 +3664,28 @@ fn a_saved_building_whose_asset_changed_its_lot_is_cleared_by_the_days_cleanup()
     );
 }
 
+#[test]
+fn frame_queries_height_cache_tracks_point_and_publication() {
+    let mut core = test_core();
+    let at = godot::prelude::Vector2::ZERO;
+    core.refresh_frame_queries();
+    let before = core.frame_queries().surface.clone().unwrap();
+    let old = before.cached_surface_height(at);
+    assert_eq!(before.cached_surface_height(at).to_bits(), old.to_bits());
+
+    core.sculpt_terrain_internal(at, 40.0, 5.0);
+    core.refresh_frame_queries();
+    let after = core.frame_queries().surface.as_ref().unwrap();
+    let raised = after.surface_height_at(at);
+    assert_ne!(raised, old);
+    let away = godot::prelude::Vector2::new(80.0, 0.0);
+    assert_ne!(after.surface_height_at(away), raised);
+    for point in [at, at, away, at] {
+        assert_eq!(after.cached_surface_height(point).to_bits(), after.surface_height_at(point).to_bits());
+    }
+    assert_eq!(before.cached_surface_height(at).to_bits(), old.to_bits());
+}
+
 // The forest floor's revision over a square (`VEG-64`) moves when a terrain patch it touches is
 // bumped, as a road, pad or grading edit bumps it, and not for a patch it does not touch.
 #[test]
