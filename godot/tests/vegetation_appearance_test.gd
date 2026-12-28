@@ -89,6 +89,8 @@ func run():
 		await process_frame
 	var nodes := 0
 	var resident := 0
+	var stand_ins := 0
+	var near_canopies := 0
 	var proxies_seen := 0
 	var positions: Array[String] = []
 	var appearance: Array[String] = []
@@ -163,11 +165,17 @@ func run():
 				assert(caster["material"] == 2 + species)
 				assert(caster["visible"])
 				proxies_seen += 1
-			# Rocks and yard plants stand in the open and cast; ground cover does not, and the
-			# branched canopy only while its patch is near the camera.
+			# The branched canopy near the camera casts through a second batch of the same rows on
+			# its middle model, which draws nothing itself (`RENDER-141`).
+			if species < Species.BUSH and lod == 0 and main["shadow"] == RenderingServer.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
+				assert(bool(patch["branched"]) and main["visible"] and int(batch["count"]) == 0)
+				stand_ins += 1
+				continue
+			if species < Species.BUSH and lod == 0 and bool(patch["branched"]):
+				near_canopies += 1
+			# Rocks and yard plants stand in the open and cast; ground cover does not.
 			var casts: bool = species == Species.ROCK or (species == Species.BUSH
-				and int(batch["variant"]) >= Species.LANDSCAPE_FIRST_VARIANT) or (
-				species < Species.BUSH and lod == 0 and bool(patch["branched"]))
+				and int(batch["variant"]) >= Species.LANDSCAPE_FIRST_VARIANT)
 			assert(main["shadow"] == (RenderingServer.SHADOW_CASTING_SETTING_ON
 				if casts else RenderingServer.SHADOW_CASTING_SETTING_OFF))
 			assert(main["visible"])
@@ -227,7 +235,8 @@ func run():
 	var digest := "\n".join(positions).sha256_text()
 	# One proxy per canopy species in each of the four patches.
 	assert(proxies_seen == 8)
-	assert(nodes == 160 and resident == 20480)
+	assert(near_canopies > 0 and stand_ins == near_canopies)
+	assert(nodes == 160 + stand_ins and resident == 20480)
 	var planted := 0
 	for key in _records:
 		planted += int(_records[key]["tree_count"])
@@ -249,16 +258,19 @@ func run():
 		for batch: Dictionary in detail_patch["batches"]:
 			if int(batch["species"]) >= Species.BUSH or int(batch["lod"]) != 0:
 				continue
-			assert(batch["mesh"] == _near_mesh_index(batch["species"], batch["variant"], wanted))
+			# The batch that only casts keeps the middle model whatever is drawn.
+			var level: int = wanted if int(batch["count"]) > 0 else Vegetation.DETAIL_REDUCED
+			assert(batch["mesh"] == _near_mesh_index(batch["species"], batch["variant"], level))
 	camera.global_position = Vector3.ZERO
 	stream.flush_vegetation()
 	print("FIXTURE ", JSON.stringify({"catalogue_ms":catalogue_ms, "geometry":geometry, "metrics":vegetation.metrics(), "nodes_per_patch":nodes / 4, "total_nodes":nodes, "resident_instances":resident, "position_sha256":digest, "appearance_sha256":appearance_digest}))
 	# The toggle has to reach the caster, and a silent caster has to be hidden as well as
-	# silenced, or an OFF caster would draw its unshaded quads.
+	# silenced, or an OFF caster would draw its unshaded quads, and a near canopy's shadow batch
+	# (no count of its own) a second crown.
 	vegetation.set_cast_shadows(false)
 	for batch: Dictionary in stream.get_vegetation_patch(Vector3i(0, 0, 1))["batches"]:
 		assert(batch["main"]["shadow"] == RenderingServer.SHADOW_CASTING_SETTING_OFF)
-		assert(batch["main"]["visible"])
+		assert(batch["main"]["visible"] == (int(batch["count"]) > 0))
 		if batch.has("caster"):
 			assert(batch["caster"]["shadow"] == RenderingServer.SHADOW_CASTING_SETTING_OFF)
 			assert(not batch["caster"]["visible"])
