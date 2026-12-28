@@ -171,12 +171,13 @@ outside `ambience.*` lets the rain mixer alone start and stop them.
 
 Levels travel 95% of the way in half a second. At zero rain the loops stop within about
 three seconds, then dry calls return immediately. Work is constant per frame, with four
-loop players and at most one new close drop per call. Close impacts use twelve variants per
+loop players and at most one new close drop per call. Close impacts use eight variants per
 surface with independent timing, level and pitch. The beds fall away faster in light rain.
 
-Run `python3 tools/sounds/rain_sounds.py godot/assets/sounds/weather/rain` to regenerate
-the bank. Impacts wrap across each stereo loop boundary before filtering. The four loops
-last 37, 41, 43 and 47 seconds and start at independent offsets. Set `RAIN_LISTEN` to an
+The rain is AI-generated from written descriptions, then rounded off above 1.5 kHz, with the hits that stand out
+of the wash held back: a computed bank before it was loud, hard and hollow. The beds sit 4 dB lower than that
+bank and the drops 8 dB, at under half as many a second. The four loops last 33 to 35.5 seconds and start at
+independent offsets. Set `RAIN_LISTEN` to an
 absolute directory when running `rain_sound_test` to record twelve seconds each of walking,
 car, forest and downpour from Ambience.
 

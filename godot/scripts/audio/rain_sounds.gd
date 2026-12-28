@@ -6,6 +6,10 @@ extends Node
 const PREFIX := "weather.rain."
 const LAYERS := ["far", "ground", "leaves", "roof"]
 const SILENT := 0.002
+# Close drops a second at a full level: few enough that the bed carries the rain.
+const GROUND_DROPS := 4.5
+const LEAF_DROPS := 2.25
+const ROOF_DROPS := 5.0
 
 var _sound: Node
 var _rng := RandomNumberGenerator.new()
@@ -106,9 +110,9 @@ func _drops(delta: float) -> void:
 		_until_drop = 0.0
 		return
 	# Count expected arrivals, so the spacing follows changes in intensity.
-	var roof := 11.0 * _levels.w
-	var leaves := 5.0 * _levels.z
-	var total := 10.0 * _levels.y + leaves + roof
+	var roof := ROOF_DROPS * _levels.w
+	var leaves := LEAF_DROPS * _levels.z
+	var total := GROUND_DROPS * _levels.y + leaves + roof
 	_until_drop -= delta * total
 	if _until_drop > 0.0:
 		return

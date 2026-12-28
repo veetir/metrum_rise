@@ -19,13 +19,6 @@ ui.speed_down
 ui.speed_up
 ui.tool_select
 ui.undo
-weather.rain.far
-weather.rain.ground
-weather.rain.ground_drop
-weather.rain.leaves
-weather.rain.leaves_drop
-weather.rain.roof
-weather.rain.roof_drop
 weather.rain.storm_drain
 world.building_complete
 world.building_place
@@ -103,6 +96,13 @@ ambience.trees.near
 ui.hover_rock
 ui.hover_shrub
 ui.hover_tree
+weather.rain.far
+weather.rain.ground
+weather.rain.ground_drop
+weather.rain.leaves
+weather.rain.leaves_drop
+weather.rain.roof
+weather.rain.roof_drop
 world.car
 world.drive.bump
 world.drive.crash
