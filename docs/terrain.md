@@ -3032,6 +3032,15 @@ average, as two runs of one build do. Over a 20 s change of weather no frame nea
 The tree shaders also decide first whether a tree is drawn at its level, before the wind and the clouds: 0.3 ms.
 The same step in the impostors' shaders gained nothing, nor did a frame without the depth pre-pass (3 ms slower).
 
+### A texture global set every frame (2026-12-28, `RENDER-141`)
+
+`water_wake.gd` set `water_wake_map` every frame, always to the same texture. Setting a texture global rebuilds
+the uniform sets of every material that reads it, here all plants and buildings, and the frame then drew all of
+them a second time for the upscaler's motion vectors: 1,714 draws instead of 1,128, with the same triangles in
+the engine's count. It is set once now. On the water scooter by the ridge map's wooded shore, clear weather:
+38.7 to 34.1 ms standing, 33.0 to 31.6 ms riding; in a storm 35.2 to 30.5 and 30.0 to 28.7 ms. A texture global
+is set when it is made or resized, never in a frame's work; its contents may change every frame.
+
 ### A moving frame's waste (2026-12-27, `RENDER-135`)
 
 After the vegetation, water and weather merge a frame of the stream benchmark's 1 s turn (half a circle of
