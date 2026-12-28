@@ -130,6 +130,8 @@ const HAZE_SUN := 3.0
 # variable penumbra. In a road cut under the midsummer night's moon (energy 0.027 of a full 0.26)
 # the shadows cost 10.3 ms of a 34.6 ms frame and dropping them moved 0.13 % of the pixels by more
 # than 8/255; the low moon shades nearly every pixel, so the penumbra filter alone was 6.7 ms.
+# The sun counts as the closed cloud deck dims it (_brightest_sun_through): under an overcast sky
+# the shadow maps cost 6 ms among trees and drew nothing.
 const SHADOW_MIN_ENERGY := 0.05
 const GROUND_SHADOW_AMBIENT := 0.50
 const GROUND_SHADOW_SUN_STRENGTH := 0.50
@@ -411,7 +413,7 @@ func _apply_day_cycle() -> void:
 	var deck := smoothstep(0.8, 1.0, clouds.z)
 	if deck > 0.0:
 		_apply_deck_light(_day_sample, deck, air.x)
-	_apply_key_light(_day_sample)
+	_apply_key_light(_day_sample, clouds)
 	_apply_environment_palette(_day_sample)
 	_apply_shader_globals(_day_sample)
 	_apply_weather_globals(_day_sample, air, clouds, deck, wind)
@@ -468,7 +470,7 @@ func _current_day() -> int:
 		return int(_simulation.get_current_day())
 	return 0
 
-func _apply_key_light(sample: DayCycleConfig.Sample) -> void:
+func _apply_key_light(sample: DayCycleConfig.Sample, clouds: Vector4) -> void:
 	if _sun == null:
 		return
 	# Hidden through the dead band between sunset and moonrise. The energy is already zero
@@ -480,9 +482,22 @@ func _apply_key_light(sample: DayCycleConfig.Sample) -> void:
 	_sun.light_color = sample.key_color
 	_sun.light_energy = sample.key_energy
 	_sun.light_indirect_energy = sample.key_indirect_energy
-	_sun.shadow_enabled = sample.key_energy >= SHADOW_MIN_ENERGY
+	var through := 1.0
+	if (not sample.is_moonlit and cloud_shadows_allowed and _simulation != null
+			and _simulation.has_method("get_weather_clouds")):
+		through = _brightest_sun_through(clouds, sample.sun_direction.normalized().y)
+	_sun.shadow_enabled = sample.key_energy * through >= SHADOW_MIN_ENERGY
 	_apply_shadow_edges(sample)
 	_sun.global_transform = Transform3D(_key_light_basis(sample.key_direction), _sun.global_position)
+
+# The most direct sun any place under the deck can get: weather_cloud_shadow() at the least density
+# weather_clouds.gdshaderinc allows for this coverage, whatever the shape map holds there. One where
+# the deck has gaps. Its constants must match.
+static func _brightest_sun_through(clouds: Vector4, sun_y: float) -> float:
+	var closed := smoothstep(0.8, 1.0, clouds.z)
+	var density := lerpf(0.46 * closed, 0.73, closed * 0.65)
+	return lerpf(1.0, exp(-3.0 * clouds.w * density / maxf(sun_y, 0.08)),
+		smoothstep(CLOUD_SHADOW_MIN_SUN_Y, 0.02, sun_y) if clouds.z > 0.0 else 0.0)
 
 # Only on a change, so that a benchmark may set its own.
 func _apply_shadow_edges(sample: DayCycleConfig.Sample) -> void:

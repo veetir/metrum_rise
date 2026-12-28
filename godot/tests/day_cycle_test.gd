@@ -322,15 +322,20 @@ func _test_moon_shadow() -> void:
 		sample.is_moonlit = step[0]
 		sample.key_energy = step[1]
 		sample.sun_elevation_deg = step[5]
-		lighting._apply_key_light(sample)
+		lighting._apply_key_light(sample, Vector4.ZERO)
 		_expect(light.shadow_enabled == step[2] and is_equal_approx(light.light_angular_distance, step[3]),
 			"key light at energy %.3f has the wrong shadow" % step[1])
 		_expect(is_equal_approx(light.shadow_blur, step[4]), "sun at %.0f degrees has the wrong blur" % step[5])
 	lighting._sun_penumbra_deg = 0.0
 	lighting._sun_blur = 0.0
 	lighting._edges = lighting.Edges.SUN
-	lighting._apply_key_light(sample)
+	lighting._apply_key_light(sample, Vector4.ZERO)
 	_expect(light.shadow_blur == 0.0, "low shadow quality must keep its hard edges under a low sun")
+	# Overcast, rain and storm hold back every sun; a deck with gaps, a thin one or none does not.
+	for case: Array in [[1.0, 2.5, true], [1.0, 3.4, true], [1.0, 4.0, true], [0.53, 1.35, false], [1.0, 0.3, false], [0.0, 4.0, false]]:
+		var through: float = lighting._brightest_sun_through(Vector4(0.0, 0.0, case[0], case[1]), 0.86)
+		_expect((1.3 * through < lighting.SHADOW_MIN_ENERGY) == case[2],
+			"cover %.2f of depth %.2f lets %.3f of the sun through" % [case[0], case[1], through])
 	lighting.free()
 	light.free()
 

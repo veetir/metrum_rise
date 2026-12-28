@@ -486,9 +486,9 @@ float vegetation_canopy_base(float height_m, float base_ramp) {
 // base term, and how far that distance has taken the term in. The impostor needs them apart,
 // because its base term varies across one card and must be evaluated per fragment.
 vec2 vegetation_canopy_shade_parts(vec2 instance_xz, float distance_m) {
-	float shade = mix(CANOPY_SHADE_FLOOR, 1.0, canopy_shade_noise(instance_xz));
 	float ramp = smoothstep(tree_receive_begin_m, tree_receive_end_m, distance_m) * canopy_shade;
-	return vec2(shade, ramp);
+	// Nothing reads the shade before the ramp starts, which is every branched tree.
+	return vec2(ramp > 0.0 ? mix(CANOPY_SHADE_FLOOR, 1.0, canopy_shade_noise(instance_xz)) : 1.0, ramp);
 }
 
 // The clamp is what lets `canopy_shade` run past one. A strength above one extrapolates past the

@@ -41,25 +41,6 @@ instance uniform float hands_over = 0.0;
 varying flat float cloud_sun;
 
 void vertex() {
-	cloud_sun = vegetation_cloud_sun(MODEL_MATRIX[3].xyz);
-	// Measured before the displacement, which is bounded by about two and a half metres and cannot change
-	// which side of the gate a tree falls on. One distance now serves both terms. Measured to the
-	// main camera, so a tree that casts from its branches sways its shadow with it; the shadow
-	// pass's larger VIEWPORT_SIZE only keeps a few pixels more of the sway's fade-out.
-	float view_distance_m = distance(VERTEX, MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
-	float gust;
-	VERTEX += vegetation_wind_offset(MODEL_MATRIX[3].xz, COLOR.a, weather_wind.x, view_distance_m,
-		VIEWPORT_SIZE, gust);
-	if (rotor_wind.w > 0.0) {
-		VERTEX += rotor_wind_push(VERTEX, hands_over > 0.5 ? COLOR.a - 0.16 : COLOR.a);
-	}
-	// Understory is ground cover rather than a trunk under a crown, so it takes no base shade.
-	crown_height = (VERTEX.y - MODEL_MATRIX[3].y) / length(MODEL_MATRIX[1].xyz);
-	stand_closure = hands_over > 0.5 ? INSTANCE_CUSTOM.x : 0.0;
-	canopy_light = vegetation_canopy_shade(MODEL_MATRIX[3].xz, view_distance_m, hands_over > 0.5
-		? (VERTEX.y - MODEL_MATRIX[3].y) / length(MODEL_MATRIX[1].xyz) : CANOPY_BASE_TOP_M)
-		* vegetation_gust_sheen(gust);
-	shadow_keep = vegetation_shadow_keep(view_distance_m);
 	crossfade = hands_over > 0.5
 		? vegetation_crossfade(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz,
 			vegetation_small_tree_reach(length(MODEL_MATRIX[1].xyz))) : 0.0;
@@ -79,18 +60,40 @@ void vertex() {
 		dither.x = max(dither.x, 1.0 - terrain_brush_tree_keep(MODEL_MATRIX[3].xz));
 	}
 	// A tree this level keeps no pixel of collapses to a point and is never rasterised, and so
-	// does a floor plant past the floor's ring.
+	// does a floor plant past the floor's ring. Decided first, from the tree's origin alone: a patch
+	// submits every level of all its trees, and the opaque pass runs this twice for motion.
 	if (dither.x >= min(dither.y, 1.0) || !floor_fade_keeps(MODEL_MATRIX[3].xyz, MAIN_CAM_INV_VIEW_MATRIX[3].xyz)) {
 		VERTEX = MODEL_MATRIX[3].xyz;
-	} else if (shadow_pass && hands_over > 0.5) {
-		VERTEX = vegetation_caster_setback(VERTEX, MODEL_MATRIX[3].xyz, length(MODEL_MATRIX[1].xyz),
-			INV_VIEW_MATRIX[2].xyz);
+	} else {
+		cloud_sun = vegetation_cloud_sun(MODEL_MATRIX[3].xyz);
+		// Measured before the displacement, which is bounded by about two and a half metres and cannot change
+		// which side of the gate a tree falls on. One distance now serves both terms. Measured to the
+		// main camera, so a tree that casts from its branches sways its shadow with it; the shadow
+		// pass's larger VIEWPORT_SIZE only keeps a few pixels more of the sway's fade-out.
+		float view_distance_m = distance(VERTEX, MAIN_CAM_INV_VIEW_MATRIX[3].xyz);
+		float gust;
+		VERTEX += vegetation_wind_offset(MODEL_MATRIX[3].xz, COLOR.a, weather_wind.x, view_distance_m,
+			VIEWPORT_SIZE, gust);
+		if (rotor_wind.w > 0.0) {
+			VERTEX += rotor_wind_push(VERTEX, hands_over > 0.5 ? COLOR.a - 0.16 : COLOR.a);
+		}
+		// Understory is ground cover rather than a trunk under a crown, so it takes no base shade.
+		crown_height = (VERTEX.y - MODEL_MATRIX[3].y) / length(MODEL_MATRIX[1].xyz);
+		stand_closure = hands_over > 0.5 ? INSTANCE_CUSTOM.x : 0.0;
+		canopy_light = vegetation_canopy_shade(MODEL_MATRIX[3].xz, view_distance_m, hands_over > 0.5
+			? (VERTEX.y - MODEL_MATRIX[3].y) / length(MODEL_MATRIX[1].xyz) : CANOPY_BASE_TOP_M)
+			* vegetation_gust_sheen(gust);
+		shadow_keep = vegetation_shadow_keep(view_distance_m);
+		if (shadow_pass && hands_over > 0.5) {
+			VERTEX = vegetation_caster_setback(VERTEX, MODEL_MATRIX[3].xyz, length(MODEL_MATRIX[1].xyz),
+				INV_VIEW_MATRIX[2].xyz);
+		}
+		if (hands_over < 0.5) {
+			VERTEX = driven_pressed(VERTEX, MODEL_MATRIX[3].y);
+		}
+		// A held terrain stroke's live change at the plant's foot: it stands on the live ground.
+		VERTEX.y += terrain_stroke_change_since(MODEL_MATRIX[3].xz, floor_strokes);
 	}
-	if (hands_over < 0.5) {
-		VERTEX = driven_pressed(VERTEX, MODEL_MATRIX[3].y);
-	}
-	// A held terrain stroke's live change at the plant's foot: it stands on the live ground.
-	VERTEX.y += terrain_stroke_change_since(MODEL_MATRIX[3].xz, floor_strokes);
 }
 
 void fragment() {

@@ -3005,6 +3005,21 @@ At one spot of the ridge road with forest on both sides (M2 Pro, 3456x2168 at re
 fell from 5.25 to 1.60 million, and the frame from 34.6 to 33.2 ms in clear weather and 35.7 to 34.4 ms in a
 storm. Tree shadows still take 4.0 ms there, so most of their cost is not the triangles. The pictures look alike.
 
+### No sun shadows under a closed sky (2026-12-28, `RENDER-141`)
+
+Under an overcast, rainy or stormy sky the sun's shadow maps were still drawn and showed nothing.
+`scene_lighting.gd` now takes the most sun that any place under the deck can get: the cloud shadow formula at the
+least density it allows for that cover (`_brightest_sun_through`). The sun casts no shadow while that is under
+`SHADOW_MIN_ENERGY`, the limit a faint moon has. A deck with gaps lets the whole sun through somewhere, so it
+keeps the shadows. `O(1)` a frame.
+
+At the same spot of the ridge road, clock stopped: storm, rain and overcast 33.7 to 26.8 ms, clear weather
+unchanged at 32.9 ms. With and without the maps the pictures of the three closed skies differ by 0.9 of 255 on
+average, as two runs of one build do. Over a 20 s change of weather no frame near the switch passed 35 ms.
+
+The tree shaders also decide first whether a tree is drawn at its level, before the wind and the clouds: 0.3 ms.
+The same step in the impostors' shaders gained nothing, nor did a frame without the depth pre-pass (3 ms slower).
+
 ### A moving frame's waste (2026-12-27, `RENDER-135`)
 
 After the vegetation, water and weather merge a frame of the stream benchmark's 1 s turn (half a circle of
