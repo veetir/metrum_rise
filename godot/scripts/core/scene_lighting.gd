@@ -1036,9 +1036,7 @@ static func apply_shadow_quality(sun: DirectionalLight3D, quality: int) -> void:
 	sun.set("directional_shadow_mode",
 		DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS if splits == 4 else DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS)
 	sun.set("directional_shadow_blend_splits", splits == 4)
-	# Near the car a texel of the usual map is wider than the penumbra, and its edge shows steps.
-	# Twice the texels cost 1.0 ms a frame in a street of houses and 0.8 ms from above (RENDER-115).
-	var atlas := SunShadowGrid.atlas_size(splits)
+	var atlas := SunShadowGrid.atlas_size()
 	RenderingServer.directional_shadow_atlas_set_size(atlas,
 		ProjectSettings.get_setting_with_override("rendering/lights_and_shadows/directional_shadow/16_bits"))
 	var filter := RenderingServer.SHADOW_QUALITY_HARD if low \

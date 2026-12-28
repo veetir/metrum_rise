@@ -2853,8 +2853,10 @@ steps that move the grid by whole texels where the camera looks. The cascades' t
 multiples of each other (1, 3, 9 and 27 near the ground; 1, 2, 4 and 8 from above 30-40 m), so one
 step suits all four. The light lags the sun by less than 0.1 degrees.
 
-The same layout puts the first cascade's end at 15 m instead of 42 m near the ground, and High
-shadows use an 8192 map: a texel by the car is 0.9 cm instead of about 6 cm.
+The same layout puts the first cascade's end at 15 m instead of 42 m near the ground: a texel by the
+car is 1.8 cm instead of about 6 cm. High shadows used an 8192 map (0.9 cm) until 2026-12-28. In the forest
+it cost 2.3 ms a frame (`RENDER-141`), so High takes the project's 4096 map as Medium does. The car's shadow edge is
+slightly softer; with the clock running 0.22 % of the pixels by the car change from frame to frame, 0.12 % before.
 
 Street of houses, 12 frames with the clock running, share of pixels that change by more than 3/255
 from frame to frame: 1.16 % before, 0.29 % after, and 0.29 % with the clock stopped (trees and
@@ -3040,6 +3042,13 @@ them a second time for the upscaler's motion vectors: 1,714 draws instead of 1,1
 the engine's count. It is set once now. On the water scooter by the ridge map's wooded shore, clear weather:
 38.7 to 34.1 ms standing, 33.0 to 31.6 ms riding; in a storm 35.2 to 30.5 and 30.0 to 28.7 ms. A texture global
 is set when it is made or resized, never in a frame's work; its contents may change every frame.
+
+### The forest road in clear weather (2026-12-28, `RENDER-141`)
+
+Ridge road, clear, player settings, uncapped, with the 8192 and the 4096 shadow map: 32.3 to 29.9 ms standing
+at the densest spot, 33.0 to 30.8 ms at 90 km/h. Tried and left out: dropping the ground's tiles outside the view in
+the vertex shader (0.1 to 0.2 ms), and cascades without blending (1.0 ms, but low sun then casts shadows the
+blended ones lose).
 
 ### A moving frame's waste (2026-12-27, `RENDER-135`)
 

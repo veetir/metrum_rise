@@ -54,7 +54,7 @@ func fit(sun: DirectionalLight3D, camera: Camera3D, height: float) -> void:
 	var ratios: Array[float] = NEAR_RATIOS if _near_ground else HIGH_RATIOS
 	if not four:
 		ratios = [ratios[1]]
-	var atlas := float(atlas_size(4 if four else 2))
+	var atlas := float(atlas_size())
 	var texture := atlas * 0.5 if four else atlas
 	var texels := layout(far, camera.near, _spread(_angle, size), ratios, sun, texture)
 	var ends := ends_for(texels, far, camera.near, spread, sun, texture)
@@ -63,10 +63,9 @@ func fit(sun: DirectionalLight3D, camera: Camera3D, height: float) -> void:
 	_texels = texels
 
 
-## Texels along a side of the map that holds every cascade: twice the project's for four of them.
-static func atlas_size(splits: int) -> int:
-	var size: int = ProjectSettings.get_setting_with_override("rendering/lights_and_shadows/directional_shadow/size")
-	return size * 2 if splits == 4 else size
+## Texels along a side of the map that holds every cascade.
+static func atlas_size() -> int:
+	return ProjectSettings.get_setting_with_override("rendering/lights_and_shadows/directional_shadow/size")
 
 
 ## The direction-to-light `target` as the light should take it: the last basis, turned by whole
