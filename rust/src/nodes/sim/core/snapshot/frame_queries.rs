@@ -414,6 +414,14 @@ impl SimCore {
         }
     }
 
+    // A worker combining a local window with published water needs one publication.
+    pub(crate) fn matches_floor_publication(&self, frame: &FrameQueries) -> bool {
+        frame.sequence == self.frame_queries().sequence
+            && frame.world_epoch == self.world_epoch
+            && !self.road_terrain_inputs.has_changes()
+            && self.frame_queries.key == Some(self.frame_queries_key())
+    }
+
     /// The latest publication of the per-frame values.
     pub(crate) fn frame_queries(&self) -> &FrameQueries {
         &self.frame_queries.published

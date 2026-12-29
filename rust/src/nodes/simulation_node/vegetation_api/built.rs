@@ -64,19 +64,11 @@ pub(super) fn ramp(outside: f32) -> u8 {
 
 // Gather once per lattice. Site cells index the support, which may be
 // inset from the occupied rectangle by up to a site diameter.
-pub(super) fn apply_lots(
-    world: &SimCore,
-    origin: Vector2,
-    n: usize,
-    step: f32,
-    open: &mut [u8],
-    margin: &mut [u8],
-) {
+pub(super) fn floor_lots(world: &SimCore, origin: Vector2, span: f32) -> Vec<Lot> {
     let a = &world.allocator;
     if a.building_sites.is_empty() {
-        return;
+        return Vec::new();
     }
-    let span = (n - 1) as f32 * step;
     let reach = EDGE_M + 2.0 * a.max_site_radius_m;
     let low = origin - Vector2::splat(reach);
     let high = origin + Vector2::splat(span + reach);
@@ -84,10 +76,22 @@ pub(super) fn apply_lots(
     a.site_cells.visit([low.x, low.y, high.x, high.y], |i| {
         lots.push(a.building_sites[i].lot_footprint_world);
     });
+    lots
+}
+
+pub(super) fn apply_lots(
+    lots: &[Lot],
+    origin: Vector2,
+    n: usize,
+    step: f32,
+    open: &mut [u8],
+    margin: &mut [u8],
+) {
+    let span = (n - 1) as f32 * step;
     if lots.is_empty() {
         return;
     }
-    let mask = Lots::new(origin, span, &lots, EDGE_M);
+    let mask = Lots::new(origin, span, lots, EDGE_M);
     for (i, value) in margin.iter_mut().enumerate() {
         let p = origin + Vector2::new((i % n) as f32, (i / n) as f32) * step;
         let share = mask.share(p);

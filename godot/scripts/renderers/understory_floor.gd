@@ -4,9 +4,9 @@
 ## (tools/understory_tiles.py, one file per floor set in the vegetation pack's understory/tiles)
 ## stamped over CHUNK_M chunks wherever the biome map has forest floor and trees stand.
 ##
-## Each chunk reads its ground once (get_floor_ground: heights and where wild cover may grow, off
+## Each chunk reads its ground once (prepare_floor_ground: heights and where wild cover may grow, off
 ## roads, paving, pads, fields and water), the biome grid (get_floor_blend, native samples) and the
-## forest floor field (get_vegetation_floor_field: the stand's crowns and the open-canopy share,
+## forest floor field (prepare_floor_ground: the stand's crowns and the open-canopy share,
 ## the terrain's own). A plant stands where its own set is the biome's
 ## (sampled with a jitter of a few metres, so set borders interleave instead of following the
 ## texels), the ground is open and the stand is closed enough (a ramp, so the floor frays into
@@ -103,7 +103,7 @@ const BED_SEDGE := 0.42
 # How far a water edit moves the field (plants.rs FETCH_REACH_M): a chunk with water keys its
 # revision over this much around it.
 const FIELD_REACH_M := 512.0
-# A floating form's height over the water the game draws: get_floor_ground's water_level is the
+# A floating form's height over the water the game draws: prepare_floor_ground's water_level is the
 # surface's level, and water.gdshader draws it WATER_SURFACE_LIFT_M above that (its constant of
 # the name). A pad has no thickness, so at the level itself it lay under the drawn surface and the
 # water drew over it near the camera. It floats FLOAT_M over the drawn surface, at every level
@@ -235,7 +235,7 @@ const WANDER := 0.018
 # UNDERSTORY_ROCK_WANDER).
 const ROCK_WANDER := 0.16
 const MASK_32 := 0xffffffff
-# Bytes a texel of the floor field (get_vegetation_floor_field): R crowns, G stand, B open, A the
+# Bytes a texel of the floor field (prepare_floor_ground): R crowns, G stand, B open, A the
 # exposed bedrock.
 const FIELD_CHANNELS := 4
 const BORDER_JITTER_M := 3.5
@@ -402,7 +402,6 @@ var _jobs: Array[Job] = []
 var _bounds := {}
 var _sim: Node
 var _terrain: Node
-var _materials := {}
 ## Impostor array layer per floor model; empty when the pack has no floor bake.
 var _impostor_layers := {}
 var _impostor_material: ShaderMaterial
@@ -737,12 +736,15 @@ func _stream() -> void:
 	_frame_budget_us = maxi(_budget_us, CATCH_UP_BUDGET_US) \
 		if (near_edit or far_edit) and not _strokes_pending else _budget_us
 	# Publish what is laid out, in the order it began: the far chunk under a near one lands first.
-	while not _jobs.is_empty() and WorkerThreadPool.is_task_completed(_jobs[0].task) \
+	var remaining := 2
+	while remaining > 0 and not _jobs.is_empty() and WorkerThreadPool.is_task_completed(_jobs[0].task) \
 			and Time.get_ticks_usec() - started < _frame_budget_us:
 		var job: Job = _jobs.pop_front()
 		WorkerThreadPool.wait_for_task_completion(job.task)
-		if job.stale:
+		if job.stale or job.ground_revision != _ground_revision(job.origin,
+				FAR_CHUNK_M if job.far else CHUNK_M, job.wet):
 			continue
+		remaining -= 1
 		var publishing := Time.get_ticks_usec()
 		if job.far:
 			job.build["revision"] = job.revision
@@ -769,9 +771,10 @@ func _stream() -> void:
 		var reading := Time.get_ticks_usec()
 		if (near_edit and not far_edit) or (near_edit == far_edit and near_d <= far_d \
 				and not (painted and near_d >= PATCH_SWITCH_M)):
-			_start(_begin(next, wanted[next]), false)
-		else:
-			_start(_begin_far(far_next), true)
+			if not _start(_begin(next, wanted[next]), false):
+				break
+		elif not _start(_begin_far(far_next), true):
+			break
 		read_us += Time.get_ticks_usec() - reading
 	if _near_shown and _range_eye != camera.global_position:
 		_range_eye = camera.global_position
@@ -784,7 +787,10 @@ func _stream() -> void:
 	_update_mask(eye)
 
 # Hands a chunk's readings to a worker. O(1).
-func _start(build: Dictionary, far: bool) -> void:
+func _start(build: Dictionary, far: bool) -> bool:
+	# A busy or unpublished core retries next frame, without spinning through the budget.
+	if build.is_empty():
+		return false
 	var job := Job.new()
 	job.build = build
 	job.far = far
@@ -795,9 +801,25 @@ func _start(build: Dictionary, far: bool) -> void:
 	job.ground_revision = build["ground_revision"]
 	job.biome_generation = build["biome_generation"]
 	job.revision = build.get("revision", 0)
-	job.task = WorkerThreadPool.add_task((_lay_far if far else _lay).bind(build), false,
+	job.task = WorkerThreadPool.add_task(_prepare_chunk.bind(build, far), false,
 		"Forest floor chunk")
 	_jobs.append(job)
+	return true
+
+# Only the captured Rust window and the main thread's drawn patch descriptors cross over.
+func _prepare_chunk(build: Dictionary, far: bool) -> void:
+	var read: Callable = build["read"]
+	build.erase("read")
+	var ground: Dictionary = read.call()
+	build["field"] = ground["field"]
+	ground.erase("field")
+	ground.merge(build["ground"])
+	build["ground"] = ground
+	build["n"] = ground["n"]
+	if far:
+		_lay_far(build)
+	else:
+		_lay(build)
 
 # Throws away every build under way. The tasks run out; _process collects them.
 func _drop_jobs() -> void:
@@ -1187,20 +1209,22 @@ func _drop(key: Vector2i) -> void:
 # Reads the chunk's ground, biome and stand from the simulation and the terrain; _lay does the rest.
 func _begin(key: Vector2i, level: int) -> Dictionary:
 	var origin := Vector2(key) * CHUNK_M
-	var ground: Dictionary = _sim.get_floor_ground(origin, CHUNK_M, GROUND_STEP_M)
-	_read_drawn(ground, origin)
 	var pad := BORDER_JITTER_M + 8.0
 	var biome: Dictionary = _sim.get_floor_blend(Rect2(origin - Vector2.ONE * pad,
 		Vector2.ONE * (CHUNK_M + 2.0 * pad)))
-	var field: Dictionary = _sim.get_vegetation_floor_field(origin, CHUNK_M)
-	var n := int(ground.get("n", 0))
 	var wet: bool = biome.get("wet", false)
-	var build := {"key": key, "level": level, "origin": origin, "ground": ground, "biome": biome,
-		"field": field, "n": n, "transforms": {}, IMPOSTOR_KEY: [], WATER_IMPOSTOR_KEY: [],
-		"stones": [], "packed": {}, "wet": wet, "ground_revision": _ground_revision(origin, CHUNK_M, wet),
+	var revision := _ground_revision(origin, CHUNK_M, wet)
+	var read: Callable = _sim.prepare_floor_ground(origin, CHUNK_M, GROUND_STEP_M)
+	if not read.is_valid():
+		return {}
+	var ground := {"n": roundi(CHUNK_M / GROUND_STEP_M) + 1}
+	_read_drawn(ground, origin)
+	var build := {"read": read, "key": key, "level": level, "origin": origin, "ground": ground, "biome": biome,
+		"transforms": {}, IMPOSTOR_KEY: [], WATER_IMPOSTOR_KEY: [],
+		"stones": [], "packed": {}, "wet": wet, "ground_revision": revision,
 		"biome_generation": _biome_generation(origin, CHUNK_M),
 		"strokes": _terrain.released_strokes() if _terrain != null else 0}
-	if wet and n > 0 and not biome.is_empty():
+	if wet and not biome.is_empty():
 		build["plants"] = _plant_grid(origin, CHUNK_M)
 	return build
 
@@ -1307,7 +1331,7 @@ static func _grass_mask(build: Dictionary) -> PackedByteArray:
 # How the terrain draws each patch the chunk meets, read for _drape: "draws" by patch key.
 # O(patches the chunk meets).
 func _read_drawn(ground: Dictionary, origin: Vector2, step_m := GROUND_STEP_M) -> void:
-	if not ground.has("base") or _terrain == null or not _terrain.has_method("drawn_ground"):
+	if _terrain == null or not _terrain.has_method("drawn_ground"):
 		return
 	var draws := {}
 	var first: Vector2i = _terrain.patch_key_at(origin)
@@ -1949,9 +1973,11 @@ func _duff(xz: Vector2, colours: Array) -> Color:
 # colour (carried in UV and UV2.x) times the floor's baked ground of the set (layer in UV2.y,
 # understory_ground.gdshaderinc), the same ground the terrain draws past the rings, so the
 # slivers between patches show the floor's structure, not a flat colour.
-func _duff_material() -> Material:
-	if _materials.has("duff"):
-		return _materials["duff"]
+static var _duff_paint: ShaderMaterial
+
+static func _duff_material() -> Material:
+	if _duff_paint != null:
+		return _duff_paint
 	var material := StandardMaterial3D.new()
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	material.vertex_color_use_as_albedo = true
@@ -1977,7 +2003,7 @@ func _duff_material() -> Material:
 	lit.shader = shader
 	lit.set_shader_parameter("far_band", FAR_BAND_M)
 	lit.set_shader_parameter("floor_fade", FLOOR_FADE_M)
-	_materials["duff"] = lit
+	_duff_paint = lit
 	return lit
 
 # Same sample centres and warp as floor_weights. Choose the set independently
@@ -2100,7 +2126,7 @@ static func _water_kind(model_name: String) -> int:
 		return 0
 	return 2 if SURFACE_FORMS.has(form) else 1
 
-# The height a water form stands at, at xz on the floor ground's lattice (get_floor_ground, `n`
+# The height a water form stands at, at xz on the floor ground's lattice (prepare_floor_ground, `n`
 # points of `step` from `origin`): FLOAT_M over the drawn water surface for a floating form (or
 # SUNK_M under it for SUNK_SHARE of them, by a hash of xz), the bed for a rooted one, or
 # WATER_ROOT_M under the surface where the bed lies deeper, read at the nearest lattice point.
@@ -2307,16 +2333,19 @@ func _next_far(wanted: Dictionary) -> Vector2i:
 # out in rows.
 func _begin_far(key: Vector2i) -> Dictionary:
 	var origin := Vector2(key) * FAR_CHUNK_M
-	var ground: Dictionary = _sim.get_floor_ground(origin, FAR_CHUNK_M, FAR_STEP_M)
 	var pad := BORDER_JITTER_M + 8.0
 	var biome: Dictionary = _sim.get_floor_blend(Rect2(origin - Vector2.ONE * pad,
 		Vector2.ONE * (FAR_CHUNK_M + 2.0 * pad)))
 	var wet: bool = biome.get("wet", false)
-	var build := {"key": key, "origin": origin, "ground": ground, "biome": biome,
-		"field": _sim.get_vegetation_floor_field(origin, FAR_CHUNK_M), "n": int(ground.get("n", 0)),
+	var revision := _ground_revision(origin, FAR_CHUNK_M, wet)
+	var read: Callable = _sim.prepare_floor_ground(origin, FAR_CHUNK_M, FAR_STEP_M)
+	if not read.is_valid():
+		return {}
+	var ground := {"n": roundi(FAR_CHUNK_M / FAR_STEP_M) + 1}
+	var build := {"read": read, "key": key, "origin": origin, "ground": ground, "biome": biome,
 		"step": FAR_STEP_M, "transforms": [], "layers": [], "revision": _stamp,
 		"water_transforms": [], "water_layers": [], "wet": wet,
-		"ground_revision": _ground_revision(origin, FAR_CHUNK_M, wet),
+		"ground_revision": revision,
 		"biome_generation": _biome_generation(origin, FAR_CHUNK_M),
 		"strokes": _terrain.released_strokes() if _terrain != null else 0}
 	if wet and _far_water_material != null:

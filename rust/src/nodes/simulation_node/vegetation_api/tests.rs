@@ -2589,6 +2589,13 @@ fn the_floor_lattice_equals_single_point_queries() {
     let mut closed = 0;
     for (span, step) in [(96.0, 1.5), (24.0, 1.0)] {
         let lattice = super::floor_lattice(&core, origin, span, step);
+        let inputs = super::FloorInputs::take(&mut core, origin, span, step).unwrap();
+        let worker = inputs.read(&core.watermap, origin, span, step);
+        assert_eq!(worker.heights, lattice.heights);
+        assert_eq!(worker.open, lattice.open);
+        assert_eq!(worker.margin, lattice.margin);
+        assert_eq!(worker.water_depth, lattice.water_depth);
+        assert_eq!(worker.water_level, lattice.water_level);
         for at in 0..lattice.n * lattice.n {
             let p = origin + Vector2::new((at % lattice.n) as f32, (at / lattice.n) as f32) * step;
             let (x, z) = (f64::from(p.x), f64::from(p.y));

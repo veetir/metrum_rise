@@ -30,6 +30,17 @@ func _run() -> void:
 	_expect(simulation.create_blank_world(WORLD_M, WORLD_M, CELL_M, 0.0), "the world must be created")
 	_expect(simulation.get_biome_map_revision() > before, "a created world must resolve a new map")
 
+	# A worker receives the exact ground and canopy of the same flat publication.
+	var read := simulation.prepare_floor_ground(Vector2.ZERO, 24.0, 1.0)
+	_expect(read.is_valid(), "the blank world has a published floor")
+	if read.is_valid():
+		var result := {}
+		var task := WorkerThreadPool.add_task(func() -> void: result.merge(read.call()))
+		WorkerThreadPool.wait_for_task_completion(task)
+		_expect(result.has("field") and result.get("n") == 25, "worker returns canopy and lattice")
+		var flat := PackedFloat32Array()
+		flat.resize(25 * 25)
+		_expect(result.get("heights") == flat, "worker retains flat ground")
 	var probe: Dictionary = simulation.get_biome_at(10.0, -20.0)
 	for key in ["primary", "secondary", "primary_name", "secondary_name", "blend"]:
 		_expect(probe.has(key), "get_biome_at must carry %s" % key)

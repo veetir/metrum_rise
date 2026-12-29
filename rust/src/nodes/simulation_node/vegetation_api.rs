@@ -312,23 +312,6 @@ impl SimulationNode {
         PackedFloat32Array::from(&[forest.clamp(0.0, 1.0), wet as f32 / 64.0, built][..])
     }
 
-    /// The forest floor field over a world square, without revisions: RGBA8 on the 8 m land cover
-    /// grid with a one-texel border, as the terrain patches' land cover (crown cover, the 40 m
-    /// stand mean's square root, the open-canopy share). The 3D floor reads it once per chunk
-    /// build, so its plants and the terrain's floor colour end at the same edges (`VEG-52`).
-    /// O(K + A) like the terrain payload, plus O(texels * 9) biome reads. Empty for a bad square.
-    #[func]
-    pub fn get_vegetation_floor_field(&self, origin: Vector2, span: f32) -> VarDictionary {
-        jobs::count_main_thread_query();
-        if !span.is_finite() || span <= 0.0 || span > 1024.0 || !origin.is_finite() {
-            return VarDictionary::new();
-        }
-        let mut core = self.lock_core();
-        core.prepare_site_queries();
-        land_cover::Coverage::build_bordered(&*core, origin, span, land_cover::FLOOR_BORDER_TEXELS)
-            .floor_grid(core.biome_map())
-    }
-
     /// Advances whenever any terrain payload, water or vegetation patch generation does, so a
     /// renderer can skip its per-patch currency checks while it is unchanged. O(1), from the
     /// published per-frame values (`CODE-26`): never the core lock. Only comparable within one
@@ -433,7 +416,7 @@ impl SimulationNode {
         self.camera_ground(pos)
     }
 
-    /// The forest floor's ground over the `span` metre square at `origin`, on a lattice of
+    /// Worker callable returning the forest floor's ground over the `span` metre square at `origin`, on a lattice of
     /// `step` metres, `n = round(span / step) + 1` points a side, row-major from `origin`:
     /// `heights` (PackedFloat32Array, the graded ground) and `open` (PackedByteArray, 1 where
     /// wild ground cover may grow, 2 for loose stones only. Both require natural ground: not a road deck, paving, a building pad, a field or water,
@@ -442,10 +425,10 @@ impl SimulationNode {
     /// shows; a road's verge grows with its carriageway width, 1.5 to 6 m, else
     /// [`FLOOR_VERGE_M`]). Over water, `water_depth` and `water_level` (PackedFloat32Array) give the visible
     /// water's depth and its surface height at each point, 0 on land, so the shore's water
-    /// plants stand in shallow water; water stays closed in `open`. Empty for a bad rect or over
+    /// plants stand in shallow water; water stays closed in `open`. Invalid callable while busy, for a bad rect or over
     /// 256 steps a side. O((n + 2k)^2) surface queries, one gather an 8 m block over the pool,
-    /// `k = ceil(6 m / step)` (the widest verge), then O(n^2 + r k^2) for the verge over the `r`
-    /// road points; main thread, under the core lock.
+    /// `k = ceil((6 m + ramp) / step)` (the widest verge), then O(n^2 + r k^2) for the verge over the `r`
+    /// road points on the worker. Capture visits only local roads and lots.
     ///
     /// The heights are the graded ground, which on ungraded ground is the bilinear source; the
     /// terrain draws that ground as triangles over the source samples, on a diagonal and at a
@@ -454,8 +437,7 @@ impl SimulationNode {
     /// first sample's grid index, Vector2i), `base_size` (Vector2i) and `cell_m`, the sample
     /// spacing, with which the floor puts its ground on the drawn triangles. O(samples).
     #[func]
-    pub fn get_floor_ground(&self, origin: Vector2, span: f32, step: f32) -> VarDictionary {
-        jobs::count_main_thread_query();
+    pub fn prepare_floor_ground(&self, origin: Vector2, span: f32, step: f32) -> Callable {
         if !origin.is_finite()
             || !span.is_finite()
             || !step.is_finite()
@@ -463,27 +445,47 @@ impl SimulationNode {
             || span <= 0.0
             || span / step > 256.0
         {
-            return VarDictionary::new();
+            return Callable::invalid();
         }
-        let mut core = self.lock_core();
-        core.prepare_site_queries();
-        let world = &*core;
-        let lattice = floor_lattice(world, origin, span, step);
-        let mut out = VarDictionary::new();
-        out.set("n", lattice.n as i64);
-        out.set("heights", PackedFloat32Array::from(lattice.heights.as_slice()));
-        out.set("open", PackedByteArray::from(lattice.open.as_slice()));
-        out.set("margin", PackedByteArray::from(lattice.margin.as_slice()));
-        out.set(
-            "water_depth",
-            PackedFloat32Array::from(lattice.water_depth.as_slice()),
-        );
-        out.set(
-            "water_level",
-            PackedFloat32Array::from(lattice.water_level.as_slice()),
-        );
-        floor_base_samples(&world.heightmap, origin, span, &mut out);
-        out
+        let frame = self.frame_queries();
+        let Some(mut core) = self.try_lock_core() else {
+            return Callable::invalid();
+        };
+        if !core.matches_floor_publication(&frame) {
+            return Callable::invalid();
+        }
+        let Some(surface) = frame.surface else {
+            return Callable::invalid();
+        };
+        let Some(inputs) = FloorInputs::take(&mut core, origin, span, step) else {
+            return Callable::invalid();
+        };
+        drop(core);
+        let water = surface.water().clone();
+        Callable::from_sync_fn("floor_ground", move |_| {
+            let lattice = inputs.read(&water, origin, span, step);
+            let mut out = VarDictionary::new();
+            out.set("n", lattice.n as i64);
+            out.set("heights", PackedFloat32Array::from(lattice.heights.as_slice()));
+            out.set("open", PackedByteArray::from(lattice.open.as_slice()));
+            out.set("margin", PackedByteArray::from(lattice.margin.as_slice()));
+            out.set(
+                "water_depth",
+                PackedFloat32Array::from(lattice.water_depth.as_slice()),
+            );
+            out.set(
+                "water_level",
+                PackedFloat32Array::from(lattice.water_level.as_slice()),
+            );
+            // The same window also owns the crowns and stand cover (VEG-52). A separate
+            // bridge call here used to join another pool pass under the core lock.
+            let field = land_cover::Coverage::build_bordered(
+                &inputs.world, origin, span, land_cover::FLOOR_BORDER_TEXELS,
+            );
+            out.set("field", field.floor_grid(inputs.world.biome_map()));
+            floor_base_samples(inputs.world.terrain(), origin, span, &mut out);
+            out
+        })
     }
 
     /// The shore's water plants over `rect` (x world x, y world z) on the patch textures' 8 m
@@ -2365,15 +2367,8 @@ fn floor_verge_m(width_m: f32) -> f32 {
 }
 
 // The verge of the road at a lattice point: the roadbed piece over it by its edge's width (a
-// junction by its widest arm), else FLOOR_VERGE_M for a surface classed road. `pieces` caches
-// each piece's verge for the lattice; a chunk holds a handful, so the scan stays short.
-fn road_verge_m(world: &SimCore, piece: Option<PieceId>, pieces: &mut Vec<(PieceId, f32)>) -> f32 {
-    let Some(id) = piece else {
-        return FLOOR_VERGE_M;
-    };
-    if let Some(&(_, verge)) = pieces.iter().find(|(seen, _)| *seen == id) {
-        return verge;
-    }
+// junction by its widest arm). FloorInputs captures it once per local piece.
+fn road_verge_m(world: &SimCore, id: PieceId) -> f32 {
     let graph = &world.region_graph;
     let width_m = match id {
         PieceId::Span(edge) => graph.get_edge(edge).map(|edge| edge.width),
@@ -2383,12 +2378,10 @@ fn road_verge_m(world: &SimCore, piece: Option<PieceId>, pieces: &mut Vec<(Piece
             .filter_map(|&edge| graph.get_edge(edge).map(|edge| edge.width))
             .reduce(f32::max),
     };
-    let verge = width_m.map_or(FLOOR_VERGE_M, floor_verge_m);
-    pieces.push((id, verge));
-    verge
+    width_m.map_or(FLOOR_VERGE_M, floor_verge_m)
 }
 
-// The floor's lattice for [`SimulationNode::get_floor_ground`]: `n` points a side at `step`
+// The floor's lattice for [`SimulationNode::prepare_floor_ground`]: `n` points a side at `step`
 // from `origin`, row-major, with the ground heights, the open ground, and over visible water its
 // depth and surface height (0 on land). A point in water stays closed: only the shore's water
 // forms read the depth. The caller has prepared the site queries.
@@ -2415,7 +2408,49 @@ struct FloorPoint {
     depth: f32,
 }
 
+// The ordinary vegetation window owns the indexed graded surface and field cuts.
+// Lot footprints and graph widths are local additions. No simulation lock on the worker.
+struct FloorInputs {
+    world: world::VegetationPatchInputs,
+    lots: Vec<[Vector2; 4]>,
+    verges: std::collections::HashMap<PieceId, f32>,
+}
+
+impl FloorInputs {
+    fn take(core: &mut SimCore, origin: Vector2, span: f32, step: f32) -> Option<Self> {
+        let world = world::VegetationPatchInputs::take(core, origin, span)?;
+        let extent = (span / step).round() * step;
+        let lots = built::floor_lots(core, origin, extent);
+        let pad = FLOOR_VERGE_MAX_M + built::RAMP_M + step + 1.0;
+        let low = origin - Vector2::splat(pad);
+        let high = origin + Vector2::splat(extent + pad);
+        let verges = world.roadbed()
+            .pieces_in_bounds([low.x.into(), low.y.into(), high.x.into(), high.y.into()])
+            .map(|(id, _)| (id, road_verge_m(core, id)))
+            .collect();
+        Some(Self { world, lots, verges })
+    }
+
+    fn read(&self, water: &crate::simulation::water::WaterSystem, origin: Vector2, span: f32, step: f32) -> FloorLattice {
+        read_floor(&self.world, water, &self.lots, |id| self.verges[&id], origin, span, step)
+    }
+}
+
+#[cfg(test)]
 fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> FloorLattice {
+    let lots = built::floor_lots(world, origin, (span / step).round() * step);
+    read_floor(world, &world.watermap, &lots, |id| road_verge_m(world, id), origin, span, step)
+}
+
+fn read_floor(
+    world: &impl VegetationWorld,
+    water: &crate::simulation::water::WaterSystem,
+    lots: &[[Vector2; 4]],
+    verge: impl Fn(PieceId) -> f32 + Sync,
+    origin: Vector2,
+    span: f32,
+    step: f32,
+) -> FloorLattice {
     let n = (span / step).round() as usize + 1;
     // The lattice widened by the widest verge's reach, so a road just outside the square still
     // clears its verge inside.
@@ -2435,7 +2470,6 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
         let (left, top) = (index % blocks * block, index / blocks * block);
         let points = (top..(top + block).min(side))
             .flat_map(|j| (left..(left + block).min(side)).map(move |i| (i, j)));
-        let mut pieces = Vec::new();
         world.with_surface(|surface, scratch| {
             let half = (block - 1) as f32 * step * 0.5;
             let centre =
@@ -2460,7 +2494,7 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
                     let depth = if built || on_road || !inside {
                         0.0
                     } else {
-                        floor_water_depth(world, surface, scratch, p)
+                        floor_water_depth(world, water, surface, scratch, p)
                     };
                     let inner = (k..k + n).contains(&i) && (k..k + n).contains(&j);
                     FloorPoint {
@@ -2473,7 +2507,7 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
                             || depth > 0.001
                             || world.work_area_covers(p),
                         verge_m: if on_road {
-                            road_verge_m(world, piece, &mut pieces)
+                            piece.map_or(FLOOR_VERGE_M, &verge)
                         } else {
                             0.0
                         },
@@ -2488,7 +2522,6 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
                 .collect::<Vec<_>>()
         })
     };
-    // The caller waits under the core lock, so the blocks share the pool.
     let read: Vec<Vec<FloorPoint>> =
         crate::thread_pools::install(|| (0..blocks * blocks).into_par_iter().map(read).collect());
     for point in read.into_iter().flatten() {
@@ -2503,7 +2536,7 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
         }
     }
     let (mut open, mut margin) = floor_open(&blocked, &road, n, k, step);
-    built::apply_lots(world, origin, n, step, &mut open, &mut margin);
+    built::apply_lots(lots, origin, n, step, &mut open, &mut margin);
     // Keep the dry, verge-cleared locations for loose stones. No exposed
     // sample supplies a plant root, a duff texel or a water impostor.
     // On the pool: on boulder ground this was most of the call (`TERRAIN-104`).
@@ -2538,7 +2571,8 @@ fn floor_lattice(world: &SimCore, origin: Vector2, span: f32, step: f32) -> Floo
 // up to 8 m of bank above the waterline, so the floor closed that bank to land plants and the
 // terrain's far colour showed there as flat squares. O(1).
 fn floor_water_depth(
-    world: &SimCore,
+    world: &impl VegetationWorld,
+    water: &crate::simulation::water::WaterSystem,
     surface: &GradedSurface<'_>,
     scratch: &mut QueryScratch,
     p: Vector2,
@@ -2547,9 +2581,7 @@ fn floor_water_depth(
     if depth <= 0.001 {
         return depth;
     }
-    let Some(level) = world
-        .watermap
-        .visible_surface_world(p.x, p.y, |x, z| world.heightmap.get_height(x, z))
+    let Some(level) = water.visible_surface_world(p.x, p.y, |x, z| world.terrain().get_height(x, z))
     else {
         return 0.0;
     };
@@ -2646,7 +2678,7 @@ mod snapshot_tests;
 #[cfg(test)]
 mod tests;
 
-// The source samples under `span` at `origin` for [`SimulationNode::get_floor_ground`], widened to
+// The source samples under `span` at `origin` for [`SimulationNode::prepare_floor_ground`], widened to
 // whole 64 m tiles (the coarsest drawn cell the forest floor's rings meet), clamped to the map.
 fn floor_base_samples(
     terrain: &crate::simulation::terrain::TerrainSystem,
