@@ -357,7 +357,10 @@ fn canopy_products_share_calibrated_proportions_at_every_distance() {
     let [mesh, impostor, caster] = near.batches.as_slice() else {
         panic!("expected near mesh, impostor and caster");
     };
-    assert_eq!(mesh.shared_bounds, impostor.shared_bounds);
+    assert!(mesh.shared_bounds.size[0] < impostor.shared_bounds.size[0]);
+    let root = [12.5, 0.25, -7.0];
+    let reach = length3(sub3(mesh.shared_bounds.center(), root));
+    assert!(mesh.range[1] >= inputs(&record, true).settings.near_m as f32 + reach);
     assert_eq!(caster.shared_bounds, impostor.shared_bounds);
     assert_eq!(caster.buffer, impostor.buffer);
     assert_eq!(far.batches[0].mesh_bounds, impostor.mesh_bounds);

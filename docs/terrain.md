@@ -369,13 +369,16 @@ is `GameSettings.GRASS_ENABLED`; there is no saved simulation state and no graph
   `get_world_surface_height` call a frame) and is empty once the camera is 70 m up: the vertex
   shader runs for every cell of the window whether its cards draw or not, and a 301-cell window
   cost `1.4-2.4 ms` everywhere, the overview included, where no blade was visible. A near layer
-  of 0.5 m cells within 24 m, with its own hash salt, fades out over 14-22 m (`grass.gd`
+  of 0.65 m cells within 24 m, with its own hash salt, fades out over 14-22 m (`grass.gd`
   `NEAR_*`). Since 2026-12-22 the window submits only the cells in the box round what the camera
   can see (`_view_extent`, 6 m wider; the whole window when the view holds the point straight
   below), and the vertex shader drops a card outside the view (`card_in_view`) before its
   mask and colour reads. The picture is the same. M2 Pro, 3456 x 2168 at half scale: Valkeinen
   lake `29.20 -> 27.46 ms`, a forest lakeside `28.82 -> 28.12 ms`. Integer world-cell hashes select roots, height and angle; crossing a camera cell
-  changes instance addresses, never a retained card's world position. Up to four MultiMeshes a
+  changes instance addresses, never a retained card's world position. Within that box, four
+  disjoint strips per draw clip against the ground wedge with the same margin. Their prefix
+  counts map instance IDs back to world cells. The surface masks still run in the shader.
+  Up to four MultiMeshes a
   layer bind the terrain patches the window touches. Boundary cells are submitted on both sides
   and a half-open world-root test chooses one patch, so cells do not duplicate or disappear at a
   seam.
@@ -3211,8 +3214,9 @@ per tree, in the shaders, and the patch ranges only bound which patches take par
 - Understory shares the tree materials and keeps its own ranges; `hands_over` gates the handover
   to canopy instances.
 - Wind fades out over the `50 m` before the handover begins, because the impostor does not sway.
-- A patch draws its branched level to `canopy_near_m()` plus the farthest tree origin from the
-  centre of its shared bounds, and its impostor from the handover start less the same margin.
+- Each branched variant draws to `canopy_near_m()` plus half the diagonal of its merged
+  detail meshes and roots. Its cull box adds 5 m for wind and rotor wash. The impostor
+  keeps the species box and its own root margin for the start of the handover.
   `canopy_near_m()` no longer needs to clear the patch diagonal, so the grid floor is gone.
 
 E24, GTX 1060, same method as above:

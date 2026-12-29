@@ -129,25 +129,19 @@ func run():
 		assert(record["understory"])
 		assert(record["near_band"])
 		assert(patch["origin"] == Vector2(key.x, key.y) * SPAN - simulation.get_terrain_world_size() * 0.5)
-		# The levels of one species measure their visibility range from one bounds, or the
-		# complementary near and distant ranges stop and start at different distances and
-		# drop the trees in between. A single-level species keeps its own bounds. The shared
-		# bounds hold the impostors' (the near levels' are the engine's own, which the dummy
-		# renderer does not compute; the product's parity test holds them bitwise).
-		var species_bounds: Dictionary = {}
+		# Each near variant measures its padded range from its own box. The caster
+		# and the mirror still use the impostor's box.
 		for batch: Dictionary in patch["batches"]:
 			var species: int = batch["species"]
 			var main: Dictionary = batch["main"]
 			nodes += 2 if batch.has("caster") else 1
-			if species_bounds.has(species):
-				assert(main["aabb"] == species_bounds[species])
-			species_bounds[species] = main["aabb"]
+			assert((main["aabb"].size == Vector3.ZERO) == (species >= Species.BUSH))
+			if batch.has("caster"):
+				assert(batch["caster"]["aabb"] == main["aabb"])
 			if species < Species.BUSH and batch["lod"] == 2:
 				assert(main["aabb"].encloses(batch["multimesh_aabb"]))
 			# Every instance stands at the patch origin.
 			assert(main["origin"] == Vector3(patch["origin"].x, 0.0, patch["origin"].y))
-		for species in species_bounds:
-			assert((species_bounds[species].size == Vector3.ZERO) == (species >= Species.BUSH))
 		# Every canopy tree past TREE_SHADOW_HANDOVER_M casts from its impostor, faced to the light,
 		# through one shadows-only instance per species on the impostor's own buffer. A patch near
 		# the camera also submits its branched canopy; the shaders split the trees.
@@ -191,7 +185,7 @@ func run():
 			resident += int(batch["count"])
 			var variant: int = batch["variant"]
 			# The understory staggers its cutoff by variant. A canopy range reaches past the
-			# handover by how far a tree origin stands from the centre of the shared bounds,
+			# handover by how far a tree origin stands from the centre of the draw bounds,
 			# which is at most half their diagonal.
 			var half: float = main["aabb"].size.length() * 0.5
 			var range_m: Vector2 = main["range"]

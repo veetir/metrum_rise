@@ -11,8 +11,11 @@
 shader_type spatial;
 render_mode cull_disabled;
 
-uniform vec2 window_cell;
-uniform int window_columns = 1;
+// World cell, column count and first instance. Empty strips share the next start.
+uniform ivec4 strip0 = ivec4(0, 0, 1, 0);
+uniform ivec4 strip1 = ivec4(0, 0, 1, 0);
+uniform ivec4 strip2 = ivec4(0, 0, 1, 0);
+uniform ivec4 strip3 = ivec4(0, 0, 1, 0);
 // One set of cards per cell of this size. The near layer (grass.gd) draws a finer grid of its
 // own, with its own hash salt, between the far layer's, and fades out by `near_fade_m.y`.
 uniform float cell_m = 0.8;
@@ -186,7 +189,11 @@ bool uncut_or_regrown(vec2 world_xz) {
 }
 
 void vertex() {
-	ivec2 cell = ivec2(window_cell) + ivec2(INSTANCE_ID % window_columns, INSTANCE_ID / window_columns);
+	ivec4 cells = INSTANCE_ID < strip2.w
+		? (INSTANCE_ID < strip1.w ? strip0 : strip1)
+		: (INSTANCE_ID < strip3.w ? strip2 : strip3);
+	int local_id = INSTANCE_ID - cells.w;
+	ivec2 cell = cells.xy + ivec2(local_id % cells.z, local_id / cells.z);
 	vec2 jitter = vec2(cell_random(cell, 17u), cell_random(cell, 71u)) - 0.5;
 	vec2 xz = (vec2(cell) + 0.5 + jitter * 0.72) * cell_m;
 	field_cover = step(0.5, overlay_at(field_overlay_texture, field_overlay_world_bounds, xz));

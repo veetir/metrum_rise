@@ -2221,7 +2221,7 @@ func _apply_water_patch_mesh_data(mesh_data: Dictionary) -> bool:
 	var patch: Dictionary = patches[key]
 	var patch_node: MeshInstance3D = patch["node"]
 	var first_mesh := _water_state(patch) == 2
-	patch_node.mesh = _baked_water_patch_mesh(mesh_data)
+	_install_patch_mesh(patch_node, mesh_data)
 	_set_mesh_bytes(patch, _water_mesh_data_estimated_bytes(mesh_data))
 	patch["held_mesh"] = PackedInt64Array([lod_step, int(patch.get("cover_generation", 0)),
 		int(patch.get("depth_signature", 0))])
@@ -2276,7 +2276,7 @@ func _apply_kept_water_patch_mesh_data(mesh_data: Dictionary) -> bool:
 	var patch: Dictionary = patches[key]
 	_set_mesh_bytes(patch, 0)
 	patch["kept_mesh"] = true
-	(patch["node"] as MeshInstance3D).mesh = _baked_water_patch_mesh(mesh_data)
+	_install_patch_mesh(patch["node"], mesh_data)
 	_set_mesh_bytes(patch, _water_mesh_data_estimated_bytes(mesh_data))
 	patch["held_mesh"] = PackedInt64Array([KEPT_WATER_STEP, int(patch.get("cover_generation", 0)),
 		int(patch.get("depth_signature", 0))])
@@ -2330,6 +2330,18 @@ func _water_patch_mesh_data_matches_patch(
 	var expected_depth_signature: int = int(patch.get("depth_signature", 0))
 	var mesh_depth_signature: int = int(mesh_data.get("depth_signature", expected_depth_signature - 1))
 	return mesh_depth_signature == expected_depth_signature
+
+# Only Y is displaced in water.gdshader. Keep its full height envelope but let
+# the baked shoreline bound XZ, including on a kept mesh or a later LOD swap.
+func _install_patch_mesh(node: MeshInstance3D, mesh_data: Dictionary) -> void:
+	var mesh := _baked_water_patch_mesh(mesh_data)
+	node.mesh = mesh
+	if mesh.get_surface_count() == 0:
+		return
+	var box := mesh.get_aabb()
+	box.position.y = -TerrainRenderer.PATCH_EXTRA_CULL_MARGIN_M
+	box.size.y = 2.0 * TerrainRenderer.PATCH_EXTRA_CULL_MARGIN_M
+	node.custom_aabb = box
 
 func _baked_water_patch_mesh(mesh_data: Dictionary) -> ArrayMesh:
 	var mesh := ArrayMesh.new()

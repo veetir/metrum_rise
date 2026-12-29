@@ -10,8 +10,7 @@
 //! one canopy species (transform, then the variant layer with the stand closure and the tint), its
 //! shadow caster (the same buffer), the distant hedge runs, or a garden tree member's far tier
 //! (its near batch's buffer, `VEG-41` round V41b). Each batch carries its bounds and
-//! its visibility range: the shared bounds every level of one canopy species measures its range
-//! from, which `_share_patch_bounds` used to compute from the nodes.
+//! its visibility range measured from their centre. Near canopy variants keep their own boxes.
 //!
 //! The appearance seed is Godot's `hash()` of the placement's world position, or a hash of the
 //! stored yaw bits for fixed-look point plants. The jitters hash the seed again. [`godot_math`]
@@ -142,7 +141,7 @@ impl ProductSettings {
 
 /// What the product needs from the renderer's mesh catalogue: per canopy species, how far its
 /// impostor's baked forms reach from their quad's origin (`bounds_centre` and `bounds_size` of
-/// the impostor material) and the bounds of each near variant's full mesh, which the engine
+/// the impostor material) and the bounds of each near variant across detail levels, which the engine
 /// transforms by every instance to bound a near `MultiMesh`.
 #[derive(Clone, Debug)]
 pub(crate) struct ProductCatalogue {
@@ -304,7 +303,7 @@ pub(crate) struct Batch {
     pub(crate) buffer: usize,
     /// The `MultiMesh`'s own bounds (impostors only; empty for the engine to compute).
     pub(crate) mesh_bounds: Aabb,
-    /// The instance's bounds shared by every level of the species, or empty.
+    /// The instance bounds used for culling and range, or empty for automatic bounds.
     pub(crate) shared_bounds: Aabb,
     /// Visibility range begin and end, metres.
     pub(crate) range: [f32; 2],
@@ -1090,10 +1089,8 @@ impl VegetationProduct {
         spread
     }
 
-    // Every level of one canopy species measures its range from one box: the merge of each
-    // level's bounds in child order, the near levels' being the engine's own (each instance's
-    // transform of the full mesh's bounds, merged in instance order). Applied to every level of
-    // the species, since a canopy species always has its impostor level beside the near one.
+    // The impostor and its caster keep the species box. Near variants already have separate
+    // draws, so each can reject its own trees without another slot or a camera update.
     fn share_bounds(
         &mut self,
         first: usize,
@@ -1103,11 +1100,18 @@ impl VegetationProduct {
         inputs: &ProductInputs,
     ) {
         let mut shared: Option<Aabb> = None;
-        for batch in &self.batches[first..] {
-            // A near level's are the engine's own.
-            let bounds = if batch.mesh_bounds.is_zero_size() {
-                catalogue.near_bounds[species][batch.variant as usize]
-                    .through_instances(self.buffer(batch.buffer), batch.count as usize)
+        for batch in &mut self.batches[first..] {
+            let bounds = if batch.lod == LOD_NEAR {
+                // Include the origin even for a crown-only model. Half the diagonal then
+                // covers every root from this variant's centre, independent of the impostor.
+                let bounds = catalogue.near_bounds[species][batch.variant as usize]
+                    .merge(&Aabb::default())
+                    .through_instances(&self.buffers[batch.buffer], batch.count as usize);
+                // At weight 1, sway <= 0.50 * 2.2 m, lean <= 1.9 / 0.8 m and rotor
+                // wash (weight minus 0.16) < 1.5 m, including the shadow pass.
+                batch.shared_bounds = bounds.grow(5.0);
+                batch.range = canopy_range(batch, f64::from(length3(bounds.size)) * 0.5, inputs);
+                bounds
             } else {
                 batch.mesh_bounds
             };
@@ -1121,6 +1125,9 @@ impl VegetationProduct {
             max_f64(reach, f64::from(length3(sub3(centre, corner))))
         });
         for batch in &mut self.batches[first..] {
+            if batch.lod == LOD_NEAR {
+                continue;
+            }
             if !shared.is_zero_size() {
                 batch.shared_bounds = shared;
             }

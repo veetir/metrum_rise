@@ -22,7 +22,7 @@ const SceneLightingConfig := preload("res://scripts/core/scene_lighting.gd")
 # of the landscape at every distance. Understory reads only close up, so it gets one level
 # and a short range: it exists to stop near forest floor looking like mown lawn.
 #
-# Every range below is evaluated ONCE PER PATCH. Godot tests one distance for a whole
+# Every range below is evaluated once per batch. Godot tests one distance for a whole
 # MultiMeshInstance3D, so a plant gets the level its patch centre asks for and not the level
 # its own distance asks for. Two rules follow, and both were broken before this was measured
 # from a ground-level camera:
@@ -317,7 +317,8 @@ func _product_catalogue() -> PackedFloat32Array:
 			_catalogue.append_array(PackedFloat32Array([centre.x, centre.y, centre.z]))
 		_catalogue.append_array(sizes)
 		for variant in range(TreeSpecies.VARIANT_COUNTS[species]):
-			var box: AABB = meshes[species][variant][DETAIL_FULL].get_aabb()
+			# One cull box must hold both detail meshes through the dissolve.
+			var box: AABB = meshes[species][variant][DETAIL_BLEND].get_aabb()
 			_catalogue.append_array(PackedFloat32Array([box.position.x, box.position.y,
 				box.position.z, box.size.x, box.size.y, box.size.z]))
 	# The garden plants (`VEG-41`): their first variant, their count and each one's range end; then

@@ -6,6 +6,10 @@ The old monolithic ledger and numbered backlog are archived in [`archive/project
 
 ## Snapshot
 
+[Terrain rendering](terrain.md) now culls near trees by variant, grass by four strips per
+draw and water by baked mesh footprint. At full screen on an M2 Pro the Ridge ground views take
+2.1-3.0 ms less (29.0 to 26.0 ms on the forest road), towns and the lake map 0.3-0.8 ms less.
+
 [Roadside ditches (ROAD-155)](roads.md#roadside-ditches-road-155) now shape the ground beside gravel and paved shoulders, with rain-darkened bottoms and pipe mouths at through junctions.
 
 Rain collects around some [street drains](roads.md#finnish-road-surface-and-markings-road-56).

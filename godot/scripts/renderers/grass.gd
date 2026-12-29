@@ -67,6 +67,10 @@ var _mask_meshes: Array[MeshInstance3D] = []
 var _graded_mask_cells: Array[Array] = []
 var _graded_mask_revisions: Array[int] = []
 var _bindings: Array[Dictionary] = []
+const STRIP_KEYS := [&"strip0", &"strip1", &"strip2", &"strip3"]
+# Inward normals of the ground wedge, or zero when looking straight down.
+var _sides := [Vector2.ZERO, Vector2.ZERO]
+var _across := 0
 var _keys: Array[Vector2i] = []
 # Private mask renders scheduled since setup. The renderer and idle-frame regression read this
 # monotonic counter; steady frames only compare revisions and do not advance it.
@@ -224,7 +228,9 @@ func _process(_delta: float) -> void:
 # about it: x and y (world x and z) from -1 to 1. The window runs all round the camera, and a cell
 # outside the view costs its vertices all the same. The whole box where the view holds the point
 # straight below or above, whose corners' directions do not bound it.
-static func _view_extent(camera: Camera3D) -> Rect2:
+func _view_extent(camera: Camera3D) -> Rect2:
+	_sides[0] = Vector2.ZERO
+	_sides[1] = Vector2.ZERO
 	var whole := Rect2(-1.0, -1.0, 2.0, 2.0)
 	if camera.projection != Camera3D.PROJECTION_PERSPECTIVE:
 		return whole
@@ -247,7 +253,12 @@ static func _view_extent(camera: Camera3D) -> Rect2:
 		right = maxf(right, turn)
 	# Between the two outermost directions the reach is a full circle's: an axis inside the wedge
 	# reaches its end, the others their nearest edge's.
-	var box := Rect2(Vector2.ZERO, Vector2.ZERO).expand(heading.rotated(left)).expand(heading.rotated(right))
+	var low := heading.rotated(left)
+	var high := heading.rotated(right)
+	_sides[0] = Vector2(-low.y, low.x)
+	_sides[1] = Vector2(high.y, -high.x)
+	_across = 0 if absf(heading.y) >= absf(heading.x) else 1
+	var box := Rect2(Vector2.ZERO, Vector2.ZERO).expand(low).expand(high)
 	for axis: Vector2 in [Vector2.RIGHT, Vector2.DOWN, Vector2.LEFT, Vector2.UP]:
 		var turn := heading.angle_to(axis)
 		if turn >= left and turn <= right:
@@ -272,13 +283,11 @@ func _place_layer(
 	end_cell = end_cell.min(Vector2i(((center + view.end * reach + margin) / cell_m).ceil()))
 	var begin := first_cell.max(Vector2i((patch_min / cell_m).floor()))
 	var end := end_cell.min(Vector2i(((patch_min + patch_size) / cell_m).ceil()))
-	var counts := (end - begin).max(Vector2i.ZERO)
-	draw.multimesh.visible_instance_count = counts.x * counts.y
-	if counts.x == 0 or counts.y == 0:
+	if end.x <= begin.x or end.y <= begin.y:
+		draw.multimesh.visible_instance_count = 0
 		return
+	draw.multimesh.visible_instance_count = _bind_strips(index, begin, end, center, cell_m)
 	draw.position = Vector3(snapped_center.x, 0.0, snapped_center.y)
-	_set_binding(index, &"window_cell", Vector2(begin))
-	_set_binding(index, &"window_columns", counts.x)
 	_set_binding(index, &"patch_origin", patch_min)
 	_set_binding(index, &"mask_world_bounds", mask_bounds)
 	var plane := source.mesh as PlaneMesh
@@ -286,6 +295,34 @@ func _place_layer(
 		plane.subdivide_width + 1, plane.subdivide_depth + 1) if plane != null else Vector2.ZERO)
 	for parameter in TERRAIN_PARAMETERS:
 		_set_binding(index, parameter, terrain_material.get_shader_parameter(parameter))
+
+# Four disjoint strips in one draw. For each side of the wedge take the most
+# permissive cut over the strip's depth, then round out to whole cells. The
+# shader still hashes the original world cell, including at a patch seam.
+func _bind_strips(index: int, begin: Vector2i, end: Vector2i, center: Vector2, cell_m: float) -> int:
+	var depth := 1 - _across
+	var span := end[depth] - begin[depth]
+	var total := 0
+	for i in 4:
+		var low := begin
+		var high := end
+		low[depth] = begin[depth] + span * i / 4
+		high[depth] = begin[depth] + span * (i + 1) / 4
+		for side: Vector2 in _sides:
+			var slope := side[_across]
+			if absf(slope) < 0.0001:
+				continue
+			var edge := high[depth] if side[depth] > 0 else low[depth]
+			var along := float(edge) * cell_m - center[depth]
+			var cut := (center[_across] - (VIEW_MARGIN_M + cell_m + along * side[depth]) / slope) / cell_m
+			if slope > 0:
+				low[_across] = maxi(low[_across], floori(cut))
+			else:
+				high[_across] = mini(high[_across], ceili(cut))
+		var size := (high - low).max(Vector2i.ZERO)
+		_set_binding(index, STRIP_KEYS[i], Vector4i(low.x, low.y, maxi(1, size.x), total))
+		total += size.x * size.y
+	return total
 
 func _draw_at(index: int) -> MultiMeshInstance3D:
 	if index >= 2 * PATCH_SLOTS:
