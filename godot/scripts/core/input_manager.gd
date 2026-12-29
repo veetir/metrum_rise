@@ -329,8 +329,9 @@ func _await_world_ready() -> void:
 		return
 	if not drive_ready:
 		return
-	for mirror in get_tree().get_nodes_in_group("water_reflections"):
-		mirror.prepare_loading()
+	if is_inside_tree():
+		for mirror in get_tree().get_nodes_in_group("water_reflections"):
+			mirror.prepare_loading()
 	_load_pipelines.end()
 	if not preloading.is_empty():
 		MetrumDebug.log("terrain", "load preload done: %d patches built, %.2f s from the load call"

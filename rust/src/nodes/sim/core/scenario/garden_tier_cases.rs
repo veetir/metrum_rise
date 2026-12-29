@@ -66,6 +66,7 @@ const OLD_APPLE_PRESET: i64 = 27;
 // Recorded on Linux at the merge of the two (`0x21f5f499882cf077` was another system's
 // arithmetic): the same patches, houses and trees as before them, with fewer scattered bushes, and
 // the same value without the junctions' right of way or without e-scooters.
+// Due a new recording on Linux: each near tree variant has since got its own box and range.
 const TOWN_WITHOUT_GARDENS: u64 = 0x9d20_399d_1559_61cc;
 
 // The game's catalogue for the garden members as `vegetation.gd` packs it: a unit box per canopy
