@@ -28,9 +28,6 @@ var _depth: RID
 
 func _init() -> void:
 	effect_callback_type = EFFECT_CALLBACK_TYPE_POST_TRANSPARENT
-	# The mirror uses MSAA; the compute pass reads/writes its resolved single-sample buffers.
-	access_resolved_color = true
-	access_resolved_depth = true
 	RenderingServer.call_on_render_thread(_initialize)
 
 func _notification(what: int) -> void:

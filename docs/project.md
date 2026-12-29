@@ -6,6 +6,12 @@ The old monolithic ledger and numbered backlog are archived in [`archive/project
 
 ## Snapshot
 
+[Lake mirrors](terrain.md#lake-mirror-draws-render-27-render-116-2026-12-29) (`RENDER-27`, `RENDER-116`)
+use two fixed single-sample sizes per level, crop to local water and cull terrain and
+tree impostors with tighter bounds. Wet patches keep their shoreline grid and the
+five-second hold remains. At full screen on an M2 Pro: 1.0 ms less over the lake map, 0.6 on Ridge,
+0.3-0.5 near water in towns. Reflected edges are single-sampled, up to a pixel different.
+
 [Terrain rendering](terrain.md) now culls near trees by variant, grass by four strips per
 draw and water by baked mesh footprint. At full screen on an M2 Pro the Ridge ground views take
 2.1-3.0 ms less (29.0 to 26.0 ms on the forest road), towns and the lake map 0.3-0.8 ms less.

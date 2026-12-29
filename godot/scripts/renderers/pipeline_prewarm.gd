@@ -132,7 +132,7 @@ static func groups() -> Array[Dictionary]:
 		return TerrainGradedTiles.pipeline_prewarm_base_cells()))
 	# Worlds with roads: the chunk layers, then the street lights and the signs. Before the mirror
 	# (round R43d): a player who leaves while a group is in flight waits for it at the world
-	# scene's start, and the mirror's slices (the terrain proxies at 2x) are among the slowest;
+	# scene's start, and the mirror's slices (the terrain proxies) are among the slowest;
 	# only worlds with water draw it, and late (a pose toward water).
 	out.append(_group("roads", func() -> Array: return WorldMaterials.pipeline_prewarm_roads()))
 	out.append(_group("lights_signs", func() -> Array:

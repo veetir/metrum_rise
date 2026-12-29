@@ -2983,6 +2983,29 @@ skipping `cell_mask` on triangles away from any seam, and the contour lines' mat
 changed the frame time. Open: `directional_shadow_blend_splits` off on High saves 0.3 to 0.9 ms, but
 low sun then casts shadows on roofs and walls that the blended splits lose, a visible change.
 
+### Lake mirror draws (`RENDER-27`, `RENDER-116`, 2026-12-29)
+
+Each level keeps two single-sample targets, full and 9/16 on each axis rounded up.
+Only one draws. A crop enters the smaller target below 95% of its dimensions and stays
+until it no longer fits. Both keep the same top-left texel rays at half the scene's
+render scale. Terrain and bedrock write depth and analytic waterline coverage into
+alpha. The mirror sees the proxy layer and unshadowed light, with a second-plane bit.
+Full depth fog caps its far plane. The main view's scaling and MetalFX are unchanged.
+
+The vote, hold and fade below still choose the levels. Each crop uses the drawn water
+footprints with a 2 m vertical allowance for level tolerance and swell. A downward view
+checks up to 5 × 5 grid entries including neighbours. Small resident sets fit that budget
+even at the horizon. Larger views retain the resident hull and its walk fallback.
+A matching step-one mesh with a wet corner in every cell can only interpolate the patch's
+wet surface elevations, including the smoothing ring. Stale meshes, coarser cells and
+live edits keep all candidate levels. A missed vote never narrows a held mirror.
+
+Each payload bounds its samples in O(patch texels). Terrain proxies use the height
+range plus 10 cm each way, reverting to the full box during a brush stroke. Dry ground
+uses the next cached grid step up to step 8. Wet ground keeps its displayed triangles
+to preserve the bank. Impostors use their own wind-padded batch boxes. No new draw
+instances or per-frame proxy scan. Unchanged camera and patch inputs reuse the crop.
+
 ### A lake keeps its mirror (2026-12-24, `RENDER-116`)
 
 A lake seen across a street changed between dark (its shore mirrored) and light as one drove. The rays that choose
@@ -22211,7 +22234,7 @@ session, whose branch rows are discarded).
   reuses what the menu compiled and nothing is freed (and waited for) at the menu's exit. No
   model, scene or texture is loaded for a template.
 - The mirror group: the view sets the project's `rendering/anti_aliasing/quality/msaa_3d` to the
-  mirror's (`WaterReflection.MIRROR_MSAA`, 2x) while its slices get their surfaces, then restores
+  mirror's (`WaterReflection.MIRROR_MSAA`, now disabled) if different while preparing surfaces, then restores
   it (also in `_exit_tree`) and draws once more, which queues the group's game sets. Only the
   precompilation reads that setting after the launch, the root viewport's MSAA is untouched and
   nothing drawn changes. This leans on engine behaviour the documentation describes otherwise
@@ -25975,10 +25998,10 @@ Current deterministic rules:
   `popping-11-10`):
   - Shore stair-steps that grew and shrank with tilt: the mirror's terrain was a halved-interval
     copy with its own 32-interval heightmap stand-in, cut at the plane by a binary discard in a
-    half-resolution, no-MSAA target. The mirror now shares the displayed terrain mesh and mode,
+    half-resolution, no-MSAA target. That round shared the displayed terrain mesh and mode,
     refreshes changed patches from the terrain's existing `patch_render_will_change` /
     `patches_will_reset` signals, and cuts at the plane with derivative alpha-to-coverage
-    (`clamp(0.5 + d / fwidth(d))`) resolved from 2x MSAA.
+    (`clamp(0.5 + d / fwidth(d))`) resolved from 2x MSAA. The 2026-12-29 round keeps the bank grid and writes coverage directly.
   - Trees jumping in size near the shore: the impostor's atlas inset doubled at each integer mip;
     both adjacent mips are now sampled with their own inset and blended. The mirror plane also
     moved by decimetres each frame because the vote used raw ground + depth rather than the
@@ -25995,7 +26018,7 @@ Current deterministic rules:
   - Written by GPT-6.1 Sol through Codex; `water_reflection_math_test` and `weather_menu_test`
     pass. Not yet timed.
 - `RENDER-27` the mirror's target and proxies (2026-11-18, round WR1): the mirror's
-  `SubViewport` keeps one size, the largest crop's (the screen and its margins at half the scene's
+  original `SubViewport` kept one size, the largest crop's (the screen and its margins at half the scene's
   render size, `RENDER-122`), and changes only with the screen or the 3D scale; the crop's own texels are its top left block, the frustum
   widened right and down over the rest, and the water fades and clamps to that block
   (`water_reflection_rect`). A terrain patch change refreshes its proxy material in place (the

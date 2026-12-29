@@ -1014,21 +1014,15 @@ void fragment() {
 #ifdef WATER_REFLECTION_PROXY
 	// Compiled only into the water reflection's copy of this shader (water_reflection.gd), so
 	// the main pass keeps a shader with no mirror clip or coverage path.
-	// A binary discard at half resolution made a stair-stepped shoreline mask. The signed
-	// plane distance gives alpha antialiasing its pixel derivative; MSAA resolves coverage
-	// into the transparent reflection map without shifting the geometric waterline.
-	// Keep the input unclamped so its derivative spans steep subpixel banks too. Godot
-	// scissors before edge AA, so a scissor threshold here would truncate that coverage.
+	// Analytic pixel coverage at the waterline. Blend into the transparent map
+	// with depth writes so a bank still hides the land behind it.
 	float clip_distance = var_world_pos.y - water_reflection_mirror_plane(CAMERA_VISIBLE_LAYERS);
 	float clip_span = max(fwidth(clip_distance), 0.0001);
 	// Only reject zero-coverage fragments, saving all lake-bed shading outside the AA band.
 	if (clip_distance <= -0.5 * clip_span) {
 		discard;
 	}
-	ALPHA = 0.5 + clip_distance;
-	ALPHA_ANTIALIASING_EDGE = 0.5;
-	// Screen coordinates have unit derivatives: the engine's texture mip boost stays zero.
-	ALPHA_TEXTURE_COORDINATE = FRAGCOORD.xy;
+	ALPHA = clamp(0.5 + clip_distance / clip_span, 0.0, 1.0);
 #endif
 	// The reflection camera sees most land from below. Its underside only has to hide what lies
 	// behind a bank, so it skips the ground's shading.

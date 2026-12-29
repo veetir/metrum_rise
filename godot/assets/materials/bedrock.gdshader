@@ -2,7 +2,7 @@
 
 shader_type spatial;
 #ifdef WATER_REFLECTION_PROXY
-render_mode cull_disabled;
+render_mode cull_disabled, depth_draw_always;
 #include "res://scripts/shaders/water_reflection.gdshaderinc"
 #else
 #include "res://scripts/shaders/vegetation_brush.gdshaderinc"
@@ -75,12 +75,11 @@ void fragment() {
 #ifdef WATER_REFLECTION_PROXY
 	// Same signed coverage as the terrain at the active mirror plane.
 	float clip_distance = rock_world.y - water_reflection_mirror_plane(CAMERA_VISIBLE_LAYERS);
-	if (clip_distance <= -0.5 * max(fwidth(clip_distance), 0.0001)) {
+	float clip_span = max(fwidth(clip_distance), 0.0001);
+	if (clip_distance <= -0.5 * clip_span) {
 		discard;
 	}
-	ALPHA = 0.5 + clip_distance;
-	ALPHA_ANTIALIASING_EDGE = 0.5;
-	ALPHA_TEXTURE_COORDINATE = FRAGCOORD.xy;
+	ALPHA = clamp(0.5 + clip_distance / clip_span, 0.0, 1.0);
 #endif
 	standard_light_cloud_sun = standard_light_cloud(VERTEX, INV_VIEW_MATRIX);
 	vec3 across_x = dFdx(VERTEX);

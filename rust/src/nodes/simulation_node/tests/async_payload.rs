@@ -411,6 +411,14 @@ fn water_meshes_drop_the_cells_a_road_meets_keyed_by_the_patch_generation() {
     core.watermap
         .replace_baseline_depth_from_dense(&vec![1.0; width * height])
         .expect("the flood fills every sample");
+    let request = WaterPatchPayloadRequest {
+        key: WaterPatchPayloadKey { patch_x: 0, patch_z: 0 },
+        request_id: 1,
+        source_generation: core.watermap.render_generation(),
+        surface_generation: core.cached_road_mesh_generation,
+    };
+    let flood = SimulationNode::water_patch_payload_for_request(&core, request).unwrap();
+    assert_eq!(flood.wet_heights, [1.0, 1.0]);
     // A 7 m road along z = 0 across the 128 m world, centred on the origin: its top triangles lie
     // within the two middle rows of 8 m cells and reach into no other row.
     let mut graph = RegionGraph::new();

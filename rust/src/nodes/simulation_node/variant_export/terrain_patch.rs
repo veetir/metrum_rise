@@ -53,6 +53,13 @@ impl SimulationNode {
             height_bytes,
         } = &payload.data;
         let mut dict = Self::terrain_patch_metadata_dict(patch);
+        // Include the border ring. Linear filtering and either grid step stay in
+        // this interval. Reduce once per upload, never read the texture back.
+        let (low, high) = patch.height_data.iter().fold(
+            (f32::INFINITY, f32::NEG_INFINITY),
+            |(lo, hi), &y| (lo.min(y), hi.max(y)),
+        );
+        dict.set("height_range", Vector2::new(low, high));
         dict.set("height_bytes", PackedByteArray::from(height_bytes.as_slice()));
         Self::set_mask_bytes(&mut dict, patch, &payload.mask_bytes);
         if let Some(land_cover) = payload.land_cover.as_ref().and_then(|cover| cover.payload()) {

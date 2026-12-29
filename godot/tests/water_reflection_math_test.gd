@@ -115,22 +115,27 @@ func _test_held_mirror() -> void:
 	mirrors.free()
 
 func _run() -> void:
+	for shader: Shader in [preload("res://assets/materials/water.gdshader"),
+			preload("res://assets/materials/terrain.gdshader"), preload("res://assets/materials/bedrock.gdshader")]:
+		_expect(not shader.get_shader_uniform_list().is_empty(), shader.resource_path)
+		if shader != preload("res://assets/materials/water.gdshader"):
+			_expect(not Reflection._proxy_shader(shader).get_shader_uniform_list().is_empty(), "mirror variant")
 	_test_held_mirror()
 	_test_vote_cache()
 	_test_fixed_target()
 	_test_proxy_events()
 	_test_rect_kept()
+	_test_local_crop()
+	_test_mirror_grid()
 	_test_kept_hidden_meshes()
 	# The mirror clip lives in the surface include the terrain shader pulls in.
 	var terrain_code := FileAccess.get_file_as_string("res://assets/materials/terrain.gdshader") \
 		+ FileAccess.get_file_as_string("res://scripts/shaders/terrain_surface.gdshaderinc")
-	_expect(terrain_code.contains("alpha_to_coverage_and_one, depth_draw_always"),
-		"mirror coverage must write depth on surviving MSAA samples")
-	_expect(not terrain_code.contains("ALPHA_SCISSOR_THRESHOLD")
-		and terrain_code.contains("ALPHA = 0.5 + clip_distance")
-		and terrain_code.contains("clip_distance <= -0.5 * clip_span")
-		and terrain_code.contains("ALPHA_TEXTURE_COORDINATE = FRAGCOORD.xy"),
-		"mirror clip must retain unclamped derivatives without a scissor cutoff or mip boost")
+	_expect(terrain_code.contains("render_mode depth_draw_always")
+		and not terrain_code.contains("alpha_to_coverage")
+		and terrain_code.contains("ALPHA = clamp(0.5 + clip_distance / clip_span")
+		and terrain_code.contains("clip_distance <= -0.5 * clip_span"),
+		"single-sample banks must write depth with analytic coverage")
 	for span in [0.01, 0.25, 1.0, 8.0]:
 		_expect(_clip_coverage(-0.5 * span, span) == 0.0,
 			"cheap lake-bed discard must reject only zero analytic coverage")
@@ -148,13 +153,16 @@ func _run() -> void:
 	material.set_shader_parameter("site_concrete_brightness", 20.0)
 	source.material_override = material
 	terrain.add_child(source)
-	terrain.patches[Vector2i.ZERO] = {"node": source}
+	source.custom_aabb = AABB(Vector3(-1, -4096, -1), Vector3(2, 8192, 2))
+	terrain.patches[Vector2i.ZERO] = {"node": source, "last_patch_data": {"height_range": Vector2(70, 90)}}
 	renderer._terrain = terrain
 	renderer._world = World3D.new()
 	renderer._on_terrain_patch_visibility_changed(Vector2i.ZERO)
 	renderer._sync_proxies()
 	var id := Vector2i.ZERO
 	_expect(renderer._proxies[id][1] == source.mesh.get_rid(), "mirror must share the displayed terrain geometry")
+	var bounds: AABB = renderer._proxies[id][4]
+	_expect(bounds.position.y < 70 and bounds.end.y > 90 and bounds.size.y < 21, "bound displaced terrain")
 	var copy: ShaderMaterial = renderer._grid_materials[material]
 	var instance: RID = renderer._proxies[id][0]
 	# A texture/material upload must refresh the copy in the same frame.
@@ -467,7 +475,97 @@ func _test_kept_hidden_meshes() -> void:
 	water.free()
 	viewport.free()
 
-# The mirror's target keeps one size across crops (`RENDER-27` WR1a), and every texel of the
+func _test_mirror_grid() -> void:
+	var renderer := Reflection.new()
+	var terrain := preload("res://scripts/renderers/terrain.gd").new()
+	# _ready normally parents this helper. The isolated grid needs no scene.
+	terrain.add_child(terrain._world_noise)
+	var water := WaterSource.new()
+	renderer._terrain = terrain
+	renderer._water = water
+	var data := {"sample_width": 129, "sample_height": 129, "world_size_x": 512, "world_size_z": 512}
+	var patch := {"lod_step": 1, "subdivision_factor": 1, "last_patch_data": data}
+	var node := MeshInstance3D.new()
+	node.mesh = terrain._terrain_patch_mesh_from_data(data, 1, 1)
+	water.patches.book[Vector2i.ZERO] = {"depth_nonzero_count": 0}
+	_expect(renderer._terrain_base(Vector2i.ZERO, patch, node)
+		== terrain._terrain_patch_mesh_from_data(data, 2, 1).get_rid(), "dry grid uses next cached step")
+	water.patches.book[Vector2i.ZERO].depth_nonzero_count = 1
+	_expect(renderer._terrain_base(Vector2i.ZERO, patch, node) == node.mesh.get_rid(), "keep the bank grid")
+	node.free()
+	renderer.free()
+	terrain.free()
+	water.free()
+
+func _test_local_crop() -> void:
+	var renderer := Reflection.new()
+	var water := WaterSource.new()
+	water.terrain_world_size = Vector2(1024, 1024)
+	water.terrain_patch_span_m = 512.0
+	root.add_child(water)
+	renderer._water = water
+	renderer._rect_hull = WaterScreenHull.new()
+	var view := SubViewport.new()
+	view.size = Vector2i(3456, 2168)
+	root.add_child(view)
+	var camera := Camera3D.new()
+	view.add_child(camera)
+	camera.fov = 60.0
+	camera.position = Vector3(128, 150, -42)
+	camera.rotation.x = -1.05
+	var lake := PlaneMesh.new()
+	lake.size = Vector2(110, 64)
+	for x in 2:
+		var key := Vector2i(x, 0)
+		var node := MeshInstance3D.new()
+		node.mesh = lake
+		node.position = Vector3(100 if x else -300, 0, -128)
+		water.add_child(node)
+		water.patches.book[key] = {"node": node}
+		water.resident_patch_lookup.book[key] = true
+		renderer._on_water_patch_bounds_changed(key)
+	renderer._sync_rect_hull()
+	var crop: Rect2 = renderer._water_screen_rect(camera, 0.0, 0)
+	_expect(crop.size.x < 0.55 and crop.size.y < 0.55, "the lake outside the view must not stretch the crop")
+	for x in [45, 155]:
+		for z in [-160, -96]:
+			for y in [-2, 2]:
+				_expect(crop.has_point(camera.unproject_position(Vector3(x, y, z)) / Vector2(view.size)),
+					"the whole displaced lake stays inside the crop")
+	var terrain := TerrainSource.new()
+	renderer._terrain = terrain
+	var texture := ImageTexture.new()
+	var near_key := Vector2i(1, 0)
+	terrain.patches[near_key] = {"height_texture": texture, "last_patch_data": {"surface_generation": 1}}
+	water.patches.book[near_key].height_texture = texture
+	water.patches.book[near_key].merge({
+		"last_patch_data": {"wet_heights": Vector2.ZERO},
+		"held_mesh": PackedInt64Array([1, 1, 2]), "cover_generation": 1, "depth_signature": 2,
+		"held_mesh_stats": {"conservative_cells": 0}})
+	renderer._on_water_patch_bounds_changed(near_key)
+	renderer._sync_rect_hull()
+	_expect(not renderer._water_screen_rect(camera, 5.0, 1).has_area(), "a different level needs its own crop")
+	water.patches.book[near_key].depth_signature = 3
+	renderer._on_water_patch_bounds_changed(near_key)
+	renderer._sync_rect_hull()
+	_expect(renderer._water_screen_rect(camera, 5.0, 1).has_area(), "a stale mesh keeps both planes")
+	water.patches.book[near_key].depth_signature = 2
+	terrain.patches[near_key].live_brush_generation = 1
+	renderer._on_terrain_patch_will_change(near_key)
+	renderer._sync_rect_hull()
+	_expect(renderer._water_screen_rect(camera, 5.0, 1).has_area(), "a live brush invalidates height bounds")
+	renderer._terrain = null
+	terrain.free()
+	# The other lake is still resident. The held plane must stay dark in a dry gap.
+	water.patches.book[Vector2i(1, 0)].node.mesh = ArrayMesh.new()
+	renderer._on_water_patch_bounds_changed(Vector2i(1, 0))
+	renderer._sync_rect_hull()
+	_expect(not renderer._water_screen_rect(camera, 0.0, 0).has_area(), "no draw over dry patches")
+	renderer.free()
+	water.free()
+	view.free()
+
+# Both targets keep their size across crops (`RENDER-27` WR1a), and every texel of the
 # crop's block, its top left, sees the ray it saw in a target of the crop's own size.
 func _test_fixed_target() -> void:
 	var renderer := Reflection.new()
@@ -478,10 +576,19 @@ func _test_fixed_target() -> void:
 	main.add_child(main_camera)
 	main_camera.position = Vector3(10.0, 120.0, -30.0)
 	main_camera.rotation = Vector3(-0.4, 0.7, 0.0)
-	var mirror := SubViewport.new()
-	var camera := Camera3D.new()
-	mirror.add_child(camera)
-	root.add_child(mirror)
+	main.add_child(renderer)
+	renderer._vote_sources = PackedInt64Array([0, 0, 1])
+	var slot: Array = renderer._mirrors[0]
+	slot[2] = 1.0
+	for i in renderer._targets.size():
+		var mask: int = renderer._cameras[i].cull_mask
+		_expect(mask & 1 and mask & Reflection.REFLECTION_LAYER
+			and not (mask & (Reflection.KEY_LIGHT_LAYER | Reflection.WATER_LAYER))
+			and bool(mask & Reflection.SECOND_MIRROR_LAYER) == (i % 2 == 1),
+			"both tiers see proxies and identify the correct plane")
+		_expect(renderer._targets[i].msaa_3d == Viewport.MSAA_DISABLED
+			and not renderer._targets[i].use_taa, "single-sample mirror")
+	_expect(not renderer._reflection_sun.shadow_enabled, "the mirror has no cascades")
 	var alone_viewport := SubViewport.new()
 	var alone := Camera3D.new()
 	alone_viewport.add_child(alone)
@@ -493,14 +600,25 @@ func _test_fixed_target() -> void:
 	# The mirror follows the size the scene renders at, not the window's (`RENDER-122`).
 	main.scaling_3d_scale = 0.5
 	var prepared := renderer._target_size(screen, main)
-	renderer._place_camera([mirror, camera, 1.0, true], 0, main_camera, main, Rect2(0.1, 0.4, 0.5, 0.35))
-	_expect(mirror.size == prepared, "loading prepares the exact first mirror size")
-	_expect(absi(mirror.size.x * 2 - target.x) <= 1 and absi(mirror.size.y * 2 - target.y) <= 1, "the mirror must follow the 3D scale")
+	renderer.prepare_loading()
+	_expect(renderer._targets[0].size == prepared and renderer._targets[2].size == renderer._compact_size(prepared),
+		"loading prepares both sizes")
+	_expect(absi(prepared.x * 2 - target.x) <= 1 and absi(prepared.y * 2 - target.y) <= 1,
+		"the mirror must follow the 3D scale")
 	main.scaling_3d_scale = 1.0
+	renderer.prepare_loading()
 	for crop: Rect2 in [Rect2(0.1, 0.4, 0.5, 0.35), Rect2(0.62, 0.55, 0.31, 0.21),
 			Rect2(-0.03, -0.03, 1.06, 1.06), Rect2(0.3, 0.97, 0.001, 0.002)]:
-		renderer._place_camera([mirror, camera, 1.0, true], 0, main_camera, main, crop)
-		_expect(mirror.size == target, "the mirror's target must keep one size across crops")
+		var previous: SubViewport = slot[0]
+		renderer._place_camera(slot, 0, main_camera, main, crop)
+		renderer._set_active(slot, true)
+		var mirror: SubViewport = slot[0]
+		var camera: Camera3D = slot[1]
+		_expect(mirror == renderer._targets[2 if crop.size.x < 0.6 else 0], "select the fitting tier")
+		_expect(previous == mirror or previous.render_target_update_mode == SubViewport.UPDATE_DISABLED,
+			"only one tier may draw")
+		_expect(renderer._targets[0].size == target and renderer._targets[2].size == renderer._compact_size(target),
+			"a turn never resizes either target")
 		# The crop alone, as a target of its own size placed it before.
 		var size := Vector2i((screen * crop.size * Reflection.RESOLUTION_SCALE).round()).max(Vector2i.ONE)
 		alone_viewport.size = size
@@ -513,13 +631,12 @@ func _test_fixed_target() -> void:
 		alone.far = camera.far
 		for local: Vector3 in [Vector3(0.0, 0.0, -50.0), Vector3(-20.0, 7.0, -80.0), Vector3(35.0, -12.0, -400.0)]:
 			var point := camera.global_transform * local
-			var texel := _texel(camera, point, Vector2(target))
+			var texel := _texel(camera, point, Vector2(mirror.size))
 			var texel_alone := _texel(alone, point, Vector2(size))
 			_expect(texel.distance_to(texel_alone) < 0.01,
 				"crop %s: texel %s must be the crop-sized target's %s" % [crop, texel, texel_alone])
 	renderer.free()
 	main.free()
-	mirror.free()
 	alone_viewport.free()
 
 # `point`'s position in texels of a target of `size` drawn by `camera`, as the water samples it.

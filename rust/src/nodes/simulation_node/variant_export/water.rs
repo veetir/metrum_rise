@@ -54,6 +54,10 @@ impl SimulationNode {
         payload: &WaterPatchPayload,
     ) -> VarDictionary {
         let mut dict = Self::water_patch_metadata_dict(&payload.patch);
+        let [low, high] = payload.wet_heights;
+        if low <= high {
+            dict.set("wet_heights", Vector2::new(low, high));
+        }
         dict.set(
             "depth_bytes",
             PackedByteArray::from(payload.depth_bytes.as_slice()),

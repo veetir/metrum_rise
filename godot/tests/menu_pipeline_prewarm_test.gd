@@ -27,10 +27,11 @@ func _initialize() -> void:
 	await process_frame
 	var setting: Variant = ProjectSettings.get_setting(MSAA_SETTING)
 	var root_msaa := root.msaa_3d
-	_expect(setting != WaterReflection.MIRROR_MSAA, "the game's MSAA differs from the mirror's")
+	_expect(WaterReflection.MIRROR_MSAA == Viewport.MSAA_DISABLED, "the mirror is single-sampled")
 	if RenderingServer.get_rendering_device() != null:
 		await _test_order_and_swing(setting, root_msaa)
-		await _test_exit_in_mirror(setting, root_msaa)
+		if setting != WaterReflection.MIRROR_MSAA:
+			await _test_exit_in_mirror(setting, root_msaa)
 	else:
 		# Dummy rendering cannot signal a draw. Exercise the builders and formats only.
 		for group in PipelinePrewarm.groups():
@@ -76,7 +77,7 @@ func _test_order_and_swing(setting: Variant, root_msaa: Viewport.MSAA) -> void:
 	for index in groups.size():
 		order.append(index)
 	_expect(finished == order, "the groups finished in order: %s" % str(finished))
-	_expect(swung, "a mirror group swung the setting")
+	_expect(swung == (setting != WaterReflection.MIRROR_MSAA), "only differing sample counts need a swing")
 	_expect(ProjectSettings.get_setting(MSAA_SETTING) == setting, "the setting is back after the prewarm")
 	var report := view.report()
 	_expect(int(report.finished_ms) >= int(report.groups.back().added_ms), "the report has the prewarm's end")

@@ -310,7 +310,8 @@ fn a_scripted_sequence_draws_one_version_and_its_command_digest_is_pinned() {
 // `RENDER-141` re-pinned it: the near canopy casts through stand-ins, which the last patches ask back
 // when the slots run out (it was `0x09c3bb4b2852f2bb`).
 // Near canopy variants now send individual bounds and ranges (was 0x10bf41066e7de5a0).
-const GOLDEN_DIGEST: u64 = 0x13523a6a7900f884;
+// RENDER-27 uses the impostor's own box for the mirror (was 0x13523a6a7900f884).
+const GOLDEN_DIGEST: u64 = 0x60f86ff618d99f04;
 
 #[test]
 fn installs_take_class_then_distance_then_key_order_within_the_budget() {
@@ -805,7 +806,7 @@ fn a_patch_draws_what_its_product_names() {
             let reflection = &backend.instances[&slot.instance(Role::Reflection).unwrap()];
             assert_eq!(
                 (reflection.material, reflection.range, reflection.aabb),
-                (main.material, [0.0; 2], main.aabb)
+                (main.material, [0.0; 2], batch.mesh_bounds)
             );
         } else {
             assert_eq!(main.material, None);

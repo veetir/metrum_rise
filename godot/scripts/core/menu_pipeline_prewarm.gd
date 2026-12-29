@@ -26,7 +26,7 @@
 ## with the menu; compilations already queued finish anyway and stay with their shaders and the
 ## caches.
 ##
-## The water mirror draws at its own MSAA (`WaterReflection.MIRROR_MSAA`), and Godot precompiles a
+## The water mirror draws single-sampled (`WaterReflection.MIRROR_MSAA`), and Godot precompiles a
 ## surface's pipelines for one sample count, the project setting's
 ## (`rendering/anti_aliasing/quality/msaa_3d`, read by the precompilation every frame and by
 ## nothing else after the launch: the root viewport took its MSAA at the start). So while a mirror
@@ -154,7 +154,8 @@ func _start_group() -> void:
 	var build_ms := _ahead_ms if _ahead_built else float(Time.get_ticks_usec() - build_us) / 1000.0
 	_ahead = []
 	_ahead_built = false
-	if _groups[_group][PipelinePrewarm.GROUP_MIRROR]:
+	if _groups[_group][PipelinePrewarm.GROUP_MIRROR] \
+			and ProjectSettings.get_setting(MSAA_SETTING) != WaterReflection.MIRROR_MSAA:
 		_swung_from = ProjectSettings.get_setting(MSAA_SETTING)
 		ProjectSettings.set_setting(MSAA_SETTING, WaterReflection.MIRROR_MSAA)
 	_log.append({"name": _groups[_group][PipelinePrewarm.GROUP_NAME], "pairs": pairs.size(),

@@ -183,6 +183,8 @@ pub(in crate::nodes::simulation_node) struct WaterPatchPayload {
     pub(in crate::nodes::simulation_node) surface_generation: u64,
     pub(in crate::nodes::simulation_node) patch: WaterPatchSnapshot,
     pub(in crate::nodes::simulation_node) depth_bytes: Vec<u8>,
+    // Surface extrema at wet samples, including the smoothing ring.
+    pub(in crate::nodes::simulation_node) wet_heights: [f32; 2],
     // The patch's terrain payload generation, which keys its mesh (`WaterPatchMeshCacheKey`).
     pub(in crate::nodes::simulation_node) cover_generation: u64,
 }

@@ -25,7 +25,7 @@ const TERRAIN_SHADER := preload("res://assets/materials/terrain.gdshader")
 ## The mirrors' MSAA. Godot precompiles pipelines for the project setting's sample count only, so
 ## the menu's prewarm holds that setting here while the mirror's templates get their surfaces
 ## (`menu_pipeline_prewarm.gd`, `RENDER-43`).
-const MIRROR_MSAA := Viewport.MSAA_2X
+const MIRROR_MSAA := Viewport.MSAA_DISABLED
 
 ## Layer 18 holds the water, which the reflection camera does not draw.
 const WATER_LAYER := 1 << 17
@@ -40,7 +40,12 @@ const SECOND_MIRROR_LAYER := 1 << 16
 ## Lakes at distinct levels reflected at once, each by its own pass. Two cover a lake beside a
 ## lake, and a river's steps, which a single mirror left to the thin screen march by turns.
 const MIRROR_COUNT := 2
-const ALL_LAYERS := (1 << 20) - 1
+# The separate scenario's proxies use the default layer. Bits 20 and 17 identify
+# the pass and plane to the shaders. Neither the water nor the main sun belongs here.
+const MIRROR_MASK := 1 | REFLECTION_LAYER
+const COMPACT_SHARE := 0.5625
+const MAPS := [&"water_reflection_map", &"water_reflection_map_2",
+	&"water_reflection_small", &"water_reflection_small_2"]
 # Must match WATER_SURFACE_LIFT_M in water.gdshader: the mirror is the surface as drawn.
 const WATER_SURFACE_LIFT_M := 0.05
 ## Share of the width and height the main viewport renders its scene at (its 3D scale, not its
@@ -87,6 +92,9 @@ var _sun: DirectionalLight3D
 var _main_environment: Environment
 # One per mirror: [SubViewport, Camera3D, plane height, active, strength].
 var _mirrors: Array = []
+# Full pair, then compact pair. Keep every sampler bound across tier changes.
+var _targets: Array[SubViewport] = []
+var _cameras: Array[Camera3D] = []
 # Per mirror, its strength for that, 0 to 1, the seconds since a ray found its lake, and its lake's
 # level, which outlives the vote by HOLD_S and FADE_S.
 var _shown := PackedFloat32Array([0.0, 0.0])
@@ -121,6 +129,8 @@ var _rect_us := 0
 # transform, camera transform, projection, near, rectangle]).
 var _rect_hull: WaterScreenHull
 var _rect_dirty := {}
+# Same residency as the hull, for bounded plane-specific crops on small maps.
+var _water_boxes := {}
 var _rect_epoch := 0
 var _rect_boundary := PackedVector2Array()
 var _rect_revision := -1
@@ -217,19 +227,20 @@ func _ready() -> void:
 	_building_proxies = ReflectionSources.new()
 	_building_proxies.setup(_world.scenario, PROXY_SYNC_FRAMES,
 		_water.get_node_or_null("../Buildings") if _water != null else null)
-	for index in MIRROR_COUNT:
+	for target in MAPS.size():
+		var index := target % MIRROR_COUNT
 		var viewport := SubViewport.new()
-		viewport.name = "WaterReflectionViewport%d" % index
+		viewport.name = "WaterReflectionViewport%d" % target
 		viewport.transparent_bg = true
 		# Linear HDR, like the screen texture the screen march reads, rather than tonemapped.
 		viewport.use_hdr_2d = true
-		# Resolve analytic terrain clip coverage as well as raster edges into the map's alpha.
+		# The bank shader writes analytic coverage into the map's alpha.
 		viewport.msaa_3d = MIRROR_MSAA
 		viewport.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
 		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
 		viewport.world_3d = _world
 		var camera := Camera3D.new()
-		camera.cull_mask = ALL_LAYERS if index > 0 else ALL_LAYERS & ~SECOND_MIRROR_LAYER
+		camera.cull_mask = MIRROR_MASK | (SECOND_MIRROR_LAYER if index > 0 else 0)
 		# Its own compositor replaces the environment's: no cloud march or mist for the mirror,
 		# and the distance fade as coverage in place of the environment's fog.
 		var fog := WaterReflectionFogEffect.new()
@@ -238,15 +249,16 @@ func _ready() -> void:
 		_fog_effects.append(fog)
 		viewport.add_child(camera)
 		add_child(viewport)
-		_mirrors.append([viewport, camera, 0.0, false, 1.0])
+		_targets.append(viewport)
+		_cameras.append(camera)
+		RenderingServer.global_shader_parameter_set(MAPS[target], viewport.get_texture())
+		if target < MIRROR_COUNT:
+			_mirrors.append([viewport, camera, 0.0, false, 1.0])
 	_reflection_sun = DirectionalLight3D.new()
 	_reflection_sun.name = "WaterReflectionKeyLight"
 	_reflection_sun.shadow_enabled = false
 	_reflection_sun.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	_mirrors[0][0].add_child(_reflection_sun)
-	RenderingServer.global_shader_parameter_set("water_reflection_map", _mirrors[0][0].get_texture())
-	RenderingServer.global_shader_parameter_set(
-		"water_reflection_map_2", _mirrors[1][0].get_texture())
 	RenderingServer.frame_pre_draw.connect(_update_before_draw)
 
 func _exit_tree() -> void:
@@ -261,8 +273,8 @@ func _exit_tree() -> void:
 		book.clear()
 	if RenderingServer.frame_pre_draw.is_connected(_update_before_draw):
 		RenderingServer.frame_pre_draw.disconnect(_update_before_draw)
-	RenderingServer.global_shader_parameter_set("water_reflection_map", null)
-	RenderingServer.global_shader_parameter_set("water_reflection_map_2", null)
+	for parameter in MAPS:
+		RenderingServer.global_shader_parameter_set(parameter, null)
 	RenderingServer.global_shader_parameter_set("water_reflection_plane", Vector4.ZERO)
 
 # After every node has moved the camera and the key light for this frame. The perf channel
@@ -381,17 +393,34 @@ func _publish_planes() -> void:
 		_mirrors[0][2], 1.0 + _mirrors[0][4] if _mirrors[0][3] else 0.0,
 		_mirrors[1][2], 1.0 + _mirrors[1][4] if _mirrors[1][3] else 0.0))
 
-# Allocate both targets behind the loading screen. Keep the live resize for window changes.
+# Allocate both tiers of both mirrors behind the loading screen. Keep the live resize for window changes.
 func prepare_loading() -> void:
 	if _vote_sources.size() < 3 or _vote_sources[2] == 0:
 		return
 	_sync_environment()
 	var view := get_viewport()
 	var target := _target_size(view.get_visible_rect().size, view)
-	for slot in _mirrors:
-		var viewport: SubViewport = slot[0]
-		if viewport.size != target:
-			viewport.size = target
+	for i in _targets.size():
+		var size := target if i < MIRROR_COUNT else _compact_size(target)
+		if _targets[i].size != size:
+			_targets[i].size = size
+
+static func _compact_size(full: Vector2i) -> Vector2i:
+	return Vector2i((Vector2(full) * COMPACT_SHARE).ceil())
+
+# Keep the same top-left texel rays on both sides of the switch. Enter with
+# spare room so oscillating by a pixel does not keep changing the active view.
+func _select_target(slot: Array, index: int, full: Vector2i, size: Vector2i) -> bool:
+	var small := _compact_size(full)
+	var was_small: bool = slot[0] == _targets[index + MIRROR_COUNT]
+	var limit := small if was_small else Vector2i(Vector2(small) * 0.95)
+	var compact := size.x <= limit.x and size.y <= limit.y
+	var at := index + MIRROR_COUNT if compact else index
+	if slot[0] != _targets[at]:
+		_set_active(slot, false)
+		slot[0] = _targets[at]
+		slot[1] = _cameras[at]
+	return compact
 
 func _target_size(screen: Vector2, view: Viewport) -> Vector2i:
 	var share := RESOLUTION_SCALE * minf(view.scaling_3d_scale, 1.0)
@@ -402,8 +431,8 @@ func _target_size(screen: Vector2, view: Viewport) -> Vector2i:
 # the picture left to right, and the water samples it by projecting through this camera's own
 # matrix, so the flip never shows.
 #
-# The target keeps one size, the largest crop's (the screen and its margins at RESOLUTION_SCALE),
-# and changes only with the screen: resized to each frame's crop, it was freed and made again on
+# Both targets keep their size across crops and change only with the screen. Previously,
+# resized to each frame's crop, it was freed and made again on
 # every frame of a camera turn, and every material sampling it built its uniform set again
 # (`RENDER-27`). The crop's own texels, the size it would have had alone, are its top left block,
 # the frustum widened right and down over the rest: each of them sees the ray it saw in a target
@@ -413,12 +442,15 @@ func _target_size(screen: Vector2, view: Viewport) -> Vector2i:
 func _place_camera(
 	slot: Array, index: int, main_camera: Camera3D, main_viewport: Viewport, crop: Rect2
 ) -> void:
-	var viewport: SubViewport = slot[0]
-	var camera: Camera3D = slot[1]
 	var screen := Vector2(main_viewport.get_visible_rect().size)
 	var share := RESOLUTION_SCALE * minf(main_viewport.scaling_3d_scale, 1.0)
 	var target := _target_size(screen, main_viewport)
 	var size := Vector2i((screen * crop.size * share).round()).clamp(Vector2i.ONE, target)
+	var compact := _select_target(slot, index, target, size)
+	if compact:
+		target = _compact_size(target)
+	var viewport: SubViewport = slot[0]
+	var camera: Camera3D = slot[1]
 	if viewport.size != target:
 		viewport.size = target
 	var source := main_camera.global_transform
@@ -450,6 +482,9 @@ func _place_camera(
 		(0.5 - centre.y) * height - spare.y * 0.5)
 	camera.near = main_camera.near
 	camera.far = main_camera.far
+	# Beyond full fog the compositor multiplies both colour and coverage by zero.
+	if _main_environment != null and _main_environment.fog_enabled and _main_environment.fog_density >= 1.0:
+		camera.far = minf(camera.far, maxf(camera.near + 1.0, _main_environment.fog_depth_end))
 	var view_projection: Projection = (
 		camera.get_camera_projection() * Projection(camera.global_transform.affine_inverse())
 	)
@@ -460,16 +495,11 @@ func _place_camera(
 	# The crop's block, which the water's fade and clamp keep to (`water_planar_reflection`).
 	RenderingServer.global_shader_parameter_set(
 		"water_reflection_rect" if index == 0 else "water_reflection_rect_2",
-		Vector4(0.0, 0.0, float(size.x) / float(target.x), float(size.y) / float(target.y)))
+		Vector4((-0.5 if compact else 0.5) / size.x, 0.5 / size.y,
+			float(size.x) / target.x, float(size.y) / target.y))
 
-# Screen rectangle, in [0, 1], covering the water: the union of the resident water patches laid
-# on the plane at `plane_y`, each clipped to the space in front of the camera, with room for the
-# ripples. Patch bounds are coarse (a dry patch's is its centre), so the rectangle can include land,
-# never exclude water. Empty when no such patch is in front of the camera. It crops the mirror's
-# frustum and the block of its target the water samples (_place_camera), and an empty one turns the
-# mirror off: a pixel of difference moves every texel of the reflection, so it is kept exactly
-# equal to the walk over every resident patch (_water_screen_rect_walk), not approximated.
-#
+# Bound a downward view on the existing water grid. At the horizon use the resident
+# hull instead. Neither path cuts a hole in the crop on a missed vote (RENDER-116).
 # Cost (`RENDER-76`): O(1) when no water patch event came, and the plane, the screen and the camera
 # are as at this mirror's last rectangle. Otherwise O(h) projections, h the hull's boundary corners (the resident
 # set's outline: it does not grow with the patches inside it), plus, where the near plane cuts the
@@ -488,6 +518,107 @@ func _water_screen_rect(camera: Camera3D, plane_y: float, index: int) -> Rect2:
 			_rect_differences += 1
 			MetrumDebug.log("terrain", "water rect differs: kept %s walk %s" % [rect, walked])
 	return rect
+
+# Intersect the four corner rays with the slab that can sample the mirror. With all
+# rays downward the XZ extrema are at these eight corners. Include a ring of neighbours
+# for shoreline cells at patch seams. A negative width asks for the hull fallback.
+func _local_water_rect(camera: Camera3D, plane_y: float, walk: bool) -> Rect2:
+	# Level tolerance plus swell. The sixteen waves' squared weights sum to two,
+	# so the displacement is at most sqrt(32) * 0.21 m (water_waves.gd).
+	const HALF_HEIGHT_M := 2.0
+	const FALLBACK := Rect2(0, 0, -1, -1)
+	var span: float = _water.terrain_patch_span_m
+	var eye := camera.get_camera_transform().origin
+	var height := eye.y - plane_y
+	# When the visible grid itself fits the local budget, project even across
+	# the horizon. A box straddling the eye retains the whole mirror.
+	if _rect_hull != null and _rect_hull.patch_count() <= 25:
+		_rect_lo = Vector2(INF, INF)
+		_rect_hi = Vector2(-INF, -INF)
+		var viewport_size := camera.get_viewport().get_visible_rect().size
+		var planes := camera.get_frustum()
+		for key: Vector2i in _water_boxes:
+			var box: AABB = _water_boxes[key]
+			box.position.y = plane_y - HALF_HEIGHT_M
+			box.size.y = 2.0 * HALF_HEIGHT_M
+			# A patch behind the shore may cross the eye plane while lying
+			# wholly outside a side plane. Reject it before perspective division.
+			if _box_in_view(box, planes):
+				_include_water_box(camera, viewport_size, box, key)
+		return _rect_from_extremes()
+	if height <= HALF_HEIGHT_M or span <= 0.0 or camera.projection != Camera3D.PROJECTION_PERSPECTIVE:
+		return FALLBACK
+	var screen := camera.get_viewport().get_visible_rect().size
+	var low := Vector2(INF, INF)
+	var high := Vector2(-INF, -INF)
+	for i in 4:
+		var ray := camera.project_ray_normal(screen * Vector2(i & 1, i >> 1))
+		if ray.y >= -0.001:
+			return FALLBACK
+		var slope := Vector2(ray.x, ray.z) / -ray.y
+		var at := Vector2(eye.x, eye.z) + slope * height
+		var pad := slope.abs() * HALF_HEIGHT_M + Vector2.ONE * 0.1
+		low = low.min(at - pad)
+		high = high.max(at + pad)
+	var half: Vector2 = _water.terrain_world_size * 0.5
+	var first := Vector2i(((low + half) / span).floor())
+	var last := Vector2i(((high + half) / span).floor())
+	if last.x - first.x > 2 or last.y - first.y > 2:
+		return FALLBACK
+	_rect_lo = Vector2(INF, INF)
+	_rect_hi = Vector2(-INF, -INF)
+	var slab := AABB(Vector3(low.x, plane_y - HALF_HEIGHT_M, low.y),
+		Vector3(high.x - low.x, 2.0 * HALF_HEIGHT_M, high.y - low.y))
+	if walk:
+		for key: Vector2i in _water.resident_patch_lookup:
+			_include_water_box(camera, screen, slab, key)
+	else:
+		for z in range(first.y - 1, last.y + 2):
+			for x in range(first.x - 1, last.x + 2):
+				var key := Vector2i(x, z)
+				if _water.resident_patch_lookup.has(key):
+					_include_water_box(camera, screen, slab, key)
+	return _rect_from_extremes()
+
+static func _box_in_view(box: AABB, planes: Array[Plane]) -> bool:
+	for plane in planes:
+		if plane.is_point_over(box.get_support(-plane.normal)):
+			return false
+	return true
+
+func _include_water_box(camera: Camera3D, screen: Vector2, slab: AABB, key: Vector2i) -> void:
+	if not _water_boxes.has(key):
+		return
+	# Only Y is displaced. Clip XZ before projecting so an off-screen lake cannot
+	# extend this lake's crop. If a box crosses the eye, keep the full view.
+	var box: AABB = _water_boxes[key]
+	var level := slab.get_center().y - WATER_SURFACE_LIFT_M
+	if level < box.position.y or level > box.end.y:
+		return
+	box.position.y = slab.position.y
+	box.size.y = slab.size.y
+	box = box.intersection(slab)
+	if not box.has_volume():
+		return
+	var view := camera.get_camera_transform()
+	var forward := -view.basis.z
+	if (box.get_support(forward) - view.origin).dot(forward) < camera.near:
+		return
+	var low := Vector2(INF, INF)
+	var high := Vector2(-INF, -INF)
+	for i in 8:
+		var corner := box.get_endpoint(i)
+		if camera.is_position_behind(corner):
+			_rect_lo = Vector2.ZERO
+			_rect_hi = Vector2.ONE
+			return
+		var point := camera.unproject_position(corner) / screen
+		low = low.min(point)
+		high = high.max(point)
+	_rect_points += 8
+	if low.x <= 1.0 and low.y <= 1.0 and high.x >= 0.0 and high.y >= 0.0:
+		_rect_lo = _rect_lo.min(low)
+		_rect_hi = _rect_hi.max(high)
 
 # The rectangle from the resident patches' hull. A perspective is a projective map on the half-plane
 # in front of the camera (its divisor, the depth, is positive there), so each screen coordinate is
@@ -514,6 +645,10 @@ func _water_screen_rect_kept(camera: Camera3D, plane_y: float, index: int) -> Re
 			and cache[2] == screen and cache[3] == transform and cache[4] == view
 			and cache[5] == projection and cache[6] == camera.near):
 		return cache[7]
+	var local := _local_water_rect(camera, plane_y, false)
+	if local.size.x >= 0.0:
+		_rect_cache[index] = [_rect_epoch, plane_y, screen, transform, view, projection, camera.near, local]
+		return local
 	var forward := -transform.basis.z
 	var eye := camera.global_position
 	var near_m := camera.near * 1.5
@@ -612,6 +747,9 @@ func _add_patches_near(
 # water patches). A water patch is drawn only while resident, and the built ones that left are only
 # hidden, so a walk over every built patch grew with the distance travelled (`RENDER-75`).
 func _water_screen_rect_walk(camera: Camera3D, plane_y: float) -> Rect2:
+	var local := _local_water_rect(camera, plane_y, true)
+	if local.size.x >= 0.0:
+		return local
 	var screen := camera.get_viewport().get_visible_rect().size
 	var forward := -camera.global_transform.basis.z
 	var eye := camera.global_position
@@ -675,12 +813,40 @@ func _rect_from_extremes() -> Rect2:
 # the hull in step. A dict, so a patch's several events in a frame cost one update.
 func _on_water_patch_bounds_changed(key: Vector2i) -> void:
 	_rect_dirty[key] = true
+	# A wet/dry change can change the terrain grid even with the same texture RID.
+	if _proxies.has(key):
+		_on_terrain_patch_visibility_changed(key)
 
 func _on_water_patches_cleared() -> void:
+	_water_boxes.clear()
 	_rect_dirty.clear()
 	_rect_epoch += 1
 	if _rect_hull != null:
 		_rect_hull.clear()
+
+# Only a matching finest mesh guarantees a wet neighbour at each corner.
+# Coarser cells, stale meshes and live strokes may read dry ground instead.
+func _water_levels(key: Vector2i) -> Vector2:
+	const ALL := Vector2(-1e20, 1e20)
+	if _terrain == null:
+		return ALL
+	var patch: Dictionary = _water.patches.get(key, {})
+	var data: Dictionary = patch.get("last_patch_data", {})
+	if not data.has("wet_heights"):
+		return ALL
+	var ground: Dictionary = _terrain.patches.get(key, {})
+	if ground.has("live_brush_generation") or ground.get("height_texture") != patch.height_texture \
+			or ground.get("last_patch_data", {}).get("surface_generation", -1) != patch.cover_generation:
+		return ALL
+	var held: PackedInt64Array = patch.held_mesh
+	var heights: Vector2 = data.wet_heights
+	if held.size() != 3 or held[0] != 1 or held[1] != patch.cover_generation \
+			or held[2] != patch.depth_signature or patch.held_mesh_stats.conservative_cells != 0:
+		# A dry corner can only widen the interval to the ground extrema.
+		var dry: Vector2 = ground.last_patch_data.get("height_range", ALL)
+		heights = Vector2(minf(heights.x, dry.x), maxf(heights.y, dry.y))
+	# Allow for texel-centre roundoff in addition to the shader's level tolerance.
+	return heights + Vector2(-1, 1) * (PLANE_TOLERANCE_M + 0.01)
 
 # Brings the hull to the marked patches: a resident, shown patch holds its bounds on the ground
 # (the walk's condition, and its arithmetic for the bounds); any other holds none. O(patches marked
@@ -691,9 +857,16 @@ func _sync_rect_hull() -> void:
 		return
 	_rect_epoch += 1
 	for key: Vector2i in _rect_dirty:
+		_water_boxes.erase(key)
 		var node: MeshInstance3D = (_water.patches.get(key, {}) as Dictionary).get("node")
 		if node != null and node.visible and _water.resident_patch_lookup.has(key):
 			var bounds := node.global_transform * node.get_aabb()
+			if node.mesh != null and node.mesh.get_surface_count() > 0:
+				var box := node.global_transform * node.mesh.get_aabb()
+				var levels := _water_levels(key)
+				box.position.y = levels.x
+				box.size.y = levels.y - levels.x
+				_water_boxes[key] = box
 			_rect_hull.set_patch(key, Vector2(bounds.position.x, bounds.position.z),
 				Vector2(bounds.end.x, bounds.end.z))
 		else:
@@ -723,8 +896,8 @@ func _sync_environment() -> void:
 		_environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 		_environment.tonemap_exposure = 1.0
 		_environment.tonemap_white = 1.0
-		for slot in _mirrors:
-			slot[1].environment = _environment
+		for camera in _cameras:
+			camera.environment = _environment
 	_environment.ambient_light_color = _main_environment.ambient_light_color
 	_environment.ambient_light_energy = _main_environment.ambient_light_energy
 	# The fog fades far ground into a colour matching the sky behind it, and the water reflects
@@ -825,6 +998,8 @@ func _vote_planes(camera: Camera3D) -> PackedFloat32Array:
 # patch (hidden ones included, which only grow with the distance travelled) cost 2 us a built
 # patch a frame: 12 ms at 5,459 on a 60 km map (`RENDER-75`).
 func _on_terrain_patch_will_change(key: Vector2i) -> void:
+	if _water_boxes.has(key):
+		_rect_dirty[key] = true
 	_dirty_terrain_patches[key] = true
 
 func _on_terrain_patch_visibility_changed(key: Vector2i) -> void:
@@ -840,16 +1015,19 @@ func _on_terrain_patch_visibility_changed(key: Vector2i) -> void:
 # install ledger. A patch with a refresh pending or without a proxy is marked for the refresh.
 # O(names).
 func _on_terrain_patch_parameters_changed(key: Vector2i, names: Array[StringName]) -> void:
+	if names.has(&"terrain_brush_live_height"):
+		_on_terrain_patch_will_change(key)
 	if _dirty_terrain_patches.get(key, false):
 		return
 	var proxy: Array = _proxies.get(key, [])
 	if _proxies_follow() and proxy.size() >= 6 and _terrain != null:
-		var node := (_terrain.patches.get(key, {}) as Dictionary).get("node") as MeshInstance3D
+		var patch: Dictionary = _terrain.patches.get(key, {})
+		var node := patch.get("node") as MeshInstance3D
 		var source: ShaderMaterial = null
 		if node != null:
 			source = node.material_override as ShaderMaterial
 		if node != null and node.mesh != null and source != null and proxy[3] == _grid_materials.get(source):
-			var base := node.mesh.get_rid()
+			var base := _terrain_base(key, patch, node)
 			if proxy[1] != base:
 				RenderingServer.instance_set_base(proxy[0], base)
 				proxy[1] = base
@@ -894,13 +1072,30 @@ func _sync_proxies() -> void:
 			_drop_proxy(_slab_proxies, key)
 			continue
 		var material := node.material_override as ShaderMaterial
-		# Share the exact displayed mesh: a coarser grid (or a heightmap substitute for
-		# baked ground) crosses the lake plane at a different shore and masks its reflection.
 		if material != null:
 			material = _proxy_material(material, _dirty_terrain_patches[key])
-		_sync_proxy(_proxies, key, node, node.mesh.get_rid(), material, scenario)
+		var bounds := node.custom_aabb
+		var data: Dictionary = patch.get("last_patch_data", {})
+		if bounds.has_volume() and data.has("height_range") and not patch.has("live_brush_generation"):
+			var heights: Vector2 = data.height_range
+			bounds.position.y = heights.x - 0.1
+			bounds.size.y = heights.y - heights.x + 0.2
+		_sync_proxy(_proxies, key, node, _terrain_base(key, patch, node), material, scenario, bounds)
 		_sync_slabs(key, node, scenario)
 	_dirty_terrain_patches.clear()
+
+# One prewarmed grid step coarser on dry ground. Keep the exact grid at a
+# bank, where a different triangle can move the waterline in the clip shader.
+func _terrain_base(key: Vector2i, patch: Dictionary, node: MeshInstance3D) -> RID:
+	var step: int = patch.get("lod_step", 8)
+	if step >= 8 or _water == null or not node.mesh is PlaneMesh:
+		return node.mesh.get_rid()
+	var water: Dictionary = _water.patches.get(key, {})
+	if water.get("depth_nonzero_count", 1) != 0:
+		return node.mesh.get_rid()
+	var mesh: Mesh = _terrain._terrain_patch_mesh_from_data(
+		patch.last_patch_data, step * 2, patch.subdivision_factor)
+	return mesh.get_rid()
 
 func _drop_proxy(book: Dictionary, key: Vector2i) -> void:
 	if book.has(key):
@@ -915,13 +1110,14 @@ func _sync_slabs(key: Vector2i, node: MeshInstance3D, scenario: RID) -> void:
 		return
 	var material := _proxy_material(slabs.material_override as ShaderMaterial)
 	var fresh := not _slab_proxies.has(key)
-	_sync_proxy(_slab_proxies, key, slabs, slabs.mesh.get_rid(), material, scenario)
+	_sync_proxy(_slab_proxies, key, slabs, slabs.mesh.get_rid(), material, scenario, slabs.custom_aabb)
 	if fresh:
 		RenderingServer.instance_geometry_set_visibility_range(_slab_proxies[key][0], 0.0, SLAB_RANGE_M,
 			0.0, 0.0, RenderingServer.VISIBILITY_RANGE_FADE_DISABLED)
 
 func _sync_proxy(
-	book: Dictionary, key: Vector2i, source: GeometryInstance3D, base: RID, material: Material, scenario: RID
+	book: Dictionary, key: Vector2i, source: GeometryInstance3D, base: RID, material: Material,
+	scenario: RID, bounds: AABB
 ) -> void:
 	var proxy: Array = book.get(key, [])
 	if proxy.is_empty():
@@ -941,17 +1137,17 @@ func _sync_proxy(
 	var instance: RID = proxy[0]
 	var transform := source.global_transform
 	if (proxy.size() < 3 or proxy[2] != transform or proxy[3] != material
-			or proxy[4] != source.custom_aabb or proxy[5] != source.extra_cull_margin):
+			or proxy[4] != bounds or proxy[5] != source.extra_cull_margin):
 		RenderingServer.instance_set_transform(instance, transform)
 		RenderingServer.instance_geometry_set_material_override(
 			instance, material.get_rid() if material != null else RID())
-		if source.custom_aabb.has_volume():
-			RenderingServer.instance_set_custom_aabb(instance, source.custom_aabb)
+		if bounds.has_volume():
+			RenderingServer.instance_set_custom_aabb(instance, bounds)
 		RenderingServer.instance_set_extra_visibility_margin(instance, source.extra_cull_margin)
 		proxy.resize(6)
 		proxy[2] = transform
 		proxy[3] = material
-		proxy[4] = source.custom_aabb
+		proxy[4] = bounds
 		proxy[5] = source.extra_cull_margin
 
 # Use the source geometry and its displacement mode; only the mirror clip and underside

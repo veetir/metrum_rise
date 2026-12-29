@@ -130,7 +130,7 @@ func run():
 		assert(record["near_band"])
 		assert(patch["origin"] == Vector2(key.x, key.y) * SPAN - simulation.get_terrain_world_size() * 0.5)
 		# Each near variant measures its padded range from its own box. The caster
-		# and the mirror still use the impostor's box.
+		# still uses the species box.
 		for batch: Dictionary in patch["batches"]:
 			var species: int = batch["species"]
 			var main: Dictionary = batch["main"]
@@ -216,7 +216,8 @@ func run():
 				assert(main["material"] == species)
 				assert(batch["count"] == 512)
 				assert(batch["reflection"]["material"] == species and batch["reflection"]["visible"])
-				assert(batch["reflection"]["aabb"] == main["aabb"])
+				# Without a handover it needs only the impostors' own box.
+				assert(batch["reflection"]["aabb"] == batch["multimesh_aabb"])
 			else:
 				# The near mesh remains a per-patch distance choice.
 				var detail: int = patch["detail"] if species < Species.BUSH else 0

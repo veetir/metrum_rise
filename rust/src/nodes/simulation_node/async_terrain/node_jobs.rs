@@ -270,6 +270,29 @@ impl SimulationNode {
         let patch = core
             .watermap
             .visible_patch_snapshot(request.key.patch_x, request.key.patch_z)?;
+        // The finest mesh emits cells touching a wet sample. Even the opposite
+        // dry corner reads a wet neighbour (water.gdshader). All smoothing is
+        // convex, so the wet extrema enclose every such triangle. Include the
+        // border ring and clamp it exactly as visible_patch_snapshot does.
+        let mut wet_heights = [f32::INFINITY, f32::NEG_INFINITY];
+        if patch.depth_nonzero_count > 0 {
+            let span = core.watermap.render_patch_interval_cells();
+            for (row, depths) in patch.depth_data.chunks_exact(patch.texture_width).enumerate() {
+                let z = (patch.patch_z * span + row)
+                    .saturating_sub(patch.inner_offset_z)
+                    .min(core.heightmap.height - 1);
+                for (col, &depth) in depths.iter().enumerate() {
+                    if depth > 0.0 {
+                        let x = (patch.patch_x * span + col)
+                            .saturating_sub(patch.inner_offset_x)
+                            .min(core.heightmap.width - 1);
+                        let y = core.heightmap.get_height(x, z) + depth;
+                        wet_heights[0] = wet_heights[0].min(y);
+                        wet_heights[1] = wet_heights[1].max(y);
+                    }
+                }
+            }
+        }
         let depth_bytes = Self::f32_bytes_vec(&patch.depth_data);
         Some(WaterPatchPayload {
             key: request.key,
@@ -280,6 +303,7 @@ impl SimulationNode {
                 .terrain_payload_generation_for_patch(request.key.patch_x, request.key.patch_z),
             patch,
             depth_bytes,
+            wet_heights,
         })
     }
 

@@ -790,7 +790,8 @@ impl VegetationLayer {
             for batch in &patch.batches {
                 if batch.lod == LOD_IMPOSTOR {
                     let main = self.pool.slot(batch.slot).drawn(Role::Main).expect("drawn");
-                    let reflection = reflection_drawn(&main, shown);
+                    let bounds = self.pool.slot(batch.slot).multimesh_aabb();
+                    let reflection = reflection_drawn(&main, bounds, shown);
                     self.pool
                         .draw(backend, batch.slot, Role::Reflection, reflection);
                 }
@@ -1265,7 +1266,7 @@ impl VegetationLayer {
                     backend,
                     slot,
                     Role::Reflection,
-                    reflection_drawn(&drawn, shown),
+                    reflection_drawn(&drawn, multimesh_aabb, shown),
                 );
             }
             patch.batches.push(InstalledBatch {
@@ -1618,12 +1619,12 @@ fn caster_drawn(
     }
 }
 
-// An impostor in the reflection's world (`water_reflection.gd`'s tree proxies): the bounds and
-// material of the scene's, no range, no shadow.
-fn reflection_drawn(main: &Drawn, shown: bool) -> Drawn {
+// Without a range handover the mirror needs only the wind-padded impostor box,
+// not the union with all near variants used to centre the main view's ranges.
+fn reflection_drawn(main: &Drawn, bounds: Aabb, shown: bool) -> Drawn {
     Drawn {
         origin: main.origin,
-        aabb: main.aabb,
+        aabb: bounds,
         range: [0.0; 2],
         material: main.material,
         shadow: Shadow::Off,
