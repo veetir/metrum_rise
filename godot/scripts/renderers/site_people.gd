@@ -293,6 +293,17 @@ func _light(site: Site, poses: Array, night: bool) -> void:
 		site.lamps[i].transform = site.pose * (poses[i] as Transform3D)
 
 
+## The workers' props use surface overrides, unlike the VAT crowd.
+static func pipeline_prewarm_surfaces() -> Array:
+	var pairs := [[QuadMesh.new(), _glowing()]]
+	for path: String in [HAT, BARROW]:
+		var model: Node3D = (load(path) as PackedScene).instantiate()
+		_paint(model, HATS[0] if path == HAT else Color.WHITE)
+		for part: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
+			pairs.append([part.mesh, part.get_surface_override_material(0)])
+		model.free()
+	return pairs
+
 static func _glowing() -> Material:
 	if _glow == null:
 		# Its own light, whatever falls on it.

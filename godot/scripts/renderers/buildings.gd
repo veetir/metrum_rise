@@ -96,6 +96,19 @@ const VEHICLE := -100
 const MODELS := "res://assets/models/construction/%s.glb"
 
 static var _site_paint: Material
+# Keep each authored part once. The digger alone requests the same scene thirteen times.
+static var _parts := {}
+
+static func _parts_of(file: String) -> Dictionary:
+	if not _parts.has(file):
+		var scene: Node = (load(MODELS % file) as PackedScene).instantiate()
+		var parts := {}
+		for part: MeshInstance3D in scene.find_children("*", "MeshInstance3D", true, false):
+			if not parts.has(part.name):
+				parts[part.name] = part.mesh
+		scene.free()
+		_parts[file] = parts
+	return _parts[file]
 
 static func _piece(kind: int) -> BoxMesh:
 	var mat := StandardMaterial3D.new()
@@ -116,17 +129,30 @@ static func _piece(kind: int) -> BoxMesh:
 static func pipeline_prewarm_surfaces() -> Array:
 	var net := _piece(-6)
 	var sand := _piece(-7)
-	return [[net, net.material], [sand, sand.material],
+	var pairs := [[_heap(), null], [_piece(-1), null], [net, net.material], [sand, sand.material],
 		[BoxMesh.new(), WindowMaterials.site_variant(WindowMaterials.create_building(StandardMaterial3D.new()))]]
+
+	# Prime the raw meshes without choosing gameplay's first shared paint or modifying imports.
+	var seen := {}
+	for name: String in SimulationNode.get_site_models():
+		var base := name.get_slice("/", 0)
+		for file: String in [base, base + "_low"]:
+			if seen.has(file) or not ResourceLoader.exists(MODELS % file):
+				continue
+			seen[file] = true
+			for mesh: Mesh in _parts_of(file).values():
+				var paint: BaseMaterial3D = mesh.surface_get_material(0).duplicate()
+				paint.vertex_color_use_as_albedo = true
+				pairs.append([mesh, WindowMaterials.create(paint)])
+	return pairs
 
 # Model `index` of the things on a site, the simple one from further away where there is one.
 static func _thing(index: int, tier: int) -> Mesh:
 	var path := SimulationNode.get_site_models()[index].split("/")
 	var file := path[0] + "_low" if tier > 0 and ResourceLoader.exists(MODELS % (path[0] + "_low")) else path[0]
-	var scene: Node = (load(MODELS % file) as PackedScene).instantiate()
-	var parts := scene.find_children(path[1] if path.size() > 1 else "*", "MeshInstance3D", true, false)
-	var mesh: Mesh = (parts[0] as MeshInstance3D).mesh.duplicate()
-	scene.free()
+	var parts := _parts_of(file)
+	var source: Mesh = parts[StringName(path[1])] if path.size() > 1 else parts.values()[0]
+	var mesh: Mesh = source.duplicate()
 	if _site_paint == null:
 		var paint: BaseMaterial3D = mesh.surface_get_material(0)
 		paint.vertex_color_use_as_albedo = true

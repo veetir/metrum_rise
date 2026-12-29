@@ -58,6 +58,8 @@ enum Stage { START, ADD, DRAW, MARKER, DONE }
 
 var _prewarm := PipelinePrewarm.new()
 var _groups: Array[Dictionary] = PipelinePrewarm.groups()
+# Only a completed group counts. A click may interrupt any slice.
+static var completed_groups := 0
 var _group := 0
 var _stage := Stage.START
 var _scenario := RID()
@@ -230,6 +232,7 @@ func _restore_msaa() -> void:
 func _finish_group() -> void:
 	_prewarm.release()
 	_log.back().finished_ms = Time.get_ticks_msec()
+	completed_groups = maxi(completed_groups, _group + 1)
 	group_finished.emit(_group, _groups[_group][PipelinePrewarm.GROUP_NAME])
 	_group += 1
 	if _group < _groups.size():

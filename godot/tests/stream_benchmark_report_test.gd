@@ -10,6 +10,18 @@ const Stream := preload("res://scripts/benchmarks/stream_frame_benchmark.gd")
 var _failures := 0
 
 func _initialize() -> void:
+	# The inventory must distinguish a UV strip from triangles using the same shader.
+	var inventory := preload("res://scripts/benchmarks/pipeline_inventory.gd")
+	var template := preload("res://scripts/renderers/pipeline_template.gd")
+	var mark := template.bare(preload("res://scripts/shaders/taxi_mark.gdshader"))
+	var strip := template.format_mesh(Mesh.ARRAY_FORMAT_TEX_UV, false,
+		Mesh.ARRAY_CUSTOM_RGBA_FLOAT, Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	var triangle := template.format_mesh(Mesh.ARRAY_FORMAT_TEX_UV)
+	var world := Node3D.new()
+	var groups: Dictionary = inventory.collect(world).template_groups
+	_expect(groups.get(inventory.surface_key(strip, 0, mark), []) == ["driven"], "taxi strip belongs to driven")
+	_expect(not groups.has(inventory.surface_key(triangle, 0, mark)), "triangles do not cover a strip")
+	world.free()
 	var bench := Stream.new()
 	var rows := []
 	for index in 4:

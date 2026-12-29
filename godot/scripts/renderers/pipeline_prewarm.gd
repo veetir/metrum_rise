@@ -15,6 +15,10 @@
 ## `pipeline_template.gd`).
 extends RefCounted
 
+const PipelineTemplate := preload("res://scripts/renderers/pipeline_template.gd")
+const BeachLitter := preload("res://scripts/renderers/beach_litter.gd")
+const FloorRenderer := preload("res://scripts/renderers/understory_floor.gd")
+const SitePeople := preload("res://scripts/renderers/site_people.gd")
 const TerrainRenderer := preload("res://scripts/renderers/terrain.gd")
 const WaterRenderer := preload("res://scripts/renderers/water.gd")
 const VegetationRenderer := preload("res://scripts/renderers/vegetation.gd")
@@ -112,6 +116,14 @@ static func groups() -> Array[Dictionary]:
 		pairs.append_array(AgentsRenderer.pipeline_prewarm_surfaces())
 		pairs.append_array(BuildingsRenderer.pipeline_prewarm_surfaces())
 		pairs.append_array(GrassRenderer.pipeline_prewarm_cards())
+		var duff := Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2
+		pairs.append([PipelineTemplate.format_mesh(duff), FloorRenderer._duff_material()])
+		for shader: Shader in [preload("res://scripts/shaders/floor_impostor.gdshader"),
+				preload("res://scripts/shaders/floor_patch_impostor.gdshader")]:
+			pairs.append([QuadMesh.new(), PipelineTemplate.bare(shader)])
+		pairs.append_array(BeachLitter.pipeline_prewarm_surfaces())
+		pairs.append([PipelineTemplate.format_mesh(Mesh.ARRAY_FORMAT_NORMAL),
+			PipelineTemplate.bare(preload("res://assets/materials/terrain_backdrop.gdshader"))])
 		pairs.append_array(TerrainRenderer.pipeline_prewarm_border())
 		pairs.append_array(WaterRenderer.pipeline_prewarm_border())
 		return pairs))
@@ -130,7 +142,8 @@ static func groups() -> Array[Dictionary]:
 	# The first houses of a new city: their building sites, then the houses. The mirror draws these too,
 	# but at the end of the list.
 	out.append(_group("buildings", func() -> Array:
-		var pairs := BuildingLods.pipeline_prewarm_sites()
+		var pairs := SitePeople.pipeline_prewarm_surfaces()
+		pairs.append_array(BuildingLods.pipeline_prewarm_sites())
 		pairs.append_array(BuildingLods.pipeline_prewarm_surfaces())
 		return pairs))
 	# What the water mirror draws, at its MSAA too (and, with the setting restored, at the game's):
@@ -141,6 +154,9 @@ static func groups() -> Array[Dictionary]:
 			pairs.append([TreeSpecies.impostor_mesh(), TreeSpecies.impostor_material(species)])
 		pairs.append_array(BuildingLods.pipeline_prewarm_surfaces())
 		pairs.append_array(BuildingsRenderer.pipeline_prewarm_surfaces())
+		# ReflectionSources follows the growing walls and the parked site vehicles too.
+		pairs.append_array(BuildingLods.pipeline_prewarm_sites())
+		pairs.append_array(VehicleResources.pipeline_prewarm_surfaces())
 		pairs.append_array(WaterScooter.pipeline_prewarm_surfaces())
 		pairs.append_array(WalkerFigure.pipeline_prewarm_surfaces())
 		return pairs
@@ -157,6 +173,19 @@ static func groups() -> Array[Dictionary]:
 		pairs.append_array(StreetLitter.pipeline_prewarm_surfaces())
 		pairs.append_array(BearerCrew.pipeline_prewarm_surfaces())
 		pairs.append_array(Scooter.pipeline_prewarm_surfaces())
+		# SkyMark._band is position-only. The taxi arrows use a strip, unlike road markings.
+		var ring := PipelineTemplate.bare(preload("res://scripts/shaders/landing_ring.gdshader"))
+		pairs.append([BoxMesh.new(), ring])
+		pairs.append([PipelineTemplate.format_mesh(Mesh.ARRAY_FORMAT_VERTEX), ring])
+		pairs.append([CylinderMesh.new(), PipelineTemplate.bare(preload("res://scripts/shaders/light_column.gdshader"))])
+		pairs.append([BoxMesh.new(), PipelineTemplate.bare(preload("res://scripts/shaders/taxi_bay.gdshader"))])
+		pairs.append([PipelineTemplate.format_mesh(Mesh.ARRAY_FORMAT_TEX_UV, false,
+			Mesh.ARRAY_CUSTOM_RGBA_FLOAT, Mesh.PRIMITIVE_TRIANGLE_STRIP),
+			PipelineTemplate.bare(preload("res://scripts/shaders/taxi_mark.gdshader"))])
+		for shader: Shader in [preload("res://scripts/shaders/land_light.gdshader"),
+				preload("res://scripts/shaders/puddle_splash.gdshader"),
+				preload("res://scripts/shaders/water_spray.gdshader")]:
+			pairs.append([QuadMesh.new(), PipelineTemplate.bare(shader)])
 		return pairs))
 	return out
 

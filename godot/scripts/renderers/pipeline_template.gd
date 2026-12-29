@@ -11,7 +11,7 @@ extends RefCounted
 ## tangent, colour, UV, UV2, CUSTOM0 in the `custom0` float `Mesh.ArrayCustomFormat`, R to RGBA),
 ## its attributes compressed when `compressed`.
 static func format_mesh(format: int, compressed := false,
-		custom0 := Mesh.ARRAY_CUSTOM_RGBA_FLOAT) -> ArrayMesh:
+		custom0 := Mesh.ARRAY_CUSTOM_RGBA_FLOAT, primitive := Mesh.PRIMITIVE_TRIANGLES) -> ArrayMesh:
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.BACK])
@@ -32,7 +32,7 @@ static func format_mesh(format: int, compressed := false,
 		arrays[Mesh.ARRAY_CUSTOM0] = custom
 		flags |= custom0 << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays, [], {}, flags)
+	mesh.add_surface_from_arrays(primitive, arrays, [], {}, flags)
 	return mesh
 
 ## Every mesh of a model's scene, drawn with its own materials and, when given, with `paint` in their

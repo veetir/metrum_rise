@@ -28,8 +28,14 @@ func _initialize() -> void:
 	var setting: Variant = ProjectSettings.get_setting(MSAA_SETTING)
 	var root_msaa := root.msaa_3d
 	_expect(setting != WaterReflection.MIRROR_MSAA, "the game's MSAA differs from the mirror's")
-	await _test_order_and_swing(setting, root_msaa)
-	await _test_exit_in_mirror(setting, root_msaa)
+	if RenderingServer.get_rendering_device() != null:
+		await _test_order_and_swing(setting, root_msaa)
+		await _test_exit_in_mirror(setting, root_msaa)
+	else:
+		# Dummy rendering cannot signal a draw. Exercise the builders and formats only.
+		for group in PipelinePrewarm.groups():
+			var pairs: Array = group[PipelinePrewarm.GROUP_PAIRS].call()
+			_expect(not pairs.is_empty(), "templates for " + group[PipelinePrewarm.GROUP_NAME])
 	_test_formats()
 	quit(1 if _failures > 0 else 0)
 
@@ -126,6 +132,11 @@ func _test_exit_in_mirror(setting: Variant, root_msaa: Viewport.MSAA) -> void:
 # The street lights' merged meshes, the signs' meshes and the grass's card mesh are static: their templates must have
 # their vertex formats, or the templates compile pipelines nothing draws.
 func _test_formats() -> void:
+	var mirror := WaterReflection.pipeline_prewarm_surfaces()
+	var slabs := preload("res://assets/materials/bedrock.gdshader")
+	_expect(mirror.any(func(pair: Array) -> bool:
+		return pair[1].shader == WaterReflection._proxy_shader(slabs)),
+		"the mirror has its own bedrock shader")
 	StreetLights._ensure_meshes()
 	var lamp_template := _formats(StreetLights.pipeline_prewarm_surfaces()[0][0] as Mesh)
 	for lods: Array in StreetLights._meshes:

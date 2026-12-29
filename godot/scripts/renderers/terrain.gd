@@ -370,6 +370,8 @@ static func pipeline_prewarm_surfaces() -> Array:
 	var material := ShaderMaterial.new()
 	material.shader = TERRAIN_SHADER
 	var pairs := [[PlaneMesh.new(), material]]
+	pairs.append([PipelineTemplate.format_mesh(Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TEX_UV),
+		PipelineTemplate.bare(BEDROCK_SHADER)])
 	pairs.append_array(TerrainGradedTiles.pipeline_prewarm_surfaces())
 	return pairs
 

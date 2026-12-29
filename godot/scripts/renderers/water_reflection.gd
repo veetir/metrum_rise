@@ -17,6 +17,7 @@
 ## (water_reflection.gdshaderinc), since Godot's camera has no oblique near plane.
 extends Node
 
+const PipelineTemplate := preload("res://scripts/renderers/pipeline_template.gd")
 const ReflectionSources := preload("res://scripts/renderers/water_reflection_sources.gd")
 # The terrain patches' shader (terrain.gd's TERRAIN_SHADER; by path, as terrain.gd reaches this
 # script through scene_lighting.gd).
@@ -380,6 +381,22 @@ func _publish_planes() -> void:
 		_mirrors[0][2], 1.0 + _mirrors[0][4] if _mirrors[0][3] else 0.0,
 		_mirrors[1][2], 1.0 + _mirrors[1][4] if _mirrors[1][3] else 0.0))
 
+# Allocate both targets behind the loading screen. Keep the live resize for window changes.
+func prepare_loading() -> void:
+	if _vote_sources.size() < 3 or _vote_sources[2] == 0:
+		return
+	_sync_environment()
+	var view := get_viewport()
+	var target := _target_size(view.get_visible_rect().size, view)
+	for slot in _mirrors:
+		var viewport: SubViewport = slot[0]
+		if viewport.size != target:
+			viewport.size = target
+
+func _target_size(screen: Vector2, view: Viewport) -> Vector2i:
+	var share := RESOLUTION_SCALE * minf(view.scaling_3d_scale, 1.0)
+	return Vector2i((screen * (1.0 + 2.0 * CROP_MARGIN) * share).round()).max(Vector2i.ONE)
+
 # Mirrors the main camera through the plane of `slot`, the first or `index`th mirror. The
 # mirrored basis is left-handed; negating its x axis makes it a rotation again, which only flips
 # the picture left to right, and the water samples it by projecting through this camera's own
@@ -400,8 +417,7 @@ func _place_camera(
 	var camera: Camera3D = slot[1]
 	var screen := Vector2(main_viewport.get_visible_rect().size)
 	var share := RESOLUTION_SCALE * minf(main_viewport.scaling_3d_scale, 1.0)
-	var target := Vector2i((screen * (1.0 + 2.0 * CROP_MARGIN) * share).round()).max(
-		Vector2i.ONE)
+	var target := _target_size(screen, main_viewport)
 	var size := Vector2i((screen * crop.size * share).round()).clamp(Vector2i.ONE, target)
 	if viewport.size != target:
 		viewport.size = target
@@ -995,7 +1011,10 @@ func _refresh_proxy_material(copy: ShaderMaterial, source: ShaderMaterial) -> vo
 static func pipeline_prewarm_surfaces() -> Array:
 	var material := ShaderMaterial.new()
 	material.shader = _proxy_shader(TERRAIN_SHADER)
-	return [[PlaneMesh.new(), material]]
+	# _sync_slabs uses a distinct generated shader, even with no visible bedrock at load.
+	var slabs := PipelineTemplate.format_mesh(Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TEX_UV)
+	return [[PlaneMesh.new(), material],
+		[slabs, PipelineTemplate.bare(_proxy_shader(preload("res://assets/materials/bedrock.gdshader")))]]
 
 static func _proxy_shader(source: Shader) -> Shader:
 	var shader: Shader = _proxy_shaders.get(source)

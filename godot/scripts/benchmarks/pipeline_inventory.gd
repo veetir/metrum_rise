@@ -15,7 +15,7 @@ const WindowMaterials := preload("res://scripts/renderers/window_materials.gd")
 # The vertex format bits a pipeline's vertex layout follows: the attributes but the index, their
 # custom formats, compression and 2D vertices (the format version bits above them are not).
 const FORMAT_MASK := (((1 << 25) - 1) & ~Mesh.ARRAY_FORMAT_INDEX) | Mesh.ARRAY_FLAG_USE_2D_VERTICES \
-	| Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES
+	| Mesh.ARRAY_FLAG_COMPRESS_ATTRIBUTES | Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS
 
 ## The inventory of `main`'s world: `drawn` (key to its node count with up to four node paths,
 ## and its building looks' count),
@@ -36,13 +36,21 @@ static func collect(main: Node) -> Dictionary:
 					_count(drawn, surface_key(mesh, surface, look[1] as Material), "", true)
 	var templated := {}
 	var formats := {}
-	for pair: Array in PipelinePrewarm.templates():
-		var mesh := pair[0] as Mesh
-		if mesh == null:
-			continue
-		for surface in mesh.get_surface_count():
-			templated[surface_key(mesh, surface, pair[1] as Material)] = true
-			formats[_format(mesh, surface)] = true
+	# Membership proves a template exists. It cannot establish that the driver compiled
+	# a particular shadow, skinning, framebuffer or light specialization before a draw.
+	for group in PipelinePrewarm.groups():
+		for pair: Array in group[PipelinePrewarm.GROUP_PAIRS].call():
+			var mesh := pair[0] as Mesh
+			if mesh == null:
+				continue
+			for surface in mesh.get_surface_count():
+				var key := surface_key(mesh, surface, pair[1] as Material)
+				if not templated.has(key):
+					templated[key] = []
+				var name: String = group[PipelinePrewarm.GROUP_NAME]
+				if not templated[key].has(name):
+					templated[key].append(name)
+				formats[_format(mesh, surface)] = true
 	var untemplated := []
 	for key: String in drawn:
 		if not templated.has(key):
@@ -75,7 +83,7 @@ static func collect(main: Node) -> Dictionary:
 				by_format[format] = {"templated": formats.has(format)}
 		slots[layer] = by_format
 	return {"drawn": drawn, "untemplated": untemplated, "window_variants": variants, "slots": slots,
-		"templates": templated.size()}
+		"templates": templated.size(), "template_groups": templated}
 
 ## What `mesh`'s `surface` drawn with `material` (null: its own) compiles by: the shader (its path,
 ## its code's hash when it has none, or a base material's class), the masked vertex format and the

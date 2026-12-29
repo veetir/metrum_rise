@@ -53,6 +53,10 @@ var _look_variants: Dictionary = {}
 # A mesh to its copy with solar panels (solar_panels.gd).
 var _panelled: Dictionary = {}
 var _scheme_variants: Dictionary = {}
+# Prepare sibling tiers of schemes the camera actually encountered. One entry per
+# (part, scheme), independent of how many buildings use it.
+var _seen_schemes := {}
+var _pending_tiers: Array[Vector3i] = []
 # Batch keys pack tier/deserted/scheme into one int; the stride is the widest authored
 # scheme table in this catalog, so a key stays unique across every part.
 var _scheme_stride := 1
@@ -167,6 +171,8 @@ func reload_resources() -> void:
 	meshes.clear()
 	_source_parts.clear()
 	_scheme_variants.clear()
+	_seen_schemes.clear()
+	_pending_tiers.clear()
 	_scheme_stride = 1
 	# A world load reads no pack file again, so the imported meshes stay (RENDER-96).
 	var revision: int = simulation_node.asset_files_revision()
@@ -331,6 +337,7 @@ func update(camera: Camera3D) -> bool:
 			"evaluating_us": frame.get("evaluating_us", 0.0)}
 	var missing: PackedInt32Array = frame.get("missing", PackedInt32Array())
 	if missing.is_empty():
+		_prepare_tiers()
 		uploaded_bytes = int(frame.get("uploaded_bytes", 0))
 		return true
 	# Groups seen for the first time: their looks, then the waiting frame, whole.
@@ -342,6 +349,28 @@ func update(camera: Camera3D) -> bool:
 	uploaded_bytes = maxi(0, simulation_node.publish_building_lods())
 	return true
 
+# A turn can require many new looks in the same atomic publication. Spread their
+# material conversion and multi-surface copies over preceding idle updates.
+func _queue_tiers(part: int, scheme: int) -> void:
+	var key := Vector2i(part, scheme)
+	if _seen_schemes.has(key) or scheme < 0 or scheme >= catalog[part].get("schemes", []).size():
+		return
+	_seen_schemes[key] = true
+	for tier in meshes[part].size():
+		var look := Vector3i(part, tier, scheme)
+		if meshes[part][tier] != null and not _scheme_variants.has(look):
+			_pending_tiers.append(look)
+
+func _prepare_tiers() -> void:
+	if _pending_tiers.is_empty():
+		return
+	var until := Time.get_ticks_usec() + 500
+	while not _pending_tiers.is_empty():
+		var key := _pending_tiers.pop_back() as Vector3i
+		_scheme_group(key.x, key.y, key.z)
+		if Time.get_ticks_usec() >= until:
+			break
+
 # The mesh and whole-instance override one group draws with, handed to Rust by RID.
 func _register_look(part: int, lod: int, deserted: bool, scheme: int) -> void:
 	var mesh: Mesh = meshes[part][lod]
@@ -352,6 +381,7 @@ func _register_look(part: int, lod: int, deserted: bool, scheme: int) -> void:
 		override = _deserted_material
 	else:
 		var group := _scheme_group(part, lod, scheme)
+		_queue_tiers(part, scheme)
 		mesh = group["mesh"]
 		override = group["override"]
 	if override != null:

@@ -92,6 +92,9 @@ const WORLD_READY_RADIUS_M := 2000.0
 const GameSettings := preload("res://scripts/core/game_settings.gd")
 const SoundEvents := preload("res://scripts/audio/sound_events.gd")
 const SaveBrowser := preload("res://scripts/ui/save_browser.gd")
+const PipelinePrewarm := preload("res://scripts/renderers/pipeline_prewarm.gd")
+const MenuPrewarm := preload("res://scripts/core/menu_pipeline_prewarm.gd")
+var _load_pipelines := PipelinePrewarm.new()
 const LoadingScreen := preload("res://scripts/ui/loading_screen.gd")
 ## What `player_load` loads: a city save, a new game on a world, a world definition (the stream
 ## benchmark's world load; the menus start a new game).
@@ -326,6 +329,9 @@ func _await_world_ready() -> void:
 		return
 	if not drive_ready:
 		return
+	for mirror in get_tree().get_nodes_in_group("water_reflections"):
+		mirror.prepare_loading()
+	_load_pipelines.end()
 	if not preloading.is_empty():
 		MetrumDebug.log("terrain", "load preload done: %d patches built, %.2f s from the load call"
 			% [int(preloading["built"]), float(Time.get_ticks_usec() - _load_started_us) / 1e6])
@@ -816,10 +822,25 @@ func _default_save_name() -> String:
 		return _current_save_path.get_file()
 	return "savegame.sqlite"
 
+# Direct loads skip the menu. A quick click also leaves its tail unsubmitted. Queue
+# those surfaces together behind the screen, without waiting on the compiler or
+# changing the project sample count while the world creates its own surfaces.
+func _warm_world() -> void:
+	if RenderingServer.get_rendering_device() == null:
+		return
+	var groups := PipelinePrewarm.groups()
+	for index in range(MenuPrewarm.completed_groups, groups.size()):
+		var pairs: Array = groups[index][PipelinePrewarm.GROUP_PAIRS].call()
+		_load_pipelines.add(get_viewport().find_world_3d().scenario, pairs)
+
+func _exit_tree() -> void:
+	_load_pipelines.end()
+
 # `preload_terrain` (`TERRAIN-59`): the hold also preloads the base terrain within the terrain
 # memory target before the hand-over (a player's load).
 func _refresh_after_world_load(preload_terrain := false):
 	_load_started_us = Time.get_ticks_usec()
+	_warm_world()
 	_load_fraction = 0.0
 	# Another city's clock is its own.
 	_speed_before_drive = 0.0

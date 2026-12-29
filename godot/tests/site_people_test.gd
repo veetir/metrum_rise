@@ -41,6 +41,12 @@ func _run() -> void:
 	_expect(people.count() == 4, "one for each place")
 	var site: SitePeople.Site = people._sites[7]
 	var pusher: SitePeople.Worker = site.workers[SitePeople.Job.BARROW]
+	var props := SitePeople.pipeline_prewarm_surfaces()
+	for part: MeshInstance3D in pusher.barrow.find_children("*", "MeshInstance3D", true, false):
+		var actual := part.get_active_material(0) as ShaderMaterial
+		_expect(props.any(func(pair: Array) -> bool:
+			return pair[0] == part.mesh and pair[1].shader == actual.shader),
+			"the barrow template uses the drawn mesh and override shader")
 	var into := site.pose.affine_inverse()
 	var least := INF
 	var most := -INF

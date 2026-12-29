@@ -127,8 +127,16 @@ func _fill() -> void:
 		for i in count:
 			multimesh.set_instance_transform(i, transforms[kind][i])
 
-# The four draws, made the first time a beach comes near.
-func _make_draws() -> void:
+# Twigs, cones and scraps all carry normals and colours. The pebble uses the pack's arrays.
+static func pipeline_prewarm_surfaces() -> Array:
+	var material := _paint()
+	var pairs := [[_twig(), material]]
+	var stone := _pebble()
+	if stone != null:
+		pairs.append([stone, material])
+	return pairs
+
+static func _paint() -> ShaderMaterial:
 	var source := StandardMaterial3D.new()
 	source.vertex_color_use_as_albedo = true
 	source.roughness = 0.95
@@ -140,6 +148,11 @@ func _make_draws() -> void:
 	material.set_shader_parameter("floor_fade_m", FADE_M)
 	material.set_shader_parameter("ground_shadow_ambient",
 		TreeSpecies.SceneLightingConfig.GROUND_SHADOW_AMBIENT)
+	return material
+
+# The four draws, made the first time a beach comes near.
+func _make_draws() -> void:
+	var material := _paint()
 	for mesh: ArrayMesh in [_pebble(), _twig(), _cone(), _scraps()]:
 		var multimesh := MultiMesh.new()
 		multimesh.transform_format = MultiMesh.TRANSFORM_3D

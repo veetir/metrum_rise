@@ -173,14 +173,46 @@ The stills tool also loaded the packs twice more; it no longer does.
   seen, the first houses and sites of every variant took 10.3 s in all without this and 0.9 s with it. A pack
   model with a new combination of maps needs a row there.
 
+**Cold town and drive inventory (RENDER-43).** The stream inventory's `template_groups` maps each
+shader path or generated code hash, masked vertex format and primitive to every group offering it.
+Compare `drawn` and `untemplated` after turning, advancing time and driving. Stream slots expose
+formats only. A matching key proves neither a shadow pass nor a light, skinning or framebuffer
+specialization was compiled. Base materials are grouped by class. The load submits groups the
+menu did not finish at the world's settings. Only a completed menu mirror group establishes
+submission at the mirror's sample count. Neither path waits for all driver work.
+
+Measured on an M2 Pro with release builds and a fresh profile, old, new, new, old (2026-12-29). Turning the
+camera in a town: p99 91-96 ms before, 27-28 ms after. At 32x: p99 24-72 ms before, 22 ms after. First map
+after 25 s in the menu: 12.0 s before, 10.7 s after, and a 220 ms frame just after it gone. Later loads are
+unchanged. A load that never saw the menu takes 3-4 s longer. Steady frame times are unchanged. The first
+drive's 290 ms frame and one of about 330 ms at 32x remain.
+
+| Family | Existing templates | Added or still uncertain |
+|---|---|---|
+| Terrain, water, vegetation | Patch planes, graded cells and walls, borders, grass cards and masks, authored species, tree and shadow impostors, hedges | Backdrop positions and normals, bedrock normals and UVs including mirror shader, duff normals, colour and two UVs, floor impostor quads, beach litter |
+| Roads and lighting | Face, path, marking, concrete and site ground with normals, colour and UVs, asphalt adds CUSTOM0, tunnel shadow positions, lamp meshes and glow quads, two-sided signs, discs and culverts | Night light specialization unverified |
+| Houses and sites | Normal, tangent and UV tiers, glass CUSTOM0, colour, cutout, transparent and lamp variants in `PREWARM_LOOKS`, scaffold boxes | Mirror site walls and vehicles, heap, authored machinery, worker props and flood panes. Pack-specific variants remain possible |
+| People and vehicles | Compressed VAT with colour and two UVs, bicycle, umbrella, skinned figure, vehicle and close-up bodies and glass with float IDs, lamp glow and beam, helicopter and scooters | Other skins and attachment layouts unverified |
+| Weather and drive | Rain, wash, street spray and litter, tyre and sand marks, rotor dust, bearer crew | Splash, spray and land-light quads, taxi bay box and UV strip, landing box and position-only band, light column |
+
 ## Forest floor ground reads (RENDER-124)
+
+`prepare_floor_ground` tries the core once and captures the existing indexed vegetation window
+only when the core matches the frame publication. It takes the published water, nearby lot
+footprints and widths of road pieces intersecting the padded square. Capture costs local window
+work plus O(P log P) for the road index's sorted P hits. The existing chunk worker reads the
+lattice, source samples and crown field before placement. Main-thread drawn terrain descriptors
+stay with the job. At most two finished chunks publish per frame in request order within the
+existing time budget. A changed local floor revision discards the result. A busy core retries
+next frame. The figures below describe the earlier synchronous implementation.
+
 
 Zooming into a town, or flying low over it, froze single frames for 100-200 ms. Each new chunk of the
 forest floor reads its ground once (`get_floor_ground`), and a 96 m chunk gathered every road and site
 edge of its square at once, then had each of its about 5,000 points scan them all, on the main thread
 under the simulation's lock. The per-frame build budget cannot interrupt one read.
 
-`floor_lattice` now reads its points in `FLOOR_BLOCK_M` (8 m) blocks over the thread pool, each with a
+`floor_lattice` then read its points in `FLOOR_BLOCK_M` (8 m) blocks over the thread pool, each with a
 gather around itself, and reads the water only where neither road, pad nor map edge decides already.
 Every value is the same bit for bit: a test holds the lattice to single point queries, and 1,700
 squares over a town save hashed equal before and after.
