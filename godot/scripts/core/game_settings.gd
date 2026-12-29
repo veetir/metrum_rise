@@ -62,7 +62,7 @@ const MENU_MAX_FPS := 120
 const LAUNCH_WINDOW_SCREEN_COVERAGE := 0.9
 const DEFAULT_SHOW_FPS := false
 ## 3D render scale; below 1.0 the frame is rendered smaller and upscaled with FSR 2.
-const RENDER_SCALE_CHOICES := [1.0, 0.77, 0.67, 0.5]
+const RENDER_SCALE_CHOICES := [1.0, 0.77, 0.67, 0.5, 0.4]
 const DEFAULT_RENDER_SCALE := 1.0
 ## The stored shadow quality values keep their first meaning: an old settings file's Low stays
 ## Low. The Options control lists them by cost, SHADOW_QUALITY_CHOICES.

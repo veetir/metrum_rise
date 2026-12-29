@@ -74,7 +74,7 @@ func _test_frame_settings() -> void:
 	for pair in [[75, 0], [60, 60], [0, 0]]:
 		Settings.set_value(Settings.SECTION_GRAPHICS, Settings.KEY_MAX_FPS, pair[0])
 		_expect(Settings.get_max_fps() == pair[1], "Max FPS outside the choices falls back to Unlimited")
-	for pair in [[0.9, 1.0], [0.67, 0.67]]:
+	for pair in [[0.9, 1.0], [0.67, 0.67], [0.4, 0.4]]:
 		Settings.set_value(Settings.SECTION_GRAPHICS, Settings.KEY_RENDER_SCALE, pair[0])
 		_expect(is_equal_approx(Settings.get_render_scale(), pair[1]), "Render scale outside the choices falls back to native")
 	Settings.set_menu_frame_cap(true)

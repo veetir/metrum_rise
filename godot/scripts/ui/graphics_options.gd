@@ -14,7 +14,7 @@ const VegetationPack = preload("res://scripts/renderers/vegetation_pack.gd")
 signal dirty_changed(has_pending_changes: bool)
 
 const MAX_FPS_LABELS := ["Unlimited", "30", "60", "120", "144"]
-const RENDER_SCALE_LABELS := ["Native", "77%", "67%", "50%"]
+const RENDER_SCALE_LABELS := ["Native", "77%", "67%", "50%", "40%"]
 const ON_OFF := ["Off", "On"]
 # Terrain memory choices in GameSettings.TERRAIN_MEMORY_CHOICES order; Automatic's label names
 # what it resolves to here.
