@@ -97,7 +97,7 @@ pub(crate) type AssetWalls = Walls<[f32; 2]>;
 
 impl<P: Copy> Walls<P> {
     /// The parts' plan boxes. O(1) each.
-    pub(crate) fn boxes(&self) -> impl Iterator<Item = &[P]> + Clone {
+    pub fn boxes(&self) -> impl Iterator<Item = &[P]> + Clone {
         self.pool.polygons(0..self.boxes as usize)
     }
 

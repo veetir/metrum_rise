@@ -22,7 +22,7 @@ impl Default for CityServicePolicy {
 }
 
 /// Completed daily accounting buckets shown by the Economy Overview.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct DailyBudgetLedgerEntry {
     /// Operational day index this completed entry represents.
     pub day_index: u32,

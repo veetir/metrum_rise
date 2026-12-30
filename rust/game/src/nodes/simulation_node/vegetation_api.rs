@@ -896,7 +896,7 @@ pub(crate) fn yard_hedges(core: &SimCore, origin: Vector2, span: f32) -> Vec<(Ve
 }
 
 // `get_decorative_tree_patch` once the site queries are prepared.
-fn decorative_tree_patch(
+pub(crate) fn decorative_tree_patch(
     core: &impl VegetationWorld,
     origin: Vector2,
     span: f32,

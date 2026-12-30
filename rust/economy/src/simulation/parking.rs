@@ -36,7 +36,7 @@ pub use validation::KERB_CUT_IN_JUNCTION;
 pub use validation::kerb_cut_clear_of_junctions;
 use data::{Chunk, chunk_at};
 pub use paint::PaintPublication;
-pub use render::{ParkedLooks, ParkedPublication};
+pub use render::{ParkedLooks, ParkedPublication, ParkedUpdate};
 pub use standing::StandingVehicle;
 use std::collections::HashMap;
 use std::sync::Arc;

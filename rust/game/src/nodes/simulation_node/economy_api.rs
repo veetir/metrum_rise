@@ -330,7 +330,8 @@ fn fiscal_policy_controls_array(
     controls
 }
 
-fn fiscal_policy_control_impact(policy_id: &str) -> (&'static str, &'static str, &'static str) {
+/// The ledger field a policy control changes, its label, and whether it is revenue or expense.
+pub(crate) fn fiscal_policy_control_impact(policy_id: &str) -> (&'static str, &'static str, &'static str) {
     use crate::simulation::economy::fiscal::{
         POLICY_BUSINESS_PROFIT_TAX, POLICY_CHILD_SUPPORT, POLICY_COMMERCIAL_PROPERTY_TAX,
         POLICY_FOOD_AID_DAYS, POLICY_HOUSEHOLD_VAT, POLICY_INCOME_TAX,

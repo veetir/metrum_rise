@@ -35,7 +35,11 @@ async function check(packs, save) {
     const wasm = async () => {
       const city = await open(module, at('tables'), packs);
       city.speed(speed);
-      city.step(frames);
+      // Only here are the pieces read, so that reading them can be seen to change nothing.
+      for (let left = frames; left > 0; left -= 600) {
+        while (city.piece());
+        city.step(Math.min(left, 600));
+      }
       const { day, minute, residents, money } = city.state();
       writeFileSync(at('wasm.tables'), city.save());
       return `day ${day} minute ${minute.toFixed(1)}, ${residents} residents, money ${money}`;
@@ -60,6 +64,16 @@ async function time(packs, save) {
   const { residents, buildings, middle } = city.state(), [x, y, z] = middle();
   city.look([x, y + 350, z]);
   console.log(`${name}: ${residents} residents, ${buildings} buildings, loaded in ${city.loadMs.toFixed(0)} ms, ${city.megabytes().toFixed(0)} MiB`);
+  const kinds = new Map();
+  for (;;) {
+    const start = performance.now(), piece = city.piece(), took = performance.now() - start;
+    if (!piece) break;
+    const of = kinds.get(piece.kind) ?? { times: [], words: 0 };
+    of.times.push(took);
+    of.words += piece.words.length;
+    kinds.set(piece.kind, of);
+  }
+  for (const [kind, { times, words }] of kinds) console.log(`  ${kind}: ${times.length} pieces, ${(words / 2 ** 18).toFixed(1)} MiB, median ${median(times).toFixed(1)} ms, worst ${Math.max(...times).toFixed(1)}, all ${(times.reduce((a, b) => a + b, 0) / 1000).toFixed(1)} s`);
   const most = { cars: 0, people: 0 };
   // Seen from 350 m over the middle of the traffic, read every other frame as the page does.
   // At 1x eight seconds of the player's time, at 32x a whole day with its close, then slower until it keeps up.

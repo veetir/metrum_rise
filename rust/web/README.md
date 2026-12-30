@@ -31,7 +31,11 @@ is the text written by `packs`. A `SAVE` is a copy, never the player's own.
 two of them. `speed(times)` sets the clock's speed, 0 pauses, `step(frames)` runs frames, sixty
 to a second. `look(x, y, z)` says where the camera is: from then on only those within the game's draw
 distance of it are read, since reading everyone costs a big city as much as its simulation. `state()` points at one block with the clock, the counts and everyone who is out
-(`State` in `src/lib.rs`); it is always the same block, filled anew by each call. `save()` writes
+(`State` in `src/lib.rs`); it is always the same block, filled anew by each call. `piece()`
+points at the next piece of the city that has changed, nearest to the camera first, or is null:
+its kind, square and words (`../game/src/nodes/sim/headless/pieces.rs`). `ask(question, bytes)`
+answers a JSON list, a name and what goes with it, with JSON at `answer()`
+(`headless/answers.rs` names the questions). `save()` writes
 the city at `saved()`. The module asks for one import, `page.say(text, bytes)`: why a load
 failed, or a panic's words. After a panic the module must be thrown away.
 

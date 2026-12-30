@@ -20,6 +20,7 @@ use crate::simulation::economy::agents::{
 };
 use crate::simulation::network::graph::RegionGraph;
 use crate::simulation::network::lanes::{Lane, LaneSystem};
+use crate::simulation::buildings::allocator::Building;
 use crate::simulation::zoning::ZoneType;
 use godot::prelude::*;
 
@@ -100,7 +101,7 @@ pub(crate) fn pick_agent(
 }
 
 // What the carrier of shipment or hearse trip `trip` is called, empty for any other agent.
-fn carrier_label(vehicle_type: u8, trip: u64) -> &'static str {
+pub(crate) fn carrier_label(vehicle_type: u8, trip: u64) -> &'static str {
     match vehicle_type {
         _ if trip == u64::MAX => "",
         VEHICLE_HEARSE => "hearse",
@@ -333,6 +334,25 @@ pub(crate) fn building_name<'a>(core: &'a SimCore, asset_id: &'a str) -> &'a str
         .map_or(asset_id, |entry| entry.manifest.display_name.as_str())
 }
 
+/// The kind of building a card names. O(1).
+pub(crate) fn building_kind(core: &SimCore, building: &Building) -> &'static str {
+    let catalog = core.demand.runtime_catalog();
+    match building.zone_type {
+        ZoneType::None
+            if (catalog.profile_by_runtime_id(building.economy_profile_runtime_id))
+                .is_some_and(|p| p.runs_placed(ZoneType::None)) =>
+        {
+            "industry"
+        }
+        ZoneType::None => "utility",
+        ZoneType::Residential => "residential",
+        ZoneType::Commercial => "commercial",
+        ZoneType::Industrial => "industrial",
+        ZoneType::Office => "office",
+        ZoneType::Mixed => "mixed",
+    }
+}
+
 /// A building as a card links to it: `id`, `name`, `kind`, `profile` and `position`.
 pub(crate) fn building_details(core: &SimCore, building_id: usize) -> VarDictionary {
     let Some(building) = core.allocator.buildings.get(building_id) else {
@@ -342,19 +362,10 @@ pub(crate) fn building_details(core: &SimCore, building_id: usize) -> VarDiction
         .demand
         .runtime_catalog()
         .profile_by_runtime_id(building.economy_profile_runtime_id);
-    let kind = match building.zone_type {
-        ZoneType::None if profile.is_some_and(|p| p.runs_placed(ZoneType::None)) => "industry",
-        ZoneType::None => "utility",
-        ZoneType::Residential => "residential",
-        ZoneType::Commercial => "commercial",
-        ZoneType::Industrial => "industrial",
-        ZoneType::Office => "office",
-        ZoneType::Mixed => "mixed",
-    };
     vdict! {
         "id": building_id as i64,
         "name": building_name(core, &building.asset_id),
-        "kind": kind,
+        "kind": building_kind(core, building),
         "profile": profile.map(|profile| profile.id.as_str()).unwrap_or_default(),
         "position": on_ground(core, Vector2::new(building.center_x, building.center_y), 0.0),
     }

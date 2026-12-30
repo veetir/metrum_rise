@@ -3,6 +3,12 @@
 //! A saved city run without Godot, for the web version (`rust/web`) and its native twin: load,
 //! step the frames the game's own thread steps, read who moves where, save.
 
+mod answers;
+mod ground;
+mod pieces;
+
+pub use pieces::{Kind, Piece};
+
 use super::core::{FRAME_DT_S, SimCore};
 use super::game_cli::pack_entries;
 use crate::assets::AssetManifest;
@@ -65,6 +71,7 @@ pub struct City {
     // Of the cars and of the people.
     numbers: [Numbers; 2],
     eye: Option<Vector3>,
+    pieces: pieces::Pieces,
 }
 
 impl City {
@@ -73,8 +80,24 @@ impl City {
         let path = save.to_str().ok_or("a save path must be UTF-8")?;
         let mut core = SimCore::new(WorldConfig::default());
         core.replace_asset_registry(unpack(packs)?);
-        core.load_game_internal(path)?;
-        Ok(Self { core, numbers: Default::default(), eye: None })
+        let view = core.load_game_internal(path)?;
+        let home = view.map_or([0.0, 0.0, 0.0, 0.0, -0.8, 400.0], |view| {
+            let [x, y, z] = view.pivot;
+            [x, y, z, view.yaw, view.pitch, view.distance]
+        });
+        Ok(Self { core, numbers: Default::default(), eye: None, pieces: pieces::Pieces::new(home) })
+    }
+
+    /// The next piece of the city that is new or changed, the nearest to the camera first;
+    /// `None` when there is none.
+    pub fn piece(&mut self) -> Option<Piece> {
+        self.pieces.next(&mut self.core, self.eye)
+    }
+
+    /// The answer to a question of the page's cards and economy window, both as JSON: the name of
+    /// the game's own function and its arguments, `["get_building_info_at", x, z]`.
+    pub fn ask(&mut self, question: &str) -> Result<String, String> {
+        answers::answer(&mut self.core, question).map(|answer| answer.to_string())
     }
 
     /// Sets how many times faster than 1x the clock runs; 0 pauses.
@@ -138,6 +161,8 @@ pub(crate) struct Mover {
     pub(crate) steer: f32,
     /// 1 brakes, 2 signals left, 4 right.
     pub(crate) flags: u8,
+    /// The number of a car's colour in its model's palette.
+    pub(crate) paint: u8,
 }
 
 /// The most cars, and the most people, that are read at once. More than that go undrawn.
@@ -163,6 +188,8 @@ pub struct Movers {
     pub kinds: [u8; MOST],
     /// 1 brakes, 2 signals left, 4 right.
     pub flags: [u8; MOST],
+    /// The number of a car's colour in its model's palette; 0 for people.
+    pub paints: [u8; MOST],
 }
 
 impl Default for Movers {
@@ -176,6 +203,7 @@ impl Default for Movers {
             ids: [0; MOST],
             kinds: [0; MOST],
             flags: [0; MOST],
+            paints: [0; MOST],
         }
     }
 }
@@ -191,6 +219,7 @@ impl Movers {
         self.ids[at] = id;
         self.kinds[at] = mover.kind;
         self.flags[at] = mover.flags;
+        self.paints[at] = mover.paint;
     }
 }
 

@@ -5,7 +5,7 @@
 
 mod hypot;
 
-use metrum_rise::nodes::sim::headless::{City, Movers};
+use metrum_rise::nodes::sim::headless::{City, Movers, Piece};
 use metrum_rise_tables::{Database, put, take};
 use std::cell::RefCell;
 use std::path::Path;
@@ -32,11 +32,24 @@ pub struct State {
     people: Movers,
 }
 
+/// A piece of the city as the page reads it.
+#[repr(C)]
+pub struct Found {
+    kind: u32,
+    x: i32,
+    z: i32,
+    /// Words of four bytes at `words`; 0 when the piece is gone.
+    count: usize,
+    words: *const u32,
+}
+
 #[derive(Default)]
 struct Web {
     city: Option<City>,
     state: Box<State>,
     saved: Vec<u8>,
+    answer: String,
+    piece: Option<(Piece, Found)>,
 }
 
 thread_local! {
@@ -142,6 +155,47 @@ pub extern "C" fn state() -> *const State {
         web.read();
         &raw const *web.state
     })
+}
+
+/// The next piece of the city that is new or changed, the nearest to the camera first, or null.
+/// It stands until the next call.
+#[unsafe(no_mangle)]
+pub extern "C" fn piece() -> *const Found {
+    WEB.with_borrow_mut(|web| {
+        web.piece = None;
+        web.piece = web.city.as_mut().and_then(City::piece).map(|piece| {
+            let (count, words) = (piece.words.len(), piece.words.as_ptr());
+            let found = Found { kind: piece.kind as u32, x: piece.x, z: piece.z, count, words };
+            (piece, found)
+        });
+        web.piece.as_ref().map_or(std::ptr::null(), |(_, found)| &raw const *found)
+    })
+}
+
+/// Answers a question ([`City::ask`]) in a [`room`], which it frees. The answer lies at
+/// [`answer`] with this length; 0 when there is none, and the page is told why.
+///
+/// # Safety
+/// The pointer and length must be those of a [`room`] not given before.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ask(question: *mut u8, len: usize) -> usize {
+    // SAFETY: the caller's promise, as in `load`.
+    let question = unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(question, len)) };
+    WEB.with_borrow_mut(|web| {
+        let answer = (web.city.as_mut().ok_or("no city".to_owned()))
+            .and_then(|city| city.ask(&String::from_utf8_lossy(&question)));
+        web.answer = answer.unwrap_or_else(|why| {
+            tell(&why);
+            String::new()
+        });
+        web.answer.len()
+    })
+}
+
+/// Where the last [`ask`]'s answer lies, until the next.
+#[unsafe(no_mangle)]
+pub extern "C" fn answer() -> *const u8 {
+    WEB.with_borrow(|web| web.answer.as_ptr())
 }
 
 /// Saves the city as tables, at [`saved`] with this length; 0 when it could not.

@@ -123,8 +123,11 @@ impl ParkedChunk {
 /// One chunk of a publication and the serial that published it. The buffers are shared.
 #[derive(Clone, Debug)]
 pub struct ParkedUpdate {
+    /// Its column and row.
     pub key: (i32, i32),
+    /// The publication that brought it.
     pub serial: u64,
+    /// What stands there now.
     pub chunk: Arc<ParkedChunk>,
 }
 

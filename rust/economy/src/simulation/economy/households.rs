@@ -86,7 +86,8 @@ pub(crate) use metrics::{
 
 pub use metrics::{
     ServiceFunding, ServiceFundingBasis, active_worker_capacity_for_profile_with_floor_scale,
-    applicant_places, building_inventory_fill_ratio, building_operation_factors,
+    BuildingOperationFactors, applicant_places, building_inventory_fill_ratio,
+    building_operation_factors,
     building_total_output_inventory, effective_service_funding, household_is_housed,
     household_reserve_days, local_utility_service_costs,
     scaled_output_buffer_capacity_units_for_building, scaled_output_units_per_day_for_building,

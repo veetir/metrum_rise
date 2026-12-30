@@ -4,14 +4,75 @@
 
 use super::*;
 use crate::assets::scanner::PackStamp;
-use crate::nodes::sim::render::agent_inspection::building_name;
+use crate::nodes::sim::render::agent_inspection::{building_kind, building_name};
+use crate::simulation::buildings::allocator::Building;
+use crate::simulation::economy::definitions::EconomyProfileRuntime;
 use crate::simulation::economy::households::{
-    filled_jobs_by_level, household_ages, school_has_staff,
+    BuildingOperationFactors, filled_jobs_by_level, household_ages, school_has_staff,
 };
 use std::sync::PoisonError;
 
 // Households a home's inspector lists with their members' ages.
 const INSPECTED_HOUSEHOLDS: usize = 12;
+
+/// How a household's shopping stands, as its card says it.
+pub(crate) fn replenishment_label(state: u8) -> &'static str {
+    use crate::simulation::economy::households::{
+        REPLENISHMENT_COOLDOWN, REPLENISHMENT_FAILED_TERMINAL, REPLENISHMENT_FULFILLED,
+        REPLENISHMENT_NEEDS, REPLENISHMENT_SHOPPING_RETURNING, REPLENISHMENT_SHOPPING_TO_STORE,
+        REPLENISHMENT_STABLE, REPLENISHMENT_WAITING_FOR_SHOPPER,
+    };
+    match state {
+        REPLENISHMENT_STABLE => "Stable",
+        REPLENISHMENT_NEEDS => "Needs restock",
+        REPLENISHMENT_WAITING_FOR_SHOPPER => "Waiting for shopper",
+        REPLENISHMENT_SHOPPING_TO_STORE => "Shopping to store",
+        REPLENISHMENT_SHOPPING_RETURNING => "Shopping returning",
+        REPLENISHMENT_FULFILLED => "Fulfilled",
+        REPLENISHMENT_COOLDOWN => "Cooldown",
+        REPLENISHMENT_FAILED_TERMINAL => "Unresolved shortage",
+        _ => "Unknown",
+    }
+}
+
+/// How a business stands, as its card says it; `staffed` is a school's ([`school_has_staff`]).
+pub(crate) fn business_status(
+    b: &Building,
+    profile: &EconomyProfileRuntime,
+    factors: &BuildingOperationFactors,
+    staffed: Option<bool>,
+) -> &'static str {
+    use crate::simulation::work_area::profile_kind_uses_explicit_work_area;
+    if b.broken {
+        "Asset broken"
+    } else if b.economy_broken {
+        "Economy broken"
+    } else if b.is_deserted {
+        "Deserted"
+    } else if b.is_under_construction() {
+        "Under construction"
+    } else if b.budget_distress || b.operating_budget < 0.0 {
+        "Distressed"
+    } else if let Some(staffed) = staffed {
+        if staffed { "Open" } else { "Too few staff" }
+    } else if factors.active_worker_capacity > 0 && factors.effective_workers == 0 {
+        "No workers"
+    } else if factors.input_factor < 0.5 {
+        "Needs inputs"
+    } else if factors.output_headroom_factor < 0.5 {
+        "Storage full"
+    } else if factors.active_worker_capacity < profile.worker_capacity
+        && !profile_kind_uses_explicit_work_area(profile.kind)
+    {
+        "Demand-limited"
+    } else if factors.throughput_factor >= 0.8 {
+        "Running"
+    } else if factors.throughput_factor > 0.0 {
+        "Limited"
+    } else {
+        "Idle"
+    }
+}
 
 /// What the last [`SimulationNode::load_asset_packs`] read, and the registry it left.
 pub(crate) struct LoadedPacks {
@@ -191,13 +252,9 @@ impl SimulationNode {
     pub fn get_building_info_at(&self, world_x: f32, world_z: f32) -> VarDictionary {
         use crate::simulation::economy::definitions::{EconomyProfileRuntimeKind, EducationTier};
         use crate::simulation::economy::households::{
-            REPLENISHMENT_COOLDOWN, REPLENISHMENT_FAILED_TERMINAL, REPLENISHMENT_FULFILLED,
-            REPLENISHMENT_NEEDS, REPLENISHMENT_SHOPPING_RETURNING, REPLENISHMENT_SHOPPING_TO_STORE,
-            REPLENISHMENT_STABLE, REPLENISHMENT_WAITING_FOR_SHOPPER, building_inventory_fill_ratio,
-            building_operation_factors,
+            REPLENISHMENT_STABLE, building_inventory_fill_ratio, building_operation_factors,
         };
         use crate::simulation::buildings::allocator::LandKind;
-        use crate::simulation::work_area::profile_kind_uses_explicit_work_area;
         use crate::simulation::zoning::ZoneType;
 
         let mut core = self.lock_core();
@@ -214,15 +271,7 @@ impl SimulationNode {
         let catalog = core.demand.runtime_catalog();
 
         let profile = catalog.profile_by_runtime_id(b.economy_profile_runtime_id);
-        let zone_type_str = match b.zone_type {
-            ZoneType::None if profile.is_some_and(|p| p.runs_placed(ZoneType::None)) => "industry",
-            ZoneType::None => "utility",
-            ZoneType::Residential => "residential",
-            ZoneType::Commercial => "commercial",
-            ZoneType::Industrial => "industrial",
-            ZoneType::Office => "office",
-            ZoneType::Mixed => "mixed",
-        };
+        let zone_type_str = building_kind(&core, b);
 
         let profile_id = profile.map(|p| p.id.as_str()).unwrap_or_default();
         let worker_capacity = core
@@ -460,17 +509,7 @@ impl SimulationNode {
             } else if mixed_replenishment_state {
                 "Mixed"
             } else {
-                match first_replenishment_state.unwrap_or(REPLENISHMENT_STABLE) {
-                    REPLENISHMENT_STABLE => "Stable",
-                    REPLENISHMENT_NEEDS => "Needs restock",
-                    REPLENISHMENT_WAITING_FOR_SHOPPER => "Waiting for shopper",
-                    REPLENISHMENT_SHOPPING_TO_STORE => "Shopping to store",
-                    REPLENISHMENT_SHOPPING_RETURNING => "Shopping returning",
-                    REPLENISHMENT_FULFILLED => "Fulfilled",
-                    REPLENISHMENT_COOLDOWN => "Cooldown",
-                    REPLENISHMENT_FAILED_TERMINAL => "Unresolved shortage",
-                    _ => "Unknown",
-                }
+                replenishment_label(first_replenishment_state.unwrap_or(REPLENISHMENT_STABLE))
             };
             dict.set("household_count", household_count);
             dict.set("household_ages", ages_by_household);
@@ -558,35 +597,7 @@ impl SimulationNode {
             let factors = building_operation_factors(catalog, b, profile);
             let inventory_fill = building_inventory_fill_ratio(catalog, b, profile);
             let profit_today = b.operating_budget - b.profit_tax_budget_baseline;
-            let business_status = if b.broken {
-                "Asset broken"
-            } else if b.economy_broken {
-                "Economy broken"
-            } else if b.is_deserted {
-                "Deserted"
-            } else if b.is_under_construction() {
-                "Under construction"
-            } else if b.budget_distress || b.operating_budget < 0.0 {
-                "Distressed"
-            } else if let Some(staffed) = school_staffed {
-                if staffed { "Open" } else { "Too few staff" }
-            } else if factors.active_worker_capacity > 0 && factors.effective_workers == 0 {
-                "No workers"
-            } else if factors.input_factor < 0.5 {
-                "Needs inputs"
-            } else if factors.output_headroom_factor < 0.5 {
-                "Storage full"
-            } else if factors.active_worker_capacity < profile.worker_capacity
-                && !profile_kind_uses_explicit_work_area(profile.kind)
-            {
-                "Demand-limited"
-            } else if factors.throughput_factor >= 0.8 {
-                "Running"
-            } else if factors.throughput_factor > 0.0 {
-                "Limited"
-            } else {
-                "Idle"
-            };
+            let business_status = business_status(b, profile, &factors, school_staffed);
             dict.set("business_summary", true);
             dict.set("business_status", GString::from(business_status));
             dict.set("business_profit_today", profit_today as f64);

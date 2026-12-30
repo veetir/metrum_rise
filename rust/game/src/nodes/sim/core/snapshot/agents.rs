@@ -1219,7 +1219,7 @@ impl SimCore {
                 continue;
             };
             let t = agent.transform;
-            let [steer, _, lamps, _] = agent.custom;
+            let [steer, _, lamps, word] = agent.custom;
             let place = [t[3], if agent.ground_flag == 0 { t[7] } else { ground(t[3], t[11]) }, t[11]];
             // The basis' z column points along a walker's way and against a car's nose.
             let along = if agent.car { -1.0 } else { 1.0 };
@@ -1232,10 +1232,11 @@ impl SimCore {
                 speed: self.agents.speed[i],
                 steer,
                 flags: signal_flags(lamps),
+                paint: if agent.car { word as u32 as u8 & 63 } else { 0 },
             });
         }
         let near = |at: Vector3, _| view.cut_point(at.x, None, at.z, true).is_none().then_some(0.0);
-        self.service_rows(near, |key, off_lane, id, at, nose, [steer, _, lamps, _]| {
+        self.service_rows(near, |key, off_lane, id, at, nose, [steer, _, lamps, word]| {
             let y = if off_lane { ground(at.x, at.z) } else { at.y + AGENT_SURFACE_CLEARANCE_M };
             visit(Mover {
                 car: true,
@@ -1246,6 +1247,7 @@ impl SimCore {
                 speed: 0.0,
                 steer,
                 flags: signal_flags(lamps),
+                paint: word as u32 as u8 & 63,
             });
         });
     }

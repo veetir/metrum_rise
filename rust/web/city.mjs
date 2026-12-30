@@ -2,8 +2,10 @@
 /** The module in Node, for the checks and timings: a city loaded, stepped, read and saved. */
 import { readFile } from 'node:fs/promises';
 
-// `State` in src/lib.rs: the head, then for cars and for people a count and `MOST` of 28 bytes each.
-const HEAD = 32, MOVERS = 4 + 4096 * 28;
+// `State` in src/lib.rs: the head, then for cars and for people a count and `MOST` of 29 bytes each.
+const HEAD = 32, MOVERS = 4 + 4096 * 29;
+/** `Kind` in game/src/nodes/sim/headless/pieces.rs. */
+const KINDS = ['land', 'names', 'buildings', 'roads', 'ground', 'yards', 'plants', 'things', 'parked'];
 const text = (bytes) => new TextDecoder().decode(bytes);
 
 export async function open(module, save, packs) {
@@ -43,6 +45,13 @@ export async function open(module, save, packs) {
         minute: view.getFloat64(at, true), money: view.getFloat64(at + 8, true),
         day: u32(16), residents: u32(20), buildings: u32(24), cars: u32(HEAD), people: u32(HEAD + MOVERS),
       };
+    },
+    /** The next new or changed piece of the city, or none; its words stand until the next call. */
+    piece() {
+      const at = calling(() => m.piece());
+      if (!at) return undefined;
+      const [kind, x, z, count, words] = new Int32Array(m.memory.buffer, at, 5);
+      return { kind: KINDS[kind], x, z, words: new Uint32Array(m.memory.buffer, words, count) };
     },
     save() {
       const len = calling(() => m.save());
