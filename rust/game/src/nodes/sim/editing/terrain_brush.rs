@@ -196,6 +196,11 @@ fn include(bounds: &mut Option<GridRect>, rect: GridRect) {
 }
 
 impl GameTerrainStroke {
+    /// Metres that the stroke has moved the ground at `pos`. O(1).
+    pub(crate) fn moved_m(&self, terrain: &TerrainSystem, pos: Vector2) -> f32 {
+        terrain.sample_height_world(pos.x, pos.y) - self.original.sample_height_world(pos.x, pos.y)
+    }
+
     fn sweep(&mut self, core: &mut SimCore, end: Vector2, elapsed: f64) -> i32 {
         // Integrate this input segment in full. Limit both the travel and the elapsed time
         // represented by each midpoint dab, even when one frame delivers a long segment.

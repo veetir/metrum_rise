@@ -4,8 +4,10 @@
 //! and with the fields the page shows of their answers (`src/ui/cards/source.ts` and
 //! `src/ui/economy/source.ts` there).
 
+use super::land;
 use super::news::news;
 use super::orders;
+use super::pieces::Pieces;
 use super::placing;
 use super::roads::Roads;
 use super::zoning::Zoning;
@@ -35,7 +37,7 @@ use serde_json::{Map, Value, json};
 const INSPECTED_HOUSEHOLDS: usize = 12;
 
 /// Answers `question`, `[name, argument...]`; `null` when there is nothing to say.
-pub(super) fn answer(core: &mut SimCore, roads: &mut Roads, zoning: &mut Zoning, question: &str) -> Result<Value, String> {
+pub(super) fn answer(core: &mut SimCore, roads: &mut Roads, zoning: &mut Zoning, pieces: &mut Pieces, question: &str) -> Result<Value, String> {
     let question: Vec<Value> = serde_json::from_str(question).map_err(|e| e.to_string())?;
     let word = |at: usize| question.get(at).and_then(Value::as_str).unwrap_or_default();
     let number = |at: usize| question.get(at).and_then(Value::as_f64).unwrap_or(f64::NAN) as f32;
@@ -66,6 +68,9 @@ pub(super) fn answer(core: &mut SimCore, roads: &mut Roads, zoning: &mut Zoning,
         "undo_action" => orders::undo(core, roads, false),
         "redo_action" => orders::undo(core, roads, true),
         name if name.starts_with("road_") => roads.answer(core, &question)?,
+        name if ["land_", "plant_", "hedge_", "type_"].iter().any(|tool| name.starts_with(tool)) => {
+            land::answer(core, roads, pieces, &question)?
+        }
         name if name.starts_with("zone_") => zoning.answer(core, &question)?,
         name => return Err(format!("no such question: {name}")),
     })

@@ -30,6 +30,7 @@ pub(super) mod bedrock;
 mod brush;
 mod building_hum;
 mod built;
+pub(crate) mod hand;
 mod hedge_runs;
 pub(crate) mod jobs;
 mod grass;

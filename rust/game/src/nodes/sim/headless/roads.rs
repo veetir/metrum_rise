@@ -276,10 +276,10 @@ impl Roads {
             words(LabelKind::Notice, 0.0, LabelTone::Refused, &notice)
         } else if let Some(Standing { outcome, .. }) = standing {
             let mut say = words(LabelKind::TotalLength, outcome.length_m, LabelTone::Normal, &notice);
-            say.push_str(" · ");
+            say.push_str("  ");
             say.push_str(&words(LabelKind::Cost, outcome.build_cost, LabelTone::Normal, &notice));
             if notice.steep.is_some() || notice.demolish_count > 0 {
-                say.push_str(" · ");
+                say.push_str("  ");
                 say.push_str(&words(LabelKind::Notice, 0.0, LabelTone::Warning, &notice));
             }
             say

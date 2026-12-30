@@ -5,6 +5,7 @@
 
 mod answers;
 mod ground;
+mod land;
 mod news;
 mod orders;
 mod pieces;
@@ -17,7 +18,10 @@ pub use pieces::{Kind, Piece};
 use super::core::{FRAME_DT_S, SimCore};
 use super::game_cli::pack_entries;
 use crate::assets::AssetManifest;
+use crate::nodes::simulation_node::vegetation_api::lay_starting_plants;
 use crate::simulation::core::config::WorldConfig;
+use crate::simulation::vegetation::VegetationConfig;
+use crate::simulation::world_definition::check_world_definition;
 use godot::builtin::Vector3;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -70,6 +74,15 @@ fn unpack(packs: &str) -> Result<Vec<(String, AssetManifest, String)>, String> {
         .collect()
 }
 
+// A new game on a world, as the game's own menu starts it (`start_new_game`).
+fn start(core: &mut SimCore, world: &str) -> Result<(), String> {
+    core.load_world_definition_internal(world, VegetationConfig::default())?;
+    core.lay_starting_roads_internal();
+    lay_starting_plants(core);
+    core.finalize_network_render_products();
+    Ok(())
+}
+
 /// A running city.
 pub struct City {
     core: SimCore,
@@ -82,12 +95,18 @@ pub struct City {
 }
 
 impl City {
-    /// The city saved at `save`, paused, with the assets of `packs` ([`pack_assets`]).
+    /// The city saved at `save`, or a new game on the world there, paused, with the assets of
+    /// `packs` ([`pack_assets`]).
     pub fn load(save: &Path, packs: &str) -> Result<Self, String> {
         let path = save.to_str().ok_or("a save path must be UTF-8")?;
         let mut core = SimCore::new(WorldConfig::default());
         core.replace_asset_registry(unpack(packs)?);
-        let view = core.load_game_internal(path)?;
+        let view = if check_world_definition(save).is_ok() {
+            start(&mut core, path)?;
+            None
+        } else {
+            core.load_game_internal(path)?
+        };
         let home = view.map_or([0.0, 0.0, 0.0, 0.0, -0.8, 400.0], |view| {
             let [x, y, z] = view.pivot;
             [x, y, z, view.yaw, view.pitch, view.distance]
@@ -113,7 +132,7 @@ impl City {
     /// The answer to a question of the page's cards and economy window, both as JSON: the name of
     /// the game's own function and its arguments, `["get_building_info_at", x, z]`.
     pub fn ask(&mut self, question: &str) -> Result<String, String> {
-        answers::answer(&mut self.core, &mut self.roads, &mut self.zoning, question).map(|answer| answer.to_string())
+        answers::answer(&mut self.core, &mut self.roads, &mut self.zoning, &mut self.pieces, question).map(|answer| answer.to_string())
     }
 
     /// Sets how many times faster than 1x the clock runs; 0 pauses.
@@ -277,7 +296,7 @@ impl Numbers {
 /// [`City::ask`] of a test's city.
 #[cfg(test)]
 pub(super) fn ask(core: &mut SimCore, question: &str) -> Result<serde_json::Value, String> {
-    answers::answer(core, &mut roads::Roads::default(), &mut zoning::Zoning::default(), question)
+    answers::answer(core, &mut roads::Roads::default(), &mut zoning::Zoning::default(), &mut pieces::Pieces::default(), question)
 }
 
 #[cfg(test)]

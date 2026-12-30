@@ -51,6 +51,8 @@ pub enum Kind {
     Parked = 8,
     /// The parcels and the zoned kerbs of a 512 m square.
     Plots = 9,
+    /// The land of one of the game's terrain patches after it was shaped or painted.
+    Shape = 10,
 }
 
 /// Side of a square of plants, metres.
@@ -91,6 +93,9 @@ pub(super) struct Pieces {
     // The numbers that change with the parcels, and those of each square that has any.
     zoned: [u64; 6],
     plots: BTreeMap<(i32, i32), u64>,
+    // The numbers of the land's shape and of its types, whole and by terrain patch.
+    land: [u64; 2],
+    shapes: HashMap<(usize, usize), [u64; 2]>,
     select: SelectScratch,
     patch: PatchTilesScratch,
 }
@@ -111,6 +116,8 @@ impl Pieces {
                 Kind::Ground => TILE_M,
                 Kind::Yards | Kind::Things | Kind::Parked | Kind::Plots => YARD_M,
                 Kind::Plants => GROVE_M,
+                // Under the hand, so before everything but the land itself.
+                Kind::Shape => return -2.5,
                 // The land, the names and the buildings come first, in this order.
                 _ => return kind as u32 as f64 - 3.0,
             };
@@ -128,7 +135,11 @@ impl Pieces {
         self.due.remove(&key);
         let (kind, x, z) = key;
         let words = match kind {
-            Kind::Land => land(core, self.home),
+            Kind::Land => {
+                self.shape(core, false);
+                land(core, self.home)
+            }
+            Kind::Shape => shape(core, x as usize, z as usize),
             Kind::Names => self.names(core),
             Kind::Buildings => self.buildings(core),
             Kind::Roads => roads(core, (x, z)),
@@ -181,6 +192,7 @@ impl Pieces {
         }
         self.parked.acknowledge(self.parked.serial);
         self.zone(core);
+        self.shape(core, true);
         let allocator = &core.allocator;
         let now = (core.world_epoch, allocator.building_ref_revision, allocator.building_visual_revision);
         if self.buildings.replace(now) != Some(now) {
@@ -221,6 +233,48 @@ impl Pieces {
             let revision = parcels_revision(&core.parcels, [key.0, key.1], &mut scratch);
             if self.plots.insert(key, revision).unwrap_or(0) != revision {
                 self.due.insert((Kind::Plots, key.0, key.1));
+            }
+        }
+    }
+
+    /// A terrain patch whose land a brush has changed.
+    pub(super) fn shaped(&mut self, x: usize, z: usize) {
+        self.due.insert((Kind::Shape, x as i32, z as i32));
+    }
+
+    /// The graded squares under a brush at work, which has not yet told the city of its changes.
+    pub(super) fn under(&mut self, x: f32, z: f32, radius: f32) {
+        let tile = |m: f32| (f64::from(m) / TILE_M).floor() as i32;
+        for j in tile(z - radius)..=tile(z + radius) {
+            for i in tile(x - radius)..=tile(x + radius) {
+                if self.graded.contains(&TileKey { x: i, z: j }) {
+                    self.due.insert((Kind::Ground, i, j));
+                }
+            }
+        }
+    }
+
+    // The terrain patches whose land was shaped or painted; `tell` is off where the page gets all
+    // of the land anyway. O(1) when none was.
+    fn shape(&mut self, core: &SimCore, tell: bool) {
+        let now = [core.heightmap.source_generation(), core.biome_map.edit_generation()];
+        let before = std::mem::replace(&mut self.land, now);
+        // The land is due already when nothing was read before.
+        if tell && (before == now || before == [0; 2]) {
+            return;
+        }
+        for z in 0..core.heightmap.render_patch_rows() {
+            for x in 0..core.heightmap.render_patch_cols() {
+                let Some((x0, z0, x1, z1)) = core.heightmap.render_patch_world_bounds(x, z) else {
+                    continue;
+                };
+                let now = [
+                    core.terrain_payload_patch_generations.get(&(x, z)).copied().unwrap_or(0),
+                    core.biome_map.class_generation_over((x0, z0), (x1, z1)),
+                ];
+                if self.shapes.insert((x, z), now).unwrap_or_default() != now && tell {
+                    self.shaped(x, z);
+                }
             }
         }
     }
@@ -348,6 +402,25 @@ fn land(core: &SimCore, home: [f32; 6]) -> Vec<u32> {
     words.extend(core.watermap.clone_baseline_depth_dense().iter().map(|d| d.to_bits()));
     // One a height, as the save keeps them.
     words.extend(core.biome_map.packed_dense().into_iter().map(u32::from));
+    words
+}
+
+// A terrain patch: its first sample's column and row, its samples across and down, their heights,
+// and their land types a word each. O(samples).
+fn shape(core: &SimCore, x: usize, z: usize) -> Vec<u32> {
+    let terrain = &core.heightmap;
+    let Some((x0, z0, x1, z1)) = terrain.render_patch_world_bounds(x, z) else {
+        return Vec::new();
+    };
+    let sample = |x: f32, z: f32| {
+        let (i, j) = terrain.world_to_grid_coords(x, z);
+        (i.round() as usize, j.round() as usize)
+    };
+    let ((i0, j0), (i1, j1)) = (sample(x0, z0), sample(x1, z1));
+    let mut words = vec![i0 as u32, j0 as u32, (i1 - i0 + 1) as u32, (j1 - j0 + 1) as u32];
+    let all = || (j0..=j1).flat_map(|j| (i0..=i1).map(move |i| (i, j)));
+    words.extend(all().map(|(i, j)| terrain.get_height(i, j).to_bits()));
+    words.extend(all().map(|(i, j)| u32::from(core.biome_map.packed_at(i, j))));
     words
 }
 
