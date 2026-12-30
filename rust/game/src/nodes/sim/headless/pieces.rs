@@ -7,7 +7,9 @@
 
 use super::super::core::{GradedEdit, SimCore};
 use super::ground::{CELLS, Cut, P, SIDE, STEP_M, carve, triangles};
+use super::zoning;
 use crate::assets::SiteSurfaceMaterial;
+use crate::nodes::sim::render::paint_mask::{ChunkParcels, draw_epochs, parcels_in_chunk, parcels_revision};
 use crate::nodes::sim::render::stream::layers::parked::fences::fence_catalogue;
 use crate::nodes::simulation_node::vegetation_api::{decorative_tree_patch, yard_hedges};
 use crate::simulation::buildings::allocator::{BuildingAllocator, LandKind};
@@ -47,11 +49,13 @@ pub enum Kind {
     Things = 7,
     /// The parked cars of a 512 m square.
     Parked = 8,
+    /// The parcels and the zoned kerbs of a 512 m square.
+    Plots = 9,
 }
 
 /// Side of a square of plants, metres.
 const GROVE_M: f64 = 128.0;
-/// Side of a square of yard rows and of parked cars, metres.
+/// Side of a square of yard rows, of parked cars and of parcels, metres.
 const YARD_M: f64 = 512.0;
 
 type Key = (Kind, i32, i32);
@@ -84,6 +88,9 @@ pub(super) struct Pieces {
     patches: (u64, HashMap<i64, u64>),
     parked: ParkedPublication,
     cars: BTreeMap<(i32, i32), ParkedUpdate>,
+    // The numbers that change with the parcels, and those of each square that has any.
+    zoned: [u64; 6],
+    plots: BTreeMap<(i32, i32), u64>,
     select: SelectScratch,
     patch: PatchTilesScratch,
 }
@@ -102,7 +109,7 @@ impl Pieces {
             let side = match kind {
                 Kind::Roads => f64::from(core.transit_network.roadbed.chunk_span_m()),
                 Kind::Ground => TILE_M,
-                Kind::Yards | Kind::Things | Kind::Parked => YARD_M,
+                Kind::Yards | Kind::Things | Kind::Parked | Kind::Plots => YARD_M,
                 Kind::Plants => GROVE_M,
                 // The land, the names and the buildings come first, in this order.
                 _ => return kind as u32 as f64 - 3.0,
@@ -130,6 +137,11 @@ impl Pieces {
             Kind::Plants => plants(core, x, z),
             Kind::Things => things(core, (x, z)),
             Kind::Parked => self.cars.get(&(x, z)).map_or_else(Vec::new, parked),
+            Kind::Plots => {
+                let mut parcels = ChunkParcels::default();
+                parcels_in_chunk(&core.parcels, [x, z], &mut parcels);
+                zoning::plots(&parcels)
+            }
         };
         Some(Piece { kind, x, z, words })
     }
@@ -168,6 +180,7 @@ impl Pieces {
             self.cars.insert(update.key, update.clone());
         }
         self.parked.acknowledge(self.parked.serial);
+        self.zone(core);
         let allocator = &core.allocator;
         let now = (core.world_epoch, allocator.building_ref_revision, allocator.building_visual_revision);
         if self.buildings.replace(now) != Some(now) {
@@ -188,6 +201,26 @@ impl Pieces {
                 if seen.insert(key, chunk.version) != Some(chunk.version) {
                     self.due.insert((kind, key.0, key.1));
                 }
+            }
+        }
+    }
+
+    // The squares whose parcels changed. O(1) when none did.
+    fn zone(&mut self, core: &SimCore) {
+        if core.parcels.in_job() {
+            return;
+        }
+        let now = draw_epochs(&core.parcels, core.world_epoch);
+        if std::mem::replace(&mut self.zoned, now) == now {
+            return;
+        }
+        let (width, depth) = core.heightmap.world_size();
+        let [i, j] = [width, depth].map(|size| (f64::from(size) / 2.0 / YARD_M).ceil() as i32);
+        let mut scratch = ChunkParcels::default();
+        for key in (-j..j).flat_map(|z| (-i..i).map(move |x| (x, z))) {
+            let revision = parcels_revision(&core.parcels, [key.0, key.1], &mut scratch);
+            if self.plots.insert(key, revision).unwrap_or(0) != revision {
+                self.due.insert((Kind::Plots, key.0, key.1));
             }
         }
     }

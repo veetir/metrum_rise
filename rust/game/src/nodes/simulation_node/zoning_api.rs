@@ -76,7 +76,7 @@ impl SimulationNode {
         PackedInt32Array::from_iter(core.stocked_zone_profiles.iter().map(|&id| i32::from(id)))
     }
 
-    fn service_placement_error_message(
+    pub(crate) fn service_placement_error_message(
         rejection: ExplicitServicePlacementRejection,
     ) -> &'static str {
         match rejection {
@@ -150,7 +150,7 @@ impl SimulationNode {
         }
     }
 
-    fn industry_placement_error_message(
+    pub(crate) fn industry_placement_error_message(
         rejection: ExplicitServicePlacementRejection,
     ) -> &'static str {
         match rejection {

@@ -6,7 +6,9 @@
 
 use super::news::news;
 use super::orders;
+use super::placing;
 use super::roads::Roads;
+use super::zoning::Zoning;
 use crate::nodes::sim::core::SimCore;
 use crate::nodes::sim::render::agent_inspection::{
     agent_position, building_kind, building_name, carrier_label, mode_label, pick_agent, route_lines,
@@ -33,7 +35,7 @@ use serde_json::{Map, Value, json};
 const INSPECTED_HOUSEHOLDS: usize = 12;
 
 /// Answers `question`, `[name, argument...]`; `null` when there is nothing to say.
-pub(super) fn answer(core: &mut SimCore, roads: &mut Roads, question: &str) -> Result<Value, String> {
+pub(super) fn answer(core: &mut SimCore, roads: &mut Roads, zoning: &mut Zoning, question: &str) -> Result<Value, String> {
     let question: Vec<Value> = serde_json::from_str(question).map_err(|e| e.to_string())?;
     let word = |at: usize| question.get(at).and_then(Value::as_str).unwrap_or_default();
     let number = |at: usize| question.get(at).and_then(Value::as_f64).unwrap_or(f64::NAN) as f32;
@@ -58,9 +60,13 @@ pub(super) fn answer(core: &mut SimCore, roads: &mut Roads, question: &str) -> R
             leave_for_player(core, LeftBecause::IsTold, is_told);
             json!(true)
         }
+        "buildings" => placing::list(core),
+        "building_at" => placing::preview(core, word(1), number(2), number(3)),
+        "building_place" => placing::place(core, word(1), number(2), number(3)),
         "undo_action" => orders::undo(core, roads, false),
         "redo_action" => orders::undo(core, roads, true),
         name if name.starts_with("road_") => roads.answer(core, &question)?,
+        name if name.starts_with("zone_") => zoning.answer(core, &question)?,
         name => return Err(format!("no such question: {name}")),
     })
 }

@@ -8,7 +8,9 @@ mod ground;
 mod news;
 mod orders;
 mod pieces;
+mod placing;
 mod roads;
+mod zoning;
 
 pub use pieces::{Kind, Piece};
 
@@ -76,6 +78,7 @@ pub struct City {
     eye: Option<Vector3>,
     pieces: pieces::Pieces,
     roads: roads::Roads,
+    zoning: zoning::Zoning,
 }
 
 impl City {
@@ -97,6 +100,7 @@ impl City {
             eye: None,
             pieces: pieces::Pieces::new(home),
             roads,
+            zoning: Default::default(),
         })
     }
 
@@ -109,7 +113,7 @@ impl City {
     /// The answer to a question of the page's cards and economy window, both as JSON: the name of
     /// the game's own function and its arguments, `["get_building_info_at", x, z]`.
     pub fn ask(&mut self, question: &str) -> Result<String, String> {
-        answers::answer(&mut self.core, &mut self.roads, question).map(|answer| answer.to_string())
+        answers::answer(&mut self.core, &mut self.roads, &mut self.zoning, question).map(|answer| answer.to_string())
     }
 
     /// Sets how many times faster than 1x the clock runs; 0 pauses.
@@ -273,7 +277,7 @@ impl Numbers {
 /// [`City::ask`] of a test's city.
 #[cfg(test)]
 pub(super) fn ask(core: &mut SimCore, question: &str) -> Result<serde_json::Value, String> {
-    answers::answer(core, &mut roads::Roads::default(), question)
+    answers::answer(core, &mut roads::Roads::default(), &mut zoning::Zoning::default(), question)
 }
 
 #[cfg(test)]
