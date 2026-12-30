@@ -17,7 +17,7 @@ use std::sync::Arc;
 // A piece's vertex position bits and triangles, in mesh order.
 pub(super) type MeshBits = (Vec<[u64; 3]>, Vec<[u32; 3]>);
 
-fn mesh_bits(mesh: &PieceMesh) -> MeshBits {
+pub(super) fn mesh_bits(mesh: &PieceMesh) -> MeshBits {
     let positions = mesh
         .positions()
         .iter()

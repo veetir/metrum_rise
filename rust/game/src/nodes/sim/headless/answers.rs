@@ -5,6 +5,7 @@
 //! `src/ui/economy/source.ts` there).
 
 use super::orders;
+use super::roads::Roads;
 use crate::nodes::sim::core::SimCore;
 use crate::nodes::sim::render::agent_inspection::{
     agent_position, building_kind, building_name, carrier_label, mode_label, pick_agent, route_lines,
@@ -29,7 +30,7 @@ use serde_json::{Map, Value, json};
 const INSPECTED_HOUSEHOLDS: usize = 12;
 
 /// Answers `question`, `[name, argument...]`; `null` when there is nothing to say.
-pub(super) fn answer(core: &mut SimCore, question: &str) -> Result<Value, String> {
+pub(super) fn answer(core: &mut SimCore, roads: &mut Roads, question: &str) -> Result<Value, String> {
     let question: Vec<Value> = serde_json::from_str(question).map_err(|e| e.to_string())?;
     let word = |at: usize| question.get(at).and_then(Value::as_str).unwrap_or_default();
     let number = |at: usize| question.get(at).and_then(Value::as_f64).unwrap_or(f64::NAN) as f32;
@@ -47,9 +48,10 @@ pub(super) fn answer(core: &mut SimCore, question: &str) -> Result<Value, String
         "set_economy_service_funding" => json!(core.set_service_funding(word(1), number(2))),
         "set_economy_policy_value" => json!(core.set_fiscal_policy_value(word(1), number(2))),
         "get_bulldoze_target_at" => orders::bulldoze_target(core, number(1), number(2)),
-        "bulldoze_at" => orders::bulldoze(core, number(1), number(2)),
-        "undo_action" => orders::undo(core, false),
-        "redo_action" => orders::undo(core, true),
+        "bulldoze_at" => orders::bulldoze(core, roads, number(1), number(2)),
+        "undo_action" => orders::undo(core, roads, false),
+        "redo_action" => orders::undo(core, roads, true),
+        name if name.starts_with("road_") => roads.answer(core, &question)?,
         name => return Err(format!("no such question: {name}")),
     })
 }

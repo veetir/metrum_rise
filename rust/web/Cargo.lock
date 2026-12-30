@@ -622,6 +622,7 @@ dependencies = [
  "metrum_rise",
  "metrum_rise_tables",
  "rusqlite",
+ "serde_json",
 ]
 
 [[package]]

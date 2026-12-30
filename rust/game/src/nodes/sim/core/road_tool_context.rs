@@ -396,6 +396,9 @@ pub(crate) struct RoadPreviewContext {
     // The batch preview's tier 2 (`ROAD-112` round G1), dropped with the view it was made on.
     // The replica equals the view's graph between its frames.
     pub(super) batch: Option<super::road_batch::BatchPreview>,
+    /// Whether anyone draws the preview's meshes and graded tiles; without, a pose makes none.
+    /// Its verdict and its pieces are the same (the web version draws only the stroke).
+    pub(crate) drawn: bool,
 }
 
 impl RoadPreviewContext {
@@ -411,6 +414,7 @@ impl RoadPreviewContext {
             graded: Default::default(),
             land: Default::default(),
             batch: None,
+            drawn: true,
         }
     }
 

@@ -17,7 +17,7 @@ type Outcome<T> = Result<T, Box<dyn Error>>;
 
 const USAGE: &str = "metrum-web tables SAVE.sqlite OUT.tables
 metrum-web packs OUT.json PACK...           (folders, or stock:REPO)
-metrum-web run SAVE.sqlite PACKS.json SPEED FRAMES OUT.tables
+metrum-web run SAVE.sqlite PACKS.json SPEED FRAMES OUT.tables [ORDERS.json]   ([[frame, question], ...])
 metrum-web compare A.tables B.tables";
 
 fn main() -> Outcome<()> {
@@ -31,7 +31,9 @@ fn main() -> Outcome<()> {
             warnings.iter().for_each(|warning| eprintln!("{warning}"));
             std::fs::write(out, text)?;
         }
-        ["run", save, packs, speed, frames, out] => run(save, packs, speed.parse()?, frames.parse()?, out)?,
+        ["run", save, packs, speed, frames, out, ref orders @ ..] if orders.len() < 2 => {
+            run(save, packs, speed.parse()?, frames.parse()?, out, orders.first().copied())?
+        }
         ["compare", a, b] => {
             let read = |path: &str| -> Outcome<_> { Ok(Database::from_bytes(&std::fs::read(path)?)?) };
             let differences = compare(&read(a)?, &read(b)?);
@@ -45,13 +47,24 @@ fn main() -> Outcome<()> {
     Ok(())
 }
 
-fn run(save: &str, packs: &str, speed: f32, frames: u32, out: &str) -> Outcome<()> {
+// With `orders`, the frame each is given before and the question as the page asks it, prints the answers.
+fn run(save: &str, packs: &str, speed: f32, frames: u32, out: &str, orders: Option<&str>) -> Outcome<()> {
+    let orders: Vec<(u32, serde_json::Value)> = match orders {
+        Some(path) => serde_json::from_str(&std::fs::read_to_string(path)?)?,
+        None => Vec::new(),
+    };
     let start = Instant::now();
     let mut city = City::load(Path::new(save), &std::fs::read_to_string(packs)?)?;
     println!("loaded in {:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
     city.set_speed(speed);
     let start = Instant::now();
-    (0..frames).for_each(|_| city.step());
+    let mut orders = orders.iter().peekable();
+    for frame in 0..frames {
+        while let Some((_, order)) = orders.next_if(|(at, _)| *at <= frame) {
+            println!("{}", city.ask(&order.to_string())?);
+        }
+        city.step();
+    }
     println!("{frames} frames in {:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
     let (day, minute) = city.clock();
     let (residents, buildings, money) = city.counts();

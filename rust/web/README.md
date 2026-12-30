@@ -16,6 +16,7 @@ compiles nothing of it, and only `tables` is named in the game's `Cargo.lock`.
 ```
 node web.mjs build                    the module and the native tool
 node web.mjs check PACKS SAVE...      the same hours natively and as WebAssembly, every cell of the city compared
+node web.mjs orders PACKS SAVE ORDERS a list of [frame, question] asked natively and as WebAssembly, compared
 node web.mjs time PACKS SAVE...       load, a minute at 1x and a whole day at 32x, memory
 node web.mjs put DIR PACKS SAVE       the three files a page loads
 node wide.mjs                         fails where 64 bits are put into a usize

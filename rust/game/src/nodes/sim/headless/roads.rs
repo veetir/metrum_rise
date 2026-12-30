@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Drawing roads for the page: the game's own road tool ([`RoadToolSession`]), fed the page's
+//! pointer and answered by the core at once, as one thread allows. What it shows is the game's
+//! preview, and a click builds exactly that.
+
+use super::super::benchmark::road_edit::RoadEditMetrics;
+use super::super::core::{
+    RoadCommitRequest, RoadPreviewRequest, RoadToolPublication, RoadToolShared, SimCore, polyline_length_m,
+};
+use super::super::road_tool::batch::section_half_width_m;
+use super::super::road_tool::frame::{DraftRefusal, GizmoLineClass, Phase, StrokeRequest};
+use super::super::road_tool::height::DraftSection;
+use super::super::road_tool::intent::type_spec;
+use super::super::road_tool::labels::{LabelKind, LabelTone, ToolLabel};
+use super::super::road_tool::modes::DrawMode;
+use super::super::road_tool::outcome::PreviewOutcome;
+use super::super::road_tool::session::{
+    Pointer, PointerButton, RoadToolAction, RoadToolEvent, RoadToolOption, RoadToolSession,
+};
+use super::super::road_tool::wording::{NoticeFacts, ReasonFacts, label_text};
+use crate::simulation::network::road_edit::RoadProfile;
+use crate::simulation::network::road_types::cost;
+use crate::simulation::network::road_types::{BUILTIN_ROAD_TYPES, RoadType};
+use godot::builtin::Vector3;
+use metrum_rise_sim::clock::Instant;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+/// The road being drawn, kept beside the city.
+#[derive(Default)]
+pub(super) struct Roads {
+    session: Option<RoadToolSession>,
+    // The city as the preview sees it; `None` until it is first caught up with.
+    shared: Option<RoadToolShared>,
+    standing: Option<Standing>,
+}
+
+// The last stroke previewed, on which city and land, and what came of it.
+struct Standing {
+    stroke: StrokeRequest,
+    city: (u64, u64),
+    outcome: PreviewOutcome,
+    // The outlines of the lots it takes.
+    lots: Vec<Vec<[f64; 2]>>,
+}
+
+fn flat(points: &[Vector3]) -> Vec<[f32; 2]> {
+    points.iter().map(|p| [p.x, p.z]).collect()
+}
+
+fn refusal_key(refusal: DraftRefusal) -> &'static str {
+    match refusal {
+        DraftRefusal::TooShort => "too_short",
+        DraftRefusal::FoldBack => "fold_back",
+        DraftRefusal::FullTurn => "full_turn",
+        DraftRefusal::NoBiarc => "no_biarc",
+        DraftRefusal::TightCurve => "road_tight_curve",
+        DraftRefusal::TooLong => "batch_too_large",
+    }
+}
+
+// The game's words for one chip.
+fn words(kind: LabelKind, value: f64, tone: LabelTone, notice: &NoticeFacts) -> String {
+    let mut out = String::new();
+    label_text(&ToolLabel { kind, value, anchor: Vector3::ZERO, side: Default::default(), tone }, notice, &mut out);
+    out
+}
+
+impl Roads {
+    /// Takes the city an edit left, so that the next preview need not copy all of it.
+    pub(super) fn follow(&mut self, publication: Option<RoadToolPublication>) {
+        if let (Some(shared), Some(publication)) = (&self.shared, publication) {
+            shared.publish(publication);
+        }
+    }
+
+    /// Answers `question`: `["road_draw", type, mode, snap, guides, angle, length, onward]` says
+    /// how roads are drawn, `["road_at" | "road_click" | "road_build", ox, oy, oz, dx, dy, dz,
+    /// shift]` moves the pointer to a ray and there places a point or finishes, `["road_stop"]`
+    /// lets go. The answer is what is drawn then.
+    pub(super) fn answer(&mut self, core: &mut SimCore, question: &[Value]) -> Result<Value, String> {
+        self.catch_up(core)?;
+        let shared = self.shared.as_ref().ok_or("no roads yet")?;
+        let session = self.session.get_or_insert_with(RoadToolSession::new);
+        let word = question.first().and_then(Value::as_str).unwrap_or_default();
+        let number = |at: usize| question.get(at).and_then(Value::as_f64).unwrap_or(0.0);
+        let on = |at: usize| question.get(at).and_then(Value::as_bool).unwrap_or(false);
+        {
+            let view = shared.view.read().map_err(|e| e.to_string())?;
+            match word {
+                "road_draw" => {
+                    let id = question.get(1).and_then(Value::as_str).unwrap_or_default();
+                    let kind = BUILTIN_ROAD_TYPES.iter().find(|kind| kind.id == id).ok_or("road_type_unknown")?;
+                    let (mode, action) = match question.get(2).and_then(Value::as_str) {
+                        Some("curve") => (DrawMode::SimpleCurve, RoadToolAction::ModeSimpleCurve),
+                        Some("spline") => (DrawMode::ComplexCurve, RoadToolAction::ModeComplexCurve),
+                        Some("freeform") => (DrawMode::Freeform, RoadToolAction::ModeFreeform),
+                        _ => (DrawMode::Straight, RoadToolAction::ModeStraight),
+                    };
+                    if session.mode() != mode {
+                        session.handle_event(&view, RoadToolEvent::Action(action));
+                    }
+                    let step = |at: usize| Some(number(at)).filter(|&step| step > 0.0);
+                    for option in [
+                        RoadToolOption::RoadType(type_spec(&RoadType::from_builtin(kind))?),
+                        RoadToolOption::NetworkSnap(on(3)),
+                        RoadToolOption::GuideLines(on(4)),
+                        RoadToolOption::AngleStepDeg(step(5)),
+                        RoadToolOption::LengthStepM(step(6)),
+                        RoadToolOption::Continuous(on(7)),
+                    ] {
+                        session.set_option(option);
+                    }
+                }
+                "road_stop" => session.handle_event(&view, RoadToolEvent::Action(RoadToolAction::Cancel)),
+                _ => {
+                    let at = |from: usize| Vector3::from_array([0, 1, 2].map(|axis| number(from + axis) as f32));
+                    let pointer = Pointer::Ray { origin: at(1), dir: at(4) };
+                    session.handle_event(&view, RoadToolEvent::Pointer { pointer, shift: on(7), ctrl: false });
+                    match word {
+                        "road_at" => {}
+                        "road_click" => {
+                            session.handle_event(&view, RoadToolEvent::Press(PointerButton::Left));
+                            session.handle_event(&view, RoadToolEvent::Release(PointerButton::Left));
+                        }
+                        "road_build" => session.handle_event(&view, RoadToolEvent::Action(RoadToolAction::Confirm)),
+                        name => return Err(format!("no such question: {name}")),
+                    }
+                }
+            }
+        }
+        let sent = session.take_commit();
+        let built = sent.is_some_and(|stroke| self.build(core, stroke));
+        self.catch_up(core)?;
+        let stroke = self.session.as_ref().map(|session| session.frame().stroke.clone());
+        if let Some(stroke) = stroke.filter(|stroke| stroke.points.len() > 1) {
+            self.preview(core, &stroke);
+        }
+        Ok(self.shown(built))
+    }
+
+    /// Brings the preview's city up to date with the core's. The first time takes a second in a
+    /// big city, so [`super::City::load`] does it.
+    pub(super) fn catch_up(&mut self, core: &mut SimCore) -> Result<(), String> {
+        let generation = core.road_tool_surface_generation;
+        match &self.shared {
+            None => {
+                let first = core.publish_road_tool_view().ok_or("the roads are not ready")?;
+                let shared = RoadToolShared::from_publication(first);
+                shared.context.lock().map_err(|e| e.to_string())?.drawn = false;
+                self.shared = Some(shared);
+            }
+            Some(shared) => {
+                let stale = shared.view.read().map_err(|e| e.to_string())?.surface_generation != generation;
+                if stale && let Some(publication) = core.publish_road_tool_view() {
+                    shared.publish(publication);
+                }
+            }
+        }
+        if let (Some(shared), Some(land)) = (&self.shared, core.refresh_road_tool_land()) {
+            shared.publish_land(land);
+        }
+        Ok(())
+    }
+
+    // Previews `stroke`, unless that is what was previewed last.
+    fn preview(&mut self, core: &SimCore, stroke: &StrokeRequest) {
+        let Some(shared) = &self.shared else { return };
+        let Ok(mut context) = shared.context.lock() else { return };
+        let land = shared.land();
+        let city = (context.view.surface_generation, land.sequence());
+        if self.standing.as_ref().is_some_and(|last| last.city == city && last.stroke == *stroke) {
+            return;
+        }
+        let spec = stroke.spec;
+        context.land = land;
+        let request = RoadPreviewRequest {
+            surface_generation: city.0,
+            points: stroke.points.clone(),
+            fwd_lanes: spec.fwd_lanes.into(),
+            bkw_lanes: spec.bkw_lanes.into(),
+            snap_to_existing_roads: stroke.snap_to_existing_roads,
+            profile: RoadProfile::FollowGround,
+            median: spec.median,
+            parking: spec.parking,
+            attributes: spec.attributes,
+        };
+        let preview = Arc::new(context.preview_road_with_hue(request, spec.pockets, None));
+        let prepared = preview.plan.prepared();
+        let weight = cost::stroke_weight(
+            (spec.fwd_lanes, spec.bkw_lanes),
+            prepared.median,
+            prepared.parking,
+            prepared.attributes,
+            prepared.class,
+        );
+        let long = polyline_length_m(&prepared.points);
+        let take = preview.pieces.as_ref().map(|pieces| &pieces.take);
+        let outcome = PreviewOutcome {
+            valid: preview.validation.is_valid,
+            reason: preview.validation.invalid_reason.into(),
+            build_cost: long * cost::build_per_m(weight),
+            length_m: long,
+            demolish_count: take.map_or(0, |take| take.buildings.len() as i64),
+            validation: Some(preview.validation.clone()),
+            ..Default::default()
+        };
+        let lots = take.map_or_else(Vec::new, |take| super::orders::outlines(core, &take.built));
+        context.last_preview = Some(preview);
+        drop(context);
+        self.standing = Some(Standing { stroke: stroke.clone(), city, outcome, lots });
+    }
+
+    // Builds `stroke` if its preview allows it, and tells the session.
+    fn build(&mut self, core: &mut SimCore, stroke: StrokeRequest) -> bool {
+        self.preview(core, &stroke);
+        let allowed = self.standing.as_ref().is_some_and(|standing| standing.outcome.valid);
+        let mut built = false;
+        if allowed && let Some(shared) = &self.shared {
+            let preview = shared.context.lock().ok().and_then(|context| context.last_preview.clone());
+            let spec = stroke.spec;
+            let request = RoadCommitRequest {
+                points: stroke.points,
+                fwd_lanes: spec.fwd_lanes.into(),
+                bkw_lanes: spec.bkw_lanes.into(),
+                snap_to_existing_roads: stroke.snap_to_existing_roads,
+                profile: RoadProfile::FollowGround,
+                median: spec.median,
+                parking: spec.parking,
+                attributes: spec.attributes,
+                preview,
+            };
+            let outcome =
+                core.commit_road_with_pockets(request, spec.pockets, Instant::now(), RoadEditMetrics::default());
+            built = outcome.committed;
+            if let Some(publication) = outcome.road_snapshot {
+                shared.publish(publication);
+            }
+            if !built && let Some(standing) = &mut self.standing {
+                standing.outcome.reject();
+            }
+        }
+        if let (Some(shared), Some(session)) = (&self.shared, &mut self.session)
+            && let Ok(view) = shared.view.read()
+        {
+            session.handle_event(&view, RoadToolEvent::CommitAck { committed: built });
+        }
+        built
+    }
+
+    // What is drawn now, with what its preview said if it has one.
+    fn shown(&self, built: bool) -> Value {
+        let Some(session) = &self.session else { return Value::Null };
+        let frame = session.frame();
+        let stroke = &frame.stroke;
+        let standing = self.standing.as_ref().filter(|last| last.stroke == *stroke);
+        let refusal = frame.state.refusal.map(refusal_key).unwrap_or_default();
+        let mut notice = NoticeFacts {
+            refusal,
+            draft: ReasonFacts {
+                geometry_measured: Some(frame.hud.radius_m.unwrap_or(-1.0)),
+                geometry_limit: frame.hud.illegal_radius_m,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        if let Some(Standing { outcome, .. }) = standing {
+            notice.preview_reason = &outcome.reason;
+            notice.preview = outcome.reason_facts();
+            notice.steep = outcome.steep();
+            notice.demolish_count = outcome.demolish_count;
+        }
+        let bad = !refusal.is_empty() || standing.is_some_and(|last| !last.outcome.valid);
+        let say = if bad {
+            words(LabelKind::Notice, 0.0, LabelTone::Refused, &notice)
+        } else if let Some(Standing { outcome, .. }) = standing {
+            let mut say = words(LabelKind::TotalLength, outcome.length_m, LabelTone::Normal, &notice);
+            say.push_str(" · ");
+            say.push_str(&words(LabelKind::Cost, outcome.build_cost, LabelTone::Normal, &notice));
+            if notice.steep.is_some() || notice.demolish_count > 0 {
+                say.push_str(" · ");
+                say.push_str(&words(LabelKind::Notice, 0.0, LabelTone::Warning, &notice));
+            }
+            say
+        } else {
+            let hint = frame.labels.iter().find(|label| matches!(label.kind, LabelKind::Hint(_)));
+            hint.map_or_else(String::new, |label| words(label.kind, 0.0, label.tone, &notice))
+        };
+        let gizmos = &frame.gizmos;
+        let lines: Vec<Value> = (0..gizmos.line_starts.len())
+            .filter_map(|line| {
+                let to = gizmos.line_starts.get(line + 1).map_or(gizmos.line_points.len(), |&to| to as usize);
+                let kind = match gizmos.line_classes[line] {
+                    GizmoLineClass::Guide | GizmoLineClass::Angle => "guide",
+                    GizmoLineClass::GuideNear => "near",
+                    GizmoLineClass::CornerArc => "corner",
+                    GizmoLineClass::Tangent => "leg",
+                    _ => return None,
+                };
+                Some(json!([kind, flat(&gizmos.line_points[gizmos.line_starts[line] as usize..to])]))
+            })
+            .collect();
+        let spec = session.spec();
+        let (median, parking, attributes) = spec.stroke();
+        let section = DraftSection {
+            fwd_lanes: spec.fwd_lanes.into(),
+            bkw_lanes: spec.bkw_lanes.into(),
+            snap_to_existing_roads: true,
+            median,
+            parking,
+            attributes,
+        };
+        let cursor = frame.cursor;
+        json!({
+            "built": built,
+            "placed": match frame.state.phase { Phase::Placing { placed } => placed, _ => 0 },
+            "editing": frame.state.phase == Phase::Editing,
+            "cursor": cursor.valid.then_some([cursor.position.x, cursor.position.z]),
+            "stroke": flat(&stroke.points),
+            "half": section_half_width_m(&section),
+            "lines": lines,
+            "dots": flat(&gizmos.handles),
+            "bad": bad,
+            "say": say,
+            "lots": standing.map_or(&[][..], |last| &last.lots),
+        })
+    }
+}

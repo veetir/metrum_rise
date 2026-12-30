@@ -412,6 +412,11 @@ impl GradedPreview {
         self.pose(start, job_ms)
     }
 
+    /// A pose whose tiles nobody draws: none is staged, and the commit bakes its own.
+    pub(crate) fn undrawn_pose(&self) -> GradedPose {
+        self.pose(Instant::now(), None)
+    }
+
     /// One frame without a new pose: lands the set in flight if its job finished, and starts the
     /// queued pose's. `None` (no allocation) when no set that counts landed. `O(1)` plus a
     /// landed set's hand-over.

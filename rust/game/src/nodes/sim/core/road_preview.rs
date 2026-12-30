@@ -767,6 +767,7 @@ impl RoadPreviewContext {
             delta: &delta,
             changed_chunks: &changed_chunks,
             restore: &restore,
+            drawn: self.drawn,
         };
         let ((take, graded, chunks, overlay), stage_times) =
             stages.run(&mut self.graded, &mut roadbed);
@@ -803,6 +804,7 @@ struct PoseStages<'a> {
     delta: &'a RoadbedDelta,
     changed_chunks: &'a [SurfaceChunkKey],
     restore: &'a RoadbedRestore,
+    drawn: bool,
 }
 
 // A pose's land take, staged graded tiles and changed chunks' overlays, with the overlays
@@ -828,6 +830,9 @@ impl PoseStages<'_> {
         let ended = EndedCircle::of_edit(self.checkpoint, self.replica);
         let take = ViewLand { land: self.land }.take(&installed, &before, self.replica, &ended);
         times.roadbed_ms = take_start.elapsed().as_secs_f64() * 1000.0;
+        if !self.drawn {
+            return ((take, graded.undrawn_pose(), None, None), times);
+        }
         let terrain_changes = roadbed.take_terrain_changes();
         let graded_start = Instant::now();
         let graded = graded.stage_pose(

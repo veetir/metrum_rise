@@ -12,4 +12,5 @@ path = "src/main.rs"
 metrum_rise_tables = { path = "../tables" }
 metrum_rise = { path = "../../game" }
 libm = "0.2"
+serde_json = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }

@@ -81,7 +81,7 @@ pub(crate) use road_preview::{
 #[cfg(test)]
 pub(crate) use road_preview::RoadPreview;
 pub(crate) use road_terrain_inputs::RoadTerrainInputsLog;
-pub(crate) use road_tool_context::{RoadPreviewContext, RoadToolPublisher, RoadToolShared};
+pub(crate) use road_tool_context::{RoadPreviewContext, RoadToolPublication, RoadToolPublisher, RoadToolShared};
 pub(crate) use snapshot::{
     BuildingRemovalUndo, DoorsNear, FrameQueries, SimulationRuntimeSnapshot, SimulationSnapshot, SurfaceView, VegetationEditUndo,
     WaterRuntimeSnapshot, access_phase_target,

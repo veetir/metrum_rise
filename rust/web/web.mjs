@@ -2,12 +2,13 @@
 /**
  * `node web.mjs build`: the module and the native tool.
  * `node web.mjs check PACKS SAVE...`: the same hours natively and as WebAssembly, the whole city compared.
+ * `node web.mjs orders PACKS SAVE ORDERS.json`: the same orders, `[[frame, question], ...]`, both ways, compared.
  * `node web.mjs time PACKS SAVE...`: load, minute times and memory.
  * `node web.mjs put DIR PACKS SAVE`: the three files a page loads.
  * SAVE is a game save (a copy) or its `.tables`; PACKS is `metrum-web packs`' text (README.md).
  */
 import { execFile, execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -28,15 +29,17 @@ const run = promisify(execFile);
 /** Hours of a city at a speed: slow frames are drawn ones, fast ones reach the daily close. */
 const DAYS = [{ speed: 1, frames: HOUR / 2 }, { speed: 32, frames: 26 * HOUR / 32 }];
 
-async function check(packs, save) {
-  const name = basename(save, '.sqlite'), at = (end) => join(work, `${name}.${end}`);
+async function check(packs, save, file) {
+  const orders = file ? JSON.parse(readFileSync(file, 'utf8')) : [], name = basename(save, '.sqlite'), at = (end) => join(work, `${name}.${end}`);
   await run(tool, ['tables', save, at('tables')]);
-  for (const { speed, frames } of DAYS) {
+  for (const { speed, frames } of file ? [{ speed: 1, frames: orders.at(-1)[0] + 1800 }] : DAYS) {
     const wasm = async () => {
       const city = await open(module, at('tables'), packs);
       city.speed(speed);
+      let done = 0;
+      for (const [frame, question] of orders) { city.step(frame - done); done = frame; city.ask(...question); }
       // Only here are the pieces read, so that reading them can be seen to change nothing.
-      for (let left = frames; left > 0; left -= 600) {
+      for (let left = frames - done; left > 0; left -= 600) {
         while (city.piece());
         city.step(Math.min(left, 600));
       }
@@ -45,7 +48,7 @@ async function check(packs, save) {
       return `day ${day} minute ${minute.toFixed(1)}, ${residents} residents, money ${money}`;
     };
     // The native run goes on in its own process meanwhile.
-    const native = run(tool, ['run', save, packs, `${speed}`, `${frames}`, at('native.tables')]);
+    const native = run(tool, ['run', save, packs, `${speed}`, `${frames}`, at('native.tables'), ...file ? [file] : []]);
     const end = await wasm();
     await native;
     const same = await run(tool, ['compare', at('native.tables'), at('wasm.tables')]).catch((error) => error);
@@ -110,6 +113,8 @@ if (command === 'build') {
   cargo('-p', 'metrum_rise_web_tool');
 } else if ((command === 'check' || command === 'time') && saves.length) {
   for (const save of saves) await (command === 'check' ? check : time)(packs, save);
+} else if (command === 'orders' && saves.length === 2) {
+  await check(packs, ...saves);
 } else if (command === 'put' && saves.length === 2) {
   const [text, save] = saves;
   mkdirSync(packs, { recursive: true });
@@ -117,6 +122,6 @@ if (command === 'build') {
   copyFileSync(text, join(packs, 'packs.json'));
   await run(tool, ['tables', save, join(packs, 'city.tables')]);
 } else {
-  console.error('node web.mjs build | check PACKS SAVE... | time PACKS SAVE... | put DIR PACKS SAVE');
+  console.error('node web.mjs build | check PACKS SAVE... | orders PACKS SAVE ORDERS | time PACKS SAVE... | put DIR PACKS SAVE');
   process.exitCode = 2;
 }

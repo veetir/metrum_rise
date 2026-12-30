@@ -7,6 +7,7 @@ mod answers;
 mod ground;
 mod orders;
 mod pieces;
+mod roads;
 
 pub use pieces::{Kind, Piece};
 
@@ -73,6 +74,7 @@ pub struct City {
     numbers: [Numbers; 2],
     eye: Option<Vector3>,
     pieces: pieces::Pieces,
+    roads: roads::Roads,
 }
 
 impl City {
@@ -86,7 +88,15 @@ impl City {
             let [x, y, z] = view.pivot;
             [x, y, z, view.yaw, view.pitch, view.distance]
         });
-        Ok(Self { core, numbers: Default::default(), eye: None, pieces: pieces::Pieces::new(home) })
+        let mut roads = roads::Roads::default();
+        roads.catch_up(&mut core)?;
+        Ok(Self {
+            core,
+            numbers: Default::default(),
+            eye: None,
+            pieces: pieces::Pieces::new(home),
+            roads,
+        })
     }
 
     /// The next piece of the city that is new or changed, the nearest to the camera first;
@@ -98,7 +108,7 @@ impl City {
     /// The answer to a question of the page's cards and economy window, both as JSON: the name of
     /// the game's own function and its arguments, `["get_building_info_at", x, z]`.
     pub fn ask(&mut self, question: &str) -> Result<String, String> {
-        answers::answer(&mut self.core, question).map(|answer| answer.to_string())
+        answers::answer(&mut self.core, &mut self.roads, question).map(|answer| answer.to_string())
     }
 
     /// Sets how many times faster than 1x the clock runs; 0 pauses.

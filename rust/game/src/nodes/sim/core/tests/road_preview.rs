@@ -10,13 +10,13 @@ use crate::nodes::sim::core::road_commit::RoadCommitRequest;
 use crate::nodes::sim::core::road_preview::RoadPreviewRequest;
 use crate::nodes::sim::core::road_tool_context::RoadPreviewContext;
 use crate::simulation::network::graph::RoadMedian;
-use crate::simulation::network::roadbed::{PieceId, PieceMesh};
+use crate::simulation::network::roadbed::{PieceId, PieceMesh, RoadbedDelta};
 use godot::prelude::Vector2;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use super::road_preview_fixtures::{
-    MeshBits, assert_preview_composes_committed, commit, commit_with, context, piece_mesh, pieces,
-    preview, preview_with,
+    MeshBits, assert_preview_composes_committed, commit, commit_with, context, mesh_bits, piece_mesh,
+    pieces, preview, preview_with,
 };
 
 const THROUGH: ([Vector2; 2], i32) = ([Vector2::new(-ARM_M, 0.0), Vector2::new(ARM_M, 0.0)], 1);
@@ -100,6 +100,36 @@ fn a_current_preview_is_what_the_commit_installs() {
             bits_only(&pieces(&control)),
             "sloped {sloped}: installed pieces equal a fresh commit's"
         );
+    }
+}
+
+// The web version draws no meshes of its preview: its verdict, its pieces and its take are the
+// drawn one's, on a stroke that joins a road, one that crosses it and one refused.
+#[test]
+fn an_undrawn_preview_judges_and_compiles_as_a_drawn_one() {
+    let mut core = committed(&[THROUGH], &[0], false);
+    let reach = ARM_M * 0.5;
+    let cases = [
+        ([Vector2::new(0.0, 0.0), Vector2::new(0.0, reach)], true),
+        ([Vector2::new(0.0, -reach), Vector2::new(0.0, reach)], true),
+        ([Vector2::new(-reach, 1.0), Vector2::new(reach, 2.0)], false),
+    ];
+    for (ends, valid) in cases {
+        let points = stroke(&core, ends);
+        let mut drawn = context(&mut core);
+        let mut undrawn = context(&mut core);
+        undrawn.drawn = false;
+        let [a, b] = [&mut drawn, &mut undrawn].map(|context| preview(context, &points));
+        assert_eq!(a.validation, b.validation);
+        assert_eq!(a.validation.is_valid, valid, "{}", a.validation.invalid_reason);
+        assert_eq!(a.pieces.is_some(), b.pieces.is_some());
+        let (Some(a), Some(b)) = (a.pieces, b.pieces) else { continue };
+        let pieces = |delta: &RoadbedDelta| -> Vec<_> {
+            delta.pieces().map(|(id, mesh)| (id, mesh.map(mesh_bits))).collect()
+        };
+        assert_eq!(pieces(&a.delta), pieces(&b.delta));
+        assert_eq!((a.take.built, a.take.buildings), (b.take.built, b.take.buildings));
+        assert!(a.chunks.is_some() && b.chunks.is_none() && b.overlay.is_none());
     }
 }
 
