@@ -320,7 +320,8 @@ fn append_marker(at: Vector3, color: Color, out: &mut RouteLines) {
     out.colors.extend([color, color]);
 }
 
-fn on_ground(core: &SimCore, point: Vector2, lift: f32) -> Vector3 {
+/// The point `lift` metres over the ground at `point`. O(1).
+pub(crate) fn on_ground(core: &SimCore, point: Vector2, lift: f32) -> Vector3 {
     Vector3::new(
         point.x,
         core.get_world_surface_height_internal(point) + lift,

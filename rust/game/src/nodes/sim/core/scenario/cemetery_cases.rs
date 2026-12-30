@@ -878,3 +878,39 @@ fn a_hearse_stands_in_its_bay_and_comes_back_to_it() {
 fn hearses_loaded_on_their_way_come_back_to_their_bays() {
     hearses_keep_their_bays(true);
 }
+
+// The browser's phone hears of the same dead, burials and numbers as the game's own.
+#[test]
+fn the_phone_of_the_browser_tells_what_the_city_knows() {
+    use crate::nodes::sim::headless::ask;
+    let mut core = first_day();
+    let news = |core: &mut SimCore| ask(core, r#"["get_city_news"]"#).unwrap();
+    assert!(ask(&mut core, r#"["set_player_is_told_of_dead"]"#).is_err(), "told or not?");
+    assert_eq!(die_at(&mut core, 1), Some(0));
+    assert_eq!(hearses(&core).len(), 1, "nobody is told");
+    assert_eq!(news(&mut core)["dead"], serde_json::json!([]));
+
+    ask(&mut core, r#"["set_player_is_told_of_dead",true]"#).unwrap();
+    assert_eq!(die_at(&mut core, 2), Some(0));
+    core.households.graveyards.outside_not_fetched = [0, 3];
+    let told = news(&mut core);
+    let dead = told["dead"].as_array().unwrap();
+    assert_eq!(dead.len(), 1, "{told}");
+    let key = core.allocator.building_handles.handle(2).to_bits() as i64;
+    assert_eq!((&dead[0]["id"], &dead[0]["home_key"]), (&2.into(), &key.to_string().into()));
+    let stop = |axis: usize| dead[0]["at"][axis].as_f64().unwrap() as f32;
+    let home = &core.allocator.buildings[2];
+    let far = (stop(0) - home.center_x).hypot(stop(2) - home.center_y);
+    assert!(far < 40.0, "a car stops {far} m from the home");
+    assert_eq!(told["burials"], serde_json::json!({ "no_grave": 0, "not_fetched": 3 }));
+    assert_eq!(told["money"], core.treasury.balance);
+    assert_eq!(told["people"], core.agents.len());
+    let zones = ["residential", "commercial", "industrial"];
+    for (name, growth) in zones.into_iter().zip(core.demand.growth_display()) {
+        assert_eq!(told["growth"][name]["bar"], serde_json::json!(growth.bar));
+    }
+    assert_eq!(told["waste_station"], core.waste_stations().next().is_some());
+
+    ask(&mut core, r#"["set_player_is_told_of_dead",false]"#).unwrap();
+    assert_eq!(news(&mut core)["dead"], serde_json::json!([]), "the city fetches it");
+}

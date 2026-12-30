@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::assets::asset::ZoneClass;
-use crate::nodes::sim::render::agent_inspection::building_details;
+use crate::nodes::sim::render::agent_inspection::{building_name, on_ground};
 use crate::simulation::economy::households::{ClosingCause, closing_cause};
 
 #[godot_api(secondary)]
@@ -209,57 +209,27 @@ impl SimulationNode {
         let Some(core) = self.try_lock_core() else {
             return false.to_variant();
         };
-        let catalog = core.demand.runtime_catalog();
-        let buildings = &core.allocator.buildings;
-        let causes: Vec<(usize, ClosingCause)> = crate::thread_pools::install(|| {
-            buildings
-                .par_iter()
-                .enumerate()
-                .filter_map(|(index, building)| Some((index, closing_cause(catalog, building)?)))
-                .collect()
-        });
+        let calls = city_calls(&core);
         let mut closing = VarDictionary::new();
-        if let Some(&(index, cause)) = causes.first() {
-            let details = building_details(&core, index);
-            closing.set("count", causes.len() as i64);
-            for (key, detail) in [("name", "name"), ("at", "position")] {
-                closing.set(key, details.get(detail).unwrap_or_default());
+        if let Some(first) = calls.closing {
+            closing.set("count", first.count as i64);
+            closing.set("name", first.name);
+            closing.set("at", first.at);
+            if let ClosingCause::Workers { workers, jobs } = first.cause {
+                closing.set("workers", i64::from(workers));
+                closing.set("jobs", i64::from(jobs));
             }
-            let word = match cause {
-                ClosingCause::Workers { workers, jobs } => {
-                    closing.set("workers", i64::from(workers));
-                    closing.set("jobs", i64::from(jobs));
-                    "workers"
-                }
-                ClosingCause::Inputs => "inputs",
-                ClosingCause::Customers => "customers",
-                ClosingCause::Costs => "costs",
-            };
-            closing.set("cause", word);
+            closing.set("cause", first.word());
         }
         let mut loss = VarDictionary::new();
-        if let Some((day, cost)) = core.worrying_loss() {
+        if let Some((day, cost)) = calls.loss {
             loss.set("day", day);
             loss.set("cost", cost);
         }
         let mut shop = VarDictionary::new();
-        if let Some(wanted) = core.demand.wanted_shop()
-            && let Some(good) = catalog.resource_id_for_runtime_id(wanted.good)
-        {
-            let registry = &core.allocator.registry;
-            // The density of the first building that sells as much of it.
-            let density = ["low", "medium", "high"].into_iter().find(|density| {
-                (registry.buildings_for_zone_density(ZoneClass::Commercial, density).iter())
-                    .filter_map(|id| catalog.profile_for_id(registry.economy_profile(id)?))
-                    .any(|profile| {
-                        profile.outputs.iter().any(|port| {
-                            port.resource_runtime_id == wanted.good
-                                && profile.net_output_units_per_day(port) == wanted.units
-                        })
-                    })
-            });
+        if let Some((good, density)) = calls.shop {
             shop.set("good", good);
-            shop.set("density", density.unwrap_or("low"));
+            shop.set("density", density);
         }
         vdict! { "closing": closing, "loss": loss, "shop": shop }.to_variant()
     }
@@ -368,4 +338,67 @@ pub(crate) fn fiscal_policy_control_impact(policy_id: &str) -> (&'static str, &'
         POLICY_PROPERTY_TAX_LEVEL_MULTIPLIER => ("property_tax", "Property Tax", "revenue"),
         _ => ("net", "Policy Impact", "revenue"),
     }
+}
+
+/// The businesses that close for good unless this day ends better, and the first of them.
+pub(crate) struct Closing<'a> {
+    pub(crate) count: usize,
+    pub(crate) name: &'a str,
+    pub(crate) at: Vector3,
+    pub(crate) cause: ClosingCause,
+}
+
+impl Closing<'_> {
+    /// The cause as the player's texts know it.
+    pub(crate) fn word(&self) -> &'static str {
+        match self.cause {
+            ClosingCause::Workers { .. } => "workers",
+            ClosingCause::Inputs => "inputs",
+            ClosingCause::Customers => "customers",
+            ClosingCause::Costs => "costs",
+        }
+    }
+}
+
+/// What somebody in the city would call the mayor about; [`SimulationNode::get_city_calls`] says
+/// what each is.
+pub(crate) struct CityCalls<'a> {
+    pub(crate) closing: Option<Closing<'a>>,
+    pub(crate) loss: Option<(f64, &'static str)>,
+    pub(crate) shop: Option<(&'a str, &'static str)>,
+}
+
+/// O(buildings), in parallel.
+pub(crate) fn city_calls(core: &SimCore) -> CityCalls<'_> {
+    let catalog = core.demand.runtime_catalog();
+    let buildings = &core.allocator.buildings;
+    let causes: Vec<(usize, ClosingCause)> = crate::thread_pools::install(|| {
+        buildings
+            .par_iter()
+            .enumerate()
+            .filter_map(|(index, building)| Some((index, closing_cause(catalog, building)?)))
+            .collect()
+    });
+    let closing = causes.first().map(|&(index, cause)| {
+        let b = &buildings[index];
+        let at = on_ground(core, Vector2::new(b.center_x, b.center_y), 0.0);
+        Closing { count: causes.len(), name: building_name(core, &b.asset_id), at, cause }
+    });
+    let shop = core.demand.wanted_shop().and_then(|wanted| {
+        let good = catalog.resource_id_for_runtime_id(wanted.good)?;
+        let registry = &core.allocator.registry;
+        // The density of the first building that sells as much of it.
+        let density = ["low", "medium", "high"].into_iter().find(|density| {
+            (registry.buildings_for_zone_density(ZoneClass::Commercial, density).iter())
+                .filter_map(|id| catalog.profile_for_id(registry.economy_profile(id)?))
+                .any(|profile| {
+                    profile.outputs.iter().any(|port| {
+                        port.resource_runtime_id == wanted.good
+                            && profile.net_output_units_per_day(port) == wanted.units
+                    })
+                })
+        });
+        Some((good, density.unwrap_or("low")))
+    });
+    CityCalls { closing, loss: core.worrying_loss(), shop }
 }

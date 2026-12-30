@@ -4,6 +4,7 @@
 //! and with the fields the page shows of their answers (`src/ui/cards/source.ts` and
 //! `src/ui/economy/source.ts` there).
 
+use super::news::news;
 use super::orders;
 use super::roads::Roads;
 use crate::nodes::sim::core::SimCore;
@@ -13,11 +14,13 @@ use crate::nodes::sim::render::agent_inspection::{
 };
 use crate::nodes::simulation_node::asset_api::{business_status, replenishment_label};
 use crate::nodes::simulation_node::economy_api::fiscal_policy_control_impact;
+use crate::nodes::simulation_node::hearse_api::leave_for_player;
 use crate::simulation::economy::agents::ages::age_on;
 use crate::simulation::economy::city_books::DailyBudgetLedgerEntry;
 use crate::simulation::economy::definitions::{
     EconomyProfileRuntime, load_runtime_economy_catalog, load_runtime_economy_tuning,
 };
+use crate::simulation::economy::graveyards::LeftBecause;
 use crate::simulation::economy::households::{
     REPLENISHMENT_STABLE, building_operation_factors, filled_jobs_by_level, household_ages,
     local_utility_service_costs, school_has_staff,
@@ -49,6 +52,12 @@ pub(super) fn answer(core: &mut SimCore, roads: &mut Roads, question: &str) -> R
         "set_economy_policy_value" => json!(core.set_fiscal_policy_value(word(1), number(2))),
         "get_bulldoze_target_at" => orders::bulldoze_target(core, number(1), number(2)),
         "bulldoze_at" => orders::bulldoze(core, roads, number(1), number(2)),
+        "get_city_news" => news(core),
+        "set_player_is_told_of_dead" => {
+            let is_told = question.get(1).and_then(Value::as_bool).ok_or("told or not?")?;
+            leave_for_player(core, LeftBecause::IsTold, is_told);
+            json!(true)
+        }
         "undo_action" => orders::undo(core, roads, false),
         "redo_action" => orders::undo(core, roads, true),
         name if name.starts_with("road_") => roads.answer(core, &question)?,

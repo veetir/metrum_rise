@@ -35,21 +35,10 @@ impl SimulationNode {
         let Some(core) = self.try_lock_core() else {
             return false.to_variant();
         };
-        let near = Vector2::new(near.x, near.z);
         let handles = &core.allocator.building_handles;
-        let mut found: Vec<(f32, usize, usize)> = (core.households.graveyards.waiting())
-            .filter_map(|(cemetery, fetch)| {
-                let home = handles.resolve(fetch.home)?;
-                let b = &core.allocator.buildings[home];
-                Some((near.distance_to(Vector2::new(b.center_x, b.center_y)), home, cemetery))
-            })
-            .collect();
-        found.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
-        // Two who died in one home are one job after the other.
-        found.dedup_by_key(|&mut (_, home, cemetery)| (home, cemetery));
-        let dead = found
+        let dead = waiting_dead(&core, near)
             .into_iter()
-            .filter_map(|(_, home, cemetery)| {
+            .filter_map(|(home, cemetery)| {
                 Some(vdict! {
                     "home": place_by_road(&core, home, "residential")?,
                     "cemetery": place_by_road(&core, cemetery, "cemetery")?,
@@ -104,9 +93,33 @@ impl SimulationNode {
         let Some(mut core) = self.try_lock_core() else {
             return false;
         };
-        let day = core.time.day_index;
-        core.households.graveyards.leave_for_player(why, on, day);
-        core.send_hearses();
+        leave_for_player(&mut core, why, on);
         true
     }
+}
+
+/// The hearses leave the player a body a day from now on, or no longer. `O(cemeteries)` plus a route
+/// plan for each hearse sent out.
+pub(crate) fn leave_for_player(core: &mut SimCore, why: LeftBecause, on: bool) {
+    let day = core.time.day_index;
+    core.households.graveyards.leave_for_player(why, on, day);
+    core.send_hearses();
+}
+
+/// The homes where the dead wait to be fetched, each with its cemetery, the nearest `near` first.
+/// `O(bodies not fetched, log of them)`.
+pub(crate) fn waiting_dead(core: &SimCore, near: Vector3) -> Vec<(usize, usize)> {
+    let near = Vector2::new(near.x, near.z);
+    let handles = &core.allocator.building_handles;
+    let mut found: Vec<(f32, usize, usize)> = (core.households.graveyards.waiting())
+        .filter_map(|(cemetery, fetch)| {
+            let home = handles.resolve(fetch.home)?;
+            let b = &core.allocator.buildings[home];
+            Some((near.distance_to(Vector2::new(b.center_x, b.center_y)), home, cemetery))
+        })
+        .collect();
+    found.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+    // Two who died in one home are one job after the other.
+    found.dedup_by_key(|&mut (_, home, cemetery)| (home, cemetery));
+    found.into_iter().map(|(_, home, cemetery)| (home, cemetery)).collect()
 }

@@ -5,6 +5,7 @@
 
 mod answers;
 mod ground;
+mod news;
 mod orders;
 mod pieces;
 mod roads;
@@ -267,6 +268,12 @@ impl Numbers {
             std::mem::take(out)
         });
     }
+}
+
+/// [`City::ask`] of a test's city.
+#[cfg(test)]
+pub(super) fn ask(core: &mut SimCore, question: &str) -> Result<serde_json::Value, String> {
+    answers::answer(core, &mut roads::Roads::default(), question)
 }
 
 #[cfg(test)]

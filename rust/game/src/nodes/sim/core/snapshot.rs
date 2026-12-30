@@ -1071,6 +1071,20 @@ impl SimCore {
 }
 
 impl SimCore {
+    /// The junctions of the last gridlock check's report, with where they are.
+    pub(crate) fn gridlock_junctions(&self) -> impl Iterator<Item = (u32, Vector3)> + '_ {
+        (self.agents.gridlock.report().junctions.iter())
+            .filter(|&&node| (node as usize) < self.region_graph.node_count())
+            .map(|&node| (node, self.region_graph.node(node).pos))
+    }
+
+    /// The junctions where walkers wait with no route home, how many do, and where they are.
+    pub(crate) fn stranded_junctions(&self) -> impl Iterator<Item = (u32, u32, Vector3)> + '_ {
+        (self.agents.stranded_report().junctions.iter())
+            .filter(|&&(node, _)| (node as usize) < self.region_graph.node_count())
+            .map(|&(node, walkers)| (node, walkers, self.region_graph.node(node).pos))
+    }
+
     /// Pre-computes all per-frame rendering data into a `RenderSnapshot`.
     ///
     /// Called from the background thread at the end of every movement tick.
@@ -1196,22 +1210,9 @@ impl SimCore {
             ..*gridlock
         };
         snapshot.gridlock_junctions.clear();
-        snapshot.gridlock_junctions.extend(
-            gridlock
-                .junctions
-                .iter()
-                .filter(|&&node| (node as usize) < self.region_graph.node_count())
-                .map(|&node| (node, self.region_graph.node(node).pos)),
-        );
+        snapshot.gridlock_junctions.extend(self.gridlock_junctions());
         snapshot.stranded_junctions.clear();
-        snapshot.stranded_junctions.extend(
-            self.agents
-                .stranded_report()
-                .junctions
-                .iter()
-                .filter(|&&(node, _)| (node as usize) < self.region_graph.node_count())
-                .map(|&(node, walkers)| (node, walkers, self.region_graph.node(node).pos)),
-        );
+        snapshot.stranded_junctions.extend(self.stranded_junctions());
         snapshot.waiting_for_home = self.agents.stranded_report().waiting_for_home;
         snapshot.burial_warnings = self.households.graveyards.warnings(self.time.day_index);
         snapshot.schooling_warnings = self.households.schooling.warnings();

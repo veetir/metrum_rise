@@ -5,9 +5,10 @@
 //!
 //! Queries yield while the simulation is busy. An impact waits for the current tick.
 
-use super::taxi_api::{PAVEMENT_REACH_M, nearest_road, place_by_road};
+use super::taxi_api::{PAVEMENT_REACH_M, nearest_road, place_by_road, stop_by_road};
 use super::*;
 use crate::nodes::sim::core::service_fleet::{LAND_M, STATION_WAY};
+use crate::nodes::sim::render::agent_inspection::on_ground;
 use crate::simulation::buildings::allocator::building_local_xz_pos;
 use crate::simulation::buildings::bins::BinKind;
 
@@ -165,9 +166,8 @@ impl SimulationNode {
         let streets: Array<VarDictionary> = (overview.streets.iter())
             .take(usize::try_from(most).unwrap_or(0))
             .map(|street| {
-                let y = core.get_world_surface_height_internal(street.at);
                 vdict! {
-                    "at": Vector3::new(street.at.x, y, street.at.y),
+                    "at": on_ground(&core, street.at, 0.0),
                     "buildings": street.buildings as i64,
                     "days": i64::from(street.days),
                 }
@@ -214,15 +214,8 @@ impl SimulationNode {
             return false.to_variant();
         };
         core.prepare_site_queries();
-        let near = Vector2::new(near.x, near.z);
-        let far = |i: usize| {
-            let b = &core.allocator.buildings[i];
-            near.distance_to(Vector2::new(b.center_x, b.center_y))
-        };
-        let mut found: Vec<(f32, usize)> = core.waste_stations().map(|i| (far(i), i)).collect();
-        found.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        (found.into_iter())
-            .find_map(|(_, i)| {
+        nearest_waste_station(&core, near)
+            .and_then(|i| {
                 let mut place = place_by_road(&core, i, "waste")?;
                 let building = &core.allocator.buildings[i];
                 let entry = core.allocator.registry.get(&building.asset_id)?;
@@ -237,6 +230,19 @@ impl SimulationNode {
             .unwrap_or_default()
             .to_variant()
     }
+}
+
+/// The waste station nearest `near` that can be driven to. `O(buildings)`.
+pub(crate) fn nearest_waste_station(core: &SimCore, near: Vector3) -> Option<usize> {
+    let near = Vector2::new(near.x, near.z);
+    let far = |i: usize| {
+        let b = &core.allocator.buildings[i];
+        near.distance_to(Vector2::new(b.center_x, b.center_y))
+    };
+    let mut found: Vec<(f32, usize)> = core.waste_stations().map(|i| (far(i), i)).collect();
+    found.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let known = |i: usize| core.allocator.registry.get(&core.allocator.buildings[i].asset_id).is_some();
+    found.into_iter().map(|(_, i)| i).find(|&i| stop_by_road(core, i).is_some() && known(i))
 }
 
 // Calls `visit` for each building in the square whose bins are planned; whether that was all.

@@ -124,7 +124,7 @@ impl SimulationNode {
                 Some(vdict! {
                     "id": agents.render_id[i] as i64,
                     "walks": !inside,
-                    "way": way_in(&core, to)?,
+                    "way": PackedVector3Array::from(way_in(&core, to)?.as_slice()),
                     "place": place_of(&core, building),
                     "home": home,
                     "stop": road.at + aside * (road.edge.width * 0.25),
@@ -320,7 +320,7 @@ impl SimulationNode {
 
 // The way walkers take into a building, kerb first and door last, on the ground: its paved way, or
 // the straight line where it has none.
-fn way_in(core: &SimCore, building: usize) -> Option<PackedVector3Array> {
+fn way_in(core: &SimCore, building: usize) -> Option<Vec<Vector3>> {
     let entrance = core.allocator.entrances.get(building)?;
     if entrance.edge_idx == usize::MAX {
         return None;
@@ -338,18 +338,26 @@ fn way_in(core: &SimCore, building: usize) -> Option<PackedVector3Array> {
 
 // A place the player drives to: building `i` of `zone` with its way in and the lane beside it.
 pub(super) fn place_by_road(core: &SimCore, i: usize, zone: &str) -> Option<VarDictionary> {
+    let (way, stop) = stop_by_road(core, i)?;
+    Some(vdict! {
+        "id": i as i64,
+        "zone": zone,
+        "place": place_of(core, &core.allocator.buildings[i]),
+        "way": PackedVector3Array::from(way.as_slice()),
+        "stop": stop,
+    })
+}
+
+/// The way into building `i`, kerb first, and where a car stops on the lane beside it; `None`
+/// where no road passes.
+pub(crate) fn stop_by_road(core: &SimCore, i: usize) -> Option<(Vec<Vector3>, Vector3)> {
     let way = way_in(core, i)?;
     let kerb = way[0];
     let road = nearest_road(&core.region_graph, kerb, PAVEMENT_REACH_M)?;
     let aside = Vector3::new(kerb.x - road.at.x, 0.0, kerb.z - road.at.z);
     let aside = aside.try_normalized().unwrap_or(Vector3::ZERO);
-    Some(vdict! {
-        "id": i as i64,
-        "zone": zone,
-        "place": place_of(core, &core.allocator.buildings[i]),
-        "way": way,
-        "stop": road.at + aside * (road.edge.width * 0.25),
-    })
+    let stop = road.at + aside * (road.edge.width * 0.25);
+    Some((way, stop))
 }
 
 fn is_hospital(core: &SimCore, building: &Building) -> bool {
