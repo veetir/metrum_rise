@@ -4,6 +4,7 @@
 //! and with the fields the page shows of their answers (`src/ui/cards/source.ts` and
 //! `src/ui/economy/source.ts` there).
 
+use super::orders;
 use crate::nodes::sim::core::SimCore;
 use crate::nodes::sim::render::agent_inspection::{
     agent_position, building_kind, building_name, carrier_label, mode_label, pick_agent, route_lines,
@@ -45,6 +46,10 @@ pub(super) fn answer(core: &mut SimCore, question: &str) -> Result<Value, String
         }
         "set_economy_service_funding" => json!(core.set_service_funding(word(1), number(2))),
         "set_economy_policy_value" => json!(core.set_fiscal_policy_value(word(1), number(2))),
+        "get_bulldoze_target_at" => orders::bulldoze_target(core, number(1), number(2)),
+        "bulldoze_at" => orders::bulldoze(core, number(1), number(2)),
+        "undo_action" => orders::undo(core, false),
+        "redo_action" => orders::undo(core, true),
         name => return Err(format!("no such question: {name}")),
     })
 }

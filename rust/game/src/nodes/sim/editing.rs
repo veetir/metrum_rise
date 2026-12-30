@@ -593,7 +593,7 @@ impl SimCore {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum BulldozeTargetKind {
+pub(crate) enum BulldozeTargetKind {
     Building,
     Road,
     // A turning circle (`ROAD-149`), by its node: the disc goes and its road stays.
@@ -602,7 +602,7 @@ enum BulldozeTargetKind {
 }
 
 impl BulldozeTargetKind {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Building => "building",
             // The hover draws a circle as it draws a road's strip, and names it by its label.
@@ -615,15 +615,15 @@ impl BulldozeTargetKind {
 /// One resolved object and its immutable hover geometry for a queued bulldoze command.
 #[derive(Clone, Debug)]
 pub(crate) struct BulldozeTarget {
-    kind: BulldozeTargetKind,
+    pub(crate) kind: BulldozeTargetKind,
     vegetation: Option<vegetation_api::PlantTarget>,
     // A building's, node's or edge's index, or a plant's place in bits.
     id: u64,
     center: Vector3,
-    points: Vec<Vector3>,
-    width_m: f32,
+    pub(crate) points: Vec<Vector3>,
+    pub(crate) width_m: f32,
     // What the hover calls the target, when it is more than its kind: a roundabout's ring.
-    label: String,
+    pub(crate) label: String,
 }
 
 fn point_segment_distance_sq_xz(pos: Vector2, a: Vector3, b: Vector3) -> (f32, Vector3) {
@@ -924,16 +924,26 @@ impl SimCore {
         world_x: f32,
         world_z: f32,
     ) -> (VarDictionary, RoadLandTake) {
+        match self.bulldoze_target_at(world_x, world_z) {
+            Some((target, take)) => (self.bulldoze_target_dict(&target, false), take),
+            None => (Self::empty_bulldoze_target_dict(), RoadLandTake::default()),
+        }
+    }
+
+    /// [`Self::get_bulldoze_target_at_internal`] without Godot's dictionary.
+    pub(crate) fn bulldoze_target_at(
+        &mut self,
+        world_x: f32,
+        world_z: f32,
+    ) -> Option<(BulldozeTarget, RoadLandTake)> {
         // A hover readies only the site part of a stale zone index (`ALLOC-05`).
         self.prepare_site_queries();
-        let Some(target) = self.resolve_bulldoze_target(world_x, world_z) else {
-            return (Self::empty_bulldoze_target_dict(), RoadLandTake::default());
-        };
+        let target = self.resolve_bulldoze_target(world_x, world_z)?;
         let take = match target.kind {
             BulldozeTargetKind::TurningCircle => self.circle_take(target.id as u32),
             _ => RoadLandTake::default(),
         };
-        (self.bulldoze_target_dict(&target, false), take)
+        Some((target, take))
     }
 
     /// The buildings that go with the turning circle at `node`, and their parcels: what its
@@ -954,10 +964,19 @@ impl SimCore {
         world_x: f32,
         world_z: f32,
     ) -> Option<(BulldozeTarget, VarDictionary)> {
-        self.prepare_bulldoze_target_indices();
-        let target = self.resolve_bulldoze_target(world_x, world_z)?;
+        let target = self.prepare_bulldoze_target(world_x, world_z)?;
         let payload = self.bulldoze_target_dict(&target, false);
         Some((target, payload))
+    }
+
+    /// [`Self::prepare_bulldoze_command_internal`] without Godot's dictionary.
+    pub(crate) fn prepare_bulldoze_target(
+        &mut self,
+        world_x: f32,
+        world_z: f32,
+    ) -> Option<BulldozeTarget> {
+        self.prepare_bulldoze_target_indices();
+        self.resolve_bulldoze_target(world_x, world_z)
     }
 
     /// Executes a previously resolved target if it still identifies the same object.

@@ -53,6 +53,15 @@ export async function open(module, save, packs) {
       const [kind, x, z, count, words] = new Int32Array(m.memory.buffer, at, 5);
       return { kind: KINDS[kind], x, z, words: new Uint32Array(m.memory.buffer, words, count) };
     },
+    /** A question or an order, `[name, argument...]`, answered. */
+    ask(...question) {
+      const bytes = new TextEncoder().encode(JSON.stringify(question));
+      const at = m.room(bytes.length);
+      new Uint8Array(m.memory.buffer, at, bytes.length).set(bytes);
+      const len = calling(() => m.ask(at, bytes.length));
+      if (!len) throw new Error(why || `no answer to ${question[0]}`);
+      return JSON.parse(text(new Uint8Array(m.memory.buffer, m.answer(), len)));
+    },
     save() {
       const len = calling(() => m.save());
       if (!len) throw new Error(why);

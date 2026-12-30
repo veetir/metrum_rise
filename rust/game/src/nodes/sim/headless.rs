@@ -5,6 +5,7 @@
 
 mod answers;
 mod ground;
+mod orders;
 mod pieces;
 
 pub use pieces::{Kind, Piece};
