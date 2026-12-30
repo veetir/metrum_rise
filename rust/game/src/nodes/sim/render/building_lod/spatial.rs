@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 /// Chunks kept with their instances after they leave the query, so a turn that brings them back
 /// does not gather their buildings again (`RENDER-34`): about a ring of 512 m chunks around the

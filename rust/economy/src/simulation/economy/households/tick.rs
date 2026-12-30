@@ -12,7 +12,7 @@ use crate::simulation::economy::agents::AgentSystem;
 use crate::simulation::economy::definitions::RuntimeEconomyCatalog;
 use crate::simulation::economy::logistics::ShipmentSystem;
 use crate::{debug, debug_log};
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 impl HouseholdSystem {
     /// Runs what is left of the operational-hour household pass: pending arrivals, member

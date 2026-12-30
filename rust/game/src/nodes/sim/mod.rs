@@ -12,6 +12,7 @@ pub mod core;
 mod cross_section;
 pub mod editing;
 pub mod game_cli;
+pub mod headless;
 /// The parcel paint tool's gesture in the running game, its commit and its undo (`PARCEL-09`).
 pub(crate) mod paint;
 pub mod query;

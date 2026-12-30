@@ -16,7 +16,7 @@ use crate::simulation::network::types::{EdgeClass, NodeType, TransitFlags, Trans
 use crate::simulation::zoning::ZoneType;
 use godot::prelude::{Vector2, Vector3};
 use std::sync::atomic::Ordering;
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 use super::contract_fixtures::{COUNTS, PHASE_COUNT, Phase};
 
 fn snapshot() -> [u64; PHASE_COUNT] {

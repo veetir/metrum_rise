@@ -13,7 +13,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 #[cfg(test)]
 mod aging_fixtures;

@@ -46,7 +46,7 @@ use crate::simulation::work_area::profile_kind_uses_explicit_work_area;
 use crate::simulation::zoning::ZoneType;
 use crate::{debug, debug_log};
 use rayon::prelude::*;
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 const W_INCOME: f32 = 0.35;
 const W_STOCK: f32 = 0.35;

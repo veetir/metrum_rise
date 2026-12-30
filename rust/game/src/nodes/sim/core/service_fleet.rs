@@ -158,6 +158,7 @@ struct ServiceVehicle {
     // How far its lane rises on a metre of the ground.
     rise: f32,
     // The connector it takes at the lane's end, or `usize::MAX` before it chose.
+    #[serde(with = "crate::simulation::core::wide")]
     next: usize,
     stand_s: f32,
     looked_m: f32,

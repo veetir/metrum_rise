@@ -10,7 +10,7 @@ use super::land_cover::Coverage;
 use super::world::VegetationPatchInputs;
 use super::*;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 // Patches of 64 m, 16 by 16 of them: a kilometre square around the buildings' centre.
 const PATCH_M: f32 = 64.0;

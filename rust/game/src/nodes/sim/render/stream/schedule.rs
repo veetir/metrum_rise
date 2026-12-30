@@ -78,11 +78,11 @@ pub(crate) trait Clock {
 }
 
 /// The process's monotonic clock.
-pub(crate) struct MonotonicClock(std::time::Instant);
+pub(crate) struct MonotonicClock(metrum_rise_sim::clock::Instant);
 
 impl Default for MonotonicClock {
     fn default() -> Self {
-        Self(std::time::Instant::now())
+        Self(metrum_rise_sim::clock::Instant::now())
     }
 }
 

@@ -447,7 +447,7 @@ fn starter_town_balance_sheet() {
                 (0.0, 0.0, 0.0, 0.0, 0);
             for id in 0..households {
                 let size = candidate_immigrant_household_size_for_vacancy(100.0, id, 0).unwrap();
-                let composition = household_age_composition(id, id, size);
+                let composition = household_age_composition(id, id as usize, size);
                 people[0] += u32::from(composition.adult_count);
                 people[1] += u32::from(composition.child_count);
                 people[2] += u32::from(composition.elder_count);

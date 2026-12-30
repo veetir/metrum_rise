@@ -460,8 +460,10 @@ pub fn exact_hash(value: &(impl ExactHash + ?Sized)) -> u64 {
 #[cfg(any(test, feature = "test-support"))]
 #[macro_export]
 macro_rules! exact_hash_fields {
-    ($($ty:ident { $($field:ident),* $(,)? })*) => {$(
-        impl $crate::debug::work::ExactHash for $ty {
+    ($($ty:ident $(<$item:ident>)? { $($field:ident),* $(,)? })*) => {$(
+        impl $(<$item: $crate::debug::work::ExactHash>)? $crate::debug::work::ExactHash
+            for $ty $(<$item>)?
+        {
             fn exact_hash(&self, state: &mut $crate::debug::work::ExactHasher) {
                 let Self { $($field),* } = self;
                 $($crate::debug::work::ExactHash::exact_hash($field, state);)*

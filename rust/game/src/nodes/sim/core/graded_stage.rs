@@ -28,7 +28,7 @@
 //! instead of rebaking.
 
 use std::sync::{Arc, OnceLock};
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 use super::road_terrain_inputs::RoadTerrainInputs;
 use super::state::SimCore;

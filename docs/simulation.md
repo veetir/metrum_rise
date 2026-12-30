@@ -293,6 +293,11 @@ transcendental calls go through `libm` or one thin wrapper, with a timing round,
 portable functions may cost more than the platform's. Do not remove glam's `libm` feature as
 redundant.
 
+The WebAssembly build ([`rust/web/README.md`](../rust/web/README.md)) is one more such platform: its
+plain transcendental calls are the portable ones. `rust/web/web.mjs check` runs the same hours of a
+save natively and as WebAssembly and compares every table of the two saves; its native tool takes
+the portable functions too, so that nothing but `SIM-03` is left out of the comparison.
+
 ## Entity handles
 
 - A handle is `(index: u32, generation: u32)`. Each entity kind keeps a handle table: per handle

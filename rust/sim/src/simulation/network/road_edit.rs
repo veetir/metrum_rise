@@ -11,7 +11,7 @@ use crate::simulation::buildings::allocator::BuildingAllocator;
 use crate::simulation::terrain::TerrainSystem;
 use godot::prelude::Vector3;
 use std::collections::{HashMap, HashSet};
-use std::time::Instant;
+use crate::clock::Instant;
 
 mod bridge;
 mod input;

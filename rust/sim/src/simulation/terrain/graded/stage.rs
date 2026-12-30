@@ -9,7 +9,7 @@
 //! no cache.
 
 use std::sync::Arc;
-use std::time::Instant;
+use crate::clock::Instant;
 
 use super::select::{
     SelectScratch, dirty_tiles_for_road_changes_where, dirty_tiles_for_site_changes_where,

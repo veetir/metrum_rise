@@ -589,7 +589,7 @@ impl SimCore {
                     attributes,
                     preview: None,
                 },
-                std::time::Instant::now(),
+                metrum_rise_sim::clock::Instant::now(),
                 Default::default(),
             );
             if !outcome.committed {

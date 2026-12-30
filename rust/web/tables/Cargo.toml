@@ -1,0 +1,11 @@
+[package]
+name = "metrum_rise_tables"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[lib]
+doctest = false
+
+[dev-dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }

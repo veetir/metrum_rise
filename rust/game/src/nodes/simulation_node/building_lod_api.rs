@@ -289,7 +289,7 @@ impl SimulationNode {
         shadow_to_light: Vector3,
         shadow_distance: f32,
     ) -> VarDictionary {
-        let start = std::time::Instant::now();
+        let start = metrum_rise_sim::clock::Instant::now();
         let mut result = VarDictionary::new();
         result.set("busy", true);
         let shared = Arc::clone(&self.core);
@@ -338,7 +338,7 @@ impl SimulationNode {
         } else {
             [0, 0, -1, -1]
         };
-        let update_start = std::time::Instant::now();
+        let update_start = metrum_rise_sim::clock::Instant::now();
         core.refresh_site_rows();
         let changed = lods.update(&core.allocator, bounds, view, Some(pose));
         result.set("site_generation", core.site_rows.published().generation as i64);
@@ -375,7 +375,7 @@ impl SimulationNode {
         }
         let missing = self.missing_building_looks();
         if missing.is_empty() {
-            let publish_start = std::time::Instant::now();
+            let publish_start = metrum_rise_sim::clock::Instant::now();
             result.set("uploaded_bytes", self.publish_building_lods());
             if perf {
                 result.set("publish_us", publish_start.elapsed().as_secs_f64() * 1e6);
@@ -399,7 +399,7 @@ impl SimulationNode {
         if !draw.layer.missing(lods.changes()).is_empty() {
             return -1;
         }
-        let start = std::time::Instant::now();
+        let start = metrum_rise_sim::clock::Instant::now();
         let applied = draw
             .layer
             .apply(&mut draw.backend, &lods.removed, lods.changes());

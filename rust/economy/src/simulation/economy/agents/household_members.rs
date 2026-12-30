@@ -288,7 +288,7 @@ mod tests {
         let carrier = agents.spawn_household_arrival_carrier(
             usize::MAX,
             3,
-            crate::simulation::economy::agents::household_age_composition(usize::MAX, 0, 3),
+            crate::simulation::economy::agents::household_age_composition(u64::MAX, 0, 3),
             0,
             0.0,
             0.0,

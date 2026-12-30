@@ -5545,7 +5545,7 @@ fn supplier_index_lists_only_suppliers_with_an_unreserved_batch() {
             }
             true
         });
-    assert_eq!(listed, [0]);
+    assert_eq!(listed, [allocator.building_handles.handle(0)]);
 }
 
 // Buyers and producers plan at their own phases (`SIM-02-J`): a producer whose export comes
@@ -6983,7 +6983,6 @@ fn run_supplier_slots(
 #[test]
 fn rolling_supplier_sweep_equals_a_fresh_index_and_the_dense_build() {
     use super::supplier_index::SupplierCandidateIndex;
-    use crate::simulation::core::handles::Handle;
     use crate::simulation::core::scheduler::SLOTS_PER_HOUR;
     use crate::simulation::economy::accessibility::ReachableBucketEntry;
     use crate::simulation::economy::households::saleable_output_stock;
@@ -7036,10 +7035,7 @@ fn rolling_supplier_sweep_equals_a_fresh_index_and_the_dense_build() {
         .into_iter()
         .map(|(resource, entry)| {
             let (component, chunk, item) = entry.parts();
-            let idx = allocator
-                .building_handles
-                .resolve(Handle::from_bits(item as u64))
-                .unwrap();
+            let idx = allocator.building_handles.resolve(item).unwrap();
             (resource, ReachableBucketEntry::new(component, chunk, idx))
         })
         .collect();
@@ -7118,7 +7114,7 @@ fn saved_supplier_sweep_continues_identically_after_loading() {
     let suppliers: Vec<usize> = front
         .entries()
         .iter()
-        .map(|(_, entry)| entry.parts().2)
+        .map(|(_, entry)| allocator.building_handles.resolve(entry.parts().2).unwrap())
         .collect();
     assert_eq!(
         suppliers,

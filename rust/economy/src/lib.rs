@@ -6,6 +6,10 @@
 #![allow(rustdoc::private_intra_doc_links)]
 //! Metrum Rise's live economy: people, households, businesses, freight, parking and saves.
 
+// Saves are tables in memory on WebAssembly, under the names the save code uses.
+#[cfg(target_arch = "wasm32")]
+extern crate metrum_rise_tables as rusqlite;
+
 pub mod simulation;
 
 pub use metrum_rise_sim::{assets, config, debug};

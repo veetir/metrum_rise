@@ -19,7 +19,7 @@ use crate::simulation::network::graph::RoadParking;
 use crate::simulation::network::road_edit::{DraftGround, RoadProfile};
 use crate::simulation::network::road_types::{RoadAttributes, RoadTypePockets};
 use godot::prelude::Vector2;
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 // Poses per row: evenly over one sweep or one orbit of the replay's pointer.
 const POSES: usize = 48;

@@ -1,0 +1,30 @@
+# The game's simulation as WebAssembly (README.md). A workspace of its own, so its patch and
+# profile never touch the native game's build.
+[workspace]
+members = [".", "tables", "tool"]
+resolver = "3"
+
+[package]
+name = "metrum_rise_web"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[lib]
+crate-type = ["cdylib"]
+doctest = false
+test = false
+
+[dependencies]
+metrum_rise = { path = "../game" }
+metrum_rise_tables = { path = "tables" }
+
+# `godot` asks for its engine header by the host's platform; ours asks by the build's target.
+[patch.crates-io]
+godot-bindings = { path = "godot-bindings" }
+
+# As the native `quick` profile: the same results at a fraction of the build time.
+[profile.release]
+codegen-units = 16
+debug = 0
+strip = "debuginfo"

@@ -93,7 +93,7 @@ pub(super) fn incoming_household_need(
         let flats = first_level_flats(allocator, assets);
         budget.households_to_staff(policy, seed, |cursor| {
             let flat_size_m2 = flats[cursor.checked_rem(flats.len())?];
-            Some((cursor, (cursor, flat_size_m2, 1)))
+            Some((cursor, (cursor as u64, flat_size_m2, 1)))
         })
     } else {
         budget.households_to_staff(policy, seed, |cursor| {
@@ -105,7 +105,7 @@ pub(super) fn incoming_household_need(
                 .and_then(|entry| entry.manifest.building.as_ref())
                 .map_or(1, |building| building.level);
             let offer = (
-                action.parcel_id.raw() as usize,
+                action.parcel_id.raw(),
                 allocator.registry.flat_size_m2(&action.asset_id),
                 level,
             );

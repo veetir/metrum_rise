@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 use crate::simulation::economy::city_books::PendingDemandSpawnAction;
 #[cfg(test)]
@@ -173,7 +173,7 @@ pub struct SimCore {
     /// World epoch and water/terrain generations the last build of `mist_map` started from.
     pub(crate) mist_map_key: [u64; 4],
     /// When that build started, to bound rebuilds during continuous edits.
-    pub(crate) mist_map_built_at: Option<std::time::Instant>,
+    pub(crate) mist_map_built_at: Option<metrum_rise_sim::clock::Instant>,
     /// Terrain heightmap.
     pub heightmap: TerrainSystem,
     /// Authored baseline water depths and derived rendering state.

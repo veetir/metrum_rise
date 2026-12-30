@@ -1060,10 +1060,10 @@ impl SimCore {
                 snapshot.car_render_ids.values_mut().for_each(Vec::clear);
                 snapshot.car_ground_flags.values_mut().for_each(Vec::clear);
             }
-            let started = std::time::Instant::now();
+            let started = metrum_rise_sim::clock::Instant::now();
             self.build_agent_instances(culled);
             let culled_time = started.elapsed();
-            let started = std::time::Instant::now();
+            let started = metrum_rise_sim::clock::Instant::now();
             self.build_agent_instances_full_pose(full_pose);
             (culled_time, started.elapsed())
         })
@@ -1108,7 +1108,7 @@ impl SimCore {
 
         // Cull, pose and bucket the agents in parallel; instance order stays agent order, the
         // interpolation identity contract (`SIM-02-K`).
-        let agents_started = std::time::Instant::now();
+        let agents_started = metrum_rise_sim::clock::Instant::now();
         self.build_agent_instances(&mut snapshot);
         snapshot.agent_instances_us =
             u32::try_from(agents_started.elapsed().as_micros()).unwrap_or(u32::MAX);

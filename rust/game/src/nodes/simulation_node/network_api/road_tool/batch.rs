@@ -145,7 +145,7 @@ impl SimulationNode {
         hue: Option<&mut FootprintHue>,
         ghost: &mut Ghost,
     ) -> Option<Tier1> {
-        let tier1_start = std::time::Instant::now();
+        let tier1_start = metrum_rise_sim::clock::Instant::now();
         ghost.clear();
         let view = self.road_tool.view.read().unwrap();
         let hover = view.validate_batch(requests);

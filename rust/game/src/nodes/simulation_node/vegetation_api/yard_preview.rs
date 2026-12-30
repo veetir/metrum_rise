@@ -309,7 +309,7 @@ mod tests {
     #[ignore = "release timing probe; run explicitly with --release --ignored --nocapture"]
     fn yard_preview_planning_timing() {
         let (data, walls) = fixture();
-        let start = std::time::Instant::now();
+        let start = metrum_rise_sim::clock::Instant::now();
         let mut count = 0;
         for seed in 0..1000 {
             count += std::hint::black_box(plan(&data, &walls, seed)).len();

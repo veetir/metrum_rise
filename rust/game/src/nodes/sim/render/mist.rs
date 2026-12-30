@@ -130,7 +130,7 @@ impl SimCore {
             });
         }
         self.mist_map_key = key;
-        self.mist_map_built_at = Some(std::time::Instant::now());
+        self.mist_map_built_at = Some(metrum_rise_sim::clock::Instant::now());
     }
 }
 
@@ -285,7 +285,7 @@ mod tests {
             .unwrap();
         core.refresh_mist_map();
         assert_eq!(core.mist_map_key, built);
-        core.mist_map_built_at = Some(std::time::Instant::now() - MIST_REBUILD_INTERVAL * 2);
+        core.mist_map_built_at = Some(metrum_rise_sim::clock::Instant::now() - MIST_REBUILD_INTERVAL * 2);
         core.refresh_mist_map();
         assert_ne!(core.mist_map_key, built);
         // A replaced world rebuilds at once, even with the same generations.
@@ -341,7 +341,7 @@ mod tests {
         let (pos, zero) = (Vector2::ZERO, Vector3::ZERO);
         core.begin_game_terrain_stroke(TerrainBrushMode::Raise, pos, 40.0, 1.0, zero, zero);
         assert_eq!(core.game_terrain_stroke_step(pos, 0.5), 0);
-        core.mist_map_built_at = Some(std::time::Instant::now() - MIST_REBUILD_INTERVAL * 2);
+        core.mist_map_built_at = Some(metrum_rise_sim::clock::Instant::now() - MIST_REBUILD_INTERVAL * 2);
         core.refresh_mist_map();
         assert_eq!(core.mist_map_key, built, "the stroke changed the terrain but holds the rebuild");
         assert!(core.finish_game_terrain_stroke());
@@ -364,7 +364,7 @@ mod tests {
             }
         }
         water.replace_baseline_depth_from_dense(&depth).unwrap();
-        let start = std::time::Instant::now();
+        let start = metrum_rise_sim::clock::Instant::now();
         let map = build_mist_map(&water, &terrain);
         eprintln!(
             "20 km mist map, {} x {} cells: {:?}",

@@ -15,6 +15,7 @@
 //! 4. [`simulation::zoning`] — road-aligned zoning parcels.
 //! 5. [`simulation::pathing::cch`] — CCH/CRP pathfinding (bidirectional Dijkstra on contracted graph).
 
+#[cfg(not(target_arch = "wasm32"))]
 use godot::prelude::*;
 
 pub mod nodes;
@@ -23,8 +24,12 @@ pub use metrum_rise_economy::simulation;
 pub use metrum_rise_sim::{assets, config, debug};
 pub(crate) use metrum_rise_sim::{debug_log, thread_pools, traffic_log, utils};
 
+// WebAssembly runs the simulation without Godot (`nodes::sim::headless`), so it has no entry
+// point for the engine.
+#[cfg(not(target_arch = "wasm32"))]
 struct MetrumRiseExtension;
 
+#[cfg(not(target_arch = "wasm32"))]
 #[gdextension]
 unsafe impl ExtensionLibrary for MetrumRiseExtension {
     fn on_stage_init(stage: InitStage) {
@@ -60,6 +65,7 @@ unsafe impl ExtensionLibrary for MetrumRiseExtension {
 // exits non-zero here, before any script runs and before it writes to user://
 // (`debug::profile_guard`). The Scene stage runs before Godot creates the main loop or a
 // `--script` main loop.
+#[cfg(not(target_arch = "wasm32"))]
 fn refuse_tests_in_the_players_profile() {
     use crate::debug::profile_guard::{LaunchFacts, default_data_dir, refusal};
     use godot::classes::{Os, ProjectSettings};
@@ -91,6 +97,7 @@ fn refuse_tests_in_the_players_profile() {
 
 // The C runtime's `_exit` (POSIX; Windows' UCRT and msvcrt export it too): ends the process at
 // once, without atexit handlers or C++ static destructors.
+#[cfg(not(target_arch = "wasm32"))]
 unsafe extern "C" {
     fn _exit(status: std::ffi::c_int) -> !;
 }
@@ -98,6 +105,7 @@ unsafe extern "C" {
 // `TOOLS-22`: `std::process::exit` runs the C runtime's `exit`, whose atexit handlers and C++
 // static destructors tear Godot down while its own threads still run; under load one met a live
 // thread (`pure virtual method called`, exit 134 instead of 3).
+#[cfg(not(target_arch = "wasm32"))]
 fn exit_without_teardown(status: i32) -> ! {
     use std::io::Write;
     // Rust's own buffered output first; Godot printed the error to the C runtime's stderr, which

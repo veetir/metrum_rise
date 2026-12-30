@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::fmt::{self, Write as _};
 use std::io::Write as _;
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::time::Instant;
+use crate::clock::Instant;
 
 /// Maximum number of buffered lines; older lines are dropped first.
 pub const CAPACITY: usize = 4096;

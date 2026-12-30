@@ -92,7 +92,7 @@ use crate::simulation::network::graph::RegionGraph;
 use crate::simulation::network::roadbed::{RebuiltOwners, RoadbedSystem};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::Instant;
+use crate::clock::Instant;
 
 /// What the book did, counted: the proof that a game without edits calls nothing (section 3.12,
 /// "idle is free"). Never saved.

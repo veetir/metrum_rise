@@ -32,7 +32,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 use godot::prelude::Vector3;
 use rayon::prelude::*;

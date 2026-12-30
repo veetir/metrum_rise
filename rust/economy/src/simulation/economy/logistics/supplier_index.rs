@@ -11,10 +11,11 @@ mod roll;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use crate::simulation::buildings::allocator::BuildingAllocator;
+use crate::simulation::buildings::allocator::{Building, BuildingAllocator};
+use crate::simulation::core::handles::Handle;
 use crate::simulation::economy::accessibility::{
-    BuildingModeComponents, ModeComponentIndex, ReachableBucketEntry, ReachableBucketIndex,
-    chunk_for_point,
+    BucketItem, BuildingModeComponents, ModeComponentIndex, ReachableBucketEntry,
+    ReachableBucketIndex, chunk_for_point,
 };
 use crate::simulation::economy::definitions::{
     EconomyProfileRuntime, ResourceRuntimeId, RuntimeEconomyCatalog,
@@ -30,19 +31,25 @@ use super::resource::building_outputs_can_supply_local_inputs;
 
 pub(crate) use self::roll::{SavedSupplierRoll, SavedSupplierSweep, SupplierRoll};
 
-// Handle bits stand in for bucket item indices.
-const _: () = assert!(usize::BITS >= u64::BITS);
-
 // Building handle slots per parallel task of a whole fold.
 const HANDLES_PER_TASK: usize = 1_024;
 
-/// One dispatch supplier entry: the resource it can ship and its component/chunk bucket.
-pub(super) type SupplierEntry = (ResourceRuntimeId, ReachableBucketEntry);
+/// One supplier entry: the resource it can ship and its component/chunk bucket. Dispatch lists
+/// building handles, recurring forecasts dense indices.
+pub(super) type SupplierEntry<I = usize> = (ResourceRuntimeId, ReachableBucketEntry<I>);
 
 /// Resource-compatible supplier candidates grouped by freight-reachable component.
-#[derive(Clone, Debug, Default)]
-pub(super) struct SupplierCandidateIndex {
-    by_resource: BTreeMap<ResourceRuntimeId, ReachableBucketIndex>,
+#[derive(Clone, Debug)]
+pub(super) struct SupplierCandidateIndex<I = usize> {
+    by_resource: BTreeMap<ResourceRuntimeId, ReachableBucketIndex<I>>,
+}
+
+impl<I> Default for SupplierCandidateIndex<I> {
+    fn default() -> Self {
+        Self {
+            by_resource: BTreeMap::new(),
+        }
+    }
 }
 
 /// Live state the dispatch eligibility reads.
@@ -58,11 +65,11 @@ impl DispatchFold<'_> {
     /// Passes the entries of the buildings in handle slots `slots` to `add`, in slot order; a
     /// free slot adds nothing. A supplier is listed under a resource while its unreserved
     /// saleable stock fills one resource batch: a smaller stock quantizes to nothing for every
-    /// request. Item indices are building handle bits. O(slots × outputs), allocation-free.
+    /// request. Items are building handles. O(slots × outputs), allocation-free.
     pub(super) fn fold(
         &self,
         slots: Range<usize>,
-        mut add: impl FnMut(ResourceRuntimeId, ReachableBucketEntry),
+        mut add: impl FnMut(ResourceRuntimeId, ReachableBucketEntry<Handle<Building>>),
     ) {
         let allocator = self.allocator;
         for slot in slots {
@@ -80,7 +87,7 @@ impl DispatchFold<'_> {
                 continue;
             };
             let building = &allocator.buildings[idx];
-            let item = allocator.building_handles.handle(idx).to_bits() as usize;
+            let item = allocator.building_handles.handle(idx);
             for output in &profile.outputs {
                 let resource = output.resource_runtime_id;
                 let available = (saleable_output_stock(self.catalog, building, profile, resource)
@@ -98,7 +105,7 @@ impl DispatchFold<'_> {
 
     /// The entries of every building handle slot, folded on Rayon in fixed parts and merged in
     /// slot order. O(handles × outputs).
-    pub(super) fn fold_all(&self) -> Vec<SupplierEntry> {
+    pub(super) fn fold_all(&self) -> Vec<SupplierEntry<Handle<Building>>> {
         let handles = self.allocator.building_handles.capacity();
         crate::thread_pools::install(|| {
             (0..handles.div_ceil(HANDLES_PER_TASK))
@@ -157,9 +164,9 @@ fn supplier_site<'a>(
     ))
 }
 
-impl SupplierCandidateIndex {
+impl SupplierCandidateIndex<Handle<Building>> {
     /// Builds the dispatch index of the current state at once, as one whole rolling sweep
-    /// would ([`DispatchFold::fold`]); items are building handle bits, so every building must
+    /// would ([`DispatchFold::fold`]); items are building handles, so every building must
     /// have a handle. O(handles × outputs) on Rayon plus O(E log E) for E entries.
     pub(super) fn build(
         allocator: &BuildingAllocator,
@@ -178,7 +185,9 @@ impl SupplierCandidateIndex {
         .fold_all();
         Self::from_entry_slice(&mut entries)
     }
+}
 
+impl SupplierCandidateIndex {
     /// Builds the same component/chunk index with caller-owned resource eligibility and dense
     /// building indices as items. Recurring forecasts must test production; dispatch continues
     /// to test physical stock.
@@ -251,19 +260,21 @@ impl SupplierCandidateIndex {
             )
         });
     }
+}
 
+impl<I: BucketItem> SupplierCandidateIndex<I> {
     /// Drops every resource's buckets, keeping the map for [`Self::insert`] (`SIM-02-K`).
     pub(super) fn clear(&mut self) {
         self.by_resource.clear();
     }
 
     /// Indexes `resource`'s suppliers as `buckets`, replacing any it had (`SIM-02-K`).
-    pub(super) fn insert(&mut self, resource: ResourceRuntimeId, buckets: ReachableBucketIndex) {
+    pub(super) fn insert(&mut self, resource: ResourceRuntimeId, buckets: ReachableBucketIndex<I>) {
         self.by_resource.insert(resource, buckets);
     }
 
     /// Groups prepared source identities using the same resource/component/chunk index.
-    pub(super) fn from_entries(entries: Vec<(ResourceRuntimeId, ReachableBucketEntry)>) -> Self {
+    pub(super) fn from_entries(entries: Vec<SupplierEntry<I>>) -> Self {
         let mut grouped = BTreeMap::new();
         for (resource_runtime_id, entry) in entries {
             grouped
@@ -274,7 +285,7 @@ impl SupplierCandidateIndex {
 
         // Each resource's buckets follow from its own entries alone, so they build on the pool
         // and enter the map as the serial loop entered them (`SIM-02-K`).
-        let built: Vec<(ResourceRuntimeId, ReachableBucketIndex)> =
+        let built: Vec<(ResourceRuntimeId, ReachableBucketIndex<I>)> =
             crate::thread_pools::install(|| {
                 grouped
                     .into_iter()
@@ -296,7 +307,7 @@ impl SupplierCandidateIndex {
 
     /// Sorts `entries` in place and groups them as [`Self::from_entries`] does, keeping the
     /// caller's buffer. O(E log E), and O(E) for sorted entries.
-    pub(super) fn from_entry_slice(entries: &mut [SupplierEntry]) -> Self {
+    pub(super) fn from_entry_slice(entries: &mut [SupplierEntry<I>]) -> Self {
         entries.sort_unstable();
         let by_resource = entries
             .chunk_by(|left, right| left.0 == right.0)
@@ -316,14 +327,14 @@ impl SupplierCandidateIndex {
     pub(super) fn buckets_for_resource(
         &self,
         resource_runtime_id: ResourceRuntimeId,
-    ) -> Option<&ReachableBucketIndex> {
+    ) -> Option<&ReachableBucketIndex<I>> {
         self.by_resource.get(&resource_runtime_id)
     }
 
     /// Visits every entry in resource, component, chunk and item order, in O(entries).
     pub(super) fn visit_entries(
         &self,
-        mut visit: impl FnMut(ResourceRuntimeId, ReachableBucketEntry),
+        mut visit: impl FnMut(ResourceRuntimeId, ReachableBucketEntry<I>),
     ) {
         for (&resource, buckets) in &self.by_resource {
             buckets.visit_entries(|entry| visit(resource, entry));
@@ -332,7 +343,7 @@ impl SupplierCandidateIndex {
 
     /// Every entry in resource, component, chunk and item order.
     #[cfg(test)]
-    pub(super) fn entries(&self) -> Vec<SupplierEntry> {
+    pub(super) fn entries(&self) -> Vec<SupplierEntry<I>> {
         let mut entries = Vec::new();
         self.visit_entries(|resource, entry| entries.push((resource, entry)));
         entries
@@ -365,7 +376,7 @@ impl SupplierCandidateIndex {
     pub(super) fn set_available(
         &mut self,
         resource: ResourceRuntimeId,
-        entry: ReachableBucketEntry,
+        entry: ReachableBucketEntry<I>,
         available: bool,
     ) {
         if let Some(buckets) = self.by_resource.get_mut(&resource) {
@@ -376,5 +387,5 @@ impl SupplierCandidateIndex {
 
 #[cfg(any(test, feature = "test-support"))]
 crate::exact_hash_fields! {
-    SupplierCandidateIndex { by_resource }
+    SupplierCandidateIndex<I> { by_resource }
 }

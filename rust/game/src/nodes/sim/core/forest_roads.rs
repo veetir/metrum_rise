@@ -27,7 +27,7 @@ use crate::simulation::network::road_types::{BUILTIN_ROAD_TYPES, RoadAttributes,
 use crate::simulation::work_area::WorkAreaKind;
 use godot::prelude::{Vector2, Vector3};
 use std::sync::Arc;
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 /// The road type the offered roads are built in.
 const OFFERED_ROAD_TYPE: &str = "builtin:gravel";

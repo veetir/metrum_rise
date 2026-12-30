@@ -16,7 +16,7 @@
 //! one chunk of the funding census's input copy over the hour's first half and the census's share
 //! of its steps over the second half.
 
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 use super::demand_requests::{
     BUILDING_REMOVAL_QUOTA, DEATH_QUOTA, DEPARTURE_QUOTA, LEVEL_CHANGE_QUOTA,

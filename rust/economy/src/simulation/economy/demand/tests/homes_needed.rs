@@ -157,7 +157,7 @@ fn need_before(
         let position = cursor.checked_rem(candidates.len())?;
         let action = &candidates[position].action;
         let flat_size_m2 = allocator.registry.flat_size_m2(&action.asset_id);
-        Some((position, (action.parcel_id.raw() as usize, flat_size_m2, 1)))
+        Some((position, (action.parcel_id.raw(), flat_size_m2, 1)))
     };
     (budget.households_to_staff(policy, seed, home))
         .max(u32::from(snapshot.total_household_count == 0))

@@ -28,6 +28,7 @@ pub type AgentHandle = Handle<Agent>;
 /// in the lane (`TRAFFIC-38`, `lane_body`). The half length fills the tuple's padding: an entry stays 16 bytes, and
 /// a gap test reads its neighbour's length from the entry it already loads.
 pub type LaneEntry = (f32, usize, f32);
+#[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<LaneEntry>() == 16);
 
 /// Single agent data structure used for SoA generation.

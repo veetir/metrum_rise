@@ -2100,7 +2100,7 @@ impl StreamNode {
         let Some(grid) = self.terrain.grid() else {
             return false;
         };
-        let start = std::time::Instant::now();
+        let start = metrum_rise_sim::clock::Instant::now();
         let units_before = self.budget.measured_us;
         let eye = self.view.map(|view| view.eye);
         let square = match eye {
@@ -2499,7 +2499,7 @@ impl StreamNode {
     // One pass: the residency (the frame's first pass), pull, follow the camera, install within
     // what is left of the frame's budget, take the installs.
     fn run_pass(&mut self, residency: bool) {
-        let start = std::time::Instant::now();
+        let start = metrum_rise_sim::clock::Instant::now();
         self.open_ledger();
         self.vegetation.begin_pass(self.ledger_frame);
         self.run_units(residency, start);
@@ -2525,7 +2525,7 @@ impl StreamNode {
         let Some(backend) = self.backdrop_backend.as_mut() else {
             return;
         };
-        let start = std::time::Instant::now();
+        let start = metrum_rise_sim::clock::Instant::now();
         if residency && let Some(spawner) = self.backdrop.as_ref() {
             async_backdrop::check(spawner);
             if let Ok(mut state) = spawner.shared.state.try_lock() {
@@ -2610,7 +2610,7 @@ impl StreamNode {
         if stays {
             return;
         }
-        let start = std::time::Instant::now();
+        let start = metrum_rise_sim::clock::Instant::now();
         let looks = next.as_ref().is_some_and(|(ground, eye)| {
             self.horizon
                 .look(ground, *eye, self.camera_far.min(HORIZON_FAR_M))
@@ -2690,7 +2690,7 @@ impl StreamNode {
     }
 
     // One pass's work (`run_pass`).
-    fn run_units(&mut self, residency: bool, start: std::time::Instant) {
+    fn run_units(&mut self, residency: bool, start: metrum_rise_sim::clock::Instant) {
         self.update_camera();
         if residency {
             // One read of the map's source ceiling a frame, before the patch units, so the
@@ -2708,7 +2708,7 @@ impl StreamNode {
                     self.residency.take_installs(&mut self.vegetation, backend);
                 }
             }
-            let roads = std::time::Instant::now();
+            let roads = metrum_rise_sim::clock::Instant::now();
             self.road_frame();
             self.frame_road_us = roads.elapsed().as_secs_f64() * 1e6;
         }
@@ -2724,7 +2724,7 @@ impl StreamNode {
             self.frame_free_us += free_us;
             // While nothing wanted waits, products along the camera's reach (`RENDER-32-N`); the
             // reach walks are the ledger's (AUDIT-stream-2 finding 8), as measured time.
-            let prepare = std::time::Instant::now();
+            let prepare = metrum_rise_sim::clock::Instant::now();
             self.residency.prepare(self.view, &mut jobs);
             let prepare_us = prepare.elapsed().as_secs_f64() * 1e6;
             self.budget.add_spent(prepare_us);
@@ -2734,7 +2734,7 @@ impl StreamNode {
         self.pull();
         if residency {
             // The prepares that landed freed their places: the still view prepares once more.
-            let prepare = std::time::Instant::now();
+            let prepare = metrum_rise_sim::clock::Instant::now();
             self.residency
                 .prepare_after_pull(&mut Jobs(self.spawner.as_mut()));
             let prepare_us = prepare.elapsed().as_secs_f64() * 1e6;
@@ -2882,7 +2882,7 @@ impl StreamNode {
         let Some(camera) = camera else {
             return;
         };
-        let start = std::time::Instant::now();
+        let start = metrum_rise_sim::clock::Instant::now();
         let transform = camera.get_global_transform();
         let sun = &draw.sun;
         let range = if sun.is_visible_in_tree() && sun.has_shadow() {

@@ -27,7 +27,7 @@ pub(super) struct QueuedConstruction {
     /// Seed of a home's applicant stream: its parcel id, the seed its proposal was counted
     /// with and the applicant seed it is placed with (`SIM-02-I`, `DEM-03`), so planning and
     /// permits count the applicants it draws once placed.
-    pub(super) home_seed: usize,
+    pub(super) home_seed: u64,
     /// Adults the applicant stream offers these places (`DEM-02-C`), seeded by `home_seed`, by
     /// schooling.
     pub(super) household_workers: TierCounts,
@@ -89,7 +89,7 @@ impl DemandSystem {
                 0
             };
             let flat_size_m2 = allocator.registry.flat_size_m2(&action.asset_id);
-            let home_seed = action.parcel_id.raw() as usize;
+            let home_seed = action.parcel_id.raw();
             let places = applicant_places(
                 flat_size_m2,
                 home_seed,
@@ -176,7 +176,7 @@ impl DemandSystem {
         &self,
         spawn_id: u64,
         parcel: LandId,
-    ) -> Option<(usize, u32, u32)> {
+    ) -> Option<(u64, u32, u32)> {
         self.queued_project(spawn_id, parcel)
             .filter(|project| project.household_slots > 0)
             .map(|project| {
@@ -195,7 +195,7 @@ impl DemandSystem {
         &self,
         allocator: &BuildingAllocator,
         action: &DemandSpawnAction,
-    ) -> Option<(usize, u32, u32)> {
+    ) -> Option<(u64, u32, u32)> {
         super::workforce::WorkforceReservations::proposed_home_estimate_for_test(
             allocator,
             &self.runtime_tuning,

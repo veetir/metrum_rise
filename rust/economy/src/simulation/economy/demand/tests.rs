@@ -2234,9 +2234,9 @@ fn job_driven_admission_prefers_worker_candidate_over_workerless_front_candidate
         let composition =
             household_age_composition(building_idx, next_household_id, candidate_size);
         if composition.adult_count == 0 {
-            workerless_home_idx.get_or_insert(building_idx);
+            workerless_home_idx.get_or_insert(building_idx as usize);
         } else if workerless_home_idx.is_some() {
-            worker_home_idx = Some(building_idx);
+            worker_home_idx = Some(building_idx as usize);
             break;
         }
     }
@@ -2282,7 +2282,7 @@ fn job_driven_admission_prefers_worker_candidate_over_workerless_front_candidate
         .expect("normal candidate should exist");
     assert_eq!(normal_candidate.0, workerless_home_idx);
     assert_eq!(
-        household_age_composition(normal_candidate.0, next_household_id, normal_candidate.1)
+        household_age_composition(normal_candidate.0 as u64, next_household_id, normal_candidate.1)
             .adult_count,
         0
     );
@@ -2293,7 +2293,7 @@ fn job_driven_admission_prefers_worker_candidate_over_workerless_front_candidate
     assert_eq!(preferred_candidate.0, worker_home_idx);
     assert!(
         household_age_composition(
-            preferred_candidate.0,
+            preferred_candidate.0 as u64,
             next_household_id,
             preferred_candidate.1
         )
@@ -2320,7 +2320,7 @@ fn job_driven_admission_prefers_worker_candidate_over_workerless_front_candidate
     assert!(
         demand.claim_household_admission(
             household_age_composition(
-                preferred_candidate.0,
+                preferred_candidate.0 as u64,
                 next_household_id,
                 preferred_candidate.1
             ),

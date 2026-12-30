@@ -13,6 +13,7 @@ use crate::simulation::buildings::allocator::walk_ways::{
 use crate::simulation::buildings::allocator::{
     Building, BuildingAllocator, BuildingEntrance, LandId,
 };
+use crate::simulation::core::wide::wide;
 use crate::simulation::network::TransitNetwork;
 use crate::simulation::network::graph::RegionGraph;
 use crate::simulation::network::lanes::frontage::{FrontageLanes, vehicle_lane_better};
@@ -215,11 +216,11 @@ pub struct DemandSiteEntranceKey {
 /// Unrelated allocator revisions may retain work only when this key is unchanged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
 pub struct BuildingEntranceKey {
-    edge: usize,
+    edge: u64,
     side: i8,
     frontage: VehicleFrontageAccess,
     geometry: [u32; 6],
-    lanes: [usize; 4],
+    lanes: [u64; 4],
     flags: u8,
 }
 
@@ -227,7 +228,7 @@ impl BuildingEntranceKey {
     /// Captures the complete current door, lane and access configuration without allocation.
     pub fn new(entrance: &BuildingEntrance) -> Self {
         Self {
-            edge: entrance.edge_idx,
+            edge: wide(entrance.edge_idx),
             side: entrance.side,
             frontage: entrance.vehicle_frontage_access,
             geometry: [
@@ -244,7 +245,8 @@ impl BuildingEntranceKey {
                 entrance.foot_lane_bkw,
                 entrance.car_lane_fwd,
                 entrance.car_lane_bkw,
-            ],
+            ]
+            .map(wide),
             flags: entrance.flags,
         }
     }

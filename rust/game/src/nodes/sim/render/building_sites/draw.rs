@@ -15,7 +15,7 @@ use glam::{Mat4, Quat, Vec3, Vec4Swizzles};
 use godot::prelude::*;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 #[derive(Default)]
 struct Buffer {

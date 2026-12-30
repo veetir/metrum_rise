@@ -28,7 +28,7 @@ use glam::{Mat3, Quat, Vec2, Vec3};
 use godot::prelude::Vector2;
 use rayon::prelude::*;
 use std::collections::HashMap;
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 /// Fraction of the remaining origin gap closed per second of frame time.
 const INTERPOLATION_RATE: f32 = 24.0;

@@ -7,7 +7,7 @@
 //! render snapshots stay with the caller.
 
 use std::sync::atomic::Ordering;
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 use super::state::SimCore;
 use crate::debug::CrashSimSnapshot;

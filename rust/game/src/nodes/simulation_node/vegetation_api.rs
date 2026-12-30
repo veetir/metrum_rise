@@ -462,7 +462,7 @@ impl SimulationNode {
         };
         drop(core);
         let water = surface.water().clone();
-        Callable::from_sync_fn("floor_ground", move |_| {
+        let floor_ground = move |_: &[&Variant]| {
             let lattice = inputs.read(&water, origin, span, step);
             let mut out = VarDictionary::new();
             out.set("n", lattice.n as i64);
@@ -485,7 +485,12 @@ impl SimulationNode {
             out.set("field", field.floor_grid(inputs.world.biome_map()));
             floor_base_samples(inputs.world.terrain(), origin, span, &mut out);
             out
-        })
+        };
+        // A worker thread calls it; Godot without threads has no such callable.
+        #[cfg(not(target_arch = "wasm32"))]
+        return Callable::from_sync_fn("floor_ground", floor_ground);
+        #[cfg(target_arch = "wasm32")]
+        Callable::from_fn("floor_ground", floor_ground)
     }
 
     /// The shore's water plants over `rect` (x world x, y world z) on the patch textures' 8 m

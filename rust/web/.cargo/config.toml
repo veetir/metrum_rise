@@ -1,0 +1,4 @@
+# The stack a native simulation thread has (rustc's wasm default is 1 MB), and the 128-bit
+# vectors every browser with WebGPU has. Neither changes a result: `tool` compares them.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=-zstack-size=8388608", "-C", "target-feature=+simd128"]

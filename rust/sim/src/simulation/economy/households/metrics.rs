@@ -842,12 +842,12 @@ pub fn candidate_immigrant_household_size_from_flat_size(flat_size_m2: f32) -> O
 /// home to its largest possible family size.
 pub fn candidate_immigrant_household_size_for_vacancy(
     flat_size_m2: f32,
-    home_building_id: usize,
+    home_building_id: u64,
     occupied_household_slots: u32,
 ) -> Option<u16> {
     let max_size = candidate_immigrant_household_size_from_flat_size(flat_size_m2)?;
     let seed = 0xD1B5_4A32_D192_ED03_u64
-        .wrapping_add((home_building_id as u64).wrapping_mul(0xA24B_AED4_963E_E407))
+        .wrapping_add(home_building_id.wrapping_mul(0xA24B_AED4_963E_E407))
         .wrapping_add(u64::from(occupied_household_slots).wrapping_mul(0x1656_67B1_9E37_79F9));
     let requested_size = STARTER_IMMIGRANT_HOUSEHOLD_SIZE_BUCKETS
         [stable_index(seed, STARTER_IMMIGRANT_HOUSEHOLD_SIZE_BUCKETS.len())];
@@ -874,7 +874,7 @@ pub fn applicant_offer_limit(arrivals: usize) -> usize {
 /// household. O(1).
 pub fn applicant_offer(
     flat_size_m2: f32,
-    home_seed: usize,
+    home_seed: u64,
     household_seed: usize,
     arrivals: SchoolingShares,
 ) -> Option<(u16, HouseholdAgeComposition)> {
@@ -906,7 +906,7 @@ pub struct ApplicantPlaces {
 /// nowhere. O(places).
 pub fn applicant_places(
     flat_size_m2: f32,
-    home_seed: usize,
+    home_seed: u64,
     slots: std::ops::Range<u32>,
     arrivals: SchoolingShares,
 ) -> ApplicantPlaces {
@@ -929,7 +929,7 @@ pub fn applicant_places(
 #[cfg(any(test, feature = "test-support"))]
 pub fn applicant_workers(
     flat_size_m2: f32,
-    home_seed: usize,
+    home_seed: u64,
     slots: std::ops::Range<u32>,
 ) -> u32 {
     applicant_places(flat_size_m2, home_seed, slots, SchoolingShares::default())
@@ -958,7 +958,7 @@ fn stable_index(seed: u64, len: usize) -> usize {
     if len <= 1 {
         return 0;
     }
-    (stable_hash64(seed) as usize) % len
+    (stable_hash64(seed) % len as u64) as usize
 }
 
 /// The value for `level` in a table by building level from 1; the last one above it, 0 from an

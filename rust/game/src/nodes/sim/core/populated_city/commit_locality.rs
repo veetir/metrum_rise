@@ -757,7 +757,7 @@ fn house_residents(core: &mut SimCore) {
             continue;
         }
         let (x, z) = (building.center_x, building.center_y);
-        let composition = household_age_composition(home, core.households.households.len(), 1);
+        let composition = household_age_composition(home as u64, core.households.households.len(), 1);
         let household =
             core.households
                 .admit_immigrant_household(&catalog, &tuning, home, 1, composition);
@@ -776,7 +776,7 @@ fn house_residents(core: &mut SimCore) {
         {
             continue;
         }
-        let composition = household_age_composition(home, core.households.households.len(), 1);
+        let composition = household_age_composition(home as u64, core.households.households.len(), 1);
         let household =
             core.households
                 .admit_immigrant_household(&catalog, &tuning, home, 1, composition);

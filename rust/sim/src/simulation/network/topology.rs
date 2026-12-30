@@ -1227,7 +1227,7 @@ pub(super) fn process_intersections_splitting_at(
     zone_cell_m: f32,
     allocator: &mut crate::simulation::buildings::allocator::BuildingAllocator,
 ) -> IntersectionEdit {
-    let t0 = std::time::Instant::now();
+    let t0 = crate::clock::Instant::now();
 
     // 1. Scan for candidates
     let candidates = scan_intersection_candidates(graph, edge_id);

@@ -1141,7 +1141,7 @@ mod godot_backend {
             stride: usize,
             capacity: u32,
         ) {
-            let start = std::time::Instant::now();
+            let start = metrum_rise_sim::clock::Instant::now();
             let length = capacity as usize * stride;
             let buffer = self.scratch.entry(length).or_insert_with(|| {
                 let mut buffer = PackedFloat32Array::new();
@@ -1226,7 +1226,7 @@ mod godot_backend {
         }
 
         fn free(&mut self, handle: Handle) {
-            let start = std::time::Instant::now();
+            let start = metrum_rise_sim::clock::Instant::now();
             self.server.free_rid(Rid::new(handle));
             self.free_us += start.elapsed().as_secs_f64() * 1e6;
         }

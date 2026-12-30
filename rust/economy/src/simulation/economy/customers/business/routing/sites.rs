@@ -109,7 +109,7 @@ impl BusinessMarket {
         }
         let timing = crate::debug::Channel::EconomyPhases
             .enabled()
-            .then(std::time::Instant::now);
+            .then(metrum_rise_sim::clock::Instant::now);
         if !entries_current {
             let previous = std::mem::take(&mut self.sites.entries);
             self.sites.entries = factory(previous, self.sites.key.as_deref());

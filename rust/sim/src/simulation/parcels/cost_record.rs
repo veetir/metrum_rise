@@ -23,7 +23,7 @@ use super::fixtures::{RawBlock, TestProfile, generated_key};
 use super::split_block;
 use super::types::{Block, BuiltParcel, Profile, SplitMethod};
 use std::hint::black_box;
-use std::time::Instant;
+use crate::clock::Instant;
 
 /// The generator's seed of the sample: the one the comparisons with the prototype used.
 const SEED: u64 = 71;

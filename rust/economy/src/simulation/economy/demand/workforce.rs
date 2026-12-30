@@ -163,7 +163,7 @@ struct FutureHome {
     hour: usize,
     level: u8,
     order: u64,
-    seed: usize,
+    seed: u64,
     slots: u32,
     first_slot: u32,
     flat_size_m2: f32,
@@ -509,7 +509,7 @@ impl WorkforceReservations {
             hour,
             level: authored.level,
             order: action.parcel_id.raw(),
-            seed: action.parcel_id.raw() as usize,
+            seed: action.parcel_id.raw(),
             slots: allocator.registry.household_capacity(&action.asset_id),
             first_slot: 0,
             flat_size_m2: allocator.registry.flat_size_m2(&action.asset_id),
@@ -542,7 +542,7 @@ impl WorkforceReservations {
         allocator: &BuildingAllocator,
         tuning: &RuntimeEconomyTuning,
         action: &DemandSpawnAction,
-    ) -> Option<(usize, u32, u32)> {
+    ) -> Option<(u64, u32, u32)> {
         let mut calendar = Self {
             hours: vec![0],
             ..Default::default()
@@ -1137,13 +1137,13 @@ mod tests {
         optional: Option<usize>,
     ) -> FutureHome {
         let order = (order * 64..)
-            .find(|&seed| applicant_workers(SINGLE_FLAT_M2, seed as usize, 0..slots) == slots)
+            .find(|&seed| applicant_workers(SINGLE_FLAT_M2, seed, 0..slots) == slots)
             .unwrap();
         FutureHome {
             hour,
             level,
             order,
-            seed: order as usize,
+            seed: order,
             slots,
             first_slot: 0,
             flat_size_m2: SINGLE_FLAT_M2,

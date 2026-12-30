@@ -155,7 +155,7 @@ impl SimCore {
     /// edges follow both. Nothing more while the journal is off.
     pub(crate) fn record_graded_road_edit(&mut self, changes: &TerrainChanges, ramps: &[SiteChange]) {
         self.graded_edits.awaiting = None;
-        let started = std::time::Instant::now();
+        let started = metrum_rise_sim::clock::Instant::now();
         // One rebuild for the road change and the ramps it moved (analysis F4).
         self.terrain_query_index.update_roads(
             &self.transit_network.roadbed,
@@ -213,7 +213,7 @@ impl SimCore {
     // which its one update took).
     fn follow_graded_site_changes(&mut self, changes: &[SiteChange], index: bool) {
         if index {
-            let started = std::time::Instant::now();
+            let started = metrum_rise_sim::clock::Instant::now();
             self.terrain_query_index.update_sites(
                 &self.transit_network.roadbed,
                 &self.allocator,
@@ -301,7 +301,7 @@ impl SimCore {
 
     /// Records base samples written inside `rect` (`[min_x, min_z, max_x, max_z]`).
     pub(crate) fn record_graded_base_edit(&mut self, rect: [f64; 4]) {
-        let started = std::time::Instant::now();
+        let started = metrum_rise_sim::clock::Instant::now();
         let mut tiles = Vec::new();
         dirty_tiles_for_base_area(&self.heightmap, rect, Level::Gl0, &mut tiles);
         self.terrain_query_index.update_base_tiles(
@@ -324,7 +324,7 @@ impl SimCore {
 
     /// Records a world-scale reset: every tile is dirty.
     pub(crate) fn record_graded_reset(&mut self) {
-        let started = std::time::Instant::now();
+        let started = metrum_rise_sim::clock::Instant::now();
         self.terrain_query_index
             .rebuild_all(&self.transit_network.roadbed, &self.allocator);
         self.terrain_query_index_update_us = started.elapsed().as_micros() as u64;

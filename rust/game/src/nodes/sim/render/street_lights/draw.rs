@@ -28,7 +28,7 @@ use crate::nodes::sim::render::stream::backend::{
     Drawn, RenderBackend, Role, Shadow, SlotId, SlotKind, SlotPool, capacity_class,
 };
 use crate::nodes::sim::render::vegetation_product::godot_math::Aabb;
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 pub(crate) use super::poles::LODS;
 

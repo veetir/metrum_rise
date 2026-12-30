@@ -83,7 +83,7 @@ fn move_in(core: &mut SimCore, home: usize) {
     };
     let catalog = load_runtime_economy_catalog().unwrap();
     let tuning = load_runtime_economy_tuning().unwrap();
-    let composition = household_age_composition(home, core.households.households.len(), 2);
+    let composition = household_age_composition(home as u64, core.households.households.len(), 2);
     let household =
         (core.households).admit_immigrant_household(&catalog, &tuning, home, 2, composition);
     core.allocator.claim_vacancy(home);

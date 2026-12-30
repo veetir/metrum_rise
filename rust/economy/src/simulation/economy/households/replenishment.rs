@@ -3125,6 +3125,9 @@ pub(crate) fn stable_replenishment_offset_hours(
     home_building_id: usize,
     household_seed: u32,
 ) -> u16 {
-    let mixed = stable_hash64(home_building_id as u64 ^ u64::from(household_seed).rotate_left(32));
+    let mixed = stable_hash64(
+        crate::simulation::core::wide::wide(home_building_id)
+            ^ u64::from(household_seed).rotate_left(32),
+    );
     (mixed % OPERATIONAL_HOURS_PER_DAY as u64) as u16
 }

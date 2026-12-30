@@ -149,7 +149,7 @@ use crate::debug_log;
 use rayon::prelude::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 mod agent_frame_api;
 mod agent_inspection_api;
@@ -359,7 +359,7 @@ impl SimulationNode {
         core: &'a Mutex<SimCore>,
     ) -> std::sync::MutexGuard<'a, SimCore> {
         // The perf channel's main-thread counts (`CODE-26`): one relaxed load when off.
-        let start = core_lock_stats::enabled().then(std::time::Instant::now);
+        let start = core_lock_stats::enabled().then(metrum_rise_sim::clock::Instant::now);
         let guard = turnstile
             .wait_for(core)
             .expect("simulation core lock poisoned by a failed authoritative phase");

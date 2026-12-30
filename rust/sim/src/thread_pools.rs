@@ -162,7 +162,11 @@ impl SharedPool {
         read()
     }
 
+    // WebAssembly has the calling thread alone, which Rayon then takes as its only worker.
     fn install<R: Send>(&self, op: impl FnOnce() -> R + Send) -> R {
+        if cfg!(target_arch = "wasm32") {
+            return op();
+        }
         match self.entry().as_deref() {
             Some(State::Running(pool)) => pool.install(op),
             _ => op(),
@@ -170,8 +174,12 @@ impl SharedPool {
     }
 
     // Queues `op` on this pool from any thread of the extension. Its own workers queue without
-    // the lock, so a job never waits for `stop`, which waits for the jobs.
+    // the lock, so a job never waits for `stop`, which waits for the jobs. Without threads a
+    // queued job would wait for a worker that never comes, so it runs at once.
     fn spawn(&self, op: impl FnOnce() + Send + 'static) {
+        if cfg!(target_arch = "wasm32") {
+            return op();
+        }
         let foreign = || ROLE.get().is_none() && rayon::current_thread_index().is_some();
         // A worker of a pool outside the extension (a test's own pool) queues on that pool.
         if ROLE.get() == Some(self.role) || foreign() {

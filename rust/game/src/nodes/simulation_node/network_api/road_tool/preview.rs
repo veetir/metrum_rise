@@ -551,7 +551,7 @@ impl SimulationNode {
             dict.set("graded_pending", pieces.graded.pending as i64);
             Self::set_graded_landing(&mut dict, &pieces.graded);
         }
-        let packing_start = std::time::Instant::now();
+        let packing_start = metrum_rise_sim::clock::Instant::now();
         let mut chunks = PackedInt32Array::new();
         outcome.overlay = None;
         if let Some(pieces) = &preview.pieces {
@@ -709,7 +709,7 @@ impl SimulationNode {
         epoch: u64,
     ) {
         let epoch = i64::try_from(epoch).unwrap_or(i64::MAX);
-        let pack_start = std::time::Instant::now();
+        let pack_start = metrum_rise_sim::clock::Instant::now();
         let mut tiles = VarArray::new();
         for &index in &changes.changed {
             tiles.push(&changes.shown.packed[index].to_dict().to_variant());

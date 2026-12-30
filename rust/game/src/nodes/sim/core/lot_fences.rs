@@ -186,7 +186,7 @@ pub(crate) struct LotFences {
     /// The yard props by built parcel.
     pub(crate) yards: HashMap<u64, YardPlot>,
     /// The props' grown footprints, by `built id << 4 | prop`, by [`YARD_CLEAR_CELL_M`] cells.
-    pub(crate) clearance: FieldClearanceIndex,
+    pub(crate) clearance: FieldClearanceIndex<u64>,
     /// The placed buildings' grave rows (`PARCEL-98`), by yard key. One a cemetery, so a city
     /// holds tens; their beds are in `clearance` ([`grave_clear_id`]).
     pub(crate) graves: HashMap<u64, GravePlot>,
@@ -420,8 +420,8 @@ impl LotFences {
 // The clearance index's id of a parcel's prop: its built id (below `LandId::BUILT_BIT`) and the
 // prop's place in the plot's list, below 16.
 const _: () = assert!(crate::simulation::parcels::plot::lot_props::LOT_PROPS_MAX <= 16);
-fn clear_id(parcel: u64, slot: usize) -> usize {
-    (((parcel & (LandId::BUILT_BIT - 1)) << 4) | slot as u64) as usize
+fn clear_id(parcel: u64, slot: usize) -> u64 {
+    ((parcel & (LandId::BUILT_BIT - 1)) << 4) | slot as u64
 }
 
 // The clearance index's id of a bed of the building of yard key `key` (a placed building's, its
@@ -429,8 +429,8 @@ fn clear_id(parcel: u64, slot: usize) -> usize {
 // built id of a city reaches. Under it the whole 32-bit slot, the generation's low 25 bits and
 // the bed in 5: two buildings share an id only after 2^25 reuses of one slot.
 const _: () = assert!(crate::assets::asset::GRAVE_BEDS_MAX <= 32);
-fn grave_clear_id(key: u64, bed: usize) -> usize {
-    (1 << 63 | (key >> 32) << 30 | (key & 0x01ff_ffff) << 5 | bed as u64) as usize
+fn grave_clear_id(key: u64, bed: usize) -> u64 {
+    1 << 63 | (key >> 32) << 30 | (key & 0x01ff_ffff) << 5 | bed as u64
 }
 
 // Whether two boxes `[min x, min z, max x, max z]` meet.

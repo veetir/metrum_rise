@@ -12,7 +12,7 @@ use godot::prelude::*;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::Instant;
+use crate::clock::Instant;
 
 use super::{NetworkMeshData, NetworkMeshOwner, RoadChunkMap, TransitRenderer};
 use crate::simulation::network::roadbed::PieceId;

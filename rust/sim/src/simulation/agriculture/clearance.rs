@@ -207,10 +207,11 @@ fn precise_bounds(points: impl Iterator<Item = [f64; 2]>) -> (Vector2, Vector2) 
 /// Derived field footprints covering their full area, without inflating the building-center index.
 /// Indexed by 512 m chunk; the yard props' clearance (`PARCEL-13` round P13x) is the same index
 /// by smaller cells ([`Self::with_cell`]), so a point meets the few props of its cell only.
+/// `I` names the owners: a building's index, or a prop's 64-bit id.
 #[derive(Clone, Debug, Default)]
-pub struct FieldClearanceIndex {
-    footprints: HashMap<usize, PolygonFootprint<'static>>,
-    chunks: HashMap<(i32, i32), Vec<usize>>,
+pub struct FieldClearanceIndex<I = usize> {
+    footprints: HashMap<I, PolygonFootprint<'static>>,
+    chunks: HashMap<(i32, i32), Vec<I>>,
     // the cell's side, metres; 0 for the 512 m chunk
     cell_m: f32,
 }
@@ -222,7 +223,7 @@ fn cells(min: Vector2, max: Vector2, size: f32) -> impl Iterator<Item = (i32, i3
         .flat_map(move |x| (lower.y as i32..=upper.y as i32).map(move |z| (x, z)))
 }
 
-impl FieldClearanceIndex {
+impl<I: Copy + Ord + std::hash::Hash + Default> FieldClearanceIndex<I> {
     /// An empty index by cells of `cell_m` metres a side (the fields' is the 512 m chunk).
     pub fn with_cell(cell_m: f32) -> Self {
         Self {
@@ -241,7 +242,7 @@ impl FieldClearanceIndex {
     }
 
     // The cells `[min, max]` touches.
-    fn cells_of(&self, min: Vector2, max: Vector2) -> impl Iterator<Item = (i32, i32)> + use<> {
+    fn cells_of(&self, min: Vector2, max: Vector2) -> impl Iterator<Item = (i32, i32)> + use<I> {
         cells(min, max, self.cell())
     }
 
@@ -251,7 +252,7 @@ impl FieldClearanceIndex {
     }
 
     /// Replaces one owner's reservation, touching only the old and new field's chunks.
-    pub fn set(&mut self, building_idx: usize, points: &[Vector2]) {
+    pub fn set(&mut self, building_idx: I, points: &[Vector2]) {
         self.remove(building_idx);
         if points.len() < 3 {
             return;
@@ -259,7 +260,7 @@ impl FieldClearanceIndex {
         self.insert(building_idx, PolygonFootprint::new(points));
     }
 
-    fn insert(&mut self, building_idx: usize, footprint: PolygonFootprint<'static>) {
+    fn insert(&mut self, building_idx: I, footprint: PolygonFootprint<'static>) {
         for key in self.cells_of(footprint.min, footprint.max) {
             let bucket = self.chunks.entry(key).or_default();
             let position = bucket.partition_point(|&id| id < building_idx);
@@ -268,7 +269,7 @@ impl FieldClearanceIndex {
         self.footprints.insert(building_idx, footprint);
     }
 
-    fn remove(&mut self, building_idx: usize) -> Option<PolygonFootprint<'static>> {
+    fn remove(&mut self, building_idx: I) -> Option<PolygonFootprint<'static>> {
         let footprint = self.footprints.remove(&building_idx)?;
         for key in self.cells_of(footprint.min, footprint.max) {
             if let Some(bucket) = self.chunks.get_mut(&key) {
@@ -306,23 +307,23 @@ impl FieldClearanceIndex {
 
     /// The polygon building `building_idx` holds here, world metres: the land the parcel book
     /// keeps as taken (`docs/parcels.md` section 19.5). `O(1)`.
-    pub(crate) fn polygon_of(&self, building_idx: usize) -> Option<&[[f64; 2]]> {
+    pub(crate) fn polygon_of(&self, building_idx: I) -> Option<&[[f64; 2]]> {
         self.footprints.get(&building_idx).map(|f| &*f.points)
     }
 
     /// The buildings holding a polygon here, in no order (the parcel book's tap notes them when
     /// the index is cleared). `O(1)` to start, `O(n)` to walk.
-    pub fn owners(&self) -> impl Iterator<Item = usize> + '_ {
+    pub fn owners(&self) -> impl Iterator<Item = I> + '_ {
         self.footprints.keys().copied()
     }
 
     /// Whether building `building_idx` holds a field here.
-    pub fn has_field(&self, building_idx: usize) -> bool {
+    pub fn has_field(&self, building_idx: I) -> bool {
         self.footprints.contains_key(&building_idx)
     }
 
     /// Removes a demolished field and rebinds a swap-moved owner's indexed footprint.
-    pub(crate) fn remove_and_remap(&mut self, removed: usize, last: usize) {
+    pub(crate) fn remove_and_remap(&mut self, removed: I, last: I) {
         self.remove(removed);
         if removed != last
             && let Some(footprint) = self.remove(last)
@@ -366,7 +367,7 @@ impl FieldClearanceIndex {
 
     /// The owners of the fields indexed in the chunk that holds `point`, ascending: the only ones
     /// that can hold it. One chunk lookup, none on a field-free map.
-    pub(crate) fn near_point(&self, point: Vector2) -> &[usize] {
+    pub(crate) fn near_point(&self, point: Vector2) -> &[I] {
         if self.footprints.is_empty() {
             return &[];
         }
@@ -377,18 +378,18 @@ impl FieldClearanceIndex {
     }
 
     /// Whether building `building_idx`'s field holds `point`. O(V) in its vertices.
-    pub(crate) fn area_holds(&self, building_idx: usize, point: Vector2) -> bool {
+    pub(crate) fn area_holds(&self, building_idx: I, point: Vector2) -> bool {
         (self.footprint_of(building_idx)).is_some_and(|field| field.contains_point(point))
     }
 
     /// The prepared polygon building `building_idx` holds here. `O(1)`.
-    pub fn footprint_of(&self, building_idx: usize) -> Option<&PolygonFootprint<'static>> {
+    pub fn footprint_of(&self, building_idx: I) -> Option<&PolygonFootprint<'static>> {
         self.footprints.get(&building_idx)
     }
 
     /// Queries only field references in touched chunks; `ignore` permits replacing one's own field.
     /// Cost follows touched chunks and local polygon geometry, independent of remote field count.
-    pub fn overlaps(&self, footprint: &PolygonFootprint, ignore: Option<usize>) -> bool {
+    pub fn overlaps(&self, footprint: &PolygonFootprint, ignore: Option<I>) -> bool {
         self.overlaps_points(&footprint.points, footprint.min, footprint.max, ignore)
     }
 
@@ -397,7 +398,7 @@ impl FieldClearanceIndex {
         points: &[[f64; 2]],
         min: Vector2,
         max: Vector2,
-        ignore: Option<usize>,
+        ignore: Option<I>,
     ) -> bool {
         if self.footprints.is_empty() {
             return false;
@@ -413,7 +414,7 @@ impl FieldClearanceIndex {
         &self,
         min: Vector2,
         max: Vector2,
-        mut test: impl FnMut(usize, &PolygonFootprint<'static>) -> bool,
+        mut test: impl FnMut(I, &PolygonFootprint<'static>) -> bool,
     ) -> bool {
         self.cells_of(min, max).any(|key| {
             self.chunks.get(&key).is_some_and(|bucket| {

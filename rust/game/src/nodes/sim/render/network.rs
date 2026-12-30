@@ -12,7 +12,7 @@ use godot::prelude::*;
 use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 impl SimCore {
     // ── Network Renderer ──

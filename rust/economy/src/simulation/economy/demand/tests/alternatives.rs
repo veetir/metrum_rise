@@ -4610,7 +4610,7 @@ fn benchmark_active_level_change_planning() {
         let mut members = 0;
         for idx in (0..pairs * 2).step_by(2) {
             let flat = allocator.flat_size_m2(idx);
-            let places = |slots| applicant_places(flat, idx, slots, Default::default());
+            let places = |slots| applicant_places(flat, idx as u64, slots, Default::default());
             members += places(0..16).members;
             for (kept, places) in kept.iter_mut().zip(places(0..8).by_adults) {
                 *kept += places;

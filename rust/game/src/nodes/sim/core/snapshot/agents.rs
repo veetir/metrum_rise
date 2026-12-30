@@ -51,7 +51,9 @@ use super::{
     RenderSnapshot, access_phase_direction, default_model_basis, lane_car_gate_pose, model_basis, off_lane_car_drawn, pedestrian_lane_surface_height,
     transform_floats,
 };
-use crate::nodes::sim::render::vehicle_signals::CarPath;
+use crate::nodes::sim::headless::Mover;
+use crate::nodes::sim::render::vehicle_catalogue::TIERS;
+use crate::nodes::sim::render::vehicle_signals::{CarPath, LAMP_BRAKE, LAMP_LEFT, LAMP_RIGHT};
 use crate::config::{
     AGENT_CULL_PADDING_M, CAR_DRAW_DISTANCE_M, DRIVE_ON_LEFT, WALKER_DRAW_DISTANCE_M,
 };
@@ -210,6 +212,11 @@ struct PoseChunk {
     order: Vec<u32>,
     // The agents drawn with a waiting line instead.
     near_lines: Vec<NearLine>,
+}
+
+// A mover's flags from the lamp bits of its custom data: brake, left, right.
+fn signal_flags(lamps: f32) -> u8 {
+    ((lamps as u32 & (LAMP_BRAKE | LAMP_LEFT | LAMP_RIGHT)) / LAMP_BRAKE) as u8
 }
 
 // A bucket's sort code in a chunk's order: walkers' buckets first, each kind by key.
@@ -1201,6 +1208,48 @@ impl SimCore {
 }
 
 impl SimCore {
+    /// Visits everyone out in the city within their draw distance of `eye` (all without one) as
+    /// the snapshot poses them, off-lane cars on the ground under their middle: the agents in
+    /// order, then the service vehicles. O(agents).
+    pub(crate) fn each_mover(&self, eye: Option<Vector3>, mut visit: impl FnMut(Mover)) {
+        let view = AgentView { rect: None, eye: eye.map(DrawEye) };
+        let ground = |x: f32, z: f32| self.get_world_surface_height_internal(Vector2::new(x, z));
+        for i in 0..self.agents.len() {
+            let Ok(agent) = self.cull_and_pose_agent(i, view) else {
+                continue;
+            };
+            let t = agent.transform;
+            let [steer, _, lamps, _] = agent.custom;
+            let place = [t[3], if agent.ground_flag == 0 { t[7] } else { ground(t[3], t[11]) }, t[11]];
+            // The basis' z column points along a walker's way and against a car's nose.
+            let along = if agent.car { -1.0 } else { 1.0 };
+            visit(Mover {
+                car: agent.car,
+                id: self.agents.render_id[i].min(i64::MAX as u64) as i64,
+                kind: if agent.car { agent.key / TIERS as u8 } else { self.agents.pedestrian_type[i] },
+                place,
+                heading: (t[2] * along).atan2(t[10] * along),
+                speed: self.agents.speed[i],
+                steer,
+                flags: signal_flags(lamps),
+            });
+        }
+        let near = |at: Vector3, _| view.cut_point(at.x, None, at.z, true).is_none().then_some(0.0);
+        self.service_rows(near, |key, off_lane, id, at, nose, [steer, _, lamps, _]| {
+            let y = if off_lane { ground(at.x, at.z) } else { at.y + AGENT_SURFACE_CLEARANCE_M };
+            visit(Mover {
+                car: true,
+                id,
+                kind: key / TIERS as u8,
+                place: [at.x, y, at.z],
+                heading: nose.x.atan2(nose.z),
+                speed: 0.0,
+                steer,
+                flags: signal_flags(lamps),
+            });
+        });
+    }
+
     /// Car `i` as the snapshot poses it with nothing cut (`PARK-31` tests, `metrum-game`'s
     /// `drive`, `PARK-41`): its drawn ground point, its nose direction on the ground plane,
     /// whether it is posed on a lane, and its instance custom data. `None` for a walker or a

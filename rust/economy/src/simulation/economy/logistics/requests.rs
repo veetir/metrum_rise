@@ -245,7 +245,7 @@ impl ShipmentSystem {
         let _contract_phase = crate::debug::work::phases::enter("logistics");
         let started = debug::Channel::EconomyPhases
             .enabled()
-            .then(std::time::Instant::now);
+            .then(metrum_rise_sim::clock::Instant::now);
         self.refresh_freight_route_cache(allocator, transit_network);
         let mut planning = FreightPlanningContext::build(self, allocator, transit_network, graph);
         let first_new_id = self.next_shipment_id;

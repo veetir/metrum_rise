@@ -1519,7 +1519,7 @@ impl GradedTileBook {
             ) else {
                 continue;
             };
-            let start = std::time::Instant::now();
+            let start = metrum_rise_sim::clock::Instant::now();
             uploads::write_copy(
                 backend,
                 *textures,
@@ -1627,7 +1627,7 @@ impl GradedTileBook {
             }
             // A set taken past the objects made so far is made by this apply (round G0).
             let made = matches!(effect, Effect::CellAcquired { set, .. } if set as usize >= objects.sets.len());
-            let start = std::time::Instant::now();
+            let start = metrum_rise_sim::clock::Instant::now();
             let applied = objects.apply(
                 backend,
                 &effect,
@@ -1672,7 +1672,7 @@ impl GradedTileBook {
                 Applied::Shown { set, key } => {
                     let source = objects.patches.get(&key).map(|patch| Rid::new(patch.material));
                     let count = collect(objects, set, &mut materials);
-                    let sync_start = std::time::Instant::now();
+                    let sync_start = metrum_rise_sim::clock::Instant::now();
                     if let Some(source) = source
                         && sync.watched_moved(&server, set as usize, source)
                     {
@@ -1685,7 +1685,7 @@ impl GradedTileBook {
                 Applied::Rebuilt { set, key } => {
                     let source = objects.patches.get(&key).map(|patch| Rid::new(patch.material));
                     let count = collect(objects, set, &mut materials);
-                    let sync_start = std::time::Instant::now();
+                    let sync_start = metrum_rise_sim::clock::Instant::now();
                     if let Some(source) = source {
                         sync.run(&mut server, set as usize, &materials[..count], source, 0, None);
                         objects.sets[set as usize].sync_next = 0;
@@ -1761,7 +1761,7 @@ impl GradedTileBook {
         let Some(source) = objects.patches.get(&key).map(|patch| Rid::new(patch.material)) else {
             return;
         };
-        let start = std::time::Instant::now();
+        let start = metrum_rise_sim::clock::Instant::now();
         let mut server = godot::classes::RenderingServer::singleton();
         if sync.watched_moved(&server, set as usize, source) {
             let mut materials = [Rid::Invalid; 8];

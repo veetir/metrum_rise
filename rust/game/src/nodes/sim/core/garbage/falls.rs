@@ -229,7 +229,7 @@ impl Ground<'_> {
         let types = if home.kind == BinKind::SmallBrown { 3 } else { 11 };
         for n in 0..count + sacks {
             let hash = mix(seed ^ n as u64);
-            let kind = if n < sacks { [4, 0][n] } else { 5 + hash as usize % types };
+            let kind = if n < sacks { [4, 0][n] } else { 5 + (hash % types as u64) as usize };
             for attempt in 0..8 {
                 let bits = mix(hash ^ attempt);
                 let unit = |shift: u32| ((bits >> shift) & 65535) as f32 / 65535.0;

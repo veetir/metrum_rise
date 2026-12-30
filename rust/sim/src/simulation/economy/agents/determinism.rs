@@ -10,7 +10,7 @@ pub fn stable_index(seed: u64, len: usize) -> usize {
     if len <= 1 {
         return 0;
     }
-    (stable_hash64(seed) as usize) % len
+    (stable_hash64(seed) % len as u64) as usize
 }
 
 /// Returns a deterministic float in `[0, 1)` for a stable seed.

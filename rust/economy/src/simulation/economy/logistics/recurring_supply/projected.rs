@@ -168,7 +168,7 @@ impl RecurringSupply {
         if !rows_current || projected.layout != Some(layout) {
             let timing = crate::debug::Channel::EconomyPhases
                 .enabled()
-                .then(std::time::Instant::now);
+                .then(metrum_rise_sim::clock::Instant::now);
             projected.rebuild_rows(caller_revision, factory);
             let factory_ms = timing.map_or(0.0, |start| start.elapsed().as_secs_f64() * 1000.0);
             // Components follow the network topology; door chunks follow the retained entrance.

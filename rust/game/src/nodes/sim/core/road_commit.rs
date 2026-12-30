@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 use super::frame::record_crash_phase_for_core;
 use super::road_edit_plan::RoadEditPlan;

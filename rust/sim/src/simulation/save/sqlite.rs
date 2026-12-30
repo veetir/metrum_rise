@@ -3,17 +3,24 @@
 //! Atomic publication of city saves and reusable authored-world SQLite files.
 
 use rusqlite::{Connection, Transaction};
-use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
 use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+    ffi::OsString,
+    fs::{self, OpenOptions},
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 // Temporary names affect filesystem ownership only, never simulation state or saved contents.
+#[cfg(not(target_arch = "wasm32"))]
 static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(not(target_arch = "wasm32"))]
 struct PendingSqliteFile(PathBuf);
 
+#[cfg(not(target_arch = "wasm32"))]
 impl PendingSqliteFile {
     fn create(destination: &Path) -> io::Result<Self> {
         let filename = destination.file_name().ok_or_else(|| {
@@ -39,6 +46,7 @@ impl PendingSqliteFile {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for PendingSqliteFile {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
@@ -53,6 +61,7 @@ impl Drop for PendingSqliteFile {
 ///
 /// The adjacent temporary file stays on the destination filesystem. Any schema, callback,
 /// commit, close or rename error leaves the previous destination intact and removes the temp file.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn write_sqlite_snapshot<E>(
     path: &Path,
     schema: &str,
@@ -69,6 +78,26 @@ where
     transaction.commit()?;
     connection.close().map_err(|(_, error)| error)?;
     fs::rename(&pending.0, path)?;
+    Ok(())
+}
+
+/// The same for the tables in memory that stand in for SQLite on WebAssembly: they reach `path`
+/// only when complete.
+#[cfg(target_arch = "wasm32")]
+pub fn write_sqlite_snapshot<E>(
+    path: &Path,
+    schema: &str,
+    write: impl FnOnce(&Transaction<'_>) -> Result<(), E>,
+) -> Result<(), E>
+where
+    E: From<rusqlite::Error> + From<io::Error>,
+{
+    let mut connection = Connection::open_in_memory()?;
+    connection.execute_batch(schema)?;
+    let transaction = connection.transaction()?;
+    write(&transaction)?;
+    transaction.commit()?;
+    connection.publish(path);
     Ok(())
 }
 

@@ -1642,8 +1642,8 @@ impl BuildingAllocator {
 
     /// The applicant-stream seed of building `building_idx` ([`Building::applicant_seed`]),
     /// as the household applicant functions take it. O(1).
-    pub fn applicant_seed(&self, building_idx: usize) -> usize {
-        self.buildings[building_idx].applicant_seed as usize
+    pub fn applicant_seed(&self, building_idx: usize) -> u64 {
+        self.buildings[building_idx].applicant_seed
     }
 
     /// Test fixtures that push buildings directly: seeds each building's applicants by its

@@ -141,6 +141,16 @@ impl From<&str> for Failure {
 
 type Outcome<T> = Result<T, Failure>;
 
+/// The registry entries of `packs`, named as `--packs` names them, and warnings, for a city run
+/// outside this tool ([`headless`](super::headless)).
+#[allow(clippy::type_complexity)]
+pub(super) fn pack_entries(
+    packs: &[String],
+    base: &std::path::Path,
+) -> Result<(Vec<(String, crate::assets::AssetManifest, String)>, Vec<String>), String> {
+    packs::load_packs(packs, base).map_err(|failure| failure.message)
+}
+
 /// Parsed arguments: positionals, flags with their values in order, and switches.
 #[derive(Debug, Default)]
 struct Args {

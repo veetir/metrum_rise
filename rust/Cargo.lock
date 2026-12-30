@@ -130,9 +130,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c673075a2e0e5f4a1dde27ce9dee1ea4558c7ffe648f576438a20ca1d2acc4b0"
 dependencies = [
  "iana-time-zone",
- "js-sys",
  "num-traits",
- "wasm-bindgen",
  "windows-link",
 ]
 
@@ -713,6 +711,7 @@ dependencies = [
  "imbl",
  "metrum_rise_economy",
  "metrum_rise_sim",
+ "metrum_rise_tables",
  "rand",
  "rayon",
  "rusqlite",
@@ -743,6 +742,7 @@ dependencies = [
  "glam",
  "godot",
  "metrum_rise_sim",
+ "metrum_rise_tables",
  "rand",
  "rayon",
  "rusqlite",
@@ -763,6 +763,7 @@ dependencies = [
  "godot",
  "i_overlay",
  "imbl",
+ "metrum_rise_tables",
  "rand",
  "rayon",
  "robust",
@@ -776,6 +777,10 @@ dependencies = [
  "wide",
  "zip",
 ]
+
+[[package]]
+name = "metrum_rise_tables"
+version = "0.1.0"
 
 [[package]]
 name = "miniz_oxide"

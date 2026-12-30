@@ -1603,14 +1603,14 @@ fn near_side<'a>(
 }
 
 fn stable_schedule_seed(home_building: usize, spawn_index: u32) -> u32 {
-    let mixed = (home_building as u64)
+    let mixed = crate::simulation::core::wide::wide(home_building)
         .wrapping_mul(0x9E37_79B9_7F4A_7C15)
         .wrapping_add(u64::from(spawn_index).wrapping_mul(0xBF58_476D_1CE4_E5B9));
     ((mixed >> 32) as u32) ^ (mixed as u32)
 }
 
 fn agent_visual_seed(home_building: usize, spawn_index: u32) -> u64 {
-    (home_building as u64)
+    crate::simulation::core::wide::wide(home_building)
         .wrapping_mul(0x94D0_49BB_1331_11EB)
         .wrapping_add(u64::from(spawn_index).wrapping_mul(0x9E37_79B9_7F4A_7C15))
 }
@@ -1669,7 +1669,7 @@ mod tests {
                                     origin,
                                     (index % 6) as u16,
                                     crate::simulation::economy::agents::household_age_composition(
-                                        origin,
+                                        crate::simulation::core::wide::wide(origin),
                                         index,
                                         (index % 6) as u16,
                                     ),

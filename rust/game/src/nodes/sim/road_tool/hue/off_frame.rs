@@ -17,7 +17,7 @@
 //! handles, the slot).
 
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 use super::{FootprintHue, HueState};
 use crate::nodes::sim::core::{RoadEditPlan, RoadToolQuerySnapshot, ViewGround};

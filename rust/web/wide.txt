@@ -1,0 +1,114 @@
+# file	line of code	why it may
+economy/src/simulation/economy/agents/tick/planning/candidate/query.rs	foldhash::fast::FixedState::default().hash_one(key) as usize & self.bucket_mask;	only its low bits are used, as a place in a table
+economy/src/simulation/economy/agents/tick/planning/candidate/query.rs	let slot = foldhash::fast::FixedState::default().hash_one(key) as usize	only its low bits are used, as a place in a table
+economy/src/simulation/economy/demand/snapshot/rolling.rs	buffer.fold_buildings(0..buffer.buildings_end as usize, inputs, &sink_rates);	a row of a list in memory
+economy/src/simulation/economy/demand/snapshot/rolling.rs	buffer.fold_households(0..buffer.households_end as usize, inputs);	a row of a list in memory
+economy/src/simulation/economy/demand/snapshot/rolling.rs	self.buildings_end as usize..buildings as usize,	a row of a list in memory
+economy/src/simulation/economy/demand/snapshot/rolling.rs	self.fold_households(self.households_end as usize..households as usize, inputs);	a row of a list in memory
+economy/src/simulation/economy/demand/supply.rs	let old_base = previous_key.map_or(base, |key| key[site_rows::BASE] as usize);	a row base, below the number of sites
+economy/src/simulation/economy/demand/supply/site_rows.rs	let new_base = current[BASE] as usize;	a row base, below the number of sites
+economy/src/simulation/economy/demand/supply/site_rows.rs	self.old_base = previous[BASE] as usize;	a row base, below the number of sites
+economy/src/simulation/economy/logistics/route_cache.rs	.then(|| self.node_hash.hash_one(key) as usize & (self.building_to_building.len() - 1));	only its low bits are used, as a place in a table
+economy/src/simulation/economy/logistics/route_cache.rs	.then(|| self.node_hash.hash_one(key) as usize & (self.node_to_node.len() - 1));	only its low bits are used, as a place in a table
+economy/src/simulation/economy/logistics/route_cache.rs	let bucket = &mut table[hash.hash_one(key(entry)) as usize & (buckets - 1)];	only its low bits are used, as a place in a table
+economy/src/simulation/save/agents.rs	current_lane_id: rec.current_lane_id as usize,	a lane, or -1, which gives usize::MAX on 32 bits too
+economy/src/simulation/save/garbage.rs	stores.push((row.get::<_, i64>(0)? as usize, BinStore { bins, who }));	a building or a kind, checked against how many there are
+economy/src/simulation/save/world.rs	2..=4 => kind as usize - 1,	a building or a kind, checked against how many there are
+game/src/nodes/debug_bridge.rs	log::read_since(after_seq.max(0) as u64, max_lines.max(0) as usize, |line| {	drawing for Godot: a small index, not run on the web
+game/src/nodes/sim/core/budget.rs	self.back_mm += edges[self.next_edge as usize..end as usize]	a row of a list in memory
+game/src/nodes/sim/core/garbage/falls.rs	let kind = if n < sacks { [4, 0][n] } else { 5 + (hash % types as u64) as usize };	a remainder below a small length
+game/src/nodes/sim/core/street_scene.rs	let pick = stands.get((mix(key) % stands.len().max(1) as u64) as usize)?;	a remainder below a small length
+game/src/nodes/sim/editing.rs	BulldozeTargetKind::Building => self.bulldoze_building(target.id as usize),	the index of a building or road; a plant never comes here
+game/src/nodes/sim/editing.rs	BulldozeTargetKind::Road => self.bulldoze_road_edge(target.id as usize),	the index of a building or road; a plant never comes here
+game/src/nodes/sim/editing/terrain_brush.rs	let k = (j as usize - z0) * width + (i as usize - x0);	a place in a grid or list in memory
+game/src/nodes/sim/game_cli/query/paving.rs	.then(|| grid[j as usize * width + i as usize])	a native tool, not run on the web
+game/src/nodes/sim/game_cli/query/paving.rs	let (width, rows) = ((i1 - i0 + 1).max(0) as usize, (j1 - j0 + 1).max(0) as usize);	a native tool, not run on the web
+game/src/nodes/sim/game_cli/query/stores.rs	.filter_map(|claim| claim[0].as_u64().map(|owner| owner as usize))	a native tool, not run on the web
+game/src/nodes/sim/game_cli/stage.rs	(None, Some(building)) => Ok(Target::Building(building as usize)),	a native tool, not run on the web
+game/src/nodes/sim/game_cli/stage.rs	(Some(lot), None) => Ok(Target::Lot(lot as usize)),	a native tool, not run on the web
+game/src/nodes/sim/game_cli/stage.rs	Ok(Op::OutOfFood { families: families.transpose()?.map_or(usize::MAX, |n| n as usize) })	a native tool, not run on the web
+game/src/nodes/sim/game_cli/stage.rs	Some(idx) => idx as usize,	a native tool, not run on the web
+game/src/nodes/sim/game_cli/views.rs	.map_or(idx, |lot| lot as usize);	a native tool, not run on the web
+game/src/nodes/sim/render/stream/layers/graded/book.rs	for &effect in &cell_effects[first as usize..end as usize] {	drawing for Godot: a small index, not run on the web
+game/src/nodes/sim/render/stream/layers/graded/book.rs	for write in &writes[first as usize..end as usize] {	drawing for Godot: a small index, not run on the web
+game/src/nodes/sim/render/stream/layers/graded/book.rs	let at = set as usize;	drawing for Godot: a small index, not run on the web
+game/src/nodes/sim/render/stream/layers/graded/book.rs	let set = &self.state.cells.sets[set as usize];	drawing for Godot: a small index, not run on the web
+game/src/nodes/sim/render/stream/layers/graded/book.rs	self.state.block_page[code as usize]	drawing for Godot: a small index, not run on the web
+game/src/nodes/sim/render/stream/layers/graded/book.rs	self.state.block_target[code as usize]	drawing for Godot: a small index, not run on the web
+game/src/nodes/sim/render/stream/layers/graded/book.rs	self.state.cells.sets[set as usize].is_built()	drawing for Godot: a small index, not run on the web
+game/src/nodes/sim/render/stream/layers/graded/book.rs	self.state.cells_setup(per_patch as usize, prewarmed as usize);	drawing for Godot: a small index, not run on the web
+game/src/nodes/sim/render/stream/layers/graded/book/edits.rs	let count = reserved[at] as usize;	drawing for Godot: a small index, not run on the web
+game/src/nodes/sim/render/stream/layers/parked.rs	let at = |metres: f32| ((metres / size).floor() as i64).rem_euclid(side as i64) as usize;	drawing for Godot: a small index, not run on the web
+game/src/nodes/sim/render/stream/levels.rs	self.by_code[level_code(entry.level).0 as usize] -= 1;	drawing for Godot: a small index, not run on the web
+game/src/nodes/sim/render/stream/levels.rs	self.by_code[level_code(level).0 as usize] += 1;	drawing for Godot: a small index, not run on the web
+game/src/nodes/sim/render/stream/levels.rs	self.by_code[level_code(old.level).0 as usize] -= 1;	drawing for Godot: a small index, not run on the web
+game/src/nodes/sim/render/stream/rings.rs	visited += (to - from + 1).max(0) as usize;	drawing for Godot: a small index, not run on the web
+game/src/nodes/sim/render/street_lights.rs	draw.pole_batch((key.x, key.y), slot as usize, lod as usize, &mut rows);	drawing for Godot: a small index, not run on the web
+game/src/nodes/sim/render/street_lights.rs	if kind < 0 || kind >= KINDS as i64 || !self.loaded[kind as usize] {	drawing for Godot: a small index, not run on the web
+game/src/nodes/sim/render/vegetation_product.rs	.get((row * width + column) as usize)	drawing for Godot: a small index, not run on the web
+game/src/nodes/sim/render/vegetation_product.rs	let pinned_variant = (pin - 1) as usize;	drawing for Godot: a small index, not run on the web
+game/src/nodes/sim/road_tool/wording.rs	out.push_str(COMPASS[((value / 45.0).round() as i64).rem_euclid(8) as usize]);	a remainder below a small length
+game/src/nodes/simulation_node/bins_api.rs	let Some(f) = core.push_bin(key, place as usize, push) else {	drawing for Godot: a small index, not run on the web
+game/src/nodes/simulation_node/bins_api.rs	self.lock_core().hold_bin(key, place as usize, held);	drawing for Godot: a small index, not run on the web
+game/src/nodes/simulation_node/building_lod_api.rs	lod: lod as usize,	drawing for Godot: a small index, not run on the web
+game/src/nodes/simulation_node/building_lod_api.rs	part: part as usize,	drawing for Godot: a small index, not run on the web
+game/src/nodes/simulation_node/vegetation_api.rs	canopy_model_height_m(species as usize, variant as usize).unwrap_or(0.0)	drawing for Godot: a small index, not run on the web
+sim/src/assets/archive/import.rs	let mut bytes = Vec::with_capacity(tail as usize);	a native tool, not run on the web
+sim/src/assets/asset/appearance.rs	((key as u128 * self.schemes.len() as u128) >> 64) as usize	below the number of schemes
+sim/src/assets/asset/grave_row.rs	let turn = (line + k) as usize;	a place in a grid or list in memory
+sim/src/assets/authoring/colours.rs	.and_then(|index| gltf["images"][index as usize]["uri"].as_str());	a native tool, not run on the web
+sim/src/assets/authoring/colours.rs	.and_then(|index| gltf["textures"][index as usize]["source"].as_u64())	a native tool, not run on the web
+sim/src/assets/authoring/export_issues.rs	let anchor = rejected["anchor"].as_u64().unwrap_or(0) as usize;	a native tool, not run on the web
+sim/src/assets/authoring/glb_bounds.rs	+ accessor["byteOffset"].as_u64().unwrap_or(0) as usize;	a native tool, not run on the web
+sim/src/assets/authoring/glb_bounds.rs	.map(|node| (node as usize, Affine::IDENTITY))	a native tool, not run on the web
+sim/src/assets/authoring/glb_bounds.rs	Some(accessor) => accessor_values(&gltf, &bin, accessor as usize)?	a native tool, not run on the web
+sim/src/assets/authoring/glb_bounds.rs	for primitive in gltf["meshes"][mesh as usize]["primitives"]	a native tool, not run on the web
+sim/src/assets/authoring/glb_bounds.rs	let accessor = &gltf["accessors"][accessor as usize];	a native tool, not run on the web
+sim/src/assets/authoring/glb_bounds.rs	let count = accessor["count"].as_u64().unwrap_or(0) as usize;	a native tool, not run on the web
+sim/src/assets/authoring/glb_bounds.rs	let positions = accessor_values(&gltf, &bin, position as usize)?;	a native tool, not run on the web
+sim/src/assets/authoring/glb_bounds.rs	let scene = gltf["scene"].as_u64().unwrap_or(0) as usize;	a native tool, not run on the web
+sim/src/assets/authoring/glb_bounds.rs	let start = view["byteOffset"].as_u64().unwrap_or(0) as usize	a native tool, not run on the web
+sim/src/assets/authoring/glb_bounds.rs	let stride = view["byteStride"].as_u64().map_or(components * size, |s| s as usize);	a native tool, not run on the web
+sim/src/assets/authoring/glb_bounds.rs	let view = &gltf["bufferViews"][accessor["bufferView"].as_u64().ok_or("an accessor without a buffer view")? as usize];	a native tool, not run on the web
+sim/src/assets/authoring/glb_bounds.rs	stack.push((child as usize, transform));	a native tool, not run on the web
+sim/src/assets/authoring/model_draft/acceptance.rs	.and_then(|index| gltf["accessors"][index as usize]["count"].as_u64())	a native tool, not run on the web
+sim/src/assets/authoring/model_draft/acceptance.rs	for primitive in gltf["meshes"][mesh as usize]["primitives"]	a native tool, not run on the web
+sim/src/assets/authoring/parcel_page.rs	let dwellings = households(params) as usize;	a native tool, not run on the web
+sim/src/assets/authoring/parcel_page.rs	let index = rejected["anchor"].as_u64().unwrap_or(0) as usize;	a native tool, not run on the web
+sim/src/assets/authoring/parcel_page.rs	} else if dwellings >= 2 && entrances > dwellings as usize {	a native tool, not run on the web
+sim/src/assets/cli/check.rs	.and_then(|i| labels.get(i as usize))	a native tool, not run on the web
+sim/src/assets/cli/explain.rs	let me = rejected["anchor"].as_u64().map(|v| v as usize);	a native tool, not run on the web
+sim/src/assets/cli/plan.rs	let a = &anchors[rejection["anchor"].as_u64().unwrap_or(0) as usize]["position"];	a native tool, not run on the web
+sim/src/assets/cli/raster.rs	let at = (y as usize * self.width + x as usize) * 3;	a native tool, not run on the web
+sim/src/assets/registry.rs	ids.get((selection % ids.len() as u64) as usize)	a remainder below a small length
+sim/src/simulation/buildings/allocator/index.rs	let depth = (i64::from(bounds[3]) - i64::from(bounds[1]) + 1) as usize;	a place in a grid or list in memory
+sim/src/simulation/buildings/allocator/index.rs	let width = (i64::from(bounds[2]) - i64::from(bounds[0]) + 1) as usize;	a place in a grid or list in memory
+sim/src/simulation/buildings/allocator/placement/feasibility.rs	&self.entries[(key.parcel % SITE_CACHE_SHARDS as u64) as usize]	a remainder below a small length
+sim/src/simulation/buildings/allocator/site/paving.rs	let (width, rows) = ((last[0] - first[0] + 1) as usize, (last[1] - first[1] + 1) as usize);	a place in a grid or list in memory
+sim/src/simulation/buildings/allocator/site/paving.rs	let j = (jj - first[1]) as usize;	a place in a grid or list in memory
+sim/src/simulation/buildings/allocator/site/paving.rs	let k = (jj - first[1]) as usize * width + (ii - first[0]) as usize;	a place in a grid or list in memory
+sim/src/simulation/core/scheduler.rs	let count = &mut self.counts[best as usize % LEVELER_MINUTES];	a remainder by 128, which the low bits give
+sim/src/simulation/core/scheduler.rs	self.counts[minute as usize % LEVELER_MINUTES] = 0;	a remainder by 128, which the low bits give
+sim/src/simulation/core/scheduler.rs	self.counts[minute as usize % LEVELER_MINUTES],	a remainder by 128, which the low bits give
+sim/src/simulation/economy/agents/determinism.rs	(stable_hash64(seed) % len as u64) as usize	a remainder below a small length
+sim/src/simulation/economy/households/metrics.rs	(stable_hash64(seed) % len as u64) as usize	a remainder below a small length
+sim/src/simulation/grid/sweep.rs	if let Some(building_idx) = allocator.building_handles.dense_at(index as usize) {	a row of a list in memory
+sim/src/simulation/grid/sweep.rs	if let Some(chunk_edges) = edges.get(self.next_edge as usize..live_end) {	a row of a list in memory
+sim/src/simulation/grid/sweep.rs	let live_end = (end as usize).min(edges.len());	a row of a list in memory
+sim/src/simulation/grid/sweep.rs	range.start as usize..range.end as usize	a row of a list in memory
+sim/src/simulation/network/roadbed/geometry.rs	let x = x.clamp(0, self.width as i64 - 1) as usize;	a place in a grid or list in memory
+sim/src/simulation/network/roadbed/geometry.rs	let z = z.clamp(0, self.height as i64 - 1) as usize;	a place in a grid or list in memory
+sim/src/simulation/parcels/plot/garden.rs	let i = (h % n as u64) as usize;	a remainder below a small length
+sim/src/simulation/parcels/plot/yard_props.rs	for p in 0..wanted as usize {	a place in a grid or list in memory
+sim/src/simulation/parcels/plot/yard_props.rs	let kind_index = kinds[p] as usize;	a place in a grid or list in memory
+sim/src/simulation/parcels/strips/prep.rs	let at = |g: i64| es(g.rem_euclid(m as i64) as usize);	a remainder below a small length
+sim/src/simulation/terrain/graded/pad_walls.rs	match drawn_height(inputs, drawing, outside, (x, z), REACH as usize) {	a place in a grid or list in memory
+sim/src/simulation/terrain/graded/query.rs	((i & 15) | (j & 15) << 4) as usize	a place in a grid or list in memory
+sim/src/simulation/terrain/graded/query.rs	(i - origin[0]) as usize * BLOCK_POINTS + (j - origin[1]) as usize	a place in a grid or list in memory
+sim/src/simulation/terrain/graded/query.rs	const BLOCK_POINTS: usize = BLOCK_CELLS as usize + 2;	a small constant
+sim/src/simulation/terrain/graded/residency.rs	let tile = &mut tiles[j as usize * columns + i as usize];	a place in a grid or list in memory
+sim/src/simulation/terrain/graded/tile.rs	.then(|| base_at(a as usize, b as usize) + f64::from(texels[n][0]))	a place in a grid or list in memory
+sim/src/simulation/terrain/graded/tile.rs	let n = (j as i64 + dj) as usize * width + (i as i64 + di) as usize;	a place in a grid or list in memory
+sim/src/simulation/terrain/graded/tile.rs	let n = b as usize * width + a as usize;	a place in a grid or list in memory
+sim/src/simulation/terrain/mod.rs	(min <= max).then_some((min as usize, max as usize))	a place in a grid or list in memory
+sim/src/simulation/water/plants.rs	run[nz as usize * ww + nx as usize]	a place in a grid or list in memory

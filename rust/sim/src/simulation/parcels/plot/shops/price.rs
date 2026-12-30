@@ -160,7 +160,7 @@ fn the_shop_recipe_price_list() {
             .collect();
         for (list, given) in [("test_blocks", &blocks), ("city", &city)] {
             let list = format!("{set} {list}");
-            let start = std::time::Instant::now();
+            let start = crate::clock::Instant::now();
             let price = given
                 .par_iter()
                 .map(|(b, o)| price_block(b, *o, &profile, &shops))

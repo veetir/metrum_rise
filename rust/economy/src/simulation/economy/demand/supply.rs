@@ -698,11 +698,11 @@ impl<'a> SiteSupply<'a> {
             let slots = reservations.parcel_owners.len();
             let mut phase = crate::debug::Channel::EconomyPhases
                 .enabled()
-                .then(std::time::Instant::now);
+                .then(metrum_rise_sim::clock::Instant::now);
             let mut lap = || {
                 phase.as_mut().map_or(0.0, |previous| {
                     let elapsed = previous.elapsed().as_secs_f64() * 1_000.0;
-                    *previous = std::time::Instant::now();
+                    *previous = metrum_rise_sim::clock::Instant::now();
                     elapsed
                 })
             };

@@ -1,0 +1,15 @@
+[package]
+name = "metrum_rise_web_tool"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[[bin]]
+name = "metrum-web"
+path = "src/main.rs"
+
+[dependencies]
+metrum_rise_tables = { path = "../tables" }
+metrum_rise = { path = "../../game" }
+libm = "0.2"
+rusqlite = { version = "0.32", features = ["bundled"] }

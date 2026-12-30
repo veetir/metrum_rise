@@ -147,7 +147,7 @@ impl SimCore {
             return false;
         }
         let perf = crate::debug::Channel::Perf.enabled();
-        let start = perf.then(std::time::Instant::now);
+        let start = perf.then(metrum_rise_sim::clock::Instant::now);
         self.site_rows.key = Some(key);
         let world = previous.is_none_or(|p| p.0 != key.0);
         let full = world || self.site_rows.roster.stale;

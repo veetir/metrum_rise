@@ -87,12 +87,12 @@ pub fn arrival_school_days(age: i32) -> u8 {
 /// its offer (the home's applicant seed and the household seed): admission, the workforce
 /// calendar and the housing need know it before the family exists. O(1).
 pub fn arrival_schooling(
-    home_seed: usize,
+    home_seed: u64,
     household_seed: usize,
     adult: u16,
     shares: SchoolingShares,
 ) -> EducationTier {
-    let offer = stable_hash64(home_seed as u64 ^ SCHOOL_SALT).wrapping_add(household_seed as u64);
+    let offer = stable_hash64(home_seed ^ SCHOOL_SALT).wrapping_add(household_seed as u64);
     let percent = stable_hash64(stable_hash64(offer).wrapping_add(u64::from(adult))) % 100;
     let higher = u64::from(shares.higher);
     if percent < higher {
@@ -135,9 +135,9 @@ mod tests {
         let mut counts = [[0_u32; 3]; 3];
         let mut pairs = [[0_u32; 3]; 3];
         for seed in 0..SEEDS as usize {
-            counts[0][arrival_schooling(seed, 3, 0, shares) as usize] += 1;
+            counts[0][arrival_schooling(seed as u64, 3, 0, shares) as usize] += 1;
             counts[1][arrival_schooling(5, seed, 0, shares) as usize] += 1;
-            counts[2][arrival_schooling(seed / 300, seed % 300, 1, shares) as usize] += 1;
+            counts[2][arrival_schooling(seed as u64 / 300, seed % 300, 1, shares) as usize] += 1;
             let [first, second] = [0, 1].map(|adult| arrival_schooling(9, seed, adult, shares));
             pairs[first as usize][second as usize] += 1;
         }

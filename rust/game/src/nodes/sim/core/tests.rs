@@ -2555,7 +2555,7 @@ fn homes_credit_the_same_families_proposed_queued_and_placed() {
     }
     for (position, (seed, workers, members)) in [0, 1, 2, 3].into_iter().zip(proposed) {
         let home = queue[position].1;
-        assert_eq!(seed, home.parcel_id.raw() as usize);
+        assert_eq!(seed, home.parcel_id.raw());
         let on_land = |building: &crate::simulation::buildings::allocator::Building| {
             use crate::simulation::buildings::allocator::LandKind;
             let LandKind::Built(id) = building.parcel_id.kind() else {

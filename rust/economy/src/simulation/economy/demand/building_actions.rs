@@ -601,13 +601,13 @@ impl DemandSystem {
         free_places: Option<super::workforce::FreePlaceScan>,
     ) {
         let timing = crate::debug::Channel::EconomyPhases.enabled();
-        let begin = timing.then(std::time::Instant::now);
+        let begin = timing.then(metrum_rise_sim::clock::Instant::now);
         let mut phase = begin;
         let mut times = [0.0; 4];
         let mut lap = |slot: usize| {
             if let Some(previous) = phase {
                 times[slot] += previous.elapsed().as_secs_f64() * 1_000.0;
-                phase = Some(std::time::Instant::now());
+                phase = Some(metrum_rise_sim::clock::Instant::now());
             }
         };
         let utility_prices = local_utility_service_costs(catalog)
@@ -634,7 +634,7 @@ impl DemandSystem {
         }
         lap(0);
         // The setup slot's scans, or this slot's own (`SIM-02-K`).
-        let scan_begin = timing.then(std::time::Instant::now);
+        let scan_begin = timing.then(metrum_rise_sim::clock::Instant::now);
         let PlanningScans {
             spawns: zone_spawn_candidates,
             availability: zone_availability,

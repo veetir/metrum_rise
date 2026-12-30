@@ -1215,7 +1215,7 @@ mod tests {
         let median = |run: &dyn Fn()| {
             let mut samples: Vec<f64> = (0..21)
                 .map(|_| {
-                    let start = std::time::Instant::now();
+                    let start = crate::clock::Instant::now();
                     run();
                     start.elapsed().as_secs_f64() * 1e3
                 })

@@ -686,9 +686,9 @@ impl JobFunding {
             {
                 break;
             }
-            let started = timing.then(std::time::Instant::now);
+            let started = timing.then(metrum_rise_sim::clock::Instant::now);
             #[cfg(any(test, feature = "test-support"))]
-            let measured = std::time::Instant::now();
+            let measured = metrum_rise_sim::clock::Instant::now();
             let step = progress.step;
             let used = self.census_step(ctx, logistics, progress, budget);
             if let Some(started) = started {
@@ -1926,7 +1926,7 @@ impl JobFunding {
             }
             let units = &mut self.customer_units[ports.clone()];
             #[cfg(any(test, feature = "test-support"))]
-            let quote_start = timing.then(std::time::Instant::now);
+            let quote_start = timing.then(metrum_rise_sim::clock::Instant::now);
             self.household_quotes.reserve(
                 index,
                 round,
@@ -2016,7 +2016,7 @@ impl JobFunding {
                     .to_bits();
                 }
                 #[cfg(any(test, feature = "test-support"))]
-                let staffing_start = timing.then(std::time::Instant::now);
+                let staffing_start = timing.then(metrum_rise_sim::clock::Instant::now);
                 operations += 1;
                 (self.capacities[index], self.activities[index]) = funded_private_operation(
                     building,
@@ -2054,7 +2054,7 @@ impl JobFunding {
             }
             let accepted = self.capacities[index] > 0;
             #[cfg(any(test, feature = "test-support"))]
-            let finish_start = timing.then(std::time::Instant::now);
+            let finish_start = timing.then(metrum_rise_sim::clock::Instant::now);
             self.household_quotes
                 .finish(accepted, &mut self.customers, &household_census);
             #[cfg(any(test, feature = "test-support"))]

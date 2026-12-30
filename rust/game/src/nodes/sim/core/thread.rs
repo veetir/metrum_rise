@@ -3,7 +3,8 @@
 //! Background simulation command processing and fixed-rate thread loop.
 
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use metrum_rise_sim::clock::Instant;
 
 use super::frame::{
     FRAME_DT_S, FrameStepReport, crash_summary_from_core, record_crash_phase_for_core,

@@ -21,7 +21,7 @@
 //!
 //! Cost: `O(sum of each stroke's local work)` for the dry run and the cores, plus one tail.
 
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 mod judge;
 mod preview;

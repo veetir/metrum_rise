@@ -16,7 +16,8 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-use crate::simulation::buildings::allocator::BuildingAllocator;
+use crate::simulation::buildings::allocator::{Building, BuildingAllocator};
+use crate::simulation::core::handles::Handle;
 use crate::simulation::core::scheduler::SLOTS_PER_HOUR;
 use crate::simulation::economy::accessibility::ReachableBucketEntry;
 use crate::simulation::economy::definitions::{ResourceRuntimeId, load_runtime_economy_catalog};
@@ -25,7 +26,11 @@ use crate::simulation::network::graph::RegionGraph;
 
 use super::super::data::ShipmentSystem;
 use super::super::reservations::current_views;
-use super::{DispatchFold, SupplierCandidateIndex, SupplierEntry};
+use super::DispatchFold;
+
+type SupplierCandidateIndex = super::SupplierCandidateIndex<Handle<Building>>;
+type SupplierEntry = super::SupplierEntry<Handle<Building>>;
+type BucketEntry = ReachableBucketEntry<Handle<Building>>;
 
 /// One saved entry: resource, component, routing chunk x and y, building handle bits.
 pub(crate) type SavedSupplierEntry = (u16, u32, i32, i32, u64);
@@ -82,7 +87,7 @@ pub struct SupplierRoll {
     next_chunk: u64,
     // Items folded so far per bucket, each list in ascending handle order. An emptied list
     // keeps its key and room, so sweeps over the same buckets allocate nothing.
-    back: BTreeMap<BucketKey, Vec<usize>>,
+    back: BTreeMap<BucketKey, Vec<Handle<Building>>>,
     // Component generation of the back's keys.
     back_components: Option<u32>,
     // Reused entry list of the publish.
@@ -363,9 +368,9 @@ impl ShipmentSystem {
 // Appends `entry` to its bucket; handle slots fold in ascending order, so a repeat (one profile
 // listing a resource twice) can only be the bucket's last item. O(log buckets).
 fn add_to_back(
-    back: &mut BTreeMap<BucketKey, Vec<usize>>,
+    back: &mut BTreeMap<BucketKey, Vec<Handle<Building>>>,
     resource: ResourceRuntimeId,
-    entry: ReachableBucketEntry,
+    entry: BucketEntry,
 ) {
     let (component, chunk, item) = entry.parts();
     let items = back.entry((resource, component, chunk)).or_default();
@@ -379,14 +384,14 @@ fn part(chunk: u64, handles: u64) -> Range<usize> {
     (chunk * handles / SLOTS_PER_HOUR) as usize..((chunk + 1) * handles / SLOTS_PER_HOUR) as usize
 }
 
-fn saved_entry(resource: ResourceRuntimeId, entry: ReachableBucketEntry) -> SavedSupplierEntry {
+fn saved_entry(resource: ResourceRuntimeId, entry: BucketEntry) -> SavedSupplierEntry {
     let (component, (x, y), item) = entry.parts();
-    (resource, component, x, y, item as u64)
+    (resource, component, x, y, item.to_bits())
 }
 
 fn loaded_entry((resource, component, x, y, item): SavedSupplierEntry) -> SupplierEntry {
     (
         resource,
-        ReachableBucketEntry::new(component, (x, y), item as usize),
+        ReachableBucketEntry::new(component, (x, y), Handle::from_bits(item)),
     )
 }

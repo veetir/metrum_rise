@@ -132,7 +132,7 @@ impl HouseholdAdmissionBudget {
         &self,
         policy: &CityFiscalPolicy,
         seed: usize,
-        home: impl Fn(usize) -> Option<(usize, (usize, f32, u8))>,
+        home: impl Fn(usize) -> Option<(usize, (u64, f32, u8))>,
     ) -> u32 {
         let mut walk = Self {
             unreserved_homes: u32::MAX,
@@ -288,7 +288,7 @@ mod tests {
     }
 
     // Homes whose applicant at offer `k` (household seed `k`) has exactly `adults` adults.
-    fn homes_offering(adults: u16, flat_size_m2: f32, offers: usize) -> Vec<usize> {
+    fn homes_offering(adults: u16, flat_size_m2: f32, offers: usize) -> Vec<u64> {
         let mut seed = 0;
         (0..offers)
             .map(|offer| {
@@ -319,7 +319,7 @@ mod tests {
             ..Default::default()
         };
         let couples = homes_offering(2, FLAT_M2, 64);
-        let need = |homes: &[usize]| {
+        let need = |homes: &[u64]| {
             budget.households_to_staff(&policy, 0, |cursor| {
                 let position = cursor % homes.len();
                 Some((position, (homes[position], FLAT_M2, 1)))
@@ -445,7 +445,7 @@ mod tests {
             homes.set(0);
             budget.households_to_staff(policy, 0, |cursor| {
                 homes.set(homes.get() + 1);
-                Some((cursor, (cursor, 200.0, 1)))
+                Some((cursor, (cursor as u64, 200.0, 1)))
             })
         };
         let (policy, mut budget) = wage_budget([975, 348, 69], [1_000.0; 3]);

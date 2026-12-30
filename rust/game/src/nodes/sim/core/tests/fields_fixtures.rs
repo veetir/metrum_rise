@@ -80,7 +80,7 @@ pub(in crate::nodes::sim::core) fn add_farm_household(core: &mut SimCore, farm: 
         farm,
         4,
         crate::simulation::economy::agents::household_age_composition(
-            farm,
+            farm as u64,
             core.households.households.len(),
             4,
         ),

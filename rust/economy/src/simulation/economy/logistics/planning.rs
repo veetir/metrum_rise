@@ -9,7 +9,8 @@
 
 use std::sync::Arc;
 
-use crate::simulation::buildings::allocator::BuildingAllocator;
+use crate::simulation::buildings::allocator::{Building, BuildingAllocator};
+use crate::simulation::core::handles::Handle;
 use crate::simulation::economy::accessibility::{ModeComponentIndex, max_speed_for_modes};
 use crate::simulation::economy::definitions::{
     RuntimeEconomyCatalog, RuntimeEconomyTuning, load_runtime_economy_catalog,
@@ -107,7 +108,7 @@ pub(super) struct FreightPlanningContext {
     pub(super) max_freight_speed: f32,
     /// Resource-keyed index of local suppliers reachable by freight components, keyed by
     /// building handle.
-    pub(super) supplier_index: SupplierCandidateIndex,
+    pub(super) supplier_index: SupplierCandidateIndex<Handle<Building>>,
     /// Revision-scoped exact freight route cache borrowed from the shipment system.
     pub(super) route_cache: FreightRouteCache,
     // Revisions of the borrowed topology.

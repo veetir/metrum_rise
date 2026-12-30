@@ -15,6 +15,7 @@ pub mod time;
 pub mod timing_wheel;
 pub mod wait_line;
 pub mod weather;
+pub mod wide;
 
 /// Mixes a stable integer seed into a well-distributed 64-bit value (SplitMix64 finalizer).
 #[inline(always)]

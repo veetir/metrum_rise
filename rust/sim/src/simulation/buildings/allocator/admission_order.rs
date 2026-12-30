@@ -179,7 +179,7 @@ impl AdmissionOrder {
     pub(super) fn pick(
         &self,
         vacancies: &[usize],
-        applicant_seed: impl Fn(usize) -> usize,
+        applicant_seed: impl Fn(usize) -> u64,
         next_household_id: usize,
         prefer_worker_capable: bool,
     ) -> Option<(usize, u16)> {

@@ -5,7 +5,7 @@
 use godot::prelude::*;
 use std::collections::{BTreeSet, HashMap};
 use std::num::NonZeroU32;
-use std::time::Instant;
+use crate::clock::Instant;
 
 use crate::simulation::network::graph::RegionGraph;
 use crate::simulation::network::roadbed::{

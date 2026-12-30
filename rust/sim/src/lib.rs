@@ -6,7 +6,12 @@
 #![allow(rustdoc::private_intra_doc_links)]
 //! Metrum Rise's simulation: everything below the Godot bridge (`metrum_rise::nodes`).
 
+// Saves are tables in memory on WebAssembly, under the names the save code uses.
+#[cfg(target_arch = "wasm32")]
+extern crate metrum_rise_tables as rusqlite;
+
 pub mod assets;
+pub mod clock;
 pub mod config;
 pub mod debug;
 pub mod simulation;

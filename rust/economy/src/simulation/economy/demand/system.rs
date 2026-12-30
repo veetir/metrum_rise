@@ -376,12 +376,12 @@ impl DemandSystem {
         let _contract_phase = crate::debug::work::phases::enter("planning");
         let mut phase = crate::debug::Channel::EconomyPhases
             .enabled()
-            .then(std::time::Instant::now);
+            .then(metrum_rise_sim::clock::Instant::now);
         let mut times = [0.0; 7];
         let mut lap = |slot: usize| {
             if let Some(previous) = phase {
                 times[slot] = previous.elapsed().as_secs_f64() * 1_000.0;
-                phase = Some(std::time::Instant::now());
+                phase = Some(metrum_rise_sim::clock::Instant::now());
             }
         };
         crate::debug::work::add(crate::debug::work::Work::PlanningPasses, 1);

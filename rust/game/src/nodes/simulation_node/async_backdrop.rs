@@ -29,7 +29,7 @@ use crate::nodes::sim::render::stream::layers::backdrop::{
     sample_rects,
 };
 use crate::simulation::core::sparse_chunk_grid::SparseChunkGrid;
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 /// What the streaming node needs to keep the backdrop: the core, its turnstile, the shared
 /// state and the background pool's tracker.

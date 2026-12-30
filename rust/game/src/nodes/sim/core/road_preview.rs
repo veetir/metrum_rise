@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 use crate::simulation::network::road_types::{RoadAttributes, RoadTypePockets};
 use godot::prelude::Vector3;

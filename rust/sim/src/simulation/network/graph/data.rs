@@ -141,6 +141,7 @@ pub struct Edge {
 }
 
 // Routing and lanes read edges in bulk: growth here costs them all.
+#[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<Edge>() == 120);
 
 impl Edge {

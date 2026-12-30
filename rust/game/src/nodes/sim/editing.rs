@@ -48,7 +48,7 @@ use crate::simulation::work_area::WorkAreaKind;
 use crate::traffic_log;
 use godot::prelude::*;
 use std::collections::HashSet;
-use std::time::Instant;
+use metrum_rise_sim::clock::Instant;
 
 pub(crate) const BULLDOZE_HIGHLIGHT_Y_OFFSET_M: f32 = 0.08;
 const BULLDOZE_ROAD_PICK_RADIUS_M: f32 = 24.0;
@@ -617,7 +617,8 @@ impl BulldozeTargetKind {
 pub(crate) struct BulldozeTarget {
     kind: BulldozeTargetKind,
     vegetation: Option<vegetation_api::PlantTarget>,
-    id: usize,
+    // A building's, node's or edge's index, or a plant's place in bits.
+    id: u64,
     center: Vector3,
     points: Vec<Vector3>,
     width_m: f32,
@@ -989,8 +990,8 @@ impl SimCore {
 
     fn delete_bulldoze_target(&mut self, target: &BulldozeTarget) -> bool {
         match target.kind {
-            BulldozeTargetKind::Building => self.bulldoze_building(target.id),
-            BulldozeTargetKind::Road => self.bulldoze_road_edge(target.id),
+            BulldozeTargetKind::Building => self.bulldoze_building(target.id as usize),
+            BulldozeTargetKind::Road => self.bulldoze_road_edge(target.id as usize),
             BulldozeTargetKind::TurningCircle => self.bulldoze_turning_circle(target.id as u32),
             BulldozeTargetKind::Vegetation => target
                 .vegetation
@@ -1017,7 +1018,7 @@ impl SimCore {
         // Pack the stored f32 position bits, never the compacted authored-vector index.
         // The center retains those exact coordinates, so resolving there selects this
         // zero-distance plant and reproduces its ID after unrelated authored removals.
-        let id = ((u64::from(plant.x.to_bits()) << 32) | u64::from(plant.z.to_bits())) as usize;
+        let id = (u64::from(plant.x.to_bits()) << 32) | u64::from(plant.z.to_bits());
         let height = |x, z| {
             self.heightmap.sample_height_world(x, z)
                 + BULLDOZE_HIGHLIGHT_Y_OFFSET_M
@@ -1084,7 +1085,7 @@ impl SimCore {
         Some(BulldozeTarget {
             kind: BulldozeTargetKind::Building,
             vegetation: None,
-            id: building_idx,
+            id: building_idx as u64,
             center: Vector3::new(
                 center.x,
                 site.support_height_m + BULLDOZE_HIGHLIGHT_Y_OFFSET_M,
@@ -1111,7 +1112,7 @@ impl SimCore {
         Some(BulldozeTarget {
             kind: BulldozeTargetKind::TurningCircle,
             vegetation: None,
-            id: node as usize,
+            id: u64::from(node),
             center: lifted(centre),
             points: polygon_about(centre, 0.5 * radius_m).into_iter().map(lifted).collect(),
             width_m: radius_m,
@@ -1195,7 +1196,7 @@ impl SimCore {
         Some(BulldozeTarget {
             kind: BulldozeTargetKind::Road,
             vegetation: None,
-            id: edge_idx,
+            id: edge_idx as u64,
             center: Vector3::new(
                 closest.x,
                 center_y + BULLDOZE_HIGHLIGHT_Y_OFFSET_M,

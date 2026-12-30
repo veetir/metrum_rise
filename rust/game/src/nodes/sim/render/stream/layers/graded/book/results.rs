@@ -345,19 +345,19 @@ pub(crate) struct ScriptHost {
     simulation: Option<Gd<SimulationNode>>,
     // The engine's clock (`Time.get_ticks_usec`, which the frame's start reads) when the run
     // began and a monotonic clock from then: a budget check without a call into the engine.
-    clock: (i64, std::time::Instant),
+    clock: (i64, metrum_rise_sim::clock::Instant),
 }
 
 impl ScriptHost {
     // A host whose clock starts at the engine's (the frame's result path).
     pub(super) fn timed(book: Gd<GradedTileBook>, renderer: Gd<RefCounted>, simulation: Option<Gd<SimulationNode>>) -> Self {
         let engine = godot::classes::Time::singleton().get_ticks_usec() as i64;
-        Self { book, renderer, simulation, clock: (engine, std::time::Instant::now()) }
+        Self { book, renderer, simulation, clock: (engine, metrum_rise_sim::clock::Instant::now()) }
     }
 
     // A host outside the frame's poll (no budget, no simulation).
     pub(super) fn new(book: Gd<GradedTileBook>, renderer: Gd<RefCounted>) -> Self {
-        Self { book, renderer, simulation: None, clock: (0, std::time::Instant::now()) }
+        Self { book, renderer, simulation: None, clock: (0, metrum_rise_sim::clock::Instant::now()) }
     }
 }
 
@@ -464,7 +464,7 @@ impl<H: Host> Run<H> {
     }
 
     pub(super) fn effects(&mut self) {
-        let start = std::time::Instant::now();
+        let start = metrum_rise_sim::clock::Instant::now();
         let renderer = self.host.book().apply_own_effects();
         if renderer {
             self.host.apply_effects();
@@ -473,7 +473,7 @@ impl<H: Host> Run<H> {
     }
 
     // Adds the time since `start` to the split's `slot`.
-    fn add(&mut self, slot: usize, start: std::time::Instant) {
+    fn add(&mut self, slot: usize, start: metrum_rise_sim::clock::Instant) {
         if !self.split {
             return;
         }
@@ -482,7 +482,7 @@ impl<H: Host> Run<H> {
 
     // The renderer's `release_preview`, timed as a callback.
     pub(super) fn release_preview(&mut self, first: i64, last: i64) {
-        let start = std::time::Instant::now();
+        let start = metrum_rise_sim::clock::Instant::now();
         self.host.release_preview(first, last);
         self.add(CALLBACK_NS, start);
     }
@@ -495,12 +495,12 @@ impl<H: Host> Run<H> {
                 self.host.book().failed_tile(tile, i64::from(code), i64::from(step), token, true);
             }
             Polled::Edit(edit) => {
-                let start = std::time::Instant::now();
+                let start = metrum_rise_sim::clock::Instant::now();
                 self.apply_edit(edit);
                 self.add(CALLBACK_NS, start);
             }
             Polled::Other(kind, dict) => {
-                let start = std::time::Instant::now();
+                let start = metrum_rise_sim::clock::Instant::now();
                 if kind == "patches" {
                     self.take_list(&dict);
                 } else {
@@ -514,7 +514,7 @@ impl<H: Host> Run<H> {
     // `_install`: a result of the tile's current request installs, waits for its sets' variant
     // or, the edit batch's, stages for it; any other is stale and dropped. O(1) + its placing.
     pub(super) fn install(&mut self, mut baked: Baked) {
-        let start = std::time::Instant::now();
+        let start = metrum_rise_sim::clock::Instant::now();
         let mut guard = self.host.book();
         let book = &mut *guard;
         book.taken.counts[TILES] += 1;
@@ -559,7 +559,7 @@ impl<H: Host> Run<H> {
     // One poll into `polled`: returns its tiles. The simulation's poll moves its tiles' bytes;
     // under a trace or a stand-in the renderer's `_sim_poll` gives the dictionary.
     fn poll(&mut self, polled: &mut Vec<Polled>) -> usize {
-        let start = std::time::Instant::now();
+        let start = metrum_rise_sim::clock::Instant::now();
         polled.clear();
         let mut spent = std::mem::take(&mut self.host.book().taken.spent);
         let pending = self.host.poll(polled, &mut spent);

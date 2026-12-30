@@ -2,7 +2,7 @@
 
 //! Local supplier search and shipment creation.
 
-use crate::simulation::buildings::allocator::BuildingAllocator;
+use crate::simulation::buildings::allocator::{Building, BuildingAllocator};
 use crate::simulation::core::handles::Handle;
 use crate::simulation::economy::accessibility::{
     ModeComponentIndex, ReachableBucketScanEvent, lower_bound_travel_seconds,
@@ -51,7 +51,7 @@ impl ShipmentSystem {
         border_nodes: &[u32],
         import_unit_price: f32,
         reservations: &mut ReservationViews,
-        supplier_index: &SupplierCandidateIndex,
+        supplier_index: &SupplierCandidateIndex<Handle<Building>>,
         freight_components: &ModeComponentIndex,
         route_cache: &mut FreightRouteCache,
         freight_profile: &FreightTimingProfile,
@@ -178,7 +178,7 @@ pub(super) fn find_local_supplier(
     transit_network: &TransitNetwork,
     graph: &RegionGraph,
     reservations: &ReservationViews,
-    supplier_index: &SupplierCandidateIndex,
+    supplier_index: &SupplierCandidateIndex<Handle<Building>>,
     freight_components: &ModeComponentIndex,
     route_cache: &mut FreightRouteCache,
     freight_profile: &FreightTimingProfile,
@@ -202,11 +202,8 @@ pub(super) fn find_local_supplier(
         destination.center_x,
         destination.center_y,
         |event| match event {
-            ReachableBucketScanEvent::Item { item_idx } => {
-                let Some(candidate_idx) = allocator
-                    .building_handles
-                    .resolve(Handle::from_bits(item_idx as u64))
-                else {
+            ReachableBucketScanEvent::Item { item_idx: handle } => {
+                let Some(candidate_idx) = allocator.building_handles.resolve(handle) else {
                     return true;
                 };
                 update_best_local_supplier_choice(

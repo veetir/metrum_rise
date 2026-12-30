@@ -257,19 +257,19 @@ pub fn household_member_age_group(
     member_index: u16,
     household_size: u16,
 ) -> u8 {
-    household_age_composition(home_building, household_id, household_size)
+    household_age_composition(home_building as u64, household_id, household_size)
         .member_age_group(member_index)
 }
 
 /// The deterministic ages of the applicant household `household_id` at home `home_building`; its
 /// adults have no schooling here (`applicant_offer` draws it).
 pub fn household_age_composition(
-    home_building: usize,
+    home_building: u64,
     household_id: usize,
     household_size: u16,
 ) -> HouseholdAgeComposition {
     let size = household_size.max(1);
-    let seed = (home_building as u64)
+    let seed = home_building
         .wrapping_mul(0xA24B_AED4_963E_E407)
         .wrapping_add((household_id as u64).wrapping_mul(0x9FB2_1C65_1E98_DF25))
         .wrapping_add(u64::from(size).wrapping_mul(0x1656_67B1_9E37_79F9));

@@ -206,7 +206,7 @@ pub(crate) struct VegetationPatchInputs {
     opened: Vec<(usize, u32)>,
     felling: FellingCalendar,
     // the houses' yard props' grown footprints (round P13x)
-    props: FieldClearanceIndex,
+    props: FieldClearanceIndex<u64>,
     water: VisibleDepth,
     // The paint chunks the window meets (`docs/parcels.md` section 18.4), and whether it holds
     // any: a window with none answers "none" without a lookup.

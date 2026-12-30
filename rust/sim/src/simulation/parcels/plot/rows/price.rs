@@ -360,7 +360,7 @@ fn the_row_house_recipe_price_list() {
         .collect();
     let mut failed = 0;
     for (list, given) in [("test_blocks", &blocks), ("city", &city)] {
-        let start = std::time::Instant::now();
+        let start = crate::clock::Instant::now();
         let price = given
             .par_iter()
             .map(|(b, o)| price_block(b, *o, &profile, &rows))
