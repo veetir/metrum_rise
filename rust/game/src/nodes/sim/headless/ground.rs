@@ -288,7 +288,7 @@ mod tests {
             let p = t.map(|k| [(k % SIDE) as f64, f64::from(h[k]), (k / SIDE) as f64]);
             covered += area(&p);
             let twice = cross([p[0][0], p[0][2]], [p[1][0], p[1][2]], [p[2][0], p[2][2]]);
-            for k in 0..SIDE * SIDE {
+            for (k, &stands) in h.iter().enumerate() {
                 let at = [(k % SIDE) as f64, (k / SIDE) as f64];
                 let w: [f64; 3] = std::array::from_fn(|i| {
                     let [a, b] = [p[(i + 1) % 3], p[(i + 2) % 3]];
@@ -296,7 +296,7 @@ mod tests {
                 });
                 if w.iter().all(|&w| w >= 0.0) {
                     let y: f64 = (0..3).map(|i| w[i] * p[i][1]).sum();
-                    assert!((y - f64::from(h[k])).abs() < 0.05, "{at:?}: {y} for {}", h[k]);
+                    assert!((y - f64::from(stands)).abs() < 0.05, "{at:?}: {y} for {stands}");
                 }
             }
         }

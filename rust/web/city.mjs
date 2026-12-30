@@ -8,17 +8,20 @@ const HEAD = 32, MOVERS = 4 + 4096 * 29;
 const KINDS = ['land', 'names', 'buildings', 'roads', 'ground', 'yards', 'plants', 'things', 'parked'];
 const text = (bytes) => new TextDecoder().decode(bytes);
 
+/** An address above 2 GB leaves the module as a negative number. */
+const place = (at) => at >>> 0;
+
 export async function open(module, save, packs) {
   let why = '';
   const { instance: { exports: m } } = await WebAssembly.instantiate(await readFile(module), {
-    page: { say: (at, len) => { why = text(new Uint8Array(m.memory.buffer, at, len)); } },
+    page: { say: (at, len) => { why = text(new Uint8Array(m.memory.buffer, place(at), len)); } },
   });
   const calling = (call) => {
     try { return call(); } catch (error) { throw new Error(why || String(error), { cause: error }); }
   };
   const give = async (path) => {
     const bytes = await readFile(path);
-    const at = m.room(bytes.length);
+    const at = place(m.room(bytes.length));
     new Uint8Array(m.memory.buffer, at, bytes.length).set(bytes);
     return [at, bytes.length];
   };
@@ -29,11 +32,11 @@ export async function open(module, save, packs) {
   return {
     loadMs,
     speed: (times) => m.speed(times),
-    look: (place) => m.look(...place),
+    look: (eye) => m.look(...eye),
     step: (frames) => calling(() => m.step(frames)),
     megabytes: () => m.memory.buffer.byteLength / 2 ** 20,
     state() {
-      const at = m.state(), view = new DataView(m.memory.buffer);
+      const at = place(m.state()), view = new DataView(m.memory.buffer);
       const u32 = (offset) => view.getUint32(at + offset, true);
       const mean = (axis) => {
         let sum = 0;
@@ -48,24 +51,24 @@ export async function open(module, save, packs) {
     },
     /** The next new or changed piece of the city, or none; its words stand until the next call. */
     piece() {
-      const at = calling(() => m.piece());
+      const at = place(calling(() => m.piece()));
       if (!at) return undefined;
       const [kind, x, z, count, words] = new Int32Array(m.memory.buffer, at, 5);
-      return { kind: KINDS[kind], x, z, words: new Uint32Array(m.memory.buffer, words, count) };
+      return { kind: KINDS[kind], x, z, words: new Uint32Array(m.memory.buffer, place(words), count) };
     },
     /** A question or an order, `[name, argument...]`, answered. */
     ask(...question) {
       const bytes = new TextEncoder().encode(JSON.stringify(question));
-      const at = m.room(bytes.length);
+      const at = place(m.room(bytes.length));
       new Uint8Array(m.memory.buffer, at, bytes.length).set(bytes);
       const len = calling(() => m.ask(at, bytes.length));
       if (!len) throw new Error(why || `no answer to ${question[0]}`);
-      return JSON.parse(text(new Uint8Array(m.memory.buffer, m.answer(), len)));
+      return JSON.parse(text(new Uint8Array(m.memory.buffer, place(m.answer()), len)));
     },
     save() {
       const len = calling(() => m.save());
       if (!len) throw new Error(why);
-      return new Uint8Array(m.memory.buffer, m.saved(), len);
+      return new Uint8Array(m.memory.buffer, place(m.saved()), len);
     },
   };
 }
