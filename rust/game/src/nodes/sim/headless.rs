@@ -256,7 +256,7 @@ pub(crate) struct Mover {
     pub(crate) heading: f32,
     pub(crate) speed: f32,
     pub(crate) steer: f32,
-    /// 1 brakes, 2 signals left, 4 right.
+    /// 1 brakes, 2 signals left, 4 right, 8 has its beacon on.
     pub(crate) flags: u8,
     /// The number of a car's colour in its model's palette.
     pub(crate) paint: u8,
@@ -283,7 +283,7 @@ pub struct Movers {
     pub ids: [u16; MOST],
     /// The car's look or the person's figure.
     pub kinds: [u8; MOST],
-    /// 1 brakes, 2 signals left, 4 right.
+    /// 1 brakes, 2 signals left, 4 right, 8 has its beacon on.
     pub flags: [u8; MOST],
     /// The number of a car's colour in its model's palette; 0 for people.
     pub paints: [u8; MOST],

@@ -52,7 +52,7 @@ use super::{
     transform_floats,
 };
 use crate::nodes::sim::headless::Mover;
-use crate::nodes::sim::render::vehicle_catalogue::TIERS;
+use crate::nodes::sim::render::vehicle_catalogue::{LAMP_BEACON, TIERS};
 use crate::nodes::sim::render::vehicle_signals::{CarPath, LAMP_BRAKE, LAMP_LEFT, LAMP_RIGHT};
 use crate::config::{
     AGENT_CULL_PADDING_M, CAR_DRAW_DISTANCE_M, DRIVE_ON_LEFT, WALKER_DRAW_DISTANCE_M,
@@ -214,9 +214,11 @@ struct PoseChunk {
     near_lines: Vec<NearLine>,
 }
 
-// A mover's flags from the lamp bits of its custom data: brake, left, right.
+// A mover's flags from the lamp bits of its custom data: brake, left, right, beacon.
 fn signal_flags(lamps: f32) -> u8 {
-    ((lamps as u32 & (LAMP_BRAKE | LAMP_LEFT | LAMP_RIGHT)) / LAMP_BRAKE) as u8
+    let lamps = lamps as u32;
+    let signals = (lamps & (LAMP_BRAKE | LAMP_LEFT | LAMP_RIGHT)) / LAMP_BRAKE;
+    (signals | if lamps & LAMP_BEACON != 0 { 8 } else { 0 }) as u8
 }
 
 // A bucket's sort code in a chunk's order: walkers' buckets first, each kind by key.
