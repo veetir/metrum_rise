@@ -7,6 +7,7 @@
 
 use super::taxi_api::{PAVEMENT_REACH_M, nearest_road, place_by_road, stop_by_road};
 use super::*;
+use crate::nodes::sim::core::garbage::StandingBin;
 use crate::nodes::sim::core::service_rounds::LAND_M;
 use crate::nodes::sim::render::agent_inspection::on_ground;
 use crate::simulation::buildings::allocator::building_local_xz_pos;
@@ -62,27 +63,22 @@ impl SimulationNode {
         let Some(mut core) = self.try_lock_core() else {
             return false.to_variant();
         };
-        core.prepare_site_queries();
+        let (bins, whole) = yard_bins(&mut core, corner, side_m);
         let mut rows = Vec::new();
         let mut ids = Vec::new();
         let mut falls = VarDictionary::new();
         let mut litter = VarDictionary::new();
-        let whole = each_planned(&mut core, corner, corner + Vector2::splat(side_m), |core, i| {
-            let (key, _, bins) = core.garbage_of(i);
-            let bins = bins.to_vec();
-            for (k, bin) in bins.iter().enumerate() {
-                let (kind, sacks) = (bin.kind as u8 as f32, core.bin_sacks_and_load(key, k).0);
-                rows.extend([bin.at.x, bin.at.y, bin.at.z, bin.yaw, kind, sacks as f32]);
-                ids.extend([key, k as i64]);
-                if let Some(f) = core.filled_bin(key, k).and_then(|b| b.fall) {
-                    falls.set(bin.at, Vector4::new(f.at[0], f.at[1], f.at[2], f.yaw));
-                }
-                let pieces = core.bin_litter(key, k);
-                if !pieces.is_empty() {
-                    litter.set(bin.at, PackedFloat32Array::from(pieces));
-                }
+        for bin in bins {
+            let StandingBin { at, yaw, kind } = bin.home;
+            rows.extend([at.x, at.y, at.z, yaw, kind as u8 as f32, bin.sacks as f32]);
+            ids.extend([bin.key, bin.place as i64]);
+            if let Some(fall) = bin.fall {
+                falls.set(at, fall);
             }
-        });
+            if !bin.litter.is_empty() {
+                litter.set(at, PackedFloat32Array::from(bin.litter));
+            }
+        }
         vdict! { "bins": PackedFloat32Array::from(rows), "whole": whole,
             "ids": PackedInt64Array::from(ids), "falls": falls, "litter": litter }.to_variant()
     }
@@ -166,18 +162,7 @@ impl SimulationNode {
         let Some(core) = self.try_lock_core() else {
             return false.to_variant();
         };
-        let mut rows = Vec::new();
-        for (i, street, days) in core.neglected_buildings(min_days.max(0) as u32) {
-            let building = &core.allocator.buildings[i];
-            let entry = core.allocator.registry.get(&building.asset_id);
-            let roof = (entry.iter().flat_map(|entry| &entry.manifest.mesh_parts))
-                .filter_map(|part| Some(part.position[1] + part.imported_bounds?[1][1] * part.scale))
-                .fold(0.0, f32::max);
-            let top = building.support_height_m + roof;
-            rows.extend([building.center_x, top, building.center_y]);
-            rows.extend([days as f32, street as f32, 0.0]);
-        }
-        PackedFloat32Array::from(rows).to_variant()
+        PackedFloat32Array::from(building_signs(&core, min_days.max(0) as u32)).to_variant()
     }
 
     /// The waste station nearest `near` that can be driven to: `id`, `way`, `place` and `stop` as
@@ -199,6 +184,52 @@ impl SimulationNode {
             .unwrap_or_default()
             .to_variant()
     }
+}
+
+/// The rows of [`SimulationNode::get_building_signs`].
+pub(crate) fn building_signs(core: &SimCore, min_days: u32) -> Vec<f32> {
+    let mut rows = Vec::new();
+    for (i, street, days) in core.neglected_buildings(min_days) {
+        let building = &core.allocator.buildings[i];
+        let entry = core.allocator.registry.get(&building.asset_id);
+        let roof = (entry.iter().flat_map(|entry| &entry.manifest.mesh_parts))
+            .filter_map(|part| Some(part.position[1] + part.imported_bounds?[1][1] * part.scale))
+            .fold(0.0, f32::max);
+        let top = building.support_height_m + roof;
+        rows.extend([building.center_x, top, building.center_y]);
+        rows.extend([days as f32, street as f32, 0.0]);
+    }
+    rows
+}
+
+/// A bin of a yard: see [`SimulationNode::get_garbage_bins`].
+pub(crate) struct YardBin {
+    pub(crate) key: i64,
+    pub(crate) place: usize,
+    pub(crate) home: StandingBin,
+    pub(crate) sacks: u32,
+    /// Its ground centre and yaw where it lies.
+    pub(crate) fall: Option<Vector4>,
+    /// Five floats a piece.
+    pub(crate) litter: Vec<f32>,
+}
+
+/// The bins of [`SimulationNode::get_garbage_bins`], and whether all are planned.
+pub(crate) fn yard_bins(core: &mut SimCore, corner: Vector2, side_m: f32) -> (Vec<YardBin>, bool) {
+    core.prepare_site_queries();
+    let mut out = Vec::new();
+    let whole = each_planned(core, corner, corner + Vector2::splat(side_m), |core, i| {
+        let (key, _, bins) = core.garbage_of(i);
+        let bins = bins.to_vec();
+        for (place, &home) in bins.iter().enumerate() {
+            let sacks = core.bin_sacks_and_load(key, place).0;
+            let fall = core.filled_bin(key, place).and_then(|b| b.fall);
+            let fall = fall.map(|f| Vector4::new(f.at[0], f.at[1], f.at[2], f.yaw));
+            let litter = core.bin_litter(key, place).to_vec();
+            out.push(YardBin { key, place, home, sacks, fall, litter });
+        }
+    });
+    (out, whole)
 }
 
 /// A building with bins to empty: see [`SimulationNode::get_full_bins`].

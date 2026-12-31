@@ -4,6 +4,7 @@
 //! and with the fields the page shows of their answers (`src/ui/cards/source.ts` and
 //! `src/ui/economy/source.ts` there).
 
+use super::bins;
 use super::happiness;
 use super::industry;
 use super::jobs;
@@ -92,7 +93,7 @@ pub(super) fn answer(core: &mut SimCore, roads: &mut Roads, zoning: &mut Zoning,
         name if name.starts_with("zone_") => zoning.answer(core, &question)?,
         "get_environment_view" => json!(core.environment_page(number(1) as i32)),
         "get_home_smoke_hours" => json!({ "days": HOME_DAYS, "hours": HOME_HOURS }),
-        name => return Err(format!("no such question: {name}")),
+        name => return bins::answer(core, &question)?.ok_or_else(|| format!("no such question: {name}")),
     })
 }
 

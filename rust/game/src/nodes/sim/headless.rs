@@ -4,6 +4,7 @@
 //! step the frames the game's own thread steps, read who moves where, save.
 
 mod answers;
+mod bins;
 mod ground;
 mod happiness;
 mod industry;
