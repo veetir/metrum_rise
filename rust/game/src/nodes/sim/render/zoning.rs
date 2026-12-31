@@ -130,6 +130,28 @@ impl SimCore {
         image.set("bounds", Vector4::new(x, z, across, down));
         image
     }
+
+    /// The view of overlay `mode` for the page, its legend and image in one: `name`, `words`
+    /// (`[at, word]`), `colours` (RGBA8, two hexadecimal digits a byte), and of the image `width`,
+    /// `bounds` and `levels`, the texels' first bytes. `None` for a mode without a view.
+    pub(crate) fn environment_page(&self, mode: i32) -> Option<serde_json::Value> {
+        let view = environment_view(mode)?;
+        let grid = if mode == 1 { &self.pollution.grid } else { &self.noise.grid };
+        if grid.data.is_empty() {
+            return None;
+        }
+        let hex = |bytes: &mut dyn Iterator<Item = u8>| {
+            bytes.fold(String::new(), |all, byte| all + &format!("{byte:02x}"))
+        };
+        Some(serde_json::json!({
+            "name": view.name,
+            "words": view.words.map(|(level, word)| (level / 100.0, word)),
+            "colours": hex(&mut view.colours().into_iter()),
+            "width": image_size(grid).0,
+            "bounds": image_bounds(grid, &self.config),
+            "levels": hex(&mut image_pixels(view, grid).into_iter().step_by(4)),
+        }))
+    }
 }
 
 // A small world's rows of cells are widened to hold the colours.

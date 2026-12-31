@@ -20,6 +20,7 @@ use crate::nodes::sim::render::agent_inspection::{
     agent_position, building_kind, building_name, carrier_label, mode_label, pick_agent, route_lines,
     transit_label,
 };
+use crate::nodes::sim::render::chimney_smoke::{HOME_DAYS, HOME_HOURS};
 use crate::nodes::simulation_node::asset_api::{business_status, replenishment_label};
 use crate::nodes::simulation_node::economy_api::fiscal_policy_control_impact;
 use crate::nodes::simulation_node::hearse_api::leave_for_player;
@@ -88,6 +89,8 @@ pub(super) fn answer(core: &mut SimCore, roads: &mut Roads, zoning: &mut Zoning,
         }
         name if name.starts_with("weather_") => weather::answer(core, &question)?,
         name if name.starts_with("zone_") => zoning.answer(core, &question)?,
+        "get_environment_view" => json!(core.environment_page(number(1) as i32)),
+        "get_home_smoke_hours" => json!({ "days": HOME_DAYS, "hours": HOME_HOURS }),
         name => return Err(format!("no such question: {name}")),
     })
 }
