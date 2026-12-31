@@ -36,7 +36,10 @@ distance of it are read, since reading everyone costs a big city as much as its 
 points at the next piece of the city that has changed, nearest to the camera first, or is null:
 its kind, square and words (`../game/src/nodes/sim/headless/pieces.rs`). `ask(question, bytes)`
 answers a JSON list, a name and what goes with it, with JSON at `answer()`
-(`headless/answers.rs` names the questions). `save()` writes
+(`headless/answers.rs` names the questions). Those that change the city are asked the same way:
+`road_*`, `zone_*`, `building_*`, `land_*`, `plant_*`, `hedge_*` and `type_*` are the hands of the
+game's tools, `undo_action` and `redo_action` its history, and `player_here` tells the traffic where
+the player's vehicles are, eight numbers each, until it is asked again with others or none. `save()` writes
 the city at `saved()`. The module asks for one import, `page.say(text, bytes)`: why a load
 failed, or a panic's words. After a panic the module must be thrown away.
 

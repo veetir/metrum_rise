@@ -65,6 +65,10 @@ pub(super) fn answer(core: &mut SimCore, roads: &mut Roads, zoning: &mut Zoning,
         "buildings" => placing::list(core),
         "building_at" => placing::preview(core, word(1), number(2), number(3)),
         "building_place" => placing::place(core, word(1), number(2), number(3)),
+        "player_here" => {
+            orders::player_here(core, &question);
+            json!(true)
+        }
         "undo_action" => orders::undo(core, roads, false),
         "redo_action" => orders::undo(core, roads, true),
         name if name.starts_with("road_") => roads.answer(core, &question)?,

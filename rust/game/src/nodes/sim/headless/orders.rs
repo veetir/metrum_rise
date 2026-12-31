@@ -6,6 +6,8 @@
 use super::roads::Roads;
 use crate::nodes::sim::core::SimCore;
 use crate::nodes::sim::undo::UndoOutcome;
+use crate::simulation::economy::agents::{BodySource, RoadBody};
+use godot::builtin::{Vector2, Vector3};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -64,4 +66,23 @@ pub(super) fn undo(core: &mut SimCore, roads: &mut Roads, redo: bool) -> Value {
         .collect();
     core.record_graded_site_edit(&back, false);
     json!({ "done": done, "why": outcome.refusal_text(redo) })
+}
+
+/// Tells the traffic where the player is and what they left standing: after the question's name eight
+/// numbers each: x, y, z, the yaw, half the length, half the width, the speed and whether a siren is on.
+/// The first is who the traffic goes round and honks at (`road_bodies_api.rs`).
+pub(super) fn player_here(core: &mut SimCore, question: &[Value]) {
+    let numbers: Vec<f32> = question[1..].iter().map(|n| n.as_f64().unwrap_or(0.0) as f32).collect();
+    let bodies: Vec<RoadBody> = (numbers.as_chunks::<8>().0.iter().zip(0..))
+        .map(|(&[x, y, z, yaw, half_length, half_width, speed, siren], nth)| RoadBody {
+            id: u32::MAX - nth,
+            pos: Vector3::new(x, y, z),
+            dir: Vector2::new(-yaw.sin(), -yaw.cos()),
+            half_length,
+            half_width,
+            speed,
+            siren: siren > 0.0,
+        })
+        .collect();
+    core.agents.set_road_bodies(BodySource::Player, &bodies);
 }
