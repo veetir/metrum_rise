@@ -47,7 +47,7 @@ impl Roads {
     /// making it that type means, or it is done.
     pub(in super::super) fn change(&mut self, core: &mut SimCore, question: &[Value]) -> Result<Value, String> {
         let number = |at: usize| question.get(at).and_then(Value::as_f64).unwrap_or(0.0) as f32;
-        let edge = question.get(1).and_then(Value::as_u64).unwrap_or(u64::MAX) as usize;
+        let edge = question.get(1).and_then(Value::as_u64).and_then(|id| i32::try_from(id).ok()).unwrap_or(-1) as usize;
         let what = question.first().and_then(Value::as_str).unwrap_or_default();
         match what {
             "edge_at" => {
