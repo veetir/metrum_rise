@@ -234,7 +234,7 @@ impl SimCore {
 
     /// Plans the bins of the building asked for first, on the simulation's thread, as it takes
     /// some milliseconds.
-    pub(super) fn plan_wanted_garbage(&mut self) {
+    pub(in crate::nodes::sim) fn plan_wanted_garbage(&mut self) {
         let Some(key) = self.garbage.wanted.pop_front() else {
             return;
         };

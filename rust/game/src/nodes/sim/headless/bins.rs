@@ -23,12 +23,17 @@ pub(super) fn answer(core: &mut SimCore, question: &[Value]) -> Result<Option<Va
         // The corner and the side of a square.
         "get_garbage_bins" => {
             let (bins, whole) = yard_bins(core, Vector2::new(number(1), number(2)), number(3));
+            // The page runs no frames while the game is paused, and they plan the bins.
+            if !whole && core.time.speed_multiplier <= 0.0 {
+                core.plan_wanted_garbage();
+            }
             let bins: Vec<Value> = (bins.into_iter())
                 .map(|bin| {
                     let home = bin.home;
                     json!({
                         "key": bin.key.to_string(), "place": bin.place, "sacks": bin.sacks,
                         "at": [home.at.x, home.at.y, home.at.z], "yaw": home.yaw, "kind": home.kind as u8,
+                        "tips": home.kind.tips_from(),
                         "fall": bin.fall.map(|f| [f.x, f.y, f.z, f.w]), "litter": bin.litter,
                     })
                 })

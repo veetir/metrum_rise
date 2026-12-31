@@ -91,12 +91,16 @@ pub(super) fn answer(core: &mut SimCore, question: &[Value]) -> Result<Value, St
             .map(|full| {
                 let bins: Vec<Value> = (full.rows.as_chunks::<8>().0.iter())
                     .map(|&[x, y, z, yaw, kind, place, sacks, load]| {
-                        json!({ "at": [x, y, z], "yaw": yaw, "kind": kind, "place": place, "sacks": sacks, "load": load })
+                        let fall = full.falls.iter().find(|&&(lies, _)| lies == place as i64);
+                        json!({
+                            "at": [x, y, z], "yaw": yaw, "kind": kind, "place": place, "sacks": sacks, "load": load,
+                            "fall": fall.map(|(_, f)| [f.x, f.y, f.z, f.w]),
+                        })
                     })
                     .collect();
                 json!({
                     "key": full.key.to_string(), "kerb": point(full.kerb), "stop": point(full.stop),
-                    "bins": bins,
+                    "shed": full.shed.map(|s| [s.x, s.y, s.z, s.w]), "bins": bins,
                 })
             })
             .collect(),

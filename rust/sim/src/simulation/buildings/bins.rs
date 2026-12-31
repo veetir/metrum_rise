@@ -30,10 +30,14 @@ pub enum BinKind {
 }
 
 impl BinKind {
+    /// The least push that knocks the bin over, m/s; none does a shed.
+    pub fn tips_from(self) -> Option<f32> {
+        (self != Self::Shed).then(|| if self.is_big() { 8.0 } else { 4.0 })
+    }
+
     /// Whether a push this strong knocks the bin over.
     pub fn tips(self, push: Vector2) -> bool {
-        let threshold = if self.is_big() { 8.0 } else { 4.0 };
-        self != Self::Shed && push.is_finite() && push.length_squared() >= threshold * threshold
+        self.tips_from().is_some_and(|least| push.is_finite() && push.length_squared() >= least * least)
     }
 
     /// Whether it is one of the big bins, which hold as much as four small ones.
