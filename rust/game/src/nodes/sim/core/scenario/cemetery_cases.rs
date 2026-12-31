@@ -914,3 +914,32 @@ fn the_phone_of_the_browser_tells_what_the_city_knows() {
     ask(&mut core, r#"["set_player_is_told_of_dead",false]"#).unwrap();
     assert_eq!(news(&mut core)["dead"], serde_json::json!([]), "the city fetches it");
 }
+
+// The browser's hearse carries the same dead: left for it, taken once, given back and buried.
+#[test]
+fn the_hearse_of_the_browser_carries_the_dead_of_the_city() {
+    use crate::nodes::sim::headless::ask;
+    let mut core = first_day();
+    let asked = |core: &mut SimCore, question: &str| ask(core, question).unwrap();
+    assert!(ask(&mut core, r#"["job_hearse"]"#).is_err(), "on or off?");
+    asked(&mut core, r#"["job_hearse",true]"#);
+    assert_eq!(die_at(&mut core, 2), Some(0));
+    assert_eq!(hearses(&core).len(), 0, "left for the player");
+    let near = format!(r#"["job_dead",{},{},6]"#, YARDS_AT[0].0, YARDS_AT[0].1);
+    let told = asked(&mut core, &near);
+    assert_eq!((&told["has_cemetery"], told["dead"].as_array().unwrap().len()), (&true.into(), 1), "{told}");
+    let dead = &told["dead"][0];
+    assert_eq!((&dead["home"]["id"], &dead["cemetery"]["id"]), (&2.into(), &0.into()));
+
+    let take = format!(r#"["job_take_dead",{},{}]"#, dead["home_key"], dead["cemetery_key"]);
+    assert_eq!([&take; 2].map(|take| asked(&mut core, take)), [true, false], "one at a time");
+    assert_eq!(asked(&mut core, &near)["dead"], serde_json::json!([]));
+    asked(&mut core, r#"["job_return_dead"]"#);
+    assert_eq!(asked(&mut core, &near)["dead"].as_array().unwrap().len(), 1, "given back");
+    assert_eq!(asked(&mut core, &take), true);
+    asked(&mut core, r#"["job_bury_dead"]"#);
+    asked(&mut core, r#"["job_hearse",false]"#);
+    assert_eq!(hearses(&core).len(), 0, "nothing is left to fetch");
+    assert_quiet(&core, 1, 0);
+    assert!(ask(&mut core, r#"["job_take_dead",7,8]"#).is_err(), "keys are words");
+}
