@@ -405,11 +405,12 @@ impl Pieces {
         text.as_chunks::<4>().0.iter().map(|word| u32::from_le_bytes(*word)).collect()
     }
 
-    // Ten words each: the handle's two, model, x, y, z, turn, look, how far it is built, whether deserted.
+    // Eleven words each: the handle's two, model, x, y, z, turn, look, hours built, hours that takes, then
+    // whether it is deserted in the lowest bit and over it the form of its plot (`site_plans`).
     fn buildings(&mut self, core: &SimCore) -> Vec<u32> {
         let allocator = &core.allocator;
         let clock = core.construction_clock_slots();
-        let mut words = Vec::with_capacity(allocator.buildings.len() * 10);
+        let mut words = Vec::with_capacity(allocator.buildings.len() * 11);
         for (index, building) in allocator.buildings.iter().enumerate() {
             let manifest = allocator.registry.get(&building.asset_id).map(|entry| &entry.manifest);
             let front = manifest.map_or([0.0, 0.0, 1.0], |manifest| manifest.building_frontage_forward());
@@ -417,7 +418,10 @@ impl Pieces {
             let look = manifest
                 .and_then(|manifest| manifest.building.as_ref()?.appearance.as_ref())
                 .map_or(0, |appearance| appearance.scheme_for(building.appearance_key()));
-            let stage = if building.is_under_construction() { building.construction_progress(clock) } else { 1.0 };
+            // The page counts on by itself between two of these: hours since it began, hours it takes.
+            let takes = if building.is_under_construction() { f32::from(building.construction_total_hours) } else { 0.0 };
+            let worked = building.construction_progress(clock) * takes;
+            let form = building.plot_choice.map_or(0, |choice| 1 + u32::from(choice.byte()));
             let handle = allocator.building_handles.handle(index).to_bits();
             words.extend([handle as u32, (handle >> 32) as u32]);
             words.push(self.model(&building.asset_id));
@@ -427,7 +431,7 @@ impl Pieces {
                 building.center_y,
                 basis_z.x.atan2(basis_z.y),
             ].map(f32::to_bits));
-            words.extend([look as u32, stage.to_bits(), u32::from(building.is_deserted)]);
+            words.extend([look as u32, worked.to_bits(), takes.to_bits(), u32::from(building.is_deserted) | form << 1]);
         }
         words
     }

@@ -21,6 +21,7 @@ node web.mjs time PACKS SAVE...       load, a minute at 1x and a whole day at 32
 node web.mjs put DIR PACKS SAVE       the three files a page loads
 node wide.mjs                         fails where 64 bits are put into a usize
 target/release/metrum-web packs OUT.json PACK...
+target/release/metrum-web sites FOLDER PACK...   the building site of every building, for the page to draw
 ```
 
 A `PACK` is a folder with a `pack.toml`, or `stock:REPO` for the game's benchmark cities. `PACKS`

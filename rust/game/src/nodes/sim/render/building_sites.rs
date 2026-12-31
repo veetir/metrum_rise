@@ -26,10 +26,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 mod crew;
 mod draw;
+mod export;
 mod machines;
 mod plan;
 mod slice;
 pub(crate) use draw::{Draw, SITE_MODELS};
+pub(crate) use export::export;
 
 use crate::nodes::sim::core::SimCore;
 use crate::simulation::buildings::allocator::{Building, BuildingAllocator};

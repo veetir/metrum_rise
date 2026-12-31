@@ -5,7 +5,7 @@
 
 mod math;
 
-use metrum_rise::nodes::sim::headless::{City, pack_assets};
+use metrum_rise::nodes::sim::headless::{City, pack_assets, site_plans};
 use metrum_rise_tables::{Connection as Tables, Database, Value, take};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
@@ -17,6 +17,7 @@ type Outcome<T> = Result<T, Box<dyn Error>>;
 
 const USAGE: &str = "metrum-web tables SAVE.sqlite OUT.tables
 metrum-web packs OUT.json PACK...           (folders, or stock:REPO)
+metrum-web sites OUT_FOLDER PACK...         (the building sites of the packs' buildings)
 metrum-web run SAVE.sqlite PACKS.json SPEED FRAMES OUT.tables [ORDERS.json]   ([[frame, question], ...])
 metrum-web compare A.tables B.tables";
 
@@ -30,6 +31,18 @@ fn main() -> Outcome<()> {
             let (text, warnings) = pack_assets(&packs, &std::env::current_dir()?)?;
             warnings.iter().for_each(|warning| eprintln!("{warning}"));
             std::fs::write(out, text)?;
+        }
+        ["sites", out, ref packs @ ..] if !packs.is_empty() => {
+            let packs: Vec<String> = packs.iter().map(|&pack| pack.to_owned()).collect();
+            for (asset, about, boxes) in site_plans(&packs, &std::env::current_dir()?)? {
+                // The description, padded to whole words, then its boxes.
+                let about = format!("{about:<wide$}", wide = about.len().next_multiple_of(4));
+                let mut file = (about.len() as u32).to_le_bytes().to_vec();
+                file.extend(about.bytes());
+                file.extend(boxes.iter().flat_map(|v| v.to_le_bytes()));
+                let name = asset.rsplit('.').next().unwrap_or(&asset);
+                std::fs::write(Path::new(out).join(format!("{name}.bin")), file)?;
+            }
         }
         ["run", save, packs, speed, frames, out, ref orders @ ..] if orders.len() < 2 => {
             run(save, packs, speed.parse()?, frames.parse()?, out, orders.first().copied())?

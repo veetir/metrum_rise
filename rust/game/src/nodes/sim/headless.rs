@@ -18,9 +18,12 @@ pub use pieces::{Kind, Piece};
 
 use super::core::{FRAME_DT_S, SimCore};
 use super::game_cli::pack_entries;
+use super::render::building_sites::export;
 use crate::assets::AssetManifest;
 use crate::nodes::simulation_node::vegetation_api::lay_starting_plants;
+use crate::simulation::buildings::allocator::{LotRect, Site};
 use crate::simulation::core::config::WorldConfig;
+use crate::simulation::parcels::plot::PlotChoice;
 use crate::simulation::vegetation::VegetationConfig;
 use crate::simulation::world_definition::check_world_definition;
 use godot::builtin::Vector3;
@@ -59,6 +62,42 @@ pub fn pack_assets(packs: &[String], base: &Path) -> Result<(String, Vec<String>
     }
     let text = serde_json::to_string(&Packs(assets)).map_err(|e| e.to_string())?;
     Ok((text, warnings))
+}
+
+// Choices of a generated plot (`PlotChoice::from_byte`).
+const PLOT_FORMS: u8 = 16;
+
+/// The construction sites of the packs' buildings, by asset: a description in JSON and the boxes it
+/// counts (`building_sites::export`). `forms` in it tells which of its plots a building stands on: first
+/// the asset's own lot, then the one of each choice of a generated plot.
+pub fn site_plans(packs: &[String], base: &Path) -> Result<Vec<(String, String, Vec<f32>)>, String> {
+    let (entries, _) = pack_entries(packs, base)?;
+    let ids: Vec<_> = entries.iter().map(|(pack, manifest, _)| manifest.qualified_id(pack)).collect();
+    let mut core = SimCore::new(WorldConfig::default());
+    core.replace_asset_registry(entries);
+    let cell_m = core.config.zone_cell_m;
+    Ok((ids.into_iter())
+        .filter_map(|id| {
+            let entry = core.allocator.registry.get(&id)?;
+            let manifest = &entry.manifest;
+            let building = manifest.building.as_ref()?;
+            let cells = [building.lot_width_cells, building.lot_depth_cells];
+            let mut lots: Vec<LotRect> = Vec::new();
+            let forms: Vec<_> = (std::iter::once(None).chain((0..PLOT_FORMS).map(PlotChoice::from_byte)))
+                .map(|choice| {
+                    let lot = Site::of_placed(entry, choice, cells).lot(cell_m);
+                    lots.iter().position(|&known| known == lot).unwrap_or_else(|| {
+                        lots.push(lot);
+                        lots.len() - 1
+                    })
+                })
+                .collect();
+            let front = manifest.building_frontage_forward();
+            let (mut about, boxes) = export(entry.asset_dir.as_ref(), &manifest.mesh_parts, front, &lots);
+            about["forms"] = forms.into();
+            Some((id, about.to_string(), boxes))
+        })
+        .collect())
 }
 
 fn unpack(packs: &str) -> Result<Vec<(String, AssetManifest, String)>, String> {
