@@ -75,11 +75,12 @@ impl Web {
         state.weather = city.weather();
     }
 
-    fn load(&mut self, save: &[u8], packs: &[u8]) -> Result<(), String> {
+    fn load(&mut self, save: Box<[u8]>, packs: &[u8]) -> Result<(), String> {
         // The old city goes first: two would need twice the memory.
         self.city = None;
         let path = Path::new(SAVE);
-        put(path, Database::from_bytes(save).map_err(|e| e.to_string())?);
+        put(path, Database::from_bytes(&save).map_err(|e| e.to_string())?);
+        drop(save);
         let packs = std::str::from_utf8(packs).map_err(|e| e.to_string())?;
         let city = City::load(path, packs);
         take(path);
@@ -116,7 +117,7 @@ pub unsafe extern "C" fn load(save: *mut u8, save_len: usize, packs: *mut u8, pa
     // SAFETY: the caller's promise: `room` made these boxes with these lengths.
     let [save, packs] = [(save, save_len), (packs, packs_len)]
         .map(|(at, len)| unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(at, len)) });
-    WEB.with_borrow_mut(|web| done(web.load(&save, &packs)))
+    WEB.with_borrow_mut(|web| done(web.load(save, &packs)))
 }
 
 /// How many times faster than 1x the clock runs; 0 pauses.
