@@ -4,6 +4,7 @@
 //! and with the fields the page shows of their answers (`src/ui/cards/source.ts` and
 //! `src/ui/economy/source.ts` there).
 
+use super::happiness;
 use super::industry;
 use super::jobs;
 use super::land;
@@ -145,14 +146,16 @@ fn population(core: &SimCore) -> Value {
     );
     let yesterday = &core.households.last_day_totals;
     let in_city = core.households.graveyards.buried_yesterday(day);
-    json!({
+    let mut out = json!({
         "children": now.children, "adults": now.adults, "elders": now.elders,
         "mean_age": now.mean_age(), "born": yesterday.born, "died": yesterday.died,
         "buried_in_city": in_city, "buried_outside": yesterday.died.saturating_sub(in_city),
         "arrived": yesterday.arrived, "departed": yesterday.departed,
         "came_of_age": yesterday.came_of_age, "retired": yesterday.retired,
         "households": now.households, "on_food_aid": now.on_food_aid,
-    })
+    });
+    happiness::city(core, &mut out);
+    out
 }
 
 fn education(core: &SimCore) -> Value {
@@ -281,6 +284,7 @@ fn building(core: &mut SimCore, x: f32, z: f32) -> Value {
         || core.allocator.registry.is_field_producer_asset(&b.asset_id)
     {
         households(core, idx, &mut set);
+        happiness::card(core, idx, &mut set);
     }
     if b.zone_type != ZoneType::Residential
         && let Some(profile) = profile

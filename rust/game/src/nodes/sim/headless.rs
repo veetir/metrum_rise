@@ -5,6 +5,7 @@
 
 mod answers;
 mod ground;
+mod happiness;
 mod industry;
 mod jobs;
 mod land;
