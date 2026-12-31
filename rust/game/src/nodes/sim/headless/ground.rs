@@ -16,21 +16,21 @@ const ERROR_M: f32 = 0.02;
 /// square; its sides may differ from the next square's by [`ERROR_M`]. O(points).
 pub(super) fn triangles(h: &[f32]) -> Vec<[usize; 3]> {
     let mut error = vec![0.0f32; SIDE * SIDE];
-    let middle = |a: usize, b: usize| {
-        ((a / SIDE + b / SIDE) / 2) * SIDE + (a % SIDE + b % SIDE) / 2
-    };
+
     // Every triangle of the halving, the same for each square.
-    static ALL: std::sync::LazyLock<Vec<[u16; 3]>> = std::sync::LazyLock::new(|| {
-        (0..CELLS * CELLS * 2 - 2).map(|i| corners(i + 2).map(|k| k as u16)).collect()
+    static ALL: std::sync::LazyLock<Vec<[u16; 5]>> = std::sync::LazyLock::new(|| {
+        (0..CELLS * CELLS * 2 - 2).map(|i| {
+            let [a, b, c] = corners(i + 2);
+            [a, b, middle(a, b), middle(a, c), middle(b, c)].map(|k| k as u16)
+        }).collect()
     });
     let parents = ALL.len() - CELLS * CELLS;
     // From the smallest up, so that a triangle knows the worst of its halves.
     for (i, triangle) in ALL.iter().enumerate().rev() {
-        let [a, b, c] = triangle.map(usize::from);
-        let m = middle(a, b);
+        let [a, b, m, l, r] = triangle.map(usize::from);
         error[m] = error[m].max(((h[a] + h[b]) * 0.5 - h[m]).abs());
         if i < parents {
-            error[m] = error[m].max(error[middle(a, c)]).max(error[middle(b, c)]);
+            error[m] = error[m].max(error[l]).max(error[r]);
         }
     }
     let last = SIDE * SIDE - 1;
@@ -48,6 +48,10 @@ pub(super) fn triangles(h: &[f32]) -> Vec<[usize; 3]> {
     out
 }
 
+fn middle(a: usize, b: usize) -> usize {
+    ((a / SIDE + b / SIDE) / 2) * SIDE + (a % SIDE + b % SIDE) / 2
+}
+
 // The corners of triangle `id` of the halving: its bits say which half was taken.
 fn corners(mut id: usize) -> [usize; 3] {
     let last = SIDE * SIDE - 1;
@@ -58,7 +62,7 @@ fn corners(mut id: usize) -> [usize; 3] {
         if id <= 1 {
             return [a, b, c];
         }
-        let m = ((a / SIDE + b / SIDE) / 2) * SIDE + (a % SIDE + b % SIDE) / 2;
+        let m = middle(a, b);
         if id & 1 == 1 {
             (b, a, c) = (a, c, m);
         } else {
@@ -197,19 +201,20 @@ fn bounds(outline: &[[f64; 2]]) -> [f64; 4] {
 /// Takes `cuts` out of the triangle `t`, the first that holds a point keeping it. `keep` gets
 /// every convex piece with what it is, `None` for what no cut holds. O(cuts x pieces).
 pub(super) fn carve(t: [P; 3], cuts: &[Cut], mut keep: impl FnMut(Option<u32>, &[P])) {
-    let mut rest = vec![t.to_vec()];
+    let mut rest = Vec::new();
     let of = bounds(&t.map(|p| [p[0], p[2]]));
     for cut in cuts {
         let b = cut.bounds;
         if b[0] >= of[2] || b[1] >= of[3] || b[2] <= of[0] || b[3] <= of[1] {
             continue;
         }
+        if rest.is_empty() { rest.push(t.to_vec()); }
         for whole in std::mem::take(&mut rest) {
             let mut piece = whole.clone();
             let mut outside = Vec::new();
             for i in 0..cut.outline.len() {
                 let [a, b] = [cut.outline[i], cut.outline[(i + 1) % cut.outline.len()]];
-                let (within, beyond) = split(&piece, a, b);
+                let (within, beyond) = split(piece, a, b);
                 outside.extend(beyond);
                 piece = within;
                 if piece.is_empty() {
@@ -228,6 +233,7 @@ pub(super) fn carve(t: [P; 3], cuts: &[Cut], mut keep: impl FnMut(Option<u32>, &
             return;
         }
     }
+    if rest.is_empty() { keep(None, &t); }
     rest.iter().for_each(|piece| keep(None, piece));
 }
 
@@ -249,15 +255,16 @@ pub(super) fn above(piece: &[P], floor: f64) -> Vec<P> {
 
 // The parts of a convex piece on the left of the line from `a` to `b` and on its right; a part
 // thinner than a tenth of a millimetre goes with the other.
-fn split(piece: &[P], a: [f64; 2], b: [f64; 2]) -> (Vec<P>, Option<Vec<P>>) {
+fn split(piece: Vec<P>, a: [f64; 2], b: [f64; 2]) -> (Vec<P>, Option<Vec<P>>) {
     let long = (b[0] - a[0]).hypot(b[1] - a[1]);
-    let off: Vec<f64> = piece.iter().map(|p| cross(a, b, [p[0], p[2]]) / long).collect();
-    if off.iter().all(|&d| d > -1e-4) {
-        return (piece.to_vec(), None);
+    let distance = |p: &P| cross(a, b, [p[0], p[2]]) / long;
+    if piece.iter().all(|p| distance(p) > -1e-4) {
+        return (piece, None);
     }
-    if off.iter().all(|&d| d < 1e-4) {
-        return (Vec::new(), Some(piece.to_vec()));
+    if piece.iter().all(|p| distance(p) < 1e-4) {
+        return (Vec::new(), Some(piece));
     }
+    let off: Vec<f64> = piece.iter().map(distance).collect();
     let [mut within, mut beyond] = [Vec::new(), Vec::new()];
     for i in 0..piece.len() {
         let j = (i + 1) % piece.len();

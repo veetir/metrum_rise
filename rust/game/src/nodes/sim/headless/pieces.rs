@@ -92,6 +92,9 @@ pub(super) struct Pieces {
     // Where the saved camera looks (x, y, z), its turn and tilt, and how far away it is.
     home: [f32; 6],
     due: BTreeSet<Key>,
+    nearest: Vec<Key>,
+    eye: [f64; 2],
+    sites: Option<HashMap<TileKey, Vec<usize>>>,
     // The graded squares that were made, so that a whole reset takes away those it ends.
     graded: BTreeSet<TileKey>,
     buildings: Option<(u64, u64, u64)>,
@@ -146,8 +149,15 @@ impl Pieces {
             };
             off(x, origin.0, eye[0]).max(off(z, origin.1, eye[1])).max(0.0)
         };
+        // Until a change or a camera move the remaining order still holds.
+        if self.nearest.len() != self.due.len() || eye != self.eye {
+            self.eye = eye;
+            self.nearest.clear();
+            self.nearest.extend(self.due.iter().rev().copied());
+            self.nearest.sort_by(|a, b| far(b).total_cmp(&far(a)));
+        }
         let (kind, x, z) = loop {
-            let key = *self.due.iter().min_by(|a, b| far(a).total_cmp(&far(b)))?;
+            let key = self.nearest.pop()?;
             self.due.remove(&key);
             let (kind, x, z) = key;
             if kind != Kind::Roadside {
@@ -174,7 +184,11 @@ impl Pieces {
             Kind::Buildings => self.buildings(core),
             Kind::Roadside => unreachable!(),
             Kind::Roads => roads(core, (x, z)),
-            Kind::Ground => ground(core, TileKey { x, z }),
+            Kind::Ground => {
+                let tile = TileKey { x, z };
+                let sites = self.sites.get_or_insert_with(|| sites_by_tile(&core.allocator));
+                ground(core, tile, sites.get(&tile).map_or(&[], Vec::as_slice))
+            }
             Kind::Yards => yards(core, (x, z)),
             Kind::Worked => industry::worked(core),
             Kind::Felled => industry::felled(core),
@@ -202,6 +216,7 @@ impl Pieces {
         // A loaded city's garden things wait for this.
         crate::nodes::simulation_node::vegetation_api::publish_yards(core);
         for edit in core.take_graded_edits() {
+            self.sites = None;
             self.edit(core, &edit);
         }
         if self.buildings.is_none() {
@@ -242,6 +257,7 @@ impl Pieces {
         let allocator = &core.allocator;
         let now = (core.world_epoch, allocator.building_ref_revision, allocator.building_visual_revision);
         if self.buildings.replace(now) != Some(now) {
+            self.sites = None;
             self.due.insert((Kind::Buildings, 0, 0));
         }
         let rows = [
@@ -741,24 +757,38 @@ fn meets(outline: &[[f64; 2]], near: [f64; 4]) -> bool {
     [0, 1].into_iter().all(|k| outline.iter().any(|p| p[k] > near[k]) && outline.iter().any(|p| p[k] < near[k + 2]))
 }
 
-// The lawn of each lot, whole; what is paved is taken before it.
-fn lots(allocator: &BuildingAllocator, near: [f64; 4], cuts: &mut Vec<Cut>) {
-    for (index, building) in allocator.buildings.iter().enumerate() {
-        let Some(site) = allocator.building_sites.get(index) else {
-            continue;
-        };
-        let land = match building.parcel_id.kind() {
-            LandKind::Built(id) => allocator.parcel_lands.get(&id),
-            _ => None,
-        };
-        let outline: Vec<[f64; 2]> = match land {
-            Some(land) => land.iter().map(|p| p.map(|mm| mm as f64 / 1000.0)).collect(),
-            None => site.lot_footprint_world.iter().map(|p| [p.x, p.y].map(f64::from)).collect(),
-        };
-        if meets(&outline, near) {
-            Cut::of(Zone::Lawn as u32, &outline, cuts);
+fn lawn(allocator: &BuildingAllocator, index: usize) -> Vec<[f64; 2]> {
+    let Some(building) = allocator.buildings.get(index) else { return Vec::new() };
+    if let LandKind::Built(id) = building.parcel_id.kind()
+        && let Some(land) = allocator.parcel_lands.get(&id)
+    {
+        return land.iter().map(|p| p.map(|mm| mm as f64 / 1000.0)).collect();
+    }
+    allocator.building_sites[index].lot_footprint_world.iter().map(|p| [p.x, p.y].map(f64::from)).collect()
+}
+
+// Keep the allocator's order: the first cut wins. Walls and paving may overhang the lawn.
+fn sites_by_tile(allocator: &BuildingAllocator) -> HashMap<TileKey, Vec<usize>> {
+    let mut out = HashMap::new();
+    for (index, site) in allocator.building_sites.iter().enumerate() {
+        let paving = site.surfaces.iter().flat_map(|surface| &surface.vertices_world);
+        let walls = site.walls.iter().flat_map(|walls| walls.boxes()).flatten();
+        let mut low = [i32::MAX; 2];
+        let mut high = [i32::MIN; 2];
+        for point in lawn(allocator, index).into_iter().chain(paving.chain(walls).map(|p| [p.x, p.y].map(f64::from))) {
+            for k in 0..2 {
+                let at = (point[k] / TILE_M).floor() as i32;
+                low[k] = low[k].min(at);
+                high[k] = high[k].max(at);
+            }
+        }
+        for z in low[1]..=high[1] {
+            for x in low[0]..=high[0] {
+                out.entry(TileKey { x, z }).or_insert_with(Vec::new).push(index);
+            }
         }
     }
+    out
 }
 
 // The square's graded ground, with the retaining walls where it stands higher than a road or a
@@ -792,7 +822,7 @@ fn mouths(bed: &RoadbedSystem, near: [f64; 4], cuts: &mut Vec<Cut>) -> Vec<f64> 
 
 /// The square's lowest point and step, its heights as steps in halves of a word, a byte a square
 /// metre (0 wild, 1 taken, 2 lawn), the bare ground (six floats a corner) and the rest as a mesh.
-fn ground(core: &SimCore, tile: TileKey) -> Vec<u32> {
+fn ground(core: &SimCore, tile: TileKey, nearby: &[usize]) -> Vec<u32> {
     let origin = tile.origin();
     // A row more on each side, for the slopes at the square's edge.
     const WIDE: usize = SIDE + 2;
@@ -808,8 +838,8 @@ fn ground(core: &SimCore, tile: TileKey) -> Vec<u32> {
         Cut::of(ROAD, &t.map(|p| [p.x, p.z]), &mut cuts);
     });
     let roofs = mouths(&core.transit_network.roadbed, near, &mut cuts);
-    let sites = &core.allocator.building_sites;
-    for surface in sites.iter().flat_map(|site| &site.surfaces) {
+    let sites = nearby.iter().map(|&i| &core.allocator.building_sites[i]);
+    for surface in sites.clone().flat_map(|site| &site.surfaces) {
         let outline: Vec<_> = surface.vertices_world.iter().map(|p| [p.x, p.y].map(f64::from)).collect();
         if !meets(&outline, near) {
             continue;
@@ -821,7 +851,12 @@ fn ground(core: &SimCore, tile: TileKey) -> Vec<u32> {
         };
         Cut::of(zone as u32, &outline, &mut cuts);
     }
-    lots(&core.allocator, near, &mut cuts);
+    for &index in nearby {
+        let outline = lawn(&core.allocator, index);
+        if meets(&outline, near) {
+            Cut::of(Zone::Lawn as u32, &outline, &mut cuts);
+        }
+    }
     cuts.retain(|cut| meets(&cut.outline, near));
     let cuts = Cut::join(cuts);
 
@@ -829,7 +864,7 @@ fn ground(core: &SimCore, tile: TileKey) -> Vec<u32> {
     for cut in &cuts {
         take(&mut taken, origin, &cut.outline, if cut.what == Zone::Lawn as u32 { 2 } else { 1 });
     }
-    for walls in sites.iter().filter_map(|site| site.walls.as_ref()) {
+    for walls in sites.filter_map(|site| site.walls.as_ref()) {
         for outline in walls.boxes() {
             let outline: Vec<_> = outline.iter().map(|p| [p.x, p.y].map(f64::from)).collect();
             if meets(&outline, near) {
