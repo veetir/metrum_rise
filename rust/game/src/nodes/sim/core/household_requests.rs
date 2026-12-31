@@ -20,6 +20,7 @@ use super::trips::TripEvent;
 use crate::simulation::core::scheduler::spread_slot;
 use crate::simulation::economy::households::TARGET_SEARCHES_PER_SLOT;
 use crate::simulation::economy::households::food_aid::RestockTerms;
+use crate::simulation::economy::households::happiness::CityAir;
 
 impl SimCore {
     /// One slot of the `housing requests` queue: up to `quota` rehousings and housing reviews,
@@ -32,6 +33,7 @@ impl SimCore {
             &mut self.agents,
             &mut self.allocator,
             &self.fiscal_policy,
+            CityAir { config: &self.config, smoke: &self.pollution, noise: &self.noise },
         );
         let (day, minute) = slot_calendar(slot);
         self.households.serve_move_outs(
@@ -122,7 +124,24 @@ impl SimCore {
             .building_handles
             .register_appended(self.allocator.buildings.len());
         self.households.advance_job_board(slot, &self.allocator);
+        if (slot + 1).is_multiple_of(crate::simulation::core::scheduler::SLOTS_PER_HOUR) {
+            self.count_cut_off_jobs();
+        }
         self.prepare_job_targets(TARGET_SEARCHES_PER_SLOT);
+    }
+
+    /// Counts the open jobs without a way on foot to them, for the city's phone (`UI-26`).
+    /// O((households + members of the jobless ones)/p + open workplaces).
+    pub(crate) fn count_cut_off_jobs(&mut self) {
+        self.agents.register_appended_household_members();
+        self.households.count_cut_off_jobs(
+            &self.agents,
+            &self.allocator,
+            &self.transit_network,
+            &self.region_graph,
+            &self.parking,
+            self.demand.runtime_catalog(),
+        );
     }
 
     /// Up to `limit` of the route searches the job boards' workplaces still miss; see

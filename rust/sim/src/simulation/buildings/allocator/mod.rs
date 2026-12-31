@@ -70,6 +70,7 @@ pub use site::setback_ramp_cap;
 #[cfg(test)]
 pub(crate) use site::BuildingSiteClient as TestSiteClient;
 pub use site::edging;
+pub use site::outline;
 pub use site_source::{LotRect, Site, SiteSource};
 pub use site::required_flat_support_footprint_local;
 pub(crate) use site::{SETBACK_SHOULDER_M, SetbackLayout, setback_layout};
@@ -365,6 +366,12 @@ pub struct Building {
     pub recent_electricity: crate::simulation::economy::electricity::BuildingElectricityUsage,
     /// Realized production fraction for this hour, rebuilt by the owning production pass.
     pub hourly_economy_activity: f32,
+    /// Hours at full output worked since the building's last daily phase: every hour's production
+    /// fraction, a power plant's delivered share of its capacity, summed (`CIV-02`).
+    pub daily_activity_hours: f32,
+    /// Output of the last completed day as a share of full output, 0 to 1: what the building's
+    /// smoke follows (`CIV-02`). The size of a mine or field is no part of it.
+    pub recent_activity: f32,
     /// Aggregate utility power service units consumed from this building during the current day.
     ///
     /// Daily settlement derives this from citywide power demand and the plant's share of total
@@ -780,6 +787,8 @@ pub struct BuildingAllocator {
     production_changes: crate::simulation::core::change_log::IndexChangeLog,
     /// Appearance-only revision; does not invalidate routing or entrance references.
     pub building_visual_revision: u64,
+    // Building indices changed at each `building_visual_revision` step, for drawn tables.
+    visual_changes: crate::simulation::core::change_log::IndexChangeLog,
     /// The ground's height, metres, under each yard prop part (`MeshPart::yard`, `PARCEL-92`) of a
     /// building, in its parts' order, by handle bits: read with the lot's paving edges
     /// (`lot_edges.rs`), for drawing only, never saved.
@@ -1263,6 +1272,7 @@ impl BuildingAllocator {
             production_revision: 0,
             production_changes: Default::default(),
             building_visual_revision: 0,
+            visual_changes: Default::default(),
             yard_part_ground: HashMap::new(),
             yard_lamp_changes: Vec::new(),
             entrance_ref_revision: 0,
@@ -1401,7 +1411,7 @@ impl BuildingAllocator {
         if let Some(zone_idx) = baseline_private_zone_slot(building.zone_type) {
             self.dirty_zones[zone_idx] = true;
         }
-        self.building_visual_revision = self.building_visual_revision.wrapping_add(1);
+        self.record_visual_change(building_idx);
         self.record_production_change(building_idx);
         self.dirty = true;
         if !self.index_completed_building(building_idx) {
@@ -1436,6 +1446,7 @@ impl BuildingAllocator {
         }
         self.pending_construction.clear();
         self.building_visual_revision = self.building_visual_revision.wrapping_add(1);
+        self.visual_changes.clear(self.building_visual_revision);
         self.invalidate_production_changes();
         self.dirty = true;
         self.rebuild_zone_index();
@@ -1544,6 +1555,22 @@ impl BuildingAllocator {
             .changes_since(since, self.building_ref_revision, out)
     }
 
+    /// Advances the appearance revision for building `index` alone. O(1) amortized.
+    pub fn record_visual_change(&mut self, index: usize) {
+        self.building_visual_revision = self.building_visual_revision.wrapping_add(1);
+        self.visual_changes
+            .record(self.building_visual_revision, [index]);
+    }
+
+    /// Writes the buildings whose appearance changed since `since` into `out`, sorted and
+    /// deduplicated, by the index each had then: a consumer reads [`Self::building_changes_since`]
+    /// beside it, which names both rows of every swap since. False when some change in between
+    /// named none.
+    pub fn visual_changes_since(&self, since: u64, out: &mut Vec<usize>) -> bool {
+        self.visual_changes
+            .changes_since(since, self.building_visual_revision, out)
+    }
+
     /// Advances the derived entrance-reference revision.
     pub fn bump_entrance_ref_revision(&mut self) {
         self.entrance_ref_revision = self.entrance_ref_revision.wrapping_add(1);
@@ -1599,6 +1626,8 @@ impl BuildingAllocator {
         building.recent_electricity = std::mem::take(&mut building.daily_electricity);
         building.recent_power_served_units = building.daily_power_served_units.max(0.0);
         building.daily_power_served_units = 0.0;
+        building.recent_activity = (building.daily_activity_hours / 24.0).clamp(0.0, 1.0);
+        building.daily_activity_hours = 0.0;
         building.paid_workers_in_window = 0;
         building.unpaid_cash_wages_in_window = 0;
     }
@@ -1722,6 +1751,7 @@ impl BuildingAllocator {
     const OWN_PLACES_MOST: u32 = 4;
 
     /// Returns physical worker slots for a placed building, including its committed work area.
+    /// O(1).
     pub fn worker_capacity_with_catalog(
         &self,
         building_idx: usize,
@@ -1733,13 +1763,19 @@ impl BuildingAllocator {
         if b.broken || b.economy_broken || b.is_deserted || b.is_under_construction() {
             return 0;
         }
-        if let Some(profile) = catalog.profile_by_runtime_id(b.economy_profile_runtime_id)
-            && profile_kind_uses_explicit_work_area(profile.kind)
-        {
-            return physical_worker_capacity_for_profile(b, profile);
+        // The profile's id is the asset's own, resolved where the building is placed, loaded or
+        // changes its asset (`resolve_building_economy_profile_binding`): only an asset without
+        // one, whose manifest counts its workers, is looked up by name (`CODE-45`).
+        let Some(profile) = catalog.profile_by_runtime_id(b.economy_profile_runtime_id) else {
+            return self.worker_capacity_for_asset_with_catalog(&b.asset_id, catalog).unwrap_or(0);
+        };
+        if profile_kind_uses_explicit_work_area(profile.kind) {
+            physical_worker_capacity_for_profile(b, profile)
+        } else if profile.runtime_supported {
+            profile.worker_capacity
+        } else {
+            0
         }
-        self.worker_capacity_for_asset_with_catalog(&b.asset_id, catalog)
-            .unwrap_or(0)
     }
 
     /// Returns whether the placed building is a city-funded explicit service building.

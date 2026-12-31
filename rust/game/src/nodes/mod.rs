@@ -16,6 +16,8 @@ mod building_texture_mask;
 pub mod camera_node;
 pub mod debug_bridge;
 pub mod lod_policy;
+#[cfg(feature = "music")]
+pub mod music_files;
 pub mod road_wording;
 pub mod save_files;
 pub mod sim;

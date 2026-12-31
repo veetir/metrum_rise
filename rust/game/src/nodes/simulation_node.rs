@@ -62,9 +62,8 @@
 //! | | `get_felled_ground_size` | `terrain_work_area_mask.gd` |
 //! | | `get_felled_ground_world_bounds` | `terrain_work_area_mask.gd` |
 //! | | `get_felled_ground_revision` | `terrain.gd` |
-//! | **Environment** | `get_pollution_image_data` | `overlay_manager.gd` |
-//! | | `get_noise_image_data` | `overlay_manager.gd` |
-//! | | `get_desirability_image_data` | `overlay_manager.gd` |
+//! | **Environment** | `get_environment_image` | `terrain.gd` |
+//! | | `get_environment_legend` | `view_legend.gd` |
 //! | **Terrain** | `sculpt_terrain` | `terrain_tool.gd` |
 //! | | `smooth_terrain` | `world_editor.gd` |
 //! | | `slope_terrain` | `world_editor.gd` |
@@ -86,7 +85,7 @@
 //! | | `poll_ready_water_patch_payloads` | `water.gd` |
 //! | | `request_water_patch_meshes` | `water.gd` |
 //! | | `poll_ready_water_patch_meshes` | `water.gd` |
-//! | | `clear_water_patch_mesh_cache` | `water.gd` |
+//! | | `clear_water_patch_mesh_cache`, `drop_unrequested_water_patch_meshes` | `water.gd` |
 //! | | `get_water_patch_debug` | `water.gd` |
 //! | | `get_water_patch_authored_fill_debug` | `water.gd` |
 //! | | `get_water_border_depths` | `water.gd` |
@@ -156,6 +155,7 @@ mod agent_inspection_api;
 mod gutter_api;
 mod road_paint_api;
 pub(crate) mod bins_api;
+mod chimney_smoke_api;
 mod near_buildings_api;
 mod road_bodies_api;
 pub(crate) mod hearse_api;
@@ -257,6 +257,9 @@ pub struct SimulationNode {
     pub(crate) water_patch_mesh_jobs: Arc<Mutex<WaterPatchMeshAsyncState>>,
     /// Main-thread presentation cache; never serialized or used by simulation decisions.
     pub(crate) building_lods: crate::nodes::sim::render::building_lod::spatial::SpatialBatches,
+    /// The smoking chimneys by building chunk (`CIV-07`); presentation state like
+    /// `building_lods`.
+    pub(crate) chimney_smoke: crate::nodes::sim::render::chimney_smoke::ChimneySmoke,
     /// What the last pack load read, so a world load does not read it again (`RENDER-96`).
     pub(crate) loaded_packs: Option<asset_api::LoadedPacks>,
     /// The building LOD batches' `RenderingServer` slots (`RENDER-32-L`), once
@@ -628,6 +631,7 @@ impl INode3D for SimulationNode {
             road_types: Mutex::new(None),
             water_patch_mesh_jobs,
             building_lods: Default::default(),
+            chimney_smoke: Default::default(),
             loaded_packs: None,
             building_draw: None,
             road_hydration: None,

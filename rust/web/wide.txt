@@ -29,6 +29,7 @@ game/src/nodes/sim/game_cli/stage.rs	(Some(lot), None) => Ok(Target::Lot(lot as 
 game/src/nodes/sim/game_cli/stage.rs	Ok(Op::OutOfFood { families: families.transpose()?.map_or(usize::MAX, |n| n as usize) })	a native tool, not run on the web
 game/src/nodes/sim/game_cli/stage.rs	Some(idx) => idx as usize,	a native tool, not run on the web
 game/src/nodes/sim/game_cli/views.rs	.map_or(idx, |lot| lot as usize);	a native tool, not run on the web
+game/src/nodes/sim/headless/roads/change.rs	let edge = question.get(1).and_then(Value::as_u64).unwrap_or(u64::MAX) as usize;	a road's number from the page, or none
 game/src/nodes/sim/render/stream/layers/graded/book.rs	for &effect in &cell_effects[first as usize..end as usize] {	drawing for Godot: a small index, not run on the web
 game/src/nodes/sim/render/stream/layers/graded/book.rs	for write in &writes[first as usize..end as usize] {	drawing for Godot: a small index, not run on the web
 game/src/nodes/sim/render/stream/layers/graded/book.rs	let at = set as usize;	drawing for Godot: a small index, not run on the web
@@ -93,7 +94,7 @@ sim/src/simulation/core/scheduler.rs	self.counts[minute as usize % LEVELER_MINUT
 sim/src/simulation/economy/agents/determinism.rs	(stable_hash64(seed) % len as u64) as usize	a remainder below a small length
 sim/src/simulation/economy/households/metrics.rs	(stable_hash64(seed) % len as u64) as usize	a remainder below a small length
 sim/src/simulation/grid/sweep.rs	if let Some(building_idx) = allocator.building_handles.dense_at(index as usize) {	a row of a list in memory
-sim/src/simulation/grid/sweep.rs	if let Some(chunk_edges) = edges.get(self.next_edge as usize..live_end) {	a row of a list in memory
+sim/src/simulation/grid/sweep.rs	let todo = edges[..live_end].iter().enumerate().skip(self.next_edge as usize);	a row of a list in memory
 sim/src/simulation/grid/sweep.rs	let live_end = (end as usize).min(edges.len());	a row of a list in memory
 sim/src/simulation/grid/sweep.rs	range.start as usize..range.end as usize	a row of a list in memory
 sim/src/simulation/network/roadbed/geometry.rs	let x = x.clamp(0, self.width as i64 - 1) as usize;	a place in a grid or list in memory

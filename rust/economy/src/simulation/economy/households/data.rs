@@ -5,6 +5,7 @@
 use rayon::prelude::*;
 
 use super::metrics::household_supply_resource_runtime_id;
+use super::relocation::UnhappyReviews;
 use super::replenishment::{
     REPLENISHMENT_SHOPPING_RETURNING, REPLENISHMENT_SHOPPING_TO_STORE,
     REPLENISHMENT_WAITING_FOR_SHOPPER, clear_replenishment_request, register_replenishment_failure,
@@ -34,6 +35,10 @@ pub struct DailyHouseholdLedger {
     pub child_support_income: f32,
     /// Eligible transfers before treasury cash limits, across all benefit categories.
     pub transfer_claim: f32,
+    /// What the city paid it at its latest daily phase and what it would have paid at the
+    /// starting rates, whatever the policy (`CIV-08`). The next window keeps it for who asks
+    /// between two phases; not saved.
+    pub(crate) support: [f32; 2],
     /// Residential property tax paid during daily settlement.
     pub property_tax_paid: f32,
     /// Net household budget reserved or spent on shopping during the ledger window.
@@ -258,12 +263,13 @@ pub struct Household {
     /// Stable authored cadence offset used for periodic replenishment checks.
     pub replenishment_offset_hours: u16,
     /// Days elapsed with at least one unemployed adult. Resets to 0 when all adult members are
-    /// employed. Incremented each daily tick while the household is benefit-eligible. Once
-    /// this reaches `unemployment_max_days`, the household becomes emigration-eligible and
-    /// benefit payments stop.
+    /// employed. Counts to the policy's `unemployment_max_days`, where the benefit stops, or to
+    /// the starting value of that policy when it is longer (`CIV-08`).
     pub unemployment_days_elapsed: u32,
     /// Its food aid (`ECON-62`): the church its shopper goes to and the day last served.
     pub food_aid: super::food_aid::HouseholdFoodAid,
+    /// Its happiness (`CIV-03`) and the services it is served.
+    pub happiness: super::happiness::HouseholdHappiness,
 }
 
 impl Household {
@@ -359,6 +365,14 @@ pub struct HouseholdSystem {
     pub move_outs_day: MoveOutTotals,
     /// Requests to move out of the last closed calendar day.
     pub last_move_outs: MoveOutTotals,
+    /// Households that left the city for being unhappy or homeless, by calendar day, today first
+    /// (`CIV-03`): the `departures` queue counts, [`Self::close_calendar_day`] moves on. Not
+    /// those who died out, nor homes undone with their placement. Saved.
+    pub left_by_day: [u32; super::happiness::LEFT_DAYS],
+    /// The housing reviews of unhappy households in the running calendar day (`CIV-03`).
+    pub(super) unhappy_reviews_day: UnhappyReviews,
+    /// Those of the last closed calendar day.
+    pub last_unhappy_reviews: UnhappyReviews,
     /// What the player reads about yesterday's schooling (`ECON-78`).
     pub schooling: super::schooling::SchoolingReport,
     /// Fuel stocked at power plants at the latest hourly dispatch, for the budget report.
@@ -420,6 +434,9 @@ pub struct HouseholdSystem {
     /// The open workplaces this hour's job searches read, swept over the hour before
     /// (`SIM-02-J`). Saved.
     pub job_board: super::job_board::JobBoardRoll,
+    /// The open jobs without a way on foot to them, for the player only: counted as each hour's
+    /// board is published and at a load, not saved (`UI-26`).
+    pub cut_off_jobs: super::cut_off_jobs::CutOffJobs,
     // The job board's network side, derived and rebuilt when its key changes.
     pub(super) job_supply: Option<super::employment::JobSupplySnapshot>,
     // How far the boards' route targets were prepared (`PERF-47`), derived like them.
@@ -504,6 +521,9 @@ impl HouseholdSystem {
             last_births: BirthTotals::default(),
             move_outs_day: MoveOutTotals::default(),
             last_move_outs: MoveOutTotals::default(),
+            left_by_day: Default::default(),
+            unhappy_reviews_day: UnhappyReviews::default(),
+            last_unhappy_reviews: UnhappyReviews::default(),
             schooling: Default::default(),
             coal_inventory_kg: 0.0,
             housing_reviews: RequestQueue::default(),
@@ -529,6 +549,7 @@ impl HouseholdSystem {
             destinations: Default::default(),
             job_requests: RequestQueue::default(),
             job_board: Default::default(),
+            cut_off_jobs: Default::default(),
             job_supply: None,
             job_targets: Default::default(),
             restock_batch: Vec::new(),
@@ -703,6 +724,9 @@ impl HouseholdSystem {
         self.last_births = BirthTotals::default();
         self.move_outs_day = MoveOutTotals::default();
         self.last_move_outs = MoveOutTotals::default();
+        self.left_by_day = Default::default();
+        self.unhappy_reviews_day = UnhappyReviews::default();
+        self.last_unhappy_reviews = UnhappyReviews::default();
         self.schooling = Default::default();
         self.coal_inventory_kg = 0.0;
         self.housing_reviews.clear();
@@ -731,6 +755,7 @@ impl HouseholdSystem {
         self.visit_queue_stats = Default::default();
         self.job_requests.clear();
         self.job_board = Default::default();
+        self.cut_off_jobs = Default::default();
         self.job_supply = None;
         self.job_targets = Default::default();
         self.job_queue_stats = Default::default();
@@ -1073,6 +1098,14 @@ impl HouseholdSystem {
             "move_outs_day {:?}",
             self.last_move_outs
         );
+        self.left_by_day.rotate_right(1);
+        self.left_by_day[0] = 0;
+        self.last_unhappy_reviews = std::mem::take(&mut self.unhappy_reviews_day);
+        crate::debug_log!(
+            crate::debug::Channel::EconomyPhases,
+            "unhappy_reviews_day {:?}",
+            self.last_unhappy_reviews
+        );
     }
 
     /// Ends household `household_id`'s 24-hour ledger window at its daily phase: the budget
@@ -1085,9 +1118,11 @@ impl HouseholdSystem {
     /// O(1).
     pub fn open_household_window(&mut self, household_id: usize) {
         let budget = self.households[household_id].budget;
+        let support = self.daily_ledgers[household_id].support;
         self.daily_ledgers[household_id] = DailyHouseholdLedger {
             budget_before: budget,
             budget_after: budget,
+            support,
             ..Default::default()
         };
     }

@@ -27,6 +27,7 @@ use crate::nodes::simulation_node::vegetation_api::lay_starting_plants;
 use crate::simulation::buildings::allocator::{LotRect, Site};
 use crate::simulation::core::config::WorldConfig;
 use crate::simulation::parcels::plot::PlotChoice;
+use crate::simulation::save::check_save;
 use crate::simulation::vegetation::VegetationConfig;
 use crate::simulation::world_definition::check_world_definition;
 use godot::builtin::Vector3;
@@ -156,6 +157,11 @@ impl City {
             [x, y, z, view.yaw, view.pitch, view.distance]
         });
         Self::of(core, home)
+    }
+
+    /// Why the save at `save` would not load, by its first tables ([`check_save`]).
+    pub fn check(save: &Path) -> Result<(), String> {
+        check_save(save).map_err(|refused| refused.message)
     }
 
     /// The city of `core`, first seen from `home` ([`pieces::Pieces::new`]).

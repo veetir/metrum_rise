@@ -178,18 +178,27 @@ func _process(_delta: float) -> void:
 	var near_half_cells := mini(int(ceil(near_reach / NEAR_CELL_M)), (NEAR_WINDOW_CELLS - 1) / 2)
 	var view := _view_extent(camera)
 	for slot in PATCH_SLOTS:
-		var key := first_key + Vector2i(slot % 2, slot / 2)
+		# A patch keeps its slot, and so its mask, while the window moves on over the patch lines.
+		var key := first_key + Vector2i(
+			posmod(slot % 2 - first_key.x, 2), posmod(slot / 2 - first_key.y, 2))
 		var patch: Dictionary = _terrain.patches.get(key, {})
 		var source := patch.get("node") as MeshInstance3D
 		var shown := source != null and source.visible and source.mesh != null
+		var terrain_material: ShaderMaterial = null
+		var patch_size := Vector2.ZERO
+		var patch_min := Vector2.ZERO
+		if shown:
+			terrain_material = patch["material"] as ShaderMaterial
+			patch_size = terrain_material.get_shader_parameter("patch_world_size_m")
+			patch_min = Vector2(source.position.x, source.position.z) - patch_size * 0.5
+			# Without a cell of the widest layer in view the patch shows no blade, and its mask, dear
+			# beside yards, waits until it does (`RENDER-108`).
+			shown = _layer_cells(patch_min, patch_size, center, FAR_CELL_M, far_half, view, far_reach).has_area()
 		_draws[slot].visible = shown and reach > CELL_M
 		_far_draws[slot].visible = shown
 		_near_draws[slot].visible = shown and near_reach > NEAR_CELL_M
 		if not shown:
 			continue
-		var terrain_material := patch["material"] as ShaderMaterial
-		var patch_size: Vector2 = terrain_material.get_shader_parameter("patch_world_size_m")
-		var patch_min := Vector2(source.position.x, source.position.z) - patch_size * 0.5
 		var mask_mesh := _mask_meshes[slot]
 		var graded_cells := PackedInt64Array()
 		if _terrain.graded_tiles != null:
@@ -265,6 +274,20 @@ func _view_extent(camera: Camera3D) -> Rect2:
 			box = box.expand(axis)
 	return box
 
+# The cells of a layer's window that the view can show over a patch.
+static func _layer_cells(
+	patch_min: Vector2, patch_size: Vector2, center: Vector2, cell_m: float, half_cells: int,
+	view: Rect2, reach: float
+) -> Rect2i:
+	var first_cell := Vector2i((center / cell_m).floor()) - Vector2i(half_cells, half_cells)
+	var end_cell := first_cell + Vector2i(2 * half_cells + 1, 2 * half_cells + 1)
+	var margin := Vector2.ONE * (VIEW_MARGIN_M + cell_m)
+	first_cell = first_cell.max(Vector2i(((center + view.position * reach - margin) / cell_m).floor()))
+	end_cell = end_cell.min(Vector2i(((center + view.end * reach + margin) / cell_m).ceil()))
+	var begin := first_cell.max(Vector2i((patch_min / cell_m).floor()))
+	var end := end_cell.min(Vector2i(((patch_min + patch_size) / cell_m).ceil()))
+	return Rect2i(begin, (end - begin).max(Vector2i.ZERO))
+
 # Binds one layer's draw (index into _draws then _near_draws and _far_draws) to the part of its window over a
 # patch. Both patches submit a cell straddling their seam; the shader's half-open root test
 # chooses exactly one owner after jitter, so crossing a seam cannot move a card.
@@ -274,16 +297,12 @@ func _place_layer(
 	view: Rect2, reach: float
 ) -> void:
 	var draw := _draw_at(index)
-	var first_cell := Vector2i((center / cell_m).floor()) - Vector2i(half_cells, half_cells)
-	var end_cell := first_cell + Vector2i(2 * half_cells + 1, 2 * half_cells + 1)
-	var snapped_center := Vector2(first_cell + Vector2i(half_cells, half_cells)) * cell_m
 	# The cells the view can show. The draw's place and the cells' identities stay the window's.
-	var margin := Vector2.ONE * (VIEW_MARGIN_M + cell_m)
-	first_cell = first_cell.max(Vector2i(((center + view.position * reach - margin) / cell_m).floor()))
-	end_cell = end_cell.min(Vector2i(((center + view.end * reach + margin) / cell_m).ceil()))
-	var begin := first_cell.max(Vector2i((patch_min / cell_m).floor()))
-	var end := end_cell.min(Vector2i(((patch_min + patch_size) / cell_m).ceil()))
-	if end.x <= begin.x or end.y <= begin.y:
+	var cells := _layer_cells(patch_min, patch_size, center, cell_m, half_cells, view, reach)
+	var begin := cells.position
+	var end := cells.end
+	var snapped_center := (center / cell_m).floor() * cell_m
+	if not cells.has_area():
 		draw.multimesh.visible_instance_count = 0
 		return
 	draw.multimesh.visible_instance_count = _bind_strips(index, begin, end, center, cell_m)
@@ -358,7 +377,7 @@ static func pipeline_prewarm_surfaces() -> Array:
 func _create_mask() -> void:
 	var viewport := SubViewport.new()
 	viewport.size = Vector2i(MASK_SIZE, MASK_SIZE)
-	# RGBA16F, linear: the graded masks write the ground's rise and cut in metres (G, B).
+	# RGBA16F, linear: the masks hold signed metres (grass_mask.gdshaderinc).
 	viewport.use_hdr_2d = true
 	viewport.world_3d = World3D.new()
 	viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED

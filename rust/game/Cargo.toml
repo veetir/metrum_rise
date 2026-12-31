@@ -9,6 +9,11 @@ crate-type = ["cdylib", "rlib"]
 # No doc comment holds a runnable example, so the doc test pass would only cost a build.
 doctest = false
 
+[features]
+default = ["music"]
+# The music player's file reader; the web version has no music player.
+music = ["dep:symphonia"]
+
 [dependencies]
 metrum_rise_sim.workspace = true
 metrum_rise_economy.workspace = true
@@ -20,6 +25,7 @@ rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+symphonia = { workspace = true, optional = true }
 toml.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

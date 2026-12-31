@@ -4,7 +4,6 @@
 
 mod building_refs;
 pub mod cycling;
-mod daily;
 pub mod data;
 mod household_members;
 pub(crate) mod inspection;
@@ -19,7 +18,7 @@ pub mod walker_crowd;
 pub mod walker_gait;
 
 pub use data::{Agent, AgentHandle, AgentSystem, AgentVec, LaneEntry};
-pub use tick::{BodySource, RoadBody};
+pub use tick::RoadBody;
 pub(crate) use household_members::NO_MEMBER;
 
 pub use crate::simulation::parking::ParkingTrip;

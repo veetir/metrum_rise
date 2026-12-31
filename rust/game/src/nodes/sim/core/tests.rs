@@ -20,6 +20,7 @@ pub(super) mod fields_fixtures;
 pub(super) mod fields;
 mod forest_areas_fixtures;
 mod page_areas;
+mod flares_fixtures;
 mod forest_areas;
 mod forest_roads;
 pub(super) mod graded_stage_fixtures;
@@ -47,6 +48,7 @@ mod road_stroke_crossings;
 mod road_reference_probe_fixtures;
 mod road_reference_probe;
 mod road_plan_scaling;
+mod road_plan_scaling_fixtures;
 mod road_pockets;
 mod road_roundabouts_fixtures;
 mod road_roundabouts;
@@ -62,9 +64,10 @@ mod road_over_zoning;
 mod surface_over_tunnels;
 mod road_tunnels_fixtures;
 mod road_tunnels;
+mod chimney_smoke;
 mod garbage;
-mod service_fleet_fixtures;
-mod service_fleet;
+mod service_rounds_fixtures;
+mod service_rounds;
 mod road_turning_circles;
 mod strand_dump_fixtures;
 mod strand_dump;
@@ -276,7 +279,11 @@ fn agent_commute_estimate_uses_active_world_clock() {
     .expect("the clock fixture must have a feasible walking commute");
     assert!(physical_seconds > 1);
     let tuning = core.demand.runtime_tuning().operational_clock.clone();
-    for duration in [tuning.seconds_per_day * 0.5, tuning.seconds_per_day * 2.0] {
+    // The first clock's minute is a second, so its commute reads the seconds of the resident's own
+    // walk (`ROAD-154`), near those of the mean walk priced above.
+    let mut own_seconds = 0;
+    let real_minutes = f64::from(crate::simulation::core::time::MINUTES_PER_DAY);
+    for duration in [real_minutes, tuning.seconds_per_day * 0.5, tuning.seconds_per_day * 2.0] {
         // This is the live clock retained by save/load, independently of current tuning.
         core.time.seconds_per_day = duration;
         core.agents = AgentSystem::new();
@@ -293,7 +300,12 @@ fn agent_commute_estimate_uses_active_world_clock() {
             0.1,
             &core.time,
         );
-        let expected_minutes = (f64::from(physical_seconds) / core.time.seconds_per_minute())
+        if own_seconds == 0 {
+            own_seconds = core.agents.cached_commute_minutes[agent];
+            let pace = f64::from(own_seconds) / f64::from(physical_seconds);
+            assert!((0.75..1.35).contains(&pace), "{own_seconds} s for {physical_seconds} s");
+        }
+        let expected_minutes = (f64::from(own_seconds) / core.time.seconds_per_minute())
             .ceil()
             .clamp(1.0, f64::from(u16::MAX)) as u16;
         assert_eq!(core.agents.cached_commute_minutes[agent], expected_minutes);
@@ -1116,6 +1128,8 @@ fn add_test_complete_building(core: &mut SimCore, asset_id: String, zone_type: Z
         daily_electricity: Default::default(),
         recent_electricity: Default::default(),
         hourly_economy_activity: 0.0,
+        daily_activity_hours: 0.0,
+        recent_activity: 0.0,
         daily_power_served_units: 0.0,
         recent_power_service_units: 0.0,
         recent_power_served_units: 0.0,

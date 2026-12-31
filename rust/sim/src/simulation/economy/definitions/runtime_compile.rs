@@ -3,7 +3,7 @@
 //! Compilation from authored economy profiles into compact runtime catalog data.
 
 use super::runtime::{
-    EDUCATION_TIERS, EconomyProfileRuntime, EconomyProfileRuntimeKind, EducationTier,
+    EDUCATION_TIERS, EconomyProfileRuntime, EconomyProfileRuntimeKind, EducationTier, EmissionSource,
     FoodAidProfile, HOME_LEVELS, QuantityUnit, ResourceMeasure,
     ResourceRuntimeId, RuntimeEconomyCatalog, RuntimeEconomyTuning, RuntimeResourcePort,
     RuntimeServiceNeed, SchoolProfile, VisitedService, WorkTimingProfile,
@@ -210,7 +210,38 @@ pub(super) fn compile_runtime_catalog(
     bind_service_needs(&mut catalog, runtime_tuning.owa_import_price_multiplier)?;
     bind_home_levels(&mut catalog)?;
     bind_visited_services(&mut catalog, authored_resources)?;
+    bind_home_services(&mut catalog)?;
     Ok(catalog)
+}
+
+// Gives each service a demand sink consumes its bit, in runtime id order, and every home class
+// the bits of those it buys (`CIV-03`), after their home levels.
+fn bind_home_services(catalog: &mut RuntimeEconomyCatalog) -> Result<(), String> {
+    let mut bits = vec![0; catalog.resource_count()];
+    for profile in &catalog.profiles {
+        if profile.kind == EconomyProfileRuntimeKind::DemandSink {
+            for input in &profile.inputs {
+                let slot = usize::from(input.resource_runtime_id) - 1;
+                if catalog.resource_measures[slot].unit == QuantityUnit::Service {
+                    bits[slot] = 1;
+                }
+            }
+        }
+    }
+    let services = bits.iter().filter(|&&bit| bit != 0).count();
+    if services > u16::BITS as usize {
+        return Err(format!("homes buy {services} services, at most {} can be told apart", u16::BITS));
+    }
+    let bought = bits.iter_mut().enumerate().filter(|(_, bit)| **bit != 0);
+    for (next, (slot, bit)) in bought.enumerate() {
+        *bit = 1 << next;
+        let least = usize::from(catalog.home_level_min_by_resource[slot]) - 1;
+        for services in &mut catalog.home_services_by_class[least..] {
+            *services |= *bit;
+        }
+    }
+    catalog.home_service_bits = bits;
+    Ok(())
 }
 
 // Records the lowest home level that buys each resource. Only a service may ask for a level
@@ -729,11 +760,66 @@ fn compile_runtime_profile(
         school,
         // Needs the work schedules: set by catalog compilation.
         food_aid: None,
+        smoke: compile_emission(profile, kind, "smoke", (profile.smoke, profile.smoke_reach_m))?,
+        smoke_tone: compile_smoke_tone(profile)?,
+        noise: compile_emission(profile, kind, "noise", (profile.noise, profile.noise_reach_m))?,
         inputs: compiled_inputs,
         outputs: compiled_outputs,
         service_inputs: Vec::new(),
         runtime_supported,
     })
+}
+
+// The smoke or noise (`what`) `profile` states (`CIV-02`): a workplace's, never a shop's or a
+// household demand's. The shortest reach is one environment cell, so that a source always finds
+// one; the longest keeps one source's circle at some 2,800 cells.
+fn compile_emission(
+    profile: &EconomyProfile,
+    kind: EconomyProfileRuntimeKind,
+    what: &str,
+    stated: (Option<f32>, Option<f32>),
+) -> Result<Option<EmissionSource>, String> {
+    let (strength, reach_m) = match stated {
+        (None, None) => return Ok(None),
+        (Some(strength), Some(reach_m)) => (strength, reach_m),
+        _ => {
+            return Err(format!(
+                "profile '{}' {what} and {what}_reach_m must be stated together",
+                profile.id
+            ));
+        }
+    };
+    if matches!(
+        kind,
+        EconomyProfileRuntimeKind::Store
+            | EconomyProfileRuntimeKind::ServiceStore
+            | EconomyProfileRuntimeKind::DemandSink
+    ) {
+        return Err(format!(
+            "profile '{}' states {what}, and a shop or a demand sink gives off none",
+            profile.id
+        ));
+    }
+    validate_range(strength, 0.0, 100.0, &format!("profile '{}'.{what}", profile.id))?;
+    validate_range(
+        reach_m,
+        40.0,
+        1_200.0,
+        &format!("profile '{}'.{what}_reach_m", profile.id),
+    )?;
+    Ok(Some(EmissionSource { strength, reach_m }))
+}
+
+// The colour of the smoke `profile` states, a works' pale grey unless it names one (`CIV-07`).
+fn compile_smoke_tone(profile: &EconomyProfile) -> Result<f32, String> {
+    let Some(tone) = profile.smoke_tone else {
+        return Ok(0.12);
+    };
+    if profile.smoke.is_none() {
+        return Err(format!("profile '{}' states smoke_tone without smoke", profile.id));
+    }
+    validate_range(tone, 0.0, 1.0, &format!("profile '{}'.smoke_tone", profile.id))?;
+    Ok(tone)
 }
 
 // The food aid `profile` hands out (`ECON-62`) in the hours it states. Only a cemetery's building

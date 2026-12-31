@@ -65,6 +65,10 @@
 ## bits, "closeup": the model the player drives}`. They are drawn as parked cars are, each tier in its
 ## own distance band.
 ##
+## A view's `trial` (`CIV-07`), `{"script": FILE, ...}`, draws a look the game does not have yet: the
+## script of the round's folder (a Node3D) is added to the scene for the shot, and its
+## `show_trial(sim, scene, trial)` answers what the image's record holds (`trial`).
+##
 ## `kerbs` false (job or shot, `RENDER-108`) leaves the kerbs of the lots' paving undrawn, so a still
 ## shows the edge of the paving as the ground's shader draws it.
 extends SceneTree
@@ -76,6 +80,8 @@ const COST_FRAMES := 30
 # Pixel stride each way of a view's `measure` regions.
 const MEASURE_STRIDE := 3
 const EconomyOverview = preload("res://scripts/ui/economy_overview.gd")
+# A view's `overlay`: the map views of the View menu, as `terrain.gd`'s modes.
+const OVERLAY_MODES := {"smoke": 1, "noise": 2, "deposits": 4}
 const VehicleResources = preload("res://scripts/renderers/vehicle_resources.gd")
 const WorldMaterials = preload("res://scripts/renderers/world_materials.gd")
 # The lamp byte's bit that hides a model's load (`vehicle_body.gdshader`).
@@ -98,7 +104,7 @@ var _tool: Node3D
 var _economy: Window
 # The lot edges' own material while a shot hides them (`kerbs`).
 var _kerb_stone: Material
-# The view's stood vehicles.
+# The view's stood vehicles and trial.
 var _stood: Array[Node3D] = []
 
 func _initialize() -> void:
@@ -215,6 +221,7 @@ func _shoot(shot: Dictionary) -> void:
 				if material != null and walls != "textured":
 					material.set_shader_parameter(&"textured", textured)
 				_stand_vehicles(view.get("vehicles", []))
+				var trial := _add_trial(view.get("trial", {}))
 				var said := await _pose(view)
 				var settled := await _settle(int(view.get("settle_frames", _job.get("settle_frames", 60))))
 				if view.has("run_s"):
@@ -246,7 +253,7 @@ func _shoot(shot: Dictionary) -> void:
 				records.append({"image": label + ".png", "view": view["name"], "hour": capture_hour,
 					"textured": textured, "settled": settled, "saved": saved, "parcels": not _parcel_drawings.is_empty(),
 					"camera": _vector(get_root().get_camera_3d().global_position), "cost": cost,
-					"measure": measured, "tool": said})
+					"measure": measured, "tool": said, "trial": trial})
 				print("STILL %s settled %s saved %s" % [path, settled, saved])
 				for region: String in measured:
 					var m: Dictionary = measured[region]
@@ -316,6 +323,10 @@ func _load(save: String, is_world: bool, shot_visual: Dictionary, vegetation: Di
 	# So are the people and the fittings of gyms, building sites and kiosks.
 	for people: String in ["gym_people", "site_people", "kiosk_people"]:
 		_scene.add_child(load("res://scripts/renderers/%s.gd" % people).new(_scene.get_node("SimulationNode")))
+	# And the smoke over the chimneys, which a side from before it does not have.
+	var smoke := "res://scripts/renderers/chimney_smoke.gd"
+	if ResourceLoader.exists(smoke):
+		_scene.add_child(load(smoke).new(_scene.get_node("SimulationNode")))
 	root.add_child(_scene)
 	current_scene = _scene
 	await process_frame
@@ -442,6 +453,20 @@ func _stand_vehicles(vehicles: Array) -> void:
 			node.multimesh = cars
 			_scene.add_child(node)
 			_stood.append(node)
+
+# The view's trial look, added by a script outside the project; returns what it says of itself.
+func _add_trial(trial: Dictionary) -> Dictionary:
+	if trial.is_empty():
+		return {}
+	var script: GDScript = load(str(trial["script"]))
+	if script == null or not script.can_instantiate():
+		push_error("STILLS: the trial %s does not load" % trial["script"])
+		_failed = true
+		return {}
+	var node: Node3D = script.new()
+	_scene.add_child(node)
+	_stood.append(node)
+	return node.show_trial(_sim, _scene, trial)
 
 # The held view's mean triangles, draw calls, wall frame time and GPU render time a frame over
 # COST_FRAMES, vsync off for them (the GPU time reads 0 where the driver has no timestamps).
@@ -631,6 +656,15 @@ func _pose(view: Dictionary) -> Dictionary:
 		return {"label": tool._label.text, "valid": tool.is_valid}
 	if view.has("area"):
 		return await _hold_area(view["area"])
+	if view.has("overlay"):
+		# As the View menu opens it, with the interface and so its legend.
+		_scene.get_node("InputManager").menu_set_overlay_mode(OVERLAY_MODES[view["overlay"]])
+		_ui.visible = true
+		await process_frame
+		var legend: Variant = _ui.get("view_legend")
+		if legend == null or not legend.visible:
+			return {"legend": []}
+		return {"legend": legend.find_children("*", "Label", true, false).map(func(label: Label) -> String: return label.text)}
 	var pointer: Dictionary = view.get("pointer", {})
 	var ui := bool(view.get("ui", false)) or view.has("tooltip")
 	if pointer.is_empty() and not ui:
@@ -724,6 +758,11 @@ func _unpose(view: Dictionary) -> void:
 			_economy.queue_free()
 			_economy = null
 		_show_notices(false)
+		await process_frame
+		return
+	if view.has("overlay"):
+		_scene.get_node("InputManager").menu_set_overlay_mode(0)
+		_ui.visible = false
 		await process_frame
 		return
 	if view.has("roundabout"):

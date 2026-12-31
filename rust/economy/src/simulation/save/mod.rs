@@ -20,7 +20,6 @@ use crate::simulation::economy::fiscal::CityFiscalPolicy;
 use crate::simulation::economy::households::HouseholdSystem;
 use crate::simulation::economy::logistics::ShipmentSystem;
 use crate::simulation::extraction::ResourceExtractionSystem;
-use crate::simulation::grid::desirability::DesirabilitySystem;
 use crate::simulation::grid::noise::NoiseSystem;
 use crate::simulation::grid::pollution::PollutionSystem;
 use crate::simulation::network::TransitNetwork;
@@ -54,7 +53,7 @@ mod census_inputs;
 mod congestion;
 mod demand_queues;
 pub mod garbage;
-mod service_fleet;
+mod service_rounds;
 pub(crate) mod gridlock;
 mod handles;
 pub mod network;
@@ -187,8 +186,6 @@ pub struct LoadedSimulation {
     pub pollution: PollutionSystem,
     /// Noise grid.
     pub noise: NoiseSystem,
-    /// Desirability grid.
-    pub desirability: DesirabilitySystem,
     /// Growth state of the three land uses.
     pub demand: DemandSystem,
     /// New buildings chosen but not started.
@@ -607,7 +604,7 @@ fn write_snapshot(
         .save_json_with_households(|source| source, &view.households.parking_changes)?;
     tx.execute("INSERT INTO parking_state VALUES (1,?1)", [parking])?;
     agents::save_agents(tx, view.agents, view.graph, view.network, maps)?;
-    service_fleet::save(tx, view.services, view.agents)?;
+    service_rounds::save(tx, view.services, view.agents)?;
     gridlock::save(tx, view.agents, view.graph, view.network)?;
     congestion::save(tx, view.graph, view.network, maps)?;
     workplace_quotes::save(tx, view.households, view.allocator, view.network, maps)?;
@@ -962,7 +959,7 @@ pub fn load_from_sqlite(
         placed_lanes,
     )?;
     gridlock::load(&conn, &mut agents, &lane_remap)?;
-    let services = service_fleet::load(&conn, &mut agents)?;
+    let services = service_rounds::load(&conn, &mut agents)?;
     allocator.rebuild_zone_index();
     allocator.dirty = true;
     transit_network.cch_graph = CchGraph::build(&graph);
@@ -978,12 +975,6 @@ pub fn load_from_sqlite(
         &allocator,
         &transit_network,
     )?;
-
-    // Desirability is a function of pollution and noise: the front of the fronts, and the back
-    // of the backs, whose rows the sweep has not composed yet are rewritten before they swap in.
-    let mut desirability = DesirabilitySystem::new(&config);
-    desirability.tick(&pollution, &noise);
-    desirability.compose_back_rows(0..desirability.back.height, &pollution, &noise);
 
     let service_policy = conn.query_row(
         "SELECT electricity_funding FROM city_service_policy LIMIT 1",
@@ -1034,7 +1025,6 @@ pub fn load_from_sqlite(
         parcels: parcel_book,
         pollution,
         noise,
-        desirability,
         demand,
         pending_demand_spawns,
         scheduler,

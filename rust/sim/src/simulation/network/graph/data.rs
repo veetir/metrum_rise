@@ -206,6 +206,10 @@ pub struct RegionGraph {
     // Bumped by `set_node_type`, which changes a node's role without a topology edit (and so
     // without a CCH rebuild); caches of node roles key on it.
     node_role_revision: u64,
+    // By edge, what the lane build measured of it; `None` for a road without walking lanes.
+    pub(super) foot_metres: Vec<Option<super::FootMetres>>,
+    // By edge, the day's traffic so far (`CIV-02`).
+    pub(super) traffic: super::traffic::EdgeTraffic,
 }
 
 impl RegionGraph {
@@ -224,6 +228,8 @@ impl RegionGraph {
             adjacency,
             spatial_node_grid,
             node_role_revision,
+            foot_metres,
+            traffic,
         } = self;
         let ((nodes, edges), ((spatial_edge_rt, adjacency), (node_aliases, spatial_node_grid))) =
             rayon::join(
@@ -253,6 +259,8 @@ impl RegionGraph {
             adjacency,
             spatial_node_grid,
             node_role_revision: *node_role_revision,
+            foot_metres: foot_metres.clone(),
+            traffic: traffic.clone(),
         }
     }
 }
@@ -401,6 +409,8 @@ impl RegionGraph {
             adjacency: Vec::new(),
             spatial_node_grid: HashMap::new(),
             node_role_revision: 0,
+            foot_metres: Vec::new(),
+            traffic: Default::default(),
         }
     }
 
@@ -554,6 +564,7 @@ impl RegionGraph {
             self.remove_node_from_spatial_index(node_id as u32, pos);
         }
         self.edges.resize_with(edge_count, Edge::default);
+        self.traffic.resize(edge_count);
         let placeholder = || Node {
             pos: Vector3::ZERO,
             node_type: NodeType::default(),
@@ -851,7 +862,9 @@ impl RegionGraph {
             deleted: true,
             ..Edge::default()
         });
-        self.edges.len() - 1
+        let id = self.edges.len() - 1;
+        self.start_traffic(id);
+        id
     }
 
     /// Retires `node` (`ROAD-124`, [`Node::retired`]): its tool has moved or deleted every road
@@ -897,5 +910,6 @@ impl RegionGraph {
     pub fn set_nodes_edges_for_test(&mut self, nodes: Vec<Node>, edges: Vec<Edge>) {
         self.nodes = nodes;
         self.edges = edges;
+        self.traffic.resize(self.edges.len());
     }
 }

@@ -18,7 +18,7 @@ type Outcome<T> = Result<T, Box<dyn Error>>;
 const USAGE: &str = "metrum-web tables SAVE.sqlite OUT.tables
 metrum-web packs OUT.json PACK...           (folders, or stock:REPO)
 metrum-web sites OUT_FOLDER PACK...         (the building sites of the packs' buildings)
-metrum-web run SAVE.sqlite PACKS.json SPEED FRAMES OUT.tables [ORDERS.json]   ([[frame, question], ...])
+metrum-web run SAVE.sqlite PACKS.json SPEED FRAMES OUT.tables|OUT.sqlite [ORDERS.json]   ([[frame, question], ...])
 metrum-web compare A.tables B.tables";
 
 fn main() -> Outcome<()> {
@@ -84,6 +84,9 @@ fn run(save: &str, packs: &str, speed: f32, frames: u32, out: &str, orders: Opti
     println!("day {day} minute {minute:.1}: {residents} residents, {buildings} buildings, money {money}");
     let sqlite = Path::new(out).with_extension("sqlite");
     city.save(&sqlite)?;
+    if sqlite == Path::new(out) {
+        return Ok(());
+    }
     std::fs::write(out, read_sqlite(&sqlite)?.to_bytes())?;
     Ok(std::fs::remove_file(sqlite)?)
 }

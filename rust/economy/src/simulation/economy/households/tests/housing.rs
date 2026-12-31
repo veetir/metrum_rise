@@ -7,6 +7,7 @@ use super::support::*;
 use super::*;
 use crate::simulation::economy::demand::DemandSystem;
 use crate::simulation::economy::fiscal::CityFiscalPolicy;
+use crate::simulation::economy::households::happiness_fixtures::Air;
 use crate::simulation::economy::households::home_level::{HomeLevelTerms, income_allows_level};
 
 fn exit_policy() -> super::super::HouseholdExitPolicy {
@@ -704,13 +705,15 @@ fn upgrade_search_does_not_consume_same_or_lower_level_vacancy() {
 }
 
 // ECON-52: a family that passes the next level's test leaves a shared building for a better home
-// and stays in a one-home building, which rises in place; one that lost its home takes any.
+// and stays in a one-home building, which rises in place; one that lost its home takes any. Its
+// happiness, which may hold its building back (CIV-09), holds no family back.
 #[test]
 fn only_a_family_of_a_shared_building_moves_up() {
     for (homes, moves) in [(1, false), (6, true)] {
         let mut households = HouseholdSystem::new();
         households.households.push(make_household(0, 1, 30.0, 5.0));
         households.households[0].gross_daily_wages = 180.0;
+        households.households[0].happiness.score = 0;
         let mut allocator = BuildingAllocator::new();
         for (asset, capacity, level, occupancy) in [("old", homes, 1, 1), ("better", 1, 2, 0)] {
             let id =
@@ -1179,8 +1182,9 @@ fn housing_requests_leave_oldest_first_across_rehousings_and_reviews() {
     households.housing_reviews.push(8, first);
     let tuning = load_runtime_economy_tuning().unwrap();
     let fiscal = CityFiscalPolicy::from_runtime_tuning(&tuning);
+    let air = Air::clear();
     assert_eq!(
-        households.serve_housing_requests(1, &mut agents, &mut allocator, &fiscal),
+        households.serve_housing_requests(1, &mut agents, &mut allocator, &fiscal, air.view()),
         1
     );
     assert!(
@@ -1189,7 +1193,7 @@ fn housing_requests_leave_oldest_first_across_rehousings_and_reviews() {
     );
     assert_eq!(households.rehousing.len(), 1);
     households.housing_reviews.push(9, second);
-    households.serve_housing_requests(1, &mut agents, &mut allocator, &fiscal);
+    households.serve_housing_requests(1, &mut agents, &mut allocator, &fiscal, air.view());
     assert!(
         households.rehousing.is_empty() && households.housing_reviews.len() == 1,
         "a household's rehousing goes before its review of the same slot"

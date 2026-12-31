@@ -87,6 +87,8 @@ pub(super) fn make_building(
         daily_electricity: Default::default(),
         recent_electricity: Default::default(),
         hourly_economy_activity: 0.0,
+        daily_activity_hours: 0.0,
+        recent_activity: 0.0,
         daily_power_served_units: 0.0,
         recent_power_service_units: 0.0,
         recent_power_served_units: 0.0,
@@ -441,5 +443,6 @@ pub(super) fn make_household(
         replenishment_offset_hours: 0,
         unemployment_days_elapsed: 0,
         food_aid: Default::default(),
+        happiness: crate::simulation::economy::households::happiness::HouseholdHappiness::at_start(),
     }
 }

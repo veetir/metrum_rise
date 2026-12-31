@@ -74,9 +74,7 @@ fn adults_not_paid_a_wage_in_the_window_draw_unemployment_benefit() {
         ..Default::default()
     };
     let mut treasury = 1_000.0;
-    for household_id in 0..3 {
-        households.pay_household_transfer(household_id, &allocator, &mut treasury, &policy);
-    }
+    households.pay_household_transfers(&allocator, &mut treasury, &policy);
     let benefit = |id: usize| households.daily_ledgers()[id].unemployment_benefit_income;
     assert_eq!([benefit(0), benefit(1), benefit(2)], [60.0, 30.0, 0.0]);
     assert_eq!(households.households[2].unemployment_days_elapsed, 0);
@@ -1362,7 +1360,7 @@ fn household_utility_revenue_cannot_exceed_cash_actually_paid() {
         household.budget = initial_budget;
         households.households.push(household);
         households.run_electricity_hour(&mut allocator);
-        households.consume_household_stock(&mut AgentSystem::new());
+        households.consume_household_stock();
         let mut treasury = 0.0;
         households.settle_daily_utilities(&mut allocator, &ShipmentSystem::new(), &mut treasury);
 
@@ -1716,7 +1714,6 @@ fn benchmark_household_utility_settlement() {
             "test:utility_benchmark",
             0.0,
         ));
-        let mut agents = AgentSystem::new();
         let logistics = ShipmentSystem::new();
         let mut treasury = 0.0;
         let mut samples = [0.0; 11];
@@ -1724,7 +1721,7 @@ fn benchmark_household_utility_settlement() {
             households.reset_daily_ledgers();
             let start = Instant::now();
             for _ in 0..24 {
-                households.consume_household_stock(black_box(&mut agents));
+                black_box(&mut households).consume_household_stock();
             }
             households.settle_daily_utilities(&mut allocator, &logistics, &mut treasury);
             *sample = start.elapsed().as_secs_f64() * 1_000.0;
