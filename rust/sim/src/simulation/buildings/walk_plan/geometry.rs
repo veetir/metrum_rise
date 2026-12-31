@@ -203,9 +203,12 @@ impl Free {
     }
 
     fn near_outline(&self, p: [f64; 2]) -> bool {
-        self.edges
-            .iter()
-            .any(|&[a, b]| distance(p, closest_on_segment(p, a, b)) <= PAVING_SLACK_M)
+        self.edges.iter().any(|&[a, b]| {
+            let q = closest_on_segment(p, a, b);
+            (p[0] - q[0]).abs() <= PAVING_SLACK_M
+                && (p[1] - q[1]).abs() <= PAVING_SLACK_M
+                && distance(p, q) <= PAVING_SLACK_M
+        })
     }
 
     /// Whether the segment `a`–`b` stays in the free area (within the slack): split where it
