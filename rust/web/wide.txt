@@ -29,7 +29,6 @@ game/src/nodes/sim/game_cli/stage.rs	(Some(lot), None) => Ok(Target::Lot(lot as 
 game/src/nodes/sim/game_cli/stage.rs	Ok(Op::OutOfFood { families: families.transpose()?.map_or(usize::MAX, |n| n as usize) })	a native tool, not run on the web
 game/src/nodes/sim/game_cli/stage.rs	Some(idx) => idx as usize,	a native tool, not run on the web
 game/src/nodes/sim/game_cli/views.rs	.map_or(idx, |lot| lot as usize);	a native tool, not run on the web
-game/src/nodes/sim/headless/roads/change.rs	let edge = question.get(1).and_then(Value::as_u64).unwrap_or(u64::MAX) as usize;	a road's number from the page, or none
 game/src/nodes/sim/render/stream/layers/graded/book.rs	for &effect in &cell_effects[first as usize..end as usize] {	drawing for Godot: a small index, not run on the web
 game/src/nodes/sim/render/stream/layers/graded/book.rs	for write in &writes[first as usize..end as usize] {	drawing for Godot: a small index, not run on the web
 game/src/nodes/sim/render/stream/layers/graded/book.rs	let at = set as usize;	drawing for Godot: a small index, not run on the web
