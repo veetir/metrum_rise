@@ -156,9 +156,10 @@ impl Roads {
     }
 
     /// Answers `question`: `["road_draw", type, mode, snap, guides, angle, length, onward,
-    /// grade]` says how roads are drawn, `["road_at" | "road_click" | "road_build" | "road_raise" |
-    /// "road_lower", ox, oy, oz, dx, dy, dz, shift]` moves the pointer to a ray and there places a
-    /// point, finishes or changes the height of the end, `["road_stop"]` lets go. The answer is what is drawn then.
+    /// grade]` says how roads are drawn, `["road_at" | "road_press" | "road_release" | "road_click" |
+    /// "road_build" | "road_raise" | "road_lower", ox, oy, oz, dx, dy, dz, shift, ctrl]` moves the
+    /// pointer to a ray and there places a point or takes hold of one, lets go of it, does both,
+    /// finishes or changes the height of the end, `["road_stop"]` lets go. The answer is what is drawn then.
     pub(super) fn answer(&mut self, core: &mut SimCore, question: &[Value]) -> Result<Value, String> {
         self.catch_up(core)?;
         let shared = self.shared.as_ref().ok_or("no roads yet")?;
@@ -198,13 +199,15 @@ impl Roads {
                 _ => {
                     let at = |from: usize| Vector3::from_array([0, 1, 2].map(|axis| number(from + axis) as f32));
                     let pointer = Pointer::Ray { origin: at(1), dir: at(4) };
-                    session.handle_event(&view, RoadToolEvent::Pointer { pointer, shift: on(7), ctrl: false });
+                    session.handle_event(&view, RoadToolEvent::Pointer { pointer, shift: on(7), ctrl: on(8) });
                     match word {
                         "road_at" => {}
                         "road_click" => {
                             session.handle_event(&view, RoadToolEvent::Press(PointerButton::Left));
                             session.handle_event(&view, RoadToolEvent::Release(PointerButton::Left));
                         }
+                        "road_press" => session.handle_event(&view, RoadToolEvent::Press(PointerButton::Left)),
+                        "road_release" => session.handle_event(&view, RoadToolEvent::Release(PointerButton::Left)),
                         "road_build" => session.handle_event(&view, RoadToolEvent::Action(RoadToolAction::Confirm)),
                         "road_raise" => session.handle_event(&view, RoadToolEvent::Action(RoadToolAction::RaiseHandle)),
                         "road_lower" => session.handle_event(&view, RoadToolEvent::Action(RoadToolAction::LowerHandle)),
