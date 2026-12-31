@@ -21,7 +21,7 @@ const tool = join(target, 'release/metrum-web');
 const work = join(target, 'cities');
 const HOUR = 60 * 60; // frames at 1x
 
-const cargo = (...args) => execFileSync('nice', ['-n', '15', 'cargo', 'build', '--offline', '--release', ...args], {
+const cargo = (...args) => execFileSync('nice', ['-n', '15', 'cargo', 'build', '--locked', '--release', ...args], {
   cwd: here, stdio: 'inherit', env: { CARGO_BUILD_JOBS: '4', ...process.env },
 });
 const run = promisify(execFile);

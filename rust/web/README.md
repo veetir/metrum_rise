@@ -13,6 +13,8 @@ compiles nothing of it, and only `tables` is named in the game's `Cargo.lock`.
 
 ## Commands
 
+Needs Rust with the browser's target (`rustup target add wasm32-unknown-unknown`) and Node.
+
 ```
 node web.mjs build                    the module and the native tool
 node web.mjs check PACKS SAVE...      the same hours natively and as WebAssembly, every cell of the city compared
