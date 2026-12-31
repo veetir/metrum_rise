@@ -16,6 +16,7 @@ use std::time::Instant;
 type Outcome<T> = Result<T, Box<dyn Error>>;
 
 const USAGE: &str = "metrum-web tables SAVE.sqlite OUT.tables
+metrum-web world WORLD.sqlite OUT           (a new game on a map: OUT.sqlite, and OUT.f32 with its plants)
 metrum-web packs OUT.json PACK...           (folders, or stock:REPO)
 metrum-web sites OUT_FOLDER PACK...         (the building sites of the packs' buildings)
 metrum-web run SAVE.sqlite PACKS.json SPEED FRAMES OUT.tables|OUT.sqlite [ORDERS.json]   ([[frame, question], ...])
@@ -26,6 +27,12 @@ fn main() -> Outcome<()> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args[..] {
         ["tables", save, out] => std::fs::write(out, read_sqlite(Path::new(save))?.to_bytes())?,
+        ["world", world, out] => {
+            let mut city = City::load(Path::new(world), "[]")?;
+            city.save(Path::new(&format!("{out}.sqlite")))?;
+            let plants: Vec<u8> = city.plants().iter().flat_map(|v| v.to_le_bytes()).collect();
+            std::fs::write(format!("{out}.f32"), plants)?;
+        }
         ["packs", out, ref packs @ ..] if !packs.is_empty() => {
             let packs: Vec<String> = packs.iter().map(|&pack| pack.to_owned()).collect();
             let (text, warnings) = pack_assets(&packs, &std::env::current_dir()?)?;

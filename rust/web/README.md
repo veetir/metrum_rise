@@ -24,6 +24,8 @@ node web.mjs put DIR PACKS SAVE       the three files a page loads
 node wide.mjs                         fails where 64 bits are put into a usize
 target/release/metrum-web packs OUT.json PACK...
 target/release/metrum-web sites FOLDER PACK...   the building site of every building, for the page to draw
+target/release/metrum-web tables SAVE OUT.tables a save or a map as the module loads it
+target/release/metrum-web world MAP OUT          a new game on a map: OUT.sqlite, and OUT.f32 with every plant, six numbers each
 ```
 
 A `PACK` is a folder with a `pack.toml`, or `stock:REPO` for the game's benchmark cities. `PACKS`

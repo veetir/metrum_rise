@@ -24,14 +24,14 @@ use super::core::{FRAME_DT_S, SimCore};
 use super::game_cli::pack_entries;
 use super::render::building_sites::export;
 use crate::assets::AssetManifest;
-use crate::nodes::simulation_node::vegetation_api::lay_starting_plants;
+use crate::nodes::simulation_node::vegetation_api::{decorative_tree_patch, lay_starting_plants};
 use crate::simulation::buildings::allocator::{LotRect, Site};
 use crate::simulation::core::config::WorldConfig;
 use crate::simulation::parcels::plot::PlotChoice;
 use crate::simulation::save::check_save;
 use crate::simulation::vegetation::VegetationConfig;
 use crate::simulation::world_definition::check_world_definition;
-use godot::builtin::Vector3;
+use godot::builtin::{Vector2, Vector3};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -243,6 +243,22 @@ impl City {
     pub fn save(&mut self, path: &Path) -> Result<(), String> {
         let path = path.to_str().ok_or("a save path must be UTF-8")?;
         self.core.save_game_settled_at(path, None, 0)
+    }
+
+    /// Every plant and rock of the map as the game deals them out, six numbers each
+    /// (`get_decorative_tree_patch`), square by square from the north-west.
+    pub fn plants(&mut self) -> Vec<f32> {
+        const SQUARE_M: usize = 256;
+        self.core.adopt_book_and_seal_take();
+        self.core.prepare_site_queries();
+        let (wide, deep) = self.core.heightmap.world_size();
+        let squares = |side: f32| {
+            let half = side as i32 / 2;
+            (-half..half).step_by(SQUARE_M).map(|at| at as f32)
+        };
+        (squares(deep).flat_map(|z| squares(wide).map(move |x| Vector2::new(x, z))))
+            .flat_map(|corner| decorative_tree_patch(&self.core, corner, SQUARE_M as f32, true))
+            .collect()
     }
 }
 
