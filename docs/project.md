@@ -16,6 +16,27 @@ five-second hold remains. At full screen on an M2 Pro: 1.0 ms less over the lake
 draw and water by baked mesh footprint. At full screen on an M2 Pro the Ridge ground views take
 2.1-3.0 ms less (29.0 to 26.0 ms on the forest road), towns and the lake map 0.3-0.8 ms less.
 
+Yards have round corners and a soft edge where they meet grass, and homes have no raised kerbs (`RENDER-108`, landed
+2026-12-30; [landing record](simulation.md#landing-record-of-the-soft-yards-render-108-2026-12-30)).
+
+The View menu shows [smoke](economy.md#smoke) and [noise](economy.md#noise) over the map with a
+legend (`CIV-02`, 2026-12-29; [landing record](simulation.md#landing-record-of-smoke-and-noise-civ-02-2026-12-29)). Each household has a
+[happiness](happiness.md) score that they and fourteen other causes move, streets no sweeper serves among them (`CIV-10`), shown on its home's card
+and for the whole city on the Population page (`CIV-03`, landed 2026-12-30; [landing record](simulation.md#landing-record-of-happiness-civ-03-2026-12-30)); unhappy families move, the very unhappy leave, and the
+city's mean paces its newcomers. A home rises a level only while its families are [happy enough](demand.md#level-changes)
+(`CIV-09`). Save format 157.
+
+Garbage trucks and street sweepers drive in the traffic like any lorry and stand at their base when idle (`TRAFFIC-61`, landed
+2026-12-31; [landing record](simulation.md#landing-record-of-the-citys-vehicles-in-traffic-traffic-61-2026-12-31)).
+A waste station has four trucks and a street depot four sweepers, one for each bay ([measured](traffic.md#service-vehicles), `TRAFFIC-58`).
+A truck goes to the nearest full bins (`TRAFFIC-65`), and a car whose bay is taken away stays with its driver (`TRAFFIC-66`; 2026-12-31;
+[landing record](simulation.md#landing-record-of-the-nearest-bins-cars-without-a-bay-and-dirty-streets-civ-10-2026-12-31)).
+
+The full gate takes half the time it took on 2026-12-30, and a list with a ceiling keeps new test towns out (`CODE-45`;
+[landing record](simulation.md#landing-record-of-the-faster-gate-code-45-2026-12-31)).
+
+[Smoke](economy.md#chimney-smoke) rises from works' and homes' chimneys, looks only (`CIV-07`, 2026-12-31; [landing record](simulation.md#landing-record-of-smoke-happy-homes-and-the-bigger-depots-civ-07-2026-12-31)); it needs a pack whose assets state their chimneys.
+
 [Roadside ditches (ROAD-155)](roads.md#roadside-ditches-road-155) now shape the ground beside gravel and paved shoulders, with rain-darkened bottoms and pipe mouths at through junctions.
 
 Rain collects around some [street drains](roads.md#finnish-road-surface-and-markings-road-56).
@@ -34,7 +55,8 @@ by their node pairs. [Road crossings (`ROAD-147`)](roads.md#crossing-a-road-twic
 Gravel roads: the rule, cost and save flag (save format 148), the level section without kerbs,
 the gravel look and the Roads menu's button, and an outer edge that thins into the grass but runs
 full up to a lot's paving. Landed 2026-12-26. [Gravel roads (`ROAD-148`)](roads.md#gravel-roads-road-148).
-The same grass creeps far less over the edges of walkways and sidewalks (`RENDER-106`, landed 2026-12-26).
+The same grass creeps far less over the edges of walkways and sidewalks (`RENDER-106`, landed 2026-12-26),
+in the colour and light of the verge beside them (`RENDER-147`, landed 2026-12-29).
 A building on a gravel road has a gravel yard, without kerbs or bay lines (`RENDER-107`, landed 2026-12-26).
 
 Two faults that kept a played city from loading are repaired: lots cut beside a placed building's land could
@@ -79,6 +101,8 @@ The player can drive [the hearse](vehicles.md#the-hearse): two bearers fetch som
 coffin in at the cemetery (`TOOLS-79`).
 [World sounds](sound.md#where-sounds-are-heard) use the active camera for stereo and distance.
 Clock controls have dedicated cues. [Building hums](sound.md#ambience) fade out by 36 m.
+[Music](sound.md#music-player) plays from the main menu on: the player's own folders and
+playlists, and music packs, with a card at the top right (`SOUND-03`).
 
 Parking (`PARK-01`, `PARK-02`, `PARK-05`, Veeti's `feat/parking`) landed on `dev` on 2026-11-07 at
 save format 118. The user accepted its `PERF-07` miss at 30k 32× (`PERF-17`): the gate fails there, on
@@ -1952,8 +1976,7 @@ Vegetation painting now uses live, clumped darts with separate tree, ground-cove
   cached building-render requests and indexed building picks. Live service funding now rejects
   non-finite input, and obsolete random-building/test-fixture code is removed.
   Agent scheduling now uses the live world's saved day length through a shared clock reference.
-  Daily agent updates run in parallel; pollution and noise share their diffusion code while
-  preserving their separate coefficients. Redundant environmental fixture and API state is removed.
+  Daily agent updates run in parallel. Redundant environmental fixture and API state is removed.
   Environmental overlays refresh daily, sample world-space cell centres, and rasterize rows in
   parallel. Single-row/column grids interpolate and clamp correctly; shader intensity and
   world-edge sampling now match those pixels, with unused shader controls removed.
@@ -2148,6 +2171,9 @@ reopening requires a current reproduction, not an assumption that the old geomet
 
 ## Recent Structural Changes
 
+- The game plays music (`SOUND-03`, 2026-12-29; [the player](sound.md#music-player)): the player's own folders and playlists, and music packs, in MP3, Ogg Vorbis, WAV and FLAC. The `symphonia` crate (MPL-2.0) reads tags and decodes FLAC. Isolated test projects play no sound. The three songs first bundled left the game on 2026-12-31.
+- No building is left hanging over or under its street by the terrain brush (`TERRAIN-94`, 2026-12-29; [rule](terrain.md#gameplay-terrain-shaping)): where no height gives it a drive of 12 %, it takes one of up to 1:2, and where that fails too the stroke is undone with a notice. No save step.
+- Residents who walk or ride to work and school leave by the time their own way takes, crossings and riding included, so riders no longer come almost an hour early (`ROAD-154`, 2026-12-29; [the plan](traffic.md#cycling-road-153), [landing record](simulation.md#landing-record-of-the-leaving-times-road-154-2026-12-29)). No save step.
 - The economy, with agents, live parking and the save, is a package of its own between the simulation and the bridge (`CODE-44`, 2026-12-29; [crates, rules and numbers](simulation.md#crates-code-43)). An economy edit no longer rebuilds roads, terrain and parcels. City speed is level. No save step.
 - The Rust code is split into packages, the simulation, the Godot bridge and the checks (`CODE-43`, 2026-12-29; [crates, rules and numbers](simulation.md#crates-code-43)). A test build after an edit takes about half the time, city speed and the rendered view are level, and the 30k days end bit for bit as before. No test file reads another, checked by the gate. No save step.
 - The second driving merge landed (2026-12-28, save format 153): the city's phone in place of the City panel, a Country Road with marker posts, roadside ditches (`ROAD-155`), puddles, storm waves, the water scooter and swimming (`TRAFFIC-55`), driving with weight and gravel slides (`TRAFFIC-53`), people who react to the player (`TRAFFIC-52`), many new sounds, a second hand-made map (`TERRAIN-106`) and shorter map loads (`RENDER-144`). City speed is level with the build before it; the view's median frame is 0.3-0.7 ms longer in a few turns and zooms ([landing record](simulation.md#landing-record-of-the-second-driving-merge-2026-12-28)).
@@ -2175,6 +2201,7 @@ reopening requires a current reproduction, not an assumption that the old geomet
 - Peat fields have a look of their own `ECON-51` round PT-4b (landed 2026-12-24; [the mask and the look](terrain.md#cliffs-coal-pits-retaining-walls)): ditched 20 m strips from the field's longest side, a haul track, an edge ditch and a state a strip and day, painted by the terrain shader; the coal pit mask holds coal only. Peat fields and coal pits hide the plants on them as a farm's field does (round PT-4c). Drawing only, no save step.
 - A driver whose family moves goes on to the new home `PARK-54` (landed 2026-12-24; [recovery](traffic.md#recovery-park-02)): a member who drove home while its household moved parked by the old home, went in and stayed there for good, with the car. Anyone indoors with neither home, work nor errand there now goes home. No save step.
 - A driver whose parking place is gone no longer stands in the road `PARK-59` (2026-12-26; [recovery](traffic.md#recovery-park-02)): with no free place where it is going it drives home, and with none there either the car leaves the road and the driver walks on. No save step.
+- Nobody is left standing by a rezoned building or a full home street `TRAFFIC-63`/`TRAFFIC-64` (2026-12-30; [recovery](traffic.md#recovery-park-02)): whoever is inside a building that rezoning removes walks home, or drives when its car is out with it (`TRAFFIC-66`, 2026-12-31), a driver with no free place at home drives to the kerb by its door and gets out there, and the notice of stranded people points to the people. No save step.
 - Homes for families that wait for a better one `ECON-52` (rounds U1, U2, landed 2026-12-24; [level changes](demand.md#level-changes)): a family that can pay waits in its home, growth builds a home of the next level for it, poorer families stay and newcomers get basic homes. Save format 144.
 - Mills the player places `ECON-66` (landed 2026-12-24; [economy](economy.md#building-bankruptcy)): a private processor on a placed site works, trades, pays and fails as a grown factory; the Industry menu shows its price, its jobs and a note without a truck route to a border.
 - Services by home level and by visit `ECON-67`, the peat field and the peat power plant `ECON-51`, components made in the city `ECON-47` (landed 2026-12-24; [catalog](economy.md#shipped-catalog)): data and rules only, no shipped asset uses them yet.

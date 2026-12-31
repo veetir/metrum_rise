@@ -30,6 +30,12 @@ use super::sample::{BaseGrid, BaseWindow, Listed, NO_SEAM, Value, evaluate};
 use super::seams::{Seam, road_seam};
 use super::graded_sites::{FirstPass, NO_SITE, SiteBuffer, SiteSource};
 use super::tile::{Level, TILE_M, TileKey, gl0_walled_marks, grown, meets};
+#[cfg(debug_assertions)]
+use super::query_index::GRADED_CHANGE_REACH_M;
+#[cfg(debug_assertions)]
+use crate::simulation::network::roadbed::PieceMesh;
+#[cfg(debug_assertions)]
+use std::sync::Arc;
 use crate::assets::SiteSurfaceMaterial;
 use crate::simulation::network::roadbed::{
     CoverageTriangle, GroundedPieceScratch, LocalSurfaceQuery, PieceId, RoadVec3, RoadbedSystem,
@@ -132,6 +138,14 @@ pub struct QueryScratch {
     // Deterministically sampled gather-path comparison in debug and test builds.
     #[cfg(debug_assertions)]
     reference: Option<Box<QueryScratch>>,
+    // In that comparison's own scratch, the moved pad points of its last tiles with everything
+    // they were found from (`CODE-45`); `None` in every other scratch.
+    #[cfg(debug_assertions)]
+    reference_walls: Option<Box<ReferenceWalls>>,
+    // In that comparison's own scratch, the rectangle its samples share one gather over while the
+    // caller holds its surface ([`Self::hold_reference`]).
+    #[cfg(debug_assertions)]
+    held_reads: Option<[f64; 4]>,
     // Test reference: every gathered seam listed, as before the pruning.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) unpruned: bool,
@@ -160,10 +174,150 @@ impl QueryScratch {
         self.pad_walls_held = true;
     }
 
+    /// The debug comparison of the samples in `reads` gathers its inputs without the index once
+    /// for all of them, at the first, from this call until [`Self::end_reference`] (`CODE-45`):
+    /// for a reader that borrows one surface in between, so that nothing the gather reads can
+    /// change. As many points are compared as without it. `O(1)`.
+    #[cfg(debug_assertions)]
+    pub(crate) fn hold_reference(&mut self, reads: [f64; 4]) {
+        let reference = self.reference.get_or_insert_with(new_reference);
+        // The drawing beside a pad's edge prepares `REACH_CELLS` round its point.
+        reference.held_reads = Some(grown(reads, (REACH_CELLS + 1) as f64 * GL0_M));
+        reference.rect = None;
+        if let Some(walls) = &mut reference.reference_walls {
+            walls.held = true;
+            walls.kept.iter_mut().for_each(|kept| kept.read = false);
+        }
+    }
+
+    /// Ends [`Self::hold_reference`]: every later sample gathers for itself again.
+    #[cfg(debug_assertions)]
+    pub(crate) fn end_reference(&mut self) {
+        if let Some(reference) = &mut self.reference {
+            reference.held_reads = None;
+            reference.rect = None;
+            if let Some(walls) = &mut reference.reference_walls {
+                walls.held = false;
+            }
+        }
+    }
+
     /// How many tiles' moved pad points the scratch found itself (a test counter).
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn pad_wall_finds(&self) -> u32 {
         self.pad_wall_finds.get()
+    }
+}
+
+// The debug comparison's own scratch.
+#[cfg(debug_assertions)]
+fn new_reference() -> Box<QueryScratch> {
+    Box::new(QueryScratch {
+        reference_walls: Some(Box::default()),
+        ..QueryScratch::default()
+    })
+}
+
+// How many tiles' moved pad points the reference keeps: its samples, one point in 256, go round
+// the tiles a run of queries reads.
+#[cfg(debug_assertions)]
+const REFERENCE_TILES: usize = 16;
+
+// The moved pad points (`TERRAIN-83`) the debug reference found without the query index, a tile
+// each, with the inputs they were found from. No counter of the index, the roadbed or the
+// allocator says that they still hold, since the reference is there to catch an index that
+// missed a change: every sample reads its tile's inputs again and compares them in full.
+#[cfg(debug_assertions)]
+#[derive(Default)]
+struct ReferenceWalls {
+    kept: Vec<KeptWalls>,
+    next: usize,
+    // whether the caller holds its surface ([`QueryScratch::hold_reference`]): then a tile whose
+    // inputs were read since that began is not read again
+    held: bool,
+    // the inputs of the sample at hand, and the buffers they are read with
+    now: WallInputs,
+    pieces: Vec<PieceId>,
+    sites: SiteBuffer,
+}
+
+#[cfg(debug_assertions)]
+struct KeptWalls {
+    inputs: WallInputs,
+    walled: WalledSides,
+    // whether the inputs were read, and equal, since the last hold began
+    read: bool,
+}
+
+// Everything `gl0_walled_marks` reads: the tile and the terrain's lattice (no base height is
+// read), the grounded road pieces within the reach a change moves a tile's answers from, as their
+// published meshes (never written once published; held here, so an address stands for one mesh),
+// and the sites there as the words a baked tile is adopted by.
+#[cfg(debug_assertions)]
+#[derive(Clone, Default)]
+struct WallInputs {
+    tile: Option<TileKey>,
+    lattice: [u64; 3],
+    roads: Vec<(PieceId, Arc<PieceMesh>)>,
+    sites: Vec<u32>,
+}
+
+#[cfg(debug_assertions)]
+impl PartialEq for WallInputs {
+    fn eq(&self, other: &Self) -> bool {
+        self.tile == other.tile
+            && self.lattice == other.lattice
+            && self.sites == other.sites
+            && self.roads.len() == other.roads.len()
+            && (self.roads.iter().zip(&other.roads))
+                .all(|(a, b)| a.0 == b.0 && Arc::ptr_eq(&a.1, &b.1))
+    }
+}
+
+#[cfg(debug_assertions)]
+impl ReferenceWalls {
+    // The moved pad points of `tile` on `surface`: those kept when the tile's inputs are equal in
+    // full, else found from nothing. `O(pieces and sites in reach)`, and the find when they differ;
+    // `O(1)` for a tile read before under the same hold.
+    fn of(&mut self, surface: &GradedSurface<'_>, tile: TileKey) -> &WalledSides {
+        let read = |kept: &KeptWalls| kept.read && kept.inputs.tile == Some(tile);
+        if self.held && let Some(at) = self.kept.iter().position(read) {
+            return &self.kept[at].walled;
+        }
+        let [x, z] = tile.origin();
+        let reach = grown([x, z, x + TILE_M, z + TILE_M], GRADED_CHANGE_REACH_M);
+        let grid = BaseGrid::of(surface.terrain);
+        self.now.tile = Some(tile);
+        self.now.lattice = [grid.half[0], grid.half[1], grid.cell_m].map(f64::to_bits);
+        let (pieces, roads) = (&mut self.pieces, &mut self.now.roads);
+        surface.roadbed.grounded_meshes_in_bounds(reach, pieces, roads);
+        self.sites.gather_ordered(surface.sites, reach);
+        self.sites.inputs(&mut self.now.sites);
+        let at = match self.kept.iter().position(|kept| kept.inputs == self.now) {
+            Some(at) => at,
+            None => {
+                let mut found = WalledSides::default();
+                gl0_walled_marks(surface.terrain, surface.roadbed, surface.sites, tile, &mut found);
+                let kept = KeptWalls {
+                    inputs: self.now.clone(),
+                    walled: found,
+                    read: false,
+                };
+                // a tile whose inputs changed gives up its place, else the oldest
+                let same = self.kept.iter().position(|k| k.inputs.tile == Some(tile));
+                if same.is_none() && self.kept.len() < REFERENCE_TILES {
+                    self.kept.push(kept);
+                    self.kept.len() - 1
+                } else {
+                    let at = same.unwrap_or(self.next);
+                    self.next = (at + 1) % REFERENCE_TILES;
+                    self.kept[at] = kept;
+                    at
+                }
+            }
+        };
+        self.kept[at].read = self.held;
+        &self.kept[at].walled
     }
 }
 
@@ -395,10 +549,26 @@ impl GradedSurface<'_> {
         self.prepare(block.rect, scratch);
         let answer = self.lattice_ground(x, z, block, scratch);
         block.ground[read] = answer;
+        #[cfg(debug_assertions)]
         self.debug_reference(x, z, answer, scratch, |surface, reference| {
-            surface.ground_height_at_unchecked(x, z, reference)
+            surface.held_reference_at(x, z, reference)
         });
         answer
+    }
+
+    // The index-free answer at a point: from the one gather of the held rectangle where the caller
+    // holds its surface and the point lies in it ([`QueryScratch::hold_reference`]), else from the
+    // point's own. A wider rectangle only lists more seams; every value stays exact.
+    #[cfg(debug_assertions)]
+    fn held_reference_at(&self, x: f64, z: f64, reference: &mut QueryScratch) -> f64 {
+        let cell = Cell::at(x, z).rect(REACH_CELLS);
+        let Some(reads) = reference.held_reads.filter(|reads| holds(*reads, cell)) else {
+            return self.ground_height_at_unchecked(x, z, reference);
+        };
+        if reference.rect != Some(reads) {
+            self.prepare(reads, reference);
+        }
+        self.ground_height_near_unchecked(x, z, reference)
     }
 
     // [`Self::ground_height_near_unchecked`] at a lattice point of the prepared block, its
@@ -627,6 +797,12 @@ impl GradedSurface<'_> {
             return None;
         }
         let tile = TileKey::at(x, z);
+        #[cfg(debug_assertions)]
+        if let Some(mut kept) = scratch.reference_walls.take() {
+            let drawn = self.drawn_near(kept.of(self, tile), [x, z], scratch);
+            scratch.reference_walls = Some(kept);
+            return drawn;
+        }
         let followed = !self.roadbed.terrain_changes_pending() && !self.sites.changes_pending();
         let indexed = self.query_index.filter(|_| followed).and_then(|index| {
             index.tile_pad_walls(x, z, |found| {
@@ -739,8 +915,8 @@ impl GradedSurface<'_> {
     }
 
     /// What the point is, in this order: road where a grounded road top triangle covers it, pad
-    /// inside a site's support footprint, paved on a site surface, graded where the graded value differs
-    /// from the base, else natural.
+    /// inside a site's support footprint, paved on an authored site surface, graded where the
+    /// graded value differs from the base, else natural.
     pub fn mask_at(&self, x: f64, z: f64, scratch: &mut QueryScratch) -> GroundClass {
         let answer = self.mask_at_unchecked(x, z, scratch);
         self.debug_reference(x, z, answer, scratch, |surface, reference| {
@@ -770,7 +946,7 @@ impl GradedSurface<'_> {
         if self.query_index.is_none() || sample & 0xff != 0 {
             return;
         }
-        let mut reference = scratch.reference.take().unwrap_or_default();
+        let mut reference = scratch.reference.take().unwrap_or_else(new_reference);
         let surface = GradedSurface {
             terrain: self.terrain,
             roadbed: self.roadbed,

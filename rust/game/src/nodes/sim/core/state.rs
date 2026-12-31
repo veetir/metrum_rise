@@ -43,7 +43,6 @@ use crate::simulation::economy::hiring::{
 use crate::simulation::economy::households::HouseholdSystem;
 use crate::simulation::economy::logistics::ShipmentSystem;
 use crate::simulation::extraction::ResourceExtractionSystem;
-use crate::simulation::grid::desirability::DesirabilitySystem;
 use crate::simulation::grid::noise::NoiseSystem;
 use crate::simulation::grid::pollution::PollutionSystem;
 use crate::simulation::grid::sweep::EnvironmentSweep;
@@ -193,8 +192,6 @@ pub struct SimCore {
     pub pollution: PollutionSystem,
     /// Traffic noise grid.
     pub noise: NoiseSystem,
-    /// Composite desirability grid.
-    pub desirability: DesirabilitySystem,
     /// Global R/C/I demand counters.
     pub demand: DemandSystem,
     /// Demand building spawns scheduled across authored minutes to avoid hourly bursts.
@@ -215,7 +212,7 @@ pub struct SimCore {
     /// Rolling sum of the road network's cost-weighted length for daily upkeep (`SIM-02-G`,
     /// `ROAD-101`); saved.
     pub(crate) road_upkeep: RoadUpkeepRoll,
-    /// Rolling day-long sweep of pollution, noise and desirability (`SIM-02-H`); saved.
+    /// Rolling day-long sweep of pollution and noise (`SIM-02-H`); saved.
     pub(crate) environment_sweep: EnvironmentSweep,
     /// Building placement and vacancy index.
     pub allocator: BuildingAllocator,
@@ -339,6 +336,11 @@ pub struct SimCore {
     /// new side of each site whose ramps followed the road's edge), which ride on its record:
     /// the commit, its undo and the edit journal select their tiles with the road's.
     pub(crate) last_road_ramp_changes: Vec<crate::simulation::buildings::allocator::SiteChange>,
+    /// The drawn outlines changed by the last road install, for tile selection and undo.
+    pub(crate) last_road_outline_changes: super::yard_outline::RoadOutlineChanges,
+    /// Attempted outline resolves, counted by the locality test.
+    #[cfg(test)]
+    pub(crate) outline_resolves: usize,
     /// The site changes of the last publication of pending site changes, kept for the graded
     /// terrain's dirty tile selection (`TERRAIN-07-C` measures it; `TERRAIN-07-E` consumes it).
     pub(crate) last_site_terrain_changes: Vec<crate::simulation::buildings::allocator::SiteChange>,
@@ -418,8 +420,8 @@ pub struct SimCore {
     pub(crate) taxi_riders: Vec<i64>,
     /// Where the garbage bins stand, which is never saved, and how full they are.
     pub(crate) garbage: super::garbage::GarbageBook,
-    /// The street sweepers and garbage trucks out in the city, saved with it.
-    pub(crate) services: super::service_fleet::ServiceFleet,
+    /// The street sweepers' and garbage trucks' rounds (`TRAFFIC-61`), saved with the city.
+    pub(crate) rounds: super::service_rounds::ServiceRounds,
     /// Horizontal radius in which off-lane vehicle rendering uses the exact support solve.
     pub(crate) vehicle_ground_full_detail_m: f32,
     /// Counts the changes of the ground a vehicle stands on (`RENDER-28`): every record of the
@@ -473,7 +475,6 @@ impl SimCore {
             ),
             pollution: PollutionSystem::new(&config),
             noise: NoiseSystem::new(&config),
-            desirability: DesirabilitySystem::new(&config),
             demand: DemandSystem::new(),
             pending_demand_spawns: VecDeque::new(),
             next_spawn_id: 0,
@@ -539,6 +540,9 @@ impl SimCore {
             last_road_edit_metrics: Default::default(),
             last_road_terrain_changes: Default::default(),
             last_road_ramp_changes: Vec::new(),
+            last_road_outline_changes: Default::default(),
+            #[cfg(test)]
+            outline_resolves: 0,
             last_site_terrain_changes: Vec::new(),
             graded_edits: Default::default(),
             last_graded_tiles: Ok(Default::default()),
@@ -568,7 +572,7 @@ impl SimCore {
             agent_draw_eye: None,
             taxi_riders: Vec::new(),
             garbage: Default::default(),
-            services: Default::default(),
+            rounds: Default::default(),
             vehicle_ground_full_detail_m:
                 crate::nodes::sim::render::vehicle_ground::VEHICLE_GROUND_FULL_DETAIL_M,
             vehicle_ground_generation: 0,
@@ -606,6 +610,7 @@ impl SimCore {
             .roadbed
             .compile_dirty(&self.region_graph);
         drop(self.transit_network.roadbed.take_terrain_changes());
+        self.last_road_outline_changes = Default::default();
     }
 
     pub(crate) fn bump_global_terrain_payload_generation(&mut self) {
@@ -1415,8 +1420,10 @@ impl SimCore {
     }
 
     /// Slot `slot`'s chunk of the rolling environment sweep (`SIM-02-H`): a share of the
-    /// emissions, or of the diffused rows, of pollution, noise and desirability.
+    /// emissions, or of the finished rows, of smoke and noise.
     pub(super) fn advance_environment_sweep(&mut self, slot: u64) {
+        let catalog = crate::simulation::economy::definitions::load_runtime_economy_catalog()
+            .expect("validated economy catalog");
         self.allocator
             .building_handles
             .register_appended(self.allocator.buildings.len());
@@ -1424,8 +1431,8 @@ impl SimCore {
             slot,
             &mut self.pollution,
             &mut self.noise,
-            &mut self.desirability,
             &self.allocator,
+            &catalog,
             &self.region_graph,
             &self.config,
         );
@@ -2006,6 +2013,10 @@ impl SimCore {
 
     fn publish_building_site_changes(&mut self, every_site: bool) {
         self.publish_pending_site_changes_but_terrain(every_site);
+        self.publish_site_terrain_boxes();
+    }
+
+    fn publish_site_terrain_boxes(&mut self) {
         let boxes = self.allocator.take_pending_site_dirty_bounds();
         if !boxes.is_empty() {
             self.mark_building_site_terrain_only_boxes(&boxes, true);
@@ -2046,6 +2057,13 @@ impl SimCore {
     // graded terrain's site changes, which replace the last publication's; `every_site` for a
     // whole-catalog reload's.
     fn publish_pending_site_changes_but_terrain(&mut self, every_site: bool) {
+        self.resolve_pending_site_products(every_site);
+        let outlines = self.resolve_publication_outlines(true, &[]);
+        self.publish_resolved_sites(every_site, outlines.sites);
+    }
+
+    // The ramps and yards must see the final authored surfaces before the outline resolves.
+    fn resolve_pending_site_products(&mut self, every_site: bool) {
         // The changed sites' ramps first (`TERRAIN-78`): a ramp that changed widens their
         // records with its old and new sides. Their yards are resolved after them (round YD2);
         // after a whole-catalog reload every yard, whose lines' borders may have changed with
@@ -2065,18 +2083,48 @@ impl SimCore {
         // The shops' and factories' yards (round YD2): the changed sites' and those the
         // changes' graded reach meets; their own changes ride on this publication.
         self.resolve_publication_yards();
+    }
+
+    /// Publishes an install's outlines beside its ramp changes, so their tiles are staged
+    /// with the road. Authored site edits carry their outlines on the site publication.
+    pub(crate) fn publish_sites_with_road(
+        &mut self,
+        changes: crate::simulation::network::roadbed::TerrainChanges,
+        ramps: Vec<crate::simulation::buildings::allocator::SiteChange>,
+        publish_sites: bool,
+    ) {
+        if publish_sites {
+            self.resolve_pending_site_products(false);
+        }
+        let outlines = self.resolve_publication_outlines(publish_sites, &changes.pieces);
+        self.last_road_outline_changes = outlines.road;
+        self.record_graded_road_edit(&changes, &ramps);
+        self.last_road_terrain_changes = changes;
+        self.last_road_ramp_changes = ramps;
+        if publish_sites {
+            self.publish_resolved_sites(false, outlines.sites);
+            self.publish_site_terrain_boxes();
+        }
+    }
+
+    fn publish_resolved_sites(
+        &mut self,
+        every_site: bool,
+        outlines: Vec<crate::simulation::buildings::allocator::SiteChange>,
+    ) {
         self.last_site_terrain_changes.clear();
         std::mem::swap(
             &mut self.last_site_terrain_changes,
             &mut self.allocator.graded_site_changes,
         );
-        let changes = std::mem::take(&mut self.last_site_terrain_changes);
-        self.record_graded_site_edit(&changes, every_site);
+        let mut changes = std::mem::take(&mut self.last_site_terrain_changes);
+        self.record_graded_site_edit(&changes, &outlines, every_site);
         // The changed sites and those touching their old or new bounds plan their edges again
         // (`RENDER-83`), from the stable-handle journal the parking publication consumes next.
         let handles = std::mem::take(&mut self.allocator.parking_site_changes);
         self.mark_lot_edge_sites(&handles, changes.iter().map(|change| change.bounds));
         self.allocator.parking_site_changes = handles;
+        changes.extend(outlines);
         self.last_site_terrain_changes = changes;
         self.publish_parking_sites();
         self.publish_pending_production_site_removals();

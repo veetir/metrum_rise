@@ -149,7 +149,7 @@ that hands the game over, and nothing of the screen after it.
 | Menu   | Items |
 |--------|-------|
 | File   | New Game, Save `[Ctrl+S]`, Load `[Ctrl+L]`, —, Options, —, Quit |
-| View   | Overlays submenu (None `[7]`, Pollution `[8]`, Noise `[9]`, Desirability `[0]`, Deposits `[-]`), — , Toggle Zoning Overlay |
+| View   | Overlays submenu (None `[7]`, Smoke `[8]`, Noise `[9]`, Deposits `[-]`), — , Toggle Zoning Overlay |
 | City   | City Statistics *(window)*, Economy Overview *(window)*, Demand Overview *(window)* |
 | Tools  | Open Asset Editor |
 | Help   | Keyboard Shortcuts *(window)*, About |
@@ -531,12 +531,15 @@ opened last stays.
   name; bins that have overflowed for two days or more, as the signs over the buildings count them;
   yesterday's burials outside the city for want of a grave; and no free lot for homes while homes are
   wanted. The city's warnings, which stood on a yellow sign at the top of the screen, are rows here too:
-  junctions where [traffic is locked](traffic.md) and people on foot who cannot get home after the dead,
+  junctions where [traffic is locked](traffic.md) and people on foot who cannot get home after the dead
+  (*5 can't get home*, *Waiting on foot*: the camera and the rings go to where they stand, one ring for
+  all within 40 m, `TRAFFIC-64`),
   hearses that did not fetch yesterday's dead in time and children without a school place after the
   graves. No message stands over the view any more. Of the economy (`UI-25`, `get_city_calls`) it tells what somebody
   would call the mayor about: a business that closes for good unless its day ends better, with what it is
-  short of (`closing_cause`: workers, supplies, customers, or none of them, its costs); what running the city
-  loses a day, what was built left out, and its largest cost, while the money lasts less than 30 days; five
+  short of (`closing_cause`: workers, supplies, customers, or none of them, its costs); five or more people
+  without a job or a car to take, beside as many open jobs they have the schooling for and no way to on foot
+  (`UI-26`, below); what running the city loses a day, what was built left out, and its largest cost, while the money lasts less than 30 days; five
   or more open jobs whose schooling nobody without a job has; and the shop residents miss most while no free
   lot can take a shop, whose button picks the zone density it needs. Each row says who tells of it. The wheel moves the list when there are more rows
   than fit. The chosen row has a *Mute* button under it, beside the one below: its kind then never rings and stands
@@ -544,10 +547,15 @@ opened last stays.
   under it. *Drive the hearse* puts the player [in the hearse](vehicles.md#the-hearse) by the cemetery
   with the job taken, *Drive the garbage truck* in [the truck](vehicles.md#garbage-truck) by the waste
   station nearest the worst street. Without a station that button is *Build a waste station*; it, *Build
-  a cemetery*, *Build a school*, *Zone homes* and *Zone shops* close the phone and open the bottom menu with that picked. What no
+  a cemetery*, *Build a school*, *Build a footpath*, *Zone homes* and *Zone shops* close the phone and open the bottom menu with that picked. What no
   installed pack has gets no button. A row goes when the thing is solved. It is asked once a second while the phone is
   open and every 4 s while it is down; an answer that could not be given at that moment leaves the row
   as it was.
+  *N people can't get to work* (`HouseholdSystem::count_cut_off_jobs`): the adults without a job who may not
+  take their household's car, and the open funded jobs that one of them has the schooling for at workplaces that
+  none who has it shares a foot component with; N is the smaller count. It is counted as each hour's job board
+  is published and at a load, by the components the job search keeps, without a route query. The row's place is
+  the workplace with the most of those jobs. It goes within a game hour of the footpath.
 - **City**: the *Economy* card with the money and the people, which opens the economy window, and a row each for
   homes, shops and industry with its need, its room and the demand meter's bar. A row opens the zone's
   page (`city_growth.gd`): Rust's growth figures by name, the steps on the way to a building only while
@@ -829,7 +837,7 @@ Both inspectors are cards of `building_card.gd` and use `UIStyle.keep_keyboard_w
 | Junction | Click a junction's paved area with `SelectTool` (a dot marks it, above) | `scripts/ui/junction_window.gd` *(implemented)*, rows in `scripts/ui/junction_pocket_row.gd` | The game's card chrome (`inspector_card.gd`: borderless, the header drags it, × closes it): a "Junction" eyebrow over "Turn pockets" with the junction icon. Opens beside the click (never over the junction; a moved window stays unless it would cover the click); keeps the game's keyboard so Ctrl+Z undoes with it open; the lane spheres and crosswalk toggles stay in the world. Under "Roads coming in" (`ROAD-95`), one card per incoming car road from Rust's `get_junction_pockets`, clockwise from north: "From west" over the road's type, what its end has as a pill ("No pocket", "Left, 60 m"), Left and Right turn-arrow toggles (a side the road cannot carry disabled with Rust's reason), the length from the junction as a − 60 m + stepper (20-300 m by 10; the wheel steps it, a click on the number types it, Enter), then Rust's verdict and accent "Apply (+N)" only once a request differs; the hovered (else last changed) row's road highlighted cyan from the junction over the length and the row outlined (every control in a row passes the mouse on, so the hover holds across the row). After an Apply or an undo the rows are read again, keeping unapplied requests. Above the rows, a warning when the junction's lane rules leave approach lanes without a turn (Rust's `no_movement`, `ROAD-119`): their count and the fix, read again with the rows on each new render generation (`ROAD-120`). No pocket section at a pocket's lane transition or a node without incoming car roads. The card fits its rows, up to four, more scroll; see [`roads.md`](roads.md#the-turn-pocket-tool-round-r5b2). |
 | Mods | Options → Mods | `scripts/ui/pack_manager.gd` *(implemented)* | Embedded content-pack browser / manager panel. |
 | City Statistics | City → City Statistics | inline placeholder in `scripts/ui/top_menu.gd` | Placeholder window for future population, housed/unhoused counts, budget summary, and utility status. |
-| Economy Overview | City → Economy Overview | `scripts/ui/economy_overview.gd` *(implemented)* | A card of the inspectors' look (sheet, square corners, day and night live) under a dark bar of the bottom menu's with five icon tabs and ×; the empty bar drags it, its place is kept (`layout/economy_window`), its height is its page's. Pages in `scripts/ui/economy/`, one file each over `sheet.gd` (look and rows), `day_chart.gd` (columns or a line by day, the hovered day's figures in a dark box) and `meter.gd`. *Yesterday / 7 days / 30 days* is shared by Budget, Services and Policy; fewer closed days are shown as they are. **Budget**: treasury, net, income against expenses, and each part with a bar on one scale, expenses largest first. **Services**: the city's own share of its electricity, funding, fuel and what it cost and brought in. **Policy**: taxes and benefits with sliders and yesterday's sums, the chosen one's history below. **Population**: ages and yesterday's changes. **Education**: places, and adults, jobless and open jobs by schooling, yellow where nobody without a job can take the open ones. Read once a second while open, population and education only while their page is. |
+| Economy Overview | City → Economy Overview | `scripts/ui/economy_overview.gd` *(implemented)* | A card of the inspectors' look (sheet, square corners, day and night live) under a dark bar of the bottom menu's with five icon tabs and ×; the empty bar drags it, its place is kept (`layout/economy_window`), its height is its page's. Pages in `scripts/ui/economy/`, one file each over `sheet.gd` (look and rows), `day_chart.gd` (columns or a line by day, the hovered day's figures in a dark box) and `meter.gd`. *Yesterday / 7 days / 30 days* is shared by Budget, Services and Policy; fewer closed days are shown as they are. **Budget**: treasury, net, income against expenses, and each part with a bar on one scale, expenses largest first. **Services**: the city's own share of its electricity, funding, fuel and what it cost and brought in. **Policy**: taxes and benefits with sliders and yesterday's sums, the chosen one's history below. **Population**: how [happy](happiness.md#what-the-player-sees) the families are, ages and yesterday's changes. **Education**: places, and adults, jobless and open jobs by schooling, yellow where nobody without a job can take the open ones. Read once a second while open, population and education only while their page is. |
 | Demand Overview | City → Demand Overview | inline placeholder in `scripts/ui/top_menu.gd` | Placeholder window for a future expanded view of the HUD’s project counts and concrete growth constraints. |
 | Keyboard Shortcuts | Help → Keyboard Shortcuts | inline in `scripts/ui/top_menu.gd` *(implemented)* | Read-only shortcut reference. |
 
@@ -900,32 +908,32 @@ changes overlapped accepted measurement.
 ### 5. Overlays
 
 Overlays are rendered as shader-driven mesh layers on the terrain. They are toggled via the
-View menu or keyboard shortcuts `7`, `8`, `9`, `0`, and `-` (an open Roads or Zoning palette
+View menu or keyboard shortcuts `7`, `8`, `9` and `-` (an open Roads or Zoning palette
 takes `7`-`9` for its tiles).
 
-Current implementation detail: `terrain.gd` exposes five overlay modes through
-`overlay_mode` — `0=None`, `1=Pollution`, `2=Noise`, `3=Desirability`, `4=Deposits`.
+Current implementation detail: `terrain.gd` exposes four overlay modes through
+`overlay_mode` — `0=None`, `1=Smoke`, `2=Noise`, `4=Deposits`.
 
-Pollution, noise and desirability refresh after each published daily settlement while open.
-The renderer uses the existing snapshot day, caches successful uploads, and retries failures;
-world replacement and resource editing retain explicit invalidation. Updating image pixels
-reuses existing material bindings. Pixel sampling uses world-space texture centres and authored
-environmental cell spacing. `environment_overlay_test.gd` covers cadence/cache lifecycle and real
-RGBA image uploads across world-size changes (`AUDIT-01-F6/G4`).
-Environmental intensity controls the terrain blend through the image's alpha channel, and the
-texture clamps at world edges. `terrain_overlay_shader_test.gd` verifies actual rendered pixels
+Smoke and noise (`CIV-02`, their limits in [`economy.md`](economy.md#noise)) are renewed on the
+first frame of the next day while open. The renderer uses the existing snapshot day and retries
+failures; world replacement and resource editing retain explicit invalidation. A new day's pixels
+reuse existing material bindings, and no image is made or held while no view is open. The image has
+a texel a 40 m cell under a row of the view's colours, from Rust; the shader filters the level
+between the cells and then colours it, and clamps at world edges. A legend below the menu bar on
+the left (`view_legend.gd`) shows the view's name, colours and words, also from Rust.
+`environment_overlay_test.gd` covers cadence/cache lifecycle and real RGBA image uploads across
+world-size changes (`AUDIT-01-F6/G4`), and `view_legend_test.gd` the legend. `terrain_overlay_shader_test.gd` verifies actual rendered pixels
 (`AUDIT-01-G5`). `./run.sh --test` runs this regression in gamescope's headless backend (since
 `ROAD-68-H`; `$DISPLAY` only without gamescope, and the run fails when neither renders). It can also run from a graphical
 session with `godot --path godot --rendering-method gl_compatibility --script res://tests/terrain_overlay_shader_test.gd`.
-Gameplay keyboard shortcuts expose all five values through `input_manager.gd`; WorldEditor also
+Gameplay keyboard shortcuts expose all four values through `input_manager.gd`; WorldEditor also
 selects mode `4` while the coal-resource tools are active.
 
 | Key | Overlay |
 |-----|---------|
 | 7   | None (default) |
-| 8   | Pollution |
+| 8   | Smoke |
 | 9   | Noise |
-| 0   | Desirability |
 | -   | Deposits |
 
 Zoning overlay is a separate mesh toggled with the Zoning tool or `View → Toggle Zoning Overlay`.

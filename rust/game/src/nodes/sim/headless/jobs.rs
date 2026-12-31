@@ -107,7 +107,7 @@ pub(super) fn answer(core: &mut SimCore, question: &[Value]) -> Result<Value, St
         }
         // `set_player_collects_garbage`
         "job_collects" => {
-            core.services.player_collects = is_on?;
+            core.rounds.player_collects = is_on?;
             json!(true)
         }
         // `set_player_drives_hearse`

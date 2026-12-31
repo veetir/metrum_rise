@@ -155,11 +155,11 @@ impl AgentSystem {
     }
 
     /// Settles row `agent_idx`, which undo put back as it was before the edit, with the cars,
-    /// which stand as they do now: `replaced` is the trip the row held until then. A trip whose
-    /// car the resident no longer holds ends at its home, as one the watchdog gives up on
-    /// (without a home, where it stands), and a car held for a trip the row no longer knows is
-    /// given back. Without this the city could not be saved (`validate_custody`). O(entries on
-    /// its lanes).
+    /// which stand as they do now, where `recall_restored_car` does not: `replaced` is the trip
+    /// the row held until then. A trip whose car the resident no longer holds ends at its home,
+    /// as one the watchdog gives up on (without a home, where it stands), and a car the row does
+    /// not know is given back. Without this the city could not be saved (`validate_custody`).
+    /// O(entries on its lanes).
     pub fn settle_restored_trip(
         &mut self,
         agent_idx: usize,
@@ -176,7 +176,7 @@ impl AgentSystem {
                 && !t.freight_gate
         };
         if holds(replaced)
-            && !(holds(trip) && trip.vehicle == replaced.vehicle)
+            && trip.vehicle != replaced.vehicle
             && parking.borrowed_by(replaced.vehicle) == Some(me)
         {
             parking.cancel_reservation(replaced.vehicle);
@@ -801,6 +801,20 @@ impl AgentSystem {
             }
             let household_id = self.agents.household_id[agent_idx];
             let mut home_after_removal = self.agents.home_building[agent_idx];
+            // A driver among those put out goes home by its car, once it is known where that
+            // stands after the edit (`TRAFFIC-66`).
+            if home_after_removal != building_id
+                && !self.agents.parking_trip[agent_idx].vehicle.is_none()
+                && [
+                    self.agents.current_building[agent_idx],
+                    self.agents.target_building[agent_idx],
+                    self.agents.planned_target_building[agent_idx],
+                ]
+                .contains(&building_id)
+            {
+                let agent = self.agent_handle(agent_idx);
+                self.put_out.push(agent);
+            }
             if home_after_removal == building_id {
                 home_after_removal = household_targets
                     .get(&household_id)
@@ -828,7 +842,8 @@ impl AgentSystem {
                             building_id,
                             home_after_removal,
                             ACTIVITY_HOME,
-                            // A displaced resident walks; its persistent car remains at its bay.
+                            // On foot for now: a driver goes to its car once the edit is over
+                            // (`put_out` above).
                             // Freight/immigration keep the legacy carrier path until round 2b.
                             self.agents.has_car[agent_idx]
                                 && self.agents.parking_trip[agent_idx].vehicle.is_none(),
@@ -1071,12 +1086,13 @@ impl AgentSystem {
         if agent_idx >= self.agents.len() {
             return;
         }
-        let Some(entrance) = allocator.entrances.get(source_building) else {
-            return;
-        };
         let mut current_node = u32::MAX;
         let mut current_edge = usize::MAX;
-        if entrance.edge_idx < graph.edge_count() && !graph.edge(entrance.edge_idx).deleted {
+        // Without a derived entrance it leaves from where it stands, for the nearest sidewalk
+        // (`stand_on_sidewalk`): nobody stays in a building that goes (`TRAFFIC-63`).
+        let entrance = allocator.entrances.get(source_building);
+        if let Some(entrance) = entrance
+            && entrance.edge_idx < graph.edge_count() && !graph.edge(entrance.edge_idx).deleted {
             let edge = graph.edge(entrance.edge_idx);
             current_edge = entrance.edge_idx;
             let start_pos = graph.node(edge.start_node).pos;
@@ -1090,8 +1106,10 @@ impl AgentSystem {
                 edge.end_node
             };
         }
-        self.agents.pos_x[agent_idx] = entrance.curb_pos.x;
-        self.agents.pos_y[agent_idx] = entrance.curb_pos.y;
+        if let Some(entrance) = entrance {
+            self.agents.pos_x[agent_idx] = entrance.curb_pos.x;
+            self.agents.pos_y[agent_idx] = entrance.curb_pos.y;
+        }
         self.agents.current_building[agent_idx] = usize::MAX;
         self.agents.target_building[agent_idx] = target_building;
         self.agents.planned_target_building[agent_idx] = target_building;
@@ -1109,7 +1127,9 @@ impl AgentSystem {
         self.clear_access_plan_and_path(agent_idx);
         self.agents.current_node[agent_idx] = current_node;
         self.agents.current_edge[agent_idx] = current_edge;
-        if current_node == u32::MAX {
+        if let Some(entrance) = entrance
+            && current_node == u32::MAX
+        {
             let lane_id = [
                 entrance.foot_lane_fwd,
                 entrance.foot_lane_bkw,
@@ -1167,7 +1187,7 @@ impl AgentSystem {
 
     // Clears the plan of an agent outside the tick where it stands: a walker on the road keeps
     // its lane but leaves the lane buckets with its plan (`TRAFFIC-37`). O(entries on its lanes).
-    fn clear_plan_in_place(&mut self, agent_idx: usize) {
+    pub(super) fn clear_plan_in_place(&mut self, agent_idx: usize) {
         let before = self.lane_bucket_entry_lanes(agent_idx);
         self.clear_access_plan_and_path(agent_idx);
         self.update_lane_bucket_membership(agent_idx, before);
@@ -1362,6 +1382,8 @@ mod tests {
             daily_electricity: Default::default(),
             recent_electricity: Default::default(),
             hourly_economy_activity: 0.0,
+            daily_activity_hours: 0.0,
+            recent_activity: 0.0,
             daily_power_served_units: 0.0,
             recent_power_service_units: 0.0,
             recent_power_served_units: 0.0,

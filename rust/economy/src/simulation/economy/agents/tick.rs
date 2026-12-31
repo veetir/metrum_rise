@@ -38,7 +38,7 @@ pub(crate) use planning::quote_parking_trip;
 pub use planning::ResidentMobility;
 pub(crate) use planning::estimate_parking_trip_seconds_within;
 #[cfg(test)]
-pub(crate) use planning::estimate_parking_trip_seconds;
+pub(crate) use planning::{estimate_commute_seconds, estimate_parking_trip_seconds};
 pub use access::local_access_target_segment as parking_path_target_segment;
 pub use access::local_access_path;
 pub use access::CROSSING_GAVE_UP;
@@ -62,8 +62,7 @@ mod speed;
 mod stranded;
 mod traffic;
 pub(crate) use traffic::{Junctions, RoadBodies};
-pub use traffic::road_bodies::{OnLane, patience_at};
-pub use traffic::road_bodies::{BodySource, RoadBody};
+pub use traffic::road_bodies::RoadBody;
 mod trip_failures;
 mod walk_lanes;
 
@@ -164,6 +163,7 @@ impl AgentSystem {
     pub fn tick_with_parking(
         &mut self, allocator: &BuildingAllocator, transit_network: &mut TransitNetwork, graph: &mut RegionGraph, delta: f32, time: &TimeSystem, parking: &mut crate::simulation::parking::ParkingSystem,
     ) {
+        self.settle_displaced_cars(parking, allocator, transit_network, graph);
         self.tick_internal(allocator, transit_network, graph, delta, time, Some(parking));
     }
 

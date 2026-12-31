@@ -70,6 +70,7 @@ Player builds come only from GitHub Actions on pushes to `main` ([`docs/release.
 - **`docs/roadmap.md`** — active tracked work, stable IDs, and later priorities. Do not use positional backlog numbering in new docs.
 - **Subsystem docs in `docs/`** — files such as `entrance_and_exit.md`, `economy.md`, `demand.md`, and `zoning.md` own the detailed design/spec contracts for their respective systems. When behavior changes, update both the subsystem spec and the relevant status note in `project.md`.
 - **`CLAUDE.md` / `AGENTS.md`** — contributor guidance, architectural invariants, workflow rules, and sharp edges for coding agents. Keep this file focused on stable guidance rather than exhaustive feature-by-feature implementation history.
+- **A new feature's design states its effect on happiness**, see [`docs/happiness.md`](docs/happiness.md#adding-a-cause).
 - **Do not create additional `*.md` files in `docs/`** unless they have a durable distinct role and are linked from `docs/README.md`. Prefer updating the owning subsystem document rather than piling more detail into `project.md`.
 - **Do not create standalone `*.md` files outside `docs/`** (except `CLAUDE.md`, `README`, `LICENSE.md` and `CREDITS.md`).
 
@@ -149,6 +150,7 @@ These are the stable, high-level sharp edges worth remembering. Keep detailed su
 - Integration tests go in `rust/checks/tests/`.
 - **A test file lends nothing.** What several test files share stands in a fixture module without tests (`fixtures.rs`, `*_fixtures.rs`); the gate refuses a test file that another module reads.
 - A test that runs a whole city (`SimCore`) belongs above the simulation, in `rust/game/src/nodes/sim/city_tests/`. A hook or fixture that the tests of a package above use is `#[cfg(any(test, feature = "test-support"))]`; one that only the package's own tests use stays `#[cfg(test)]`.
+- **A new check joins a town that already runs.** The tests that run a town are listed in `tools/town_tests.txt` under a ceiling, and the gate refuses one above it; a town of its own needs a reason in the commit ([`docs/simulation.md`](docs/simulation.md)).
 - Tests must not depend on Godot being present — keep simulation logic fully testable without the engine.
 - For isolated graph, routing, or performance tests, prefer minimal subsystem setup over full gameplay placement/spawn flows unless those side effects are explicitly part of the test.
 - Add targeted tests when a behavior change clearly warrants them, but avoid sprawling unrelated test rewrites or speculative test expansion outside the current task.

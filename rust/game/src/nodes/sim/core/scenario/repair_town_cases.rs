@@ -4,7 +4,7 @@
 //! commercial land: both are service stores of one good, `car_services`, and share its customers.
 //! See `docs/economy.md#a-service-store-on-industrial-land-econ-85`.
 
-use super::service_town_fixtures::{build_town, main_street_end, residents_by_level, town};
+use super::service_town_fixtures::{build_town, main_street_end, residents_by_level, serve, town};
 use super::*;
 use crate::nodes::sim::core::frame::EconomyObserver;
 use crate::simulation::economy::agents::{ACTIVITY_SHOPPING, TRANSIT_IN_BUILDING};
@@ -17,7 +17,7 @@ const STATION: &str = "service_station";
 const REPAIR: &str = "car_repair_small";
 // The test building's hall: the smallest industrial lot of the frozen pack.
 const HALL: &str = "kuopio-test:building.industrial.machinery_factory_1";
-const DAYS: u32 = 60;
+const DAYS: u32 = 30;
 // Units a day of either store at full crew.
 const STORE_UNITS: f32 = 80.0;
 
@@ -27,6 +27,7 @@ const STORE_UNITS: f32 = 80.0;
 // station land does: some homes are nearer to either.
 fn repair_town(size: [usize; 3], warm: u32, later: &mut Vec<[[i64; 2]; 2]>) -> GrowthScenario {
     let mut scenario = build_town(true, true, size, warm, Some(later));
+    serve(&mut scenario.core);
     let core = &mut scenario.core;
     let registry = &mut core.allocator.registry;
     let mut manifest = registry.get(HALL).unwrap().manifest.clone();
@@ -222,11 +223,32 @@ fn digest_records(scenario: &GrowthScenario, records: Vec<GrowthDayRecord>) -> (
 // No repair twin or extra industrial street. The station now receives only drivers (ECON-85).
 // Before that change: 0x7735_5901_b052_ce6f, 56 station visits. Now 32, with the same
 // 82 local, 277 import and 289 export deliveries and no bankruptcies in either run.
+// Commuters leaving by their own way's time (ROAD-154) moved it from 0xe047_e0e9_29b5_7f9d: 44
+// visits, 77 local, 277 import and 290 export deliveries, no bankruptcies.
+// A school, a churchyard and a waste station, with which nearly no family is unhappy (CIV-03), moved
+// it from 0x7e77_8556_3723_25aa: 39 visits, 81 local, 277 import and 289 export deliveries, no
+// bankruptcies.
+// Garbage trucks that no longer stand for good behind or before a car (TRAFFIC-59) moved it from
+// 0x57d0_dfff_e602_954d: on day 14, 374 households with 757 residents, 616 at work, before 372 with
+// 748 and 620; 645 jobs and 130 buildings both times.
+// Garbage trucks that drive as carriers and stop at the kerb (TRAFFIC-61) moved it from
+// 0x2079_c4b5_9881_5133: on day 14, 374 households with 755 residents, 618 at work, before 757 and
+// 616; 645 jobs and 130 buildings both times.
+// Four garbage trucks instead of two (TRAFFIC-58) moved it from 0xadc7_1c4c_e64e_9f47: the same until
+// midnight of day 4, on whose day bins first wait for a third truck; on day 14, 380 households with 777
+// residents, 618 at work, before 374, 755 and 618; 645 jobs and 130 buildings both times.
+// Trucks that go to the nearest due bins first (TRAFFIC-65) moved it from 0x30e5_ebd0_87a6_d368: the
+// same until midnight of day 3, after which the first bins are emptied, in another order; on day 14, 381
+// households with 760 residents, 620 at work, before 380, 777 and 618; 645 jobs and 130 buildings both times.
+// Dirty streets (CIV-10), as the town has no street depot, moved it from 0x1580_e68b_0566_b2eb, which it
+// keeps with the cause at 0 points: on day 14, 378 households with 755 residents, 619 at work, before 381,
+// 760 and 620; 645 jobs and 130 buildings both times.
 #[test]
 fn commercial_town_keeps_its_growth_record_without_repairs() {
     let mut scenario = town(true, true, [2, 2, 3], 1);
+    serve(&mut scenario.core);
     let (last, digest) = digest(&mut scenario, 12);
-    assert_eq!(digest, 0xe047_e0e9_29b5_7f9d, "{last:?}");
+    assert_eq!(digest, 0x9464_58e1_70c5_efe1, "{last:?}");
 }
 
 #[test]
@@ -269,7 +291,9 @@ fn repair_town_report() {
     let mut scenario = if repairs {
         repair_town(size, warm, &mut later)
     } else {
-        town(true, true, size, warm)
+        let mut scenario = town(true, true, size, warm);
+        serve(&mut scenario.core);
+        scenario
     };
     if knob("DIGEST", 0) == 1 {
         // Alongside the recorded product, report cumulative deliveries, failures and distinct

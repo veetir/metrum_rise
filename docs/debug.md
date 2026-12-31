@@ -920,7 +920,7 @@ suite of `./run.sh --test`, under 0.1 s) reads all of the crate's non-test sourc
 - An entry is pooled when it lies lexically inside the argument list of
   `thread_pools::install`, `install_background` or `spawn`, or of the wrappers that run their work
   in a pool (`PureJob::spawn`, `PureJob::unstarted`, `async_jobs.spawn`).
-- Other entries are bare and counted per function (`file::Type::function`, under `rust/src`).
+- Other entries are bare and counted per function (`file::Type::function`, under `rust/sim/src`, `rust/economy/src` and `rust/game/src`).
   [`bare_entries.txt`](../rust/sim/src/thread_pools/bare_entries.txt) lists the functions that had
   them when the gate landed (127 functions, 210 entries; 103 and 175 after round P3, 21 and 46
   after round P4, every remaining line one of the in-pool-only kind below); each
@@ -963,8 +963,10 @@ available in every build and scene.
   window wide and as tall as the HUD allows. It stays between the visible controls in the
   `debug_console_keep_clear` group that its width overlaps: those in the top half of the window
   push its top edge down to their bottom, and the others stop its bottom edge 8 px above their
-  top. The top menu bar (gameplay and both editors) and the gameplay bottom-left strip with the
-  clock, money and RCI boxes are in the group; where neither exists, it is full height. The rest
+  top. The top menu bar (gameplay and both editors), its status row and the bottom menu's bar, panel
+  and strip are in the group, each itself: a box that fills the window around them would read as a top
+  control and push the console to the bottom (`UI-27`). Where none is visible, it is full height. With
+  too little room between them it covers them rather than lose its title row or command line. The rest
   of the world stays visible and clickable.
 - Dragging the right edge, the bottom edge or the bottom-right grip resizes it, down to
   360 × 240 px and up to the window width and the free height. The size is saved on release in

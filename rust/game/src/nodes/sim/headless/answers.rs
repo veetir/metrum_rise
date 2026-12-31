@@ -4,6 +4,7 @@
 //! and with the fields the page shows of their answers (`src/ui/cards/source.ts` and
 //! `src/ui/economy/source.ts` there).
 
+use super::happiness;
 use super::industry;
 use super::jobs;
 use super::land;
@@ -19,6 +20,7 @@ use crate::nodes::sim::render::agent_inspection::{
     agent_position, building_kind, building_name, carrier_label, mode_label, pick_agent, route_lines,
     transit_label,
 };
+use crate::nodes::sim::render::chimney_smoke::{HOME_DAYS, HOME_HOURS};
 use crate::nodes::simulation_node::asset_api::{business_status, replenishment_label};
 use crate::nodes::simulation_node::economy_api::fiscal_policy_control_impact;
 use crate::nodes::simulation_node::hearse_api::leave_for_player;
@@ -87,6 +89,8 @@ pub(super) fn answer(core: &mut SimCore, roads: &mut Roads, zoning: &mut Zoning,
         }
         name if name.starts_with("weather_") => weather::answer(core, &question)?,
         name if name.starts_with("zone_") => zoning.answer(core, &question)?,
+        "get_environment_view" => json!(core.environment_page(number(1) as i32)),
+        "get_home_smoke_hours" => json!({ "days": HOME_DAYS, "hours": HOME_HOURS }),
         name => return Err(format!("no such question: {name}")),
     })
 }
@@ -145,14 +149,16 @@ fn population(core: &SimCore) -> Value {
     );
     let yesterday = &core.households.last_day_totals;
     let in_city = core.households.graveyards.buried_yesterday(day);
-    json!({
+    let mut out = json!({
         "children": now.children, "adults": now.adults, "elders": now.elders,
         "mean_age": now.mean_age(), "born": yesterday.born, "died": yesterday.died,
         "buried_in_city": in_city, "buried_outside": yesterday.died.saturating_sub(in_city),
         "arrived": yesterday.arrived, "departed": yesterday.departed,
         "came_of_age": yesterday.came_of_age, "retired": yesterday.retired,
         "households": now.households, "on_food_aid": now.on_food_aid,
-    })
+    });
+    happiness::city(core, &mut out);
+    out
 }
 
 fn education(core: &SimCore) -> Value {
@@ -281,6 +287,7 @@ fn building(core: &mut SimCore, x: f32, z: f32) -> Value {
         || core.allocator.registry.is_field_producer_asset(&b.asset_id)
     {
         households(core, idx, &mut set);
+        happiness::card(core, idx, &mut set);
     }
     if b.zone_type != ZoneType::Residential
         && let Some(profile) = profile

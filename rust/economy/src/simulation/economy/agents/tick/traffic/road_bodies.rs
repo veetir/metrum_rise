@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! External road users. Sources replace their own snapshot. Project once per
+//! External road users: the player's vehicle and scene, published by drive mode. Project once per
 //! tick through the road R-tree, then read the same sorted spans on all workers.
 
 mod siren;
 
-use super::{connector_turn_speed, lane_entry_slot_clear, occupied, occupancy::{LaneBody, ring_entry_clear}, tail::TailRule};
+use super::connector_turn_speed;
 use crate::config::{IDM_S_MIN, LANE_WIDTH};
 use crate::simulation::buildings::allocator::BuildingAllocator;
 use crate::simulation::economy::agents::{AgentSystem, TRANSIT_NETWORK};
@@ -16,7 +16,7 @@ use godot::prelude::{Vector2, Vector3};
 /// An oriented road vehicle moved by a controller outside the agent tick.
 #[derive(Clone, Copy, Debug)]
 pub struct RoadBody {
-    /// Stable vehicle id, also used to ignore the caller in gap queries.
+    /// Stable vehicle id, `u32::MAX` for the player's own.
     pub id: u32,
     /// Centre of the vehicle in world metres.
     pub pos: Vector3,
@@ -30,15 +30,6 @@ pub struct RoadBody {
     pub speed: f32,
     /// Whether the vehicle requests emergency priority.
     pub siren: bool,
-}
-
-/// Independent publishers of external vehicle positions.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BodySource {
-    /// Local drive mode.
-    Player,
-    /// Fleet managed by service dispatch.
-    Service,
 }
 
 #[derive(Clone, Copy)]
@@ -95,32 +86,16 @@ impl Span {
 
 // A car leaves its yard only when a body on the lane is this far away in time, seconds.
 const JOIN_S: f32 = 2.5;
-
-/// Where a road body is on a lane.
-#[derive(Clone, Copy, Debug)]
-pub struct OnLane {
-    /// Its middle along the lane, metres.
-    pub d: f32,
-    /// Half of what it covers along the lane.
-    pub half: f32,
-    /// How far right of the lane's middle it is, and half its width across.
-    pub side: f32,
-    /// Half of its width across the lane, metres.
-    pub width: f32,
-    /// Its speed along the lane, m/s.
-    pub speed: f32,
-}
+// Metres of a lane's start that a car needs free to leave the junction.
+const CLEAR_MOUTH_M: f32 = 6.;
 
 /// Transient input and reusable traffic projection buffers.
 #[derive(Default)]
 pub(crate) struct RoadBodies {
-    sources: [Vec<RoadBody>; 2],
+    bodies: Vec<RoadBody>,
     spans: Vec<Span>,
     passes: Vec<Pass>,
     guards: Vec<(usize, f32, f32)>,
-    // Stretches of lanes that vehicles outside the agent tick pass others in.
-    held: Vec<(usize, f32, f32)>,
-    dirty: bool,
     sirens: siren::Sirens,
 }
 
@@ -135,7 +110,7 @@ impl RoadBodies {
         let spans = &mut self.spans;
         spans.clear();
         let ls = &network.lane_system;
-        for &body in self.sources.iter().flatten() {
+        for &body in self.bodies.iter() {
             // Edge envelopes contain the centreline. Include the farthest
             // lane on an eight-lane road and the junction mouth.
             let extent = Vector3::splat(32. + body.half_length + body.half_width);
@@ -162,7 +137,6 @@ impl RoadBodies {
         }
         spans.sort_unstable_by(|a, b| a.lane.cmp(&b.lane)
             .then_with(|| a.d.total_cmp(&b.d)).then(a.body.id.cmp(&b.body.id)));
-        self.dirty = false;
     }
 
     /// Whether a vehicle of half length `half` may join `lane` at `d`: no body stands there or
@@ -175,6 +149,23 @@ impl RoadBodies {
         })
     }
 
+    /// Whether a vehicle of half length `half` that waits off the road may join `lane` at `d`:
+    /// [`Self::join_clear`], and nobody passes a body through that stretch of the lane. Whoever
+    /// passes goes first (`TRAFFIC-59`): in front of it the two would wait for each other for good.
+    /// O(log guards + spans of the lane).
+    pub(crate) fn may_join(&self, lane: usize, d: f32, half: f32) -> bool {
+        self.guard(lane).is_none_or(|(start, end)| d + half < start || d - half > end)
+            && self.join_clear(lane, d, half)
+    }
+
+    /// The rear of a car on its way past a body that has still to pass, or to turn in at, the stop
+    /// line `line` of one that waits to join `lane`: it is let through (`TRAFFIC-59`). O(log passes).
+    pub(crate) fn passer_before(&self, lane: usize, line: f32) -> Option<f32> {
+        let i = self.passes.binary_search_by_key(&lane, |p| p.home).ok()?;
+        let (rear, finish) = self.passes[i].stretch;
+        (self.passes[i].out() && rear < line && line < finish).then_some(rear.max(0.))
+    }
+
     pub(crate) fn gap(&self, lane: usize, d: f32, half: f32, ignore: Option<u32>) -> f32 {
         self.on(lane).iter().filter(|s| Some(s.body.id) != ignore && s.blocks(0.))
             .map(|s| s.gap(d, half)).fold(self.guard_gap(lane, d, half), f32::min)
@@ -182,12 +173,10 @@ impl RoadBodies {
 }
 
 impl AgentSystem {
-    /// Replaces one controller's inputs, retained until the next call or load.
-    pub fn set_road_bodies(&mut self, source: BodySource, bodies: &[RoadBody]) {
-        let rows = &mut self.road_bodies.sources[source as usize];
-        rows.clear();
-        rows.extend_from_slice(bodies);
-        self.road_bodies.dirty = true;
+    /// Replaces the external vehicles, retained until the next call or load.
+    pub fn set_road_bodies(&mut self, bodies: &[RoadBody]) {
+        self.road_bodies.bodies.clear();
+        self.road_bodies.bodies.extend_from_slice(bodies);
     }
 
     /// The cars on their way past a body, for a save: of the road bodies the part that no
@@ -209,99 +198,26 @@ impl AgentSystem {
         Ok(())
     }
 
-    /// Keeps cars out of the stretches `held` (lane, from, to) that service vehicles pass others in.
-    pub fn hold_lanes(&mut self, held: impl Iterator<Item = (usize, f32, f32)>) {
-        self.road_bodies.held.clear();
-        self.road_bodies.held.extend(held);
-    }
-
-    /// The player's vehicle, driven or left standing.
-    pub fn player_body(&self) -> Option<&RoadBody> {
-        self.road_bodies.sources[BodySource::Player as usize].iter().find(|b| b.id == u32::MAX)
-    }
-
-    /// The player's vehicle where it is in the way on `lane`. O(points of the lane).
-    pub fn player_on_lane(&self, lane: usize, network: &TransitNetwork) -> Option<OnLane> {
-        let s = Span::project(*self.player_body()?, network.lane_system.lanes.get(lane)?, lane)?;
-        s.blocks(0.).then_some(OnLane {
-            d: s.d, half: s.half, side: s.side, width: s.width, speed: s.along * s.body.speed,
-        })
-    }
-
-    /// `road_gap_ahead` for service vehicle `ignore` as it drives round the player's vehicle.
-    /// O(bodies + log cars).
-    pub fn road_gap_past_player(
-        &self, lane: usize, d: f32, half: f32, ignore: u32, network: &TransitNetwork,
-    ) -> f32 {
-        let l = &network.lane_system.lanes[lane];
-        let cars = self.lane_buckets.get(lane).map_or(f32::MAX, |bucket| {
-            let at = bucket.partition_point(|entry| entry.0 < d);
-            bucket.get(at).map_or(f32::MAX, |&(x, _, h)| (x - d - h - half).max(0.))
-        });
-        self.road_bodies.sources[BodySource::Service as usize].iter().filter(|b| b.id != ignore)
-            .filter_map(|&b| Span::project(b, l, lane)).filter(|s| s.blocks(0.))
-            .map(|s| s.gap(d, half)).fold(cars, f32::min)
-    }
-
-    /// Whether no car and no body but those of `ignore` is on `lane` from `from` to `to`, and nobody
-    /// passes in it. O(bodies + log cars).
-    pub fn lane_stretch_is_free(
-        &self, lane: usize, from: f32, to: f32, ignore: &[u32], network: &TransitNetwork,
-    ) -> bool {
-        let l = &network.lane_system.lanes[lane];
-        let bodies = &self.road_bodies;
-        let cars = self.lane_buckets.get(lane).is_some_and(|bucket| {
-            let first = bucket.partition_point(|&(x, _, h)| x + h < from);
-            bucket.get(first).is_some_and(|&(x, _, h)| x - h <= to)
-        });
-        !cars && !bodies.passes.iter().any(|p| p.home == lane || p.borrowed == lane)
-            && !bodies.held.iter().any(|h| h.0 == lane)
-            && !bodies.sirens.corridor(lane)
-            && !bodies.sources.iter().flatten().filter(|b| !ignore.contains(&b.id))
-                .filter_map(|&b| Span::project(b, l, lane))
-                .any(|s| s.blocks(0.) && s.d + s.half >= from && s.d - s.half <= to)
-    }
-
-    /// Free metres from the caller's front bumper. Excludes the caller's
-    /// external vehicle id. An unobstructed lane returns `f32::MAX`.
-    pub fn road_gap_ahead(
-        &self, lane: usize, d: f32, half: f32, ignore: u32, network: &TransitNetwork,
-    ) -> f32 {
-        let Some(l) = network.lane_system.lanes.get(lane) else { return 0. };
-        let agents = self.lane_buckets.get(lane).map_or(f32::MAX, |bucket| {
-            let at = bucket.partition_point(|entry| entry.0 < d);
-            bucket.get(at).map_or(f32::MAX, |&(x, _, h)| (x - d - h - half).max(0.))
-        });
-        let bodies = &self.road_bodies;
-        let agents = agents.min(bodies.guard_gap(lane, d, half));
-        if bodies.dirty {
-            // The caller can publish and query before the next projection pass.
-            return bodies.sources.iter().flatten().filter(|b| b.id != ignore)
-                .filter_map(|&b| Span::project(b, l, lane)).filter(|s| s.blocks(0.))
-                .map(|s| s.gap(d, half)).fold(agents, f32::min);
-        }
-        agents.min(bodies.gap(lane, d, half, Some(ignore)))
-    }
 }
 
 impl RoadBodies {
     // At a mouth the caller's centre may still be on the approach. A body
     // centred on the turn itself is already committed.
-    fn across(&self, id: usize, ls: &LaneSystem) -> bool {
-        if self.dirty {
-            let lane = &ls.lanes[id];
-            return self.sources.iter().flatten().any(|&b| {
-                Span::project(b, lane, id).is_some_and(|s| s.d >= 0. && s.blocks(0.))
-            });
-        }
+    fn across(&self, id: usize) -> bool {
         self.on(id).iter().any(|s| s.d >= 0. && s.blocks(0.))
     }
 
+    /// Whether a road body is on turn `id` or on its way over one that crosses it.
+    /// O(crossing turns * log spans + bodies there).
     pub(crate) fn holds_turn(&self, id: usize, ls: &LaneSystem) -> bool {
-        if self.spans.is_empty() && !self.dirty {
+        if self.spans.is_empty() {
             return false;
         }
-        if self.across(id, ls) {
+        if self.across(id) {
+            return true;
+        }
+        // Whoever would stop on the turn, as a car passes a body through the lane beyond, waits before it.
+        if ls.lanes[id].next_lanes.first().and_then(|&exit| self.guard(exit)).is_some_and(|(start, _)| start < CLEAR_MOUTH_M) {
             return true;
         }
         let Some(turn) = ls.movement(id) else { return false };
@@ -309,7 +225,7 @@ impl RoadBodies {
         turn.conflicts.iter().any(|z| {
             let approach = ls.movement(z.other).unwrap().from;
             let lane = &ls.lanes[approach];
-            if !self.dirty && self.sirens.approaching(approach) {
+            if self.sirens.approaching(approach) {
                 return true;
             }
             let impending = |s: &Span| {
@@ -318,56 +234,8 @@ impl RoadBodies {
                     && lane.length - s.d - s.half + z.there[0]
                         <= s.body.speed * (z.here[1] + 2.25) / speed
             };
-            if self.dirty {
-                self.sources.iter().flatten().filter_map(|&b| Span::project(b, lane, approach))
-                    .any(|s| impending(&s))
-            } else {
-                self.on(approach).iter().any(impending)
-            }
+            self.on(approach).iter().any(impending)
         })
-    }
-}
-
-impl AgentSystem {
-    /// Tests a service vehicle's entry against the current snapshot. This
-    /// read-only query cannot reserve the turn on the caller's behalf.
-    pub fn connector_may_enter(
-        &self, connector: usize, half: f32, network: &TransitNetwork, graph: &RegionGraph,
-    ) -> bool {
-        let ls = &network.lane_system;
-        let Some(lane) = ls.lanes.get(connector) else { return false };
-        let buckets = &self.lane_buckets;
-        let body = LaneBody { back: 0., half };
-        let tails = TailRule::new(self.combinations, ls);
-        if lane.edge_id != usize::MAX || lane.lane_type != LaneType::Vehicle
-            || lane.next_lanes.is_empty()
-            || (!buckets.is_empty() && (!lane_entry_slot_clear(connector, body, tails, buckets)
-                || !ring_entry_clear(connector, body, ls, buckets)))
-            || occupied(connector, half, ls, buckets).is_some()
-            || self.road_bodies.holds_turn(connector, ls)
-        {
-            return false;
-        }
-        let Some(turn) = ls.movement(connector) else { return true };
-        let speed = connector_turn_speed(lane, ls);
-        for z in &turn.conflicts {
-            let other = ls.movement(z.other).unwrap().from;
-            let Some(&(d, car, _)) = buckets.get(other).and_then(|b| b.last()) else { continue };
-            let them = self.lane_body_of(car);
-            if z.priority.is_gt() || self.agents.current_lane_id[car] != other
-                || self.planned_connector(car, network, graph) != Some(z.other)
-                || !lane_entry_slot_clear(z.other, them, tails, buckets)
-                || occupied(z.other, them.front(), ls, buckets).is_some()
-            {
-                continue;
-            }
-            let cap = connector_turn_speed(&ls.lanes[z.other], ls);
-            let eta = (ls.lanes[other].length - them.back - d) / self.agents.speed[car].max(cap);
-            if eta + (z.there[0] - them.front()).max(0.) / cap <= (z.here[1] + half) / speed {
-                return false;
-            }
-        }
-        true
     }
 }
 
@@ -376,8 +244,13 @@ impl AgentSystem {
 const PASS_GAIN_MS: f32 = 5.;
 // What a car leaves free behind a body, more than behind another car: room to steer out past it.
 const BODY_STAND_OFF_M: f32 = 4.5;
-// The least room a car steers out in, and after how long behind the body it tries with so little.
-const TIGHT_M: f32 = 1.5;
+// How near a car comes to the body it steers out past, and how near it plans to come: it creeps the last
+// of the way.
+const NOSE_M: f32 = 0.3;
+const NOSE_ROOM_M: f32 = 0.7;
+// The least metres a car moves the whole way across in, and after how long behind the body it tries
+// from nearer than its usual distance.
+const TIGHT_M: f32 = 2.5;
 const TIGHT_AFTER_S: f32 = 8.;
 // Metres a car drives while it moves a lane across: at a walking pace, and in seconds of driving.
 const STEER_M: f32 = 6.5;
@@ -401,6 +274,7 @@ struct Pass {
     // Given anew at a load.
     #[serde(skip)]
     render: u64,
+    // Its lane; for one that left it beside the body, the turn it is on.
     home: usize,
     borrowed: usize,
     body: u32,
@@ -421,6 +295,9 @@ struct Pass {
     // Where the car was at the last tick.
     last: f32,
     guard: (f32, f32),
+    // The same in its own lane: from its rear to where it is back. Read anew each tick.
+    #[serde(skip)]
+    stretch: (f32, f32),
 }
 
 mod handle_bits {
@@ -471,6 +348,16 @@ fn beside(lane: &Lane, target: &Lane, from: f32, to: f32) -> Option<(f32, f32)> 
     Some((a.min(b), a.max(b)))
 }
 
+// Metres over which a car with `gap` metres before its nose moves a whole `shift` across, so that it is
+// clear of `span` before it reaches it. None if it cannot turn so sharply.
+fn steer_out(span: &Span, shift: f32, gap: f32) -> Option<f32> {
+    // How far across it is clear, of the whole way, and at which progress: `Pass::offset` backwards.
+    let across = (span.width + 1.05 + span.side * shift.signum()) / shift.abs();
+    let progress = 0.5 - ((1. - 2. * across.clamp(0., 1.)).asin() / 3.).sin();
+    let steer = ((gap - NOSE_ROOM_M) / progress.max(0.01)).min(STEER_M);
+    (steer >= TIGHT_M).then_some(steer)
+}
+
 impl Pass {
     fn offset(&self) -> f32 {
         let t = self.progress;
@@ -487,6 +374,22 @@ impl Pass {
     fn out(&self) -> bool {
         self.progress > 0. || !self.returning
     }
+
+    // A car that left its lane beside the body turns in on its way over the junction, `d` metres along
+    // turn `now` at speed `v`. False once it is across, or where the lane led nowhere.
+    fn turn_in(&mut self, now: usize, d: f32, v: f32, ls: &LaneSystem) -> bool {
+        if now != self.home {
+            if ls.lanes[self.home].edge_id == usize::MAX || !ls.lanes[self.home].next_lanes.contains(&now) {
+                return false;
+            }
+            (self.home, self.last, self.returning) = (now, 0., true);
+            (self.room, self.pace) = (f32::MAX, f32::MAX);
+        }
+        let steer = STEER_M.max(STEER_S * v).min((ls.lanes[now].length - self.last).max(0.1) / self.progress.max(0.01));
+        self.progress = (self.progress - (d - self.last).max(0.) / steer).max(0.);
+        self.last = d;
+        self.progress > 0.
+    }
 }
 
 impl RoadBodies {
@@ -502,7 +405,6 @@ impl RoadBodies {
     pub(crate) fn changing_clear(&self, from: usize, to: usize, d: f32, half: f32, length: f32) -> bool {
         !self.sirens.corridor(from) && !self.sirens.corridor(to)
             && !self.passes.iter().any(|p| p.home == from || p.home == to || p.borrowed == to)
-            && !self.held.iter().any(|h| h.0 == to)
             && !self.on(to).iter().chain(self.on(from)).any(|s| {
                 s.blocks(0.) && s.d + s.half >= d - half && s.d - s.half <= d + length + half
             })
@@ -511,6 +413,12 @@ impl RoadBodies {
     fn passing(&self, lane: usize, render: u64) -> Option<&Pass> {
         let i = self.passes.binary_search_by_key(&lane, |p| p.home).ok()?;
         self.passes.get(i).filter(|p| p.render == render)
+    }
+
+    // The same wherever the car is: it drives onto the junction before its pass follows it there, a tick
+    // later. O(passes), a few beside one vehicle; only for the picture.
+    fn pass_of(&self, render: u64) -> Option<&Pass> {
+        self.passes.iter().find(|p| p.render == render)
     }
 
     fn guard_gap(&self, lane: usize, d: f32, half: f32) -> f32 {
@@ -538,7 +446,7 @@ impl RoadBodies {
             // The driver who passes knows how fast the body goes, and comes near it.
             let near = own.map_or(0., |p| {
                 let slow = (s.along * s.body.speed).max(0.);
-                p.settle * (BODY_STAND_OFF_M - 0.3 - 0.9 * slow.min(1.) + slow * slow / (2. * crate::config::IDM_B))
+                p.settle * (BODY_STAND_OFF_M - NOSE_M - 0.9 * slow.min(1.) + slow * slow / (2. * crate::config::IDM_B))
             });
             gap = gap.min((s.gap(d, half) - BODY_STAND_OFF_M + near).max(0.));
         }
@@ -550,8 +458,12 @@ impl RoadBodies {
         let spans = &self.spans;
         self.passes.retain_mut(|p| {
             let Some(i) = agents.resolve_agent(p.car) else { return false };
-            if agents.current_lane_id[i] != p.home || p.borrowed >= ls.lanes.len() {
+            let now = agents.current_lane_id[i];
+            if p.home >= ls.lanes.len() || p.borrowed >= ls.lanes.len() {
                 return false;
+            }
+            if now != p.home || ls.lanes[now].edge_id == usize::MAX {
+                return p.turn_in(now, agents.lane_distance[i], agents.speed[i], ls);
             }
             let (lane, target) = (&ls.lanes[p.home], &ls.lanes[p.borrowed]);
             let taken = agents.lane_body_of(i);
@@ -572,28 +484,37 @@ impl RoadBodies {
                 let slow = s.along * s.body.speed;
                 let plan = Plan::new(s, d, half, limit);
                 // One that gives up needs room to fall back and turn in.
-                let back = finish + (d + half + 0.3 - s.d + s.half).max(0.) / FALL_BACK_MS * v;
+                let nose = s.d - s.half - d - half;
+                let back = finish + (NOSE_M - nose).max(0.) / FALL_BACK_MS * v;
                 finish = plan.as_ref().filter(|_| !p.given_up).map_or(back, |plan| plan.finish);
                 let clear = finish <= p.end && !s.blocks(p.shift)
                     && !agents.lane_buckets[p.home].iter()
                         .any(|&(x, car, h)| car != i && x > s.d && x - h < finish)
                     && beside(lane, target, d - half, finish).is_some_and(|(start, end)| {
                         !agents.lane_buckets[p.borrowed].iter()
-                            .any(|&(x, _, h)| x + h >= start && x - h <= end)
+                            .any(|&(x, _, h)| h > 0. && x + h >= start && x - h <= end)
                             && !on(p.borrowed).any(|o| o.body.id != p.body
                                 && o.d + o.half >= start && o.d - o.half <= end)
                     });
-                let behind = d + half + 0.3 < s.d - s.half;
-                p.given_up |= plan.is_none() || !clear;
+                // Up against the bumper with the body still in its way it cannot drive on, though the
+                // way past is free: it is behind the body yet, not beside it.
+                let held = nose < NOSE_M + IDM_S_MIN + 0.02 && s.blocks(p.offset());
+                let behind = nose > if held { -NOSE_M } else { NOSE_M };
+                p.given_up |= plan.is_none() || !clear || held;
                 // One that stands is passed even so by a car already beside it.
                 p.given_up &= behind || slow > 1.;
                 p.returning = p.given_up && behind;
+                // Beside one that stands at the line there is no room to turn in before it: the car goes on
+                // over the junction from where it is.
+                if !p.given_up && !behind && finish > p.end {
+                    p.end = f32::MAX;
+                }
                 pace = limit;
                 if !p.given_up {
                     pace = plan.map_or(PASS_GAIN_MS.min(limit), |plan| plan.pace);
                     // Gently until its nose is clear of the body.
                     if s.blocks(p.offset()) {
-                        pace = pace.min(slow.max(0.) + PASS_GAIN_MS * 0.5);
+                        pace = pace.min(slow.max(0.) + (PASS_GAIN_MS * 0.5).min(p.steer / STEER_S));
                     }
                 } else if !behind {
                     pace = (slow - FALL_BACK_MS).max(0.5);
@@ -611,6 +532,7 @@ impl RoadBodies {
             } else {
                 p.progress = (p.progress + drove / p.steer.max(STEER_S * v)).min(1.);
             }
+            p.stretch = (d - half, finish);
             if let Some(guard) = beside(lane, target, d - half, finish) {
                 p.guard = guard;
             }
@@ -618,7 +540,9 @@ impl RoadBodies {
             if p.progress > 0.3 && let Some((at, _)) = beside(lane, target, d + half, d + half) {
                 let opposed = lane.is_fwd != target.is_fwd;
                 let before = |x: f32, h: f32| if opposed { at - x - h } else { x - h - at };
-                let cars = agents.lane_buckets[p.borrowed].iter().map(|&(x, _, h)| (x, h));
+                // A stop line there (`join_hold`) is no body: who waits behind it lets the car by.
+                let cars = agents.lane_buckets[p.borrowed].iter().map(|&(x, _, h)| (x, h))
+                    .filter(|&(_, h)| h > 0.);
                 let bodies = on(p.borrowed).filter(|o| o.body.id != p.body).map(|o| (o.d, o.half));
                 p.room = cars.chain(bodies)
                     .filter(|&(x, _)| if opposed { x < at } else { x > at })
@@ -655,7 +579,7 @@ impl RoadBodies {
             // A vehicle that cut in may stand against its bumper.
             let gap = span.d - span.half - d - half;
             let tight = agents.overtake_blocked_time_s[i] > TIGHT_AFTER_S;
-            if gap < if tight { TIGHT_M } else { BODY_STAND_OFF_M - 0.3 } {
+            if !tight && gap < BODY_STAND_OFF_M - 0.3 {
                 continue;
             }
             let edge = graph.edge(lane.edge_id);
@@ -682,13 +606,17 @@ impl RoadBodies {
                     || (lane.lane_idx as i16 - target.lane_idx as i16).abs() != 1
                     || (opposed && edge.median.is_some())
                     || self.passes.iter().any(|p| p.home == other || p.borrowed == other)
-                    || self.held.iter().any(|h| h.0 == other || h.0 == id)
                 {
                     return None;
                 }
                 let shift = (target.lane_idx as f32 - lane.lane_idx as f32)
                     * if lane.is_fwd { LANE_WIDTH } else { -LANE_WIDTH };
                 if span.blocks(shift) {
+                    return None;
+                }
+                let steer = steer_out(&span, shift, gap)?;
+                // Faster than this it would not be across in time.
+                if agents.speed[i] - span.along * span.body.speed > steer / STEER_S {
                     return None;
                 }
                 let (start, end) = beside(lane, target, d - half, finish)?;
@@ -704,21 +632,23 @@ impl RoadBodies {
                 {
                     return None;
                 }
-                Some((opposed, other, shift, start, end))
+                Some((opposed, other, shift, steer, start, end))
             }).min_by_key(|&(opposed, id, ..)| (opposed, id));
-            if let Some((_, borrowed, shift, start, end)) = candidate {
+            if let Some((_, borrowed, shift, steer, start, end)) = candidate {
                 self.passes.push(Pass {
                     car: agents.agent_handle(i), render: agents.render_id[i],
                     home: id, borrowed, body: span.body.id, shift, progress: 0.,
-                    steer: (gap / 0.65).clamp(2.5, STEER_M), pace, returning: false, given_up: false,
+                    steer, pace: pace.min(agents.speed[i].max(span.along * span.body.speed + steer / STEER_S)),
+                    returning: false, given_up: false,
                     settle: 1., room: f32::MAX, end: back_by, last: d, guard: (start, end),
+                    stretch: (d - half, finish),
                 });
             }
         }
         self.passes.sort_unstable_by_key(|p| p.home);
         self.guards.clear();
-        self.guards.extend(self.passes.iter().filter(|p| p.out()).map(|p| (p.borrowed, p.guard.0, p.guard.1)));
-        self.guards.extend_from_slice(&self.held);
+        self.guards.extend(self.passes.iter().filter(|p| p.out() && ls.lanes[p.home].edge_id != usize::MAX)
+            .map(|p| (p.borrowed, p.guard.0, p.guard.1)));
         self.guards.sort_unstable_by_key(|g| g.0);
     }
 }
@@ -728,9 +658,9 @@ const FREE_M: f32 = 15.;
 // The time a driver grants a body near the end of its street, which may have to give way there.
 const AT_JUNCTION_S: f32 = 4.;
 
-/// How long a driver has been impatient who has waited for `waited` seconds behind a body with its
-/// front at `front` of `lane`.
-pub fn patience_at(lane: &Lane, front: f32, waited: f32) -> f32 {
+// How long a driver has been impatient who has waited for `waited` seconds behind a body with its
+// front at `front` of `lane`.
+fn patience_at(lane: &Lane, front: f32, waited: f32) -> f32 {
     if lane.length - front > FREE_M { waited } else { waited - AT_JUNCTION_S }
 }
 
@@ -744,23 +674,26 @@ impl AgentSystem {
     }
 
     /// The driver who waits close behind body `id` while the street before it is free: where their
-    /// car is and for how many seconds they have been held, less `AT_JUNCTION_S` where the body may be
-    /// waiting at a junction. `O(bodies + log cars)`.
-    pub fn driver_held_by(&self, id: u32, network: &TransitNetwork) -> Option<(Vector3, f32)> {
+    /// car is, for how many seconds they have been held, less `AT_JUNCTION_S` where the body may be
+    /// waiting at a junction, and which agent it is. `O(bodies + log cars)`.
+    pub fn driver_held_by(&self, id: u32, network: &TransitNetwork) -> Option<(Vector3, f32, usize)> {
         const CLOSE_M: f32 = 8.;
         (self.road_bodies.spans.iter())
             .filter(|s| s.body.id == id && s.blocks(0.) && s.body.speed.abs() < 0.5)
             .find_map(|s| {
                 let bucket = self.lane_buckets.get(s.lane)?;
-                let &(d, i, half) = bucket[..bucket.partition_point(|e| e.0 < s.d)].last()?;
+                let (behind, before) = bucket.split_at(bucket.partition_point(|e| e.0 < s.d));
+                let &(d, i, half) = behind.last()?;
+                // To the next car: a stop line (`join_hold`) is no vehicle.
+                let free = before.iter().find(|e| e.2 > 0.).map_or(f32::MAX, |e| e.0 - e.2 - s.d - s.half);
                 let lane = &network.lane_system.lanes[s.lane];
                 (s.d - s.half - d - half < CLOSE_M
                     && self.agents.speed[i] < 0.5
                     && self.road_offset(i) == 0.
-                    && self.road_gap_ahead(s.lane, s.d, s.half, id, network) > FREE_M)
+                    && free.min(self.road_bodies.gap(s.lane, s.d, s.half, Some(id))) > FREE_M)
                     .then(|| patience_at(lane, s.d + s.half, self.agents.overtake_blocked_time_s[i]))
                     .filter(|&waited| waited > 0.)
-                    .and_then(|waited| Some((agent_lane_position(lane, d, None)?, waited)))
+                    .and_then(|waited| Some((agent_lane_position(lane, d, None)?, waited, i)))
             })
     }
 
@@ -777,13 +710,13 @@ impl AgentSystem {
             return 0.;
         }
         let (lane, render) = (self.current_lane_id[i], self.render_id[i]);
-        self.road_bodies.passing(lane, render)
+        self.road_bodies.pass_of(render)
             .map_or_else(|| self.road_bodies.sirens.offset(render, lane), Pass::offset)
     }
 
     /// Metres agent `i` moves to the right for each metre ahead while it steers past a body.
     pub fn road_slope(&self, i: usize) -> f32 {
-        self.road_bodies.passing(self.current_lane_id[i], self.render_id[i])
+        self.road_bodies.pass_of(self.render_id[i])
             .map_or(0., |p| p.slope(self.speed[i]))
     }
 }

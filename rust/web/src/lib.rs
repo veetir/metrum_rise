@@ -119,6 +119,24 @@ pub unsafe extern "C" fn load(save: *mut u8, save_len: usize, packs: *mut u8, pa
     WEB.with_borrow_mut(|web| done(web.load(&save, &packs)))
 }
 
+/// Whether the save's tables, in a [`room`], which it frees, are of a city [`load`] takes; if not,
+/// the page is told why. The city that runs goes on.
+///
+/// # Safety
+/// The pointer and length must be those of a [`room`] not given before.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn check(save: *mut u8, len: usize) -> bool {
+    // SAFETY: the caller's promise, as in `load`.
+    let save = unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(save, len)) };
+    let path = Path::new(SAVE);
+    done(Database::from_bytes(&save).map_err(|e| e.to_string()).and_then(|tables| {
+        put(path, tables);
+        let checked = City::check(path);
+        take(path);
+        checked
+    }))
+}
+
 /// How many times faster than 1x the clock runs; 0 pauses.
 #[unsafe(no_mangle)]
 pub extern "C" fn speed(times: f32) {

@@ -5,8 +5,8 @@
 //! Every building, household and agent settles its own 24-hour window at its daily phase
 //! instead of all at midnight: a building's zoning check (an expired one queues its removal,
 //! `SIM-02-J`), bankruptcy, taxes, bills and distress; a household's transfers, taxes and bills, its housing review and exit check; a
-//! worker's wage, a child's school day and request for a school (`ECON-78`), a resident's age,
-//! children and wish to move out (`ECON-69`) and its daily happiness. Each slot visits the
+//! worker's wage, a child's school day and request for a school (`ECON-78`), and a resident's
+//! age, children and wish to move out (`ECON-69`). Each slot visits the
 //! entities of one daily phase in handle order, about N / 23,040 of them. The calendar close in
 //! `state.rs` only rolls the city's day totals.
 
@@ -96,6 +96,10 @@ impl SimCore {
         if !phase.is_empty() {
             let day = self.households.day_settlement();
             let exit_policy = self.demand.household_exit_policy();
+            let catalog = load_runtime_economy_catalog().expect("validated economy catalog");
+            let tuning = load_runtime_economy_tuning().expect("validated economy tuning");
+            // The happiness step reads the members, as a loaded city links them.
+            self.agents.register_appended_household_members();
             for &handle in &phase {
                 let Some(household_id) = self.households.handles.resolve(handle) else {
                     continue;
@@ -108,6 +112,8 @@ impl SimCore {
                     &mut self.treasury.balance,
                 );
                 self.collect_fiscal_revenue(revenue);
+                let inputs = self.cause_inputs(household_id, &catalog, &tuning);
+                self.households.settle_happiness_day(household_id, &inputs, &tuning.happiness);
                 observer.household_day_closed(self, household_id);
                 self.households.open_household_window(household_id);
                 self.households.request_housing_review(household_id, slot);
@@ -125,7 +131,7 @@ impl SimCore {
     }
 
     /// The day of the agents whose daily phase is `slot`'s: wages, school days, requests for
-    /// a school, age, births, requests to move out and daily happiness. A child born here joins
+    /// a school, age, births and requests to move out. A child born here joins
     /// the store at its end with its handle, outside the handles this slot visits.
     pub(super) fn run_agent_days(&mut self, slot: u64, observer: &mut impl EconomyObserver) {
         self.agents.handles.register_appended(self.agents.len());
@@ -213,8 +219,6 @@ impl SimCore {
                     &catalog,
                 );
                 self.households.request_move_out(agent_idx, &self.agents);
-                self.agents
-                    .daily_update_agent(agent_idx, &self.pollution, &self.config);
             }
             if let Some(Some(round)) = enrolment {
                 self.households.close_enrolment(round);

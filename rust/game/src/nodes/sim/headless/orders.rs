@@ -6,7 +6,7 @@
 use super::roads::Roads;
 use crate::nodes::sim::core::SimCore;
 use crate::nodes::sim::undo::UndoOutcome;
-use crate::simulation::economy::agents::{BodySource, RoadBody};
+use crate::simulation::economy::agents::RoadBody;
 use godot::builtin::{Vector2, Vector3};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -64,7 +64,7 @@ pub(super) fn undo(core: &mut SimCore, roads: &mut Roads, redo: bool) -> Value {
     let back: Vec<_> = handles(core).enumerate().filter(|(_, handle)| !stood.contains(handle))
         .filter_map(|(index, _)| core.allocator.site_change(index))
         .collect();
-    core.record_graded_site_edit(&back, false);
+    core.record_graded_site_edit(&back, &[], false);
     json!({ "done": done, "why": outcome.refusal_text(redo) })
 }
 
@@ -84,5 +84,5 @@ pub(super) fn player_here(core: &mut SimCore, question: &[Value]) {
             siren: siren > 0.0,
         })
         .collect();
-    core.agents.set_road_bodies(BodySource::Player, &bodies);
+    core.agents.set_road_bodies(&bodies);
 }

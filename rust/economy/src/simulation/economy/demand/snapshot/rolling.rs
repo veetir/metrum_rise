@@ -41,6 +41,7 @@ use crate::simulation::economy::definitions::{
 };
 use crate::simulation::economy::demand::config::DemandConfig;
 use crate::simulation::economy::fiscal::CityFiscalPolicy;
+use crate::simulation::economy::households::happiness::CityHappiness;
 use crate::simulation::economy::households::{
     CommercialActivitySums, CommercialActivityTerms, ConsumerBudgetTerms, HomeLevelTerms,
     HouseholdSystem,
@@ -174,6 +175,17 @@ impl DemandSnapshotSweep {
             front.top_up(inputs);
             encode(&front)
         })
+    }
+
+    /// How happy the households of the front are, with those who left; nobody before a world's
+    /// first front. O(1).
+    pub(in crate::simulation::economy::demand) fn happiness(
+        &self,
+        households: &HouseholdSystem,
+    ) -> CityHappiness {
+        self.front
+            .as_ref()
+            .map_or_else(CityHappiness::default, |front| front.totals.happiness(households))
     }
 
     /// Returns a front taken with [`Self::take_front`].
@@ -395,6 +407,8 @@ fn encode(buffer: &SnapshotBuffer) -> Vec<u8> {
             households.unhoused_household_count,
             households.zero_budget_household_count,
             households.persistent_exit_eligible_household_count,
+            households.happiness_scores,
+            households.unhappy_household_count,
         ])
         .chain(households.waiting_by_level)
     {
@@ -454,6 +468,7 @@ fn encode(buffer: &SnapshotBuffer) -> Vec<u8> {
         put_u32(&mut out, entry.households);
         put_f32(&mut out, entry.min_reserve_days);
         out.push(entry.income_levels);
+        put_u32(&mut out, entry.happiness_scores);
     }
     out.extend_from_slice(&buffer.households_end.to_le_bytes());
     out.extend_from_slice(&buffer.buildings_end.to_le_bytes());
@@ -472,6 +487,8 @@ fn decode(bytes: &[u8]) -> Result<SnapshotBuffer, String> {
         unhoused_household_count,
         zero_budget_household_count,
         persistent_exit_eligible_household_count,
+        happiness_scores,
+        unhappy_household_count,
     ] = reader.u32s()?;
     let households = HouseholdSnapshotAccumulator {
         housed_residents_by_class,
@@ -483,6 +500,8 @@ fn decode(bytes: &[u8]) -> Result<SnapshotBuffer, String> {
         unhoused_household_count,
         zero_budget_household_count,
         persistent_exit_eligible_household_count,
+        happiness_scores,
+        unhappy_household_count,
         waiting_by_level: reader.u32s()?,
     };
     let [
@@ -546,13 +565,14 @@ fn decode(bytes: &[u8]) -> Result<SnapshotBuffer, String> {
             })
         })
         .collect::<Result<_, String>>()?;
-    let entries = (0..reader.len(13)?)
+    let entries = (0..reader.len(17)?)
         .map(|_| {
             Ok(OccupantEntry {
                 generation: reader.u32()?,
                 households: reader.u32()?,
                 min_reserve_days: reader.f32()?,
                 income_levels: reader.u8()?,
+                happiness_scores: reader.u32()?,
             })
         })
         .collect::<Result<_, String>>()?;

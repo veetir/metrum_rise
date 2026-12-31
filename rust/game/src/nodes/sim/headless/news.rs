@@ -54,8 +54,8 @@ pub(super) fn news(core: &mut SimCore) -> Value {
         .collect();
     // `get_gridlock_report`, `get_stranded_walkers_report`
     let jams: Vec<_> = core.gridlock_junctions().map(|(_, at)| place(at)).collect();
-    let junctions: Vec<_> = core.stranded_junctions().map(|(.., at)| place(at)).collect();
-    let walkers: u32 = core.stranded_junctions().map(|(_, walkers, _)| walkers).sum();
+    let stranded: Vec<_> = core.stranded_places().map(|(_, at)| place(at)).collect();
+    let walkers: u32 = core.stranded_places().map(|(walkers, _)| walkers).sum();
     // `get_burial_warnings`, `get_schooling_warnings`
     let [no_grave, not_fetched] = core.households.graveyards.warnings(core.time.day_index);
     let [children, jobs] = core.households.schooling.warnings();
@@ -81,12 +81,13 @@ pub(super) fn news(core: &mut SimCore) -> Value {
         "stranded": {
             "walkers": walkers,
             "waiting_for_home": core.agents.stranded_report().waiting_for_home,
-            "junctions": junctions,
+            "junctions": stranded,
         },
         "burials": { "no_grave": no_grave, "not_fetched": not_fetched },
         "schooling": { "children": children, "jobs": jobs },
         "closing": closing,
         "loss": calls.loss.map(|(day, cost)| json!({ "day": day, "cost": cost })),
+        "cut_off": calls.cut_off.map(|(count, at)| json!({ "count": count, "at": place(at) })),
         "shop": calls.shop.map(|(good, density)| json!({ "good": good, "density": density })),
     })
 }
