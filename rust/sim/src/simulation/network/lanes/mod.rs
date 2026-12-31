@@ -23,6 +23,7 @@ mod lane_use;
 pub mod pedestrian_junctions;
 /// Full and incremental lane system rebuild orchestration.
 pub mod rebuild;
+pub mod streets;
 mod successors;
 mod turn_speeds;
 /// High-level logic for vehicle connections at junctions.
@@ -30,7 +31,10 @@ pub mod vehicle_junctions;
 
 pub use bounds::LanePlanarBox;
 pub use identity::LaneIdentity;
-pub use lane_use::{approach_group, approach_lane_lacks_movement, lane_rank, pocket_fork_sources};
+pub use lane_use::{
+    VehicleTurnRule, approach_group, approach_lane_lacks_movement, default_vehicle_turns, lane_rank,
+    pocket_fork_sources, vehicle_lane_leaves,
+};
 pub(crate) use lane_use::{approach_arrow_masks, approach_needs_lane_choice, approach_offers_turns};
 #[cfg(test)]
 pub(crate) use lane_use::transition_needs_lane_choice;
@@ -221,6 +225,8 @@ pub struct LaneSystem {
     lifted_since: Option<(usize, u64)>,
     // Ascending reused ids below `lifted_since`'s first lane lifted onto its generation.
     lifted_reused: Vec<usize>,
+    // Streets that road edits made and nobody has asked for yet (`CIV-10`), by `street_key`.
+    new_streets: BTreeSet<u64>,
 }
 
 impl Default for LaneSystem {
@@ -270,6 +276,7 @@ impl LaneSystem {
             unlifted_reused: Vec::new(),
             lifted_since: None,
             lifted_reused: Vec::new(),
+            new_streets: BTreeSet::new(),
         }
     }
 
@@ -298,6 +305,7 @@ impl LaneSystem {
         self.ring_entries.clear();
         self.movements.clear();
         self.circle_paths_m.clear();
+        self.new_streets.clear();
         self.forget_lifts();
     }
 

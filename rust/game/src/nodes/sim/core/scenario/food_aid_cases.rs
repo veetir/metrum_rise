@@ -4,10 +4,8 @@
 //! money, a treasury that runs dry, a family that can never come, what a shopper on its way meets,
 //! a save on the way, and the town of 2,000 made for the service.
 
-use super::balance_fixtures::assert_growth_continues_after_reload_into;
-use super::cemetery_fixtures::{CHURCHYARD, churchyard, with_yards};
+use super::cemetery_fixtures::{CHURCHYARD, churchyard, register_church, register_yard, with_yards};
 use super::*;
-use crate::assets::asset::grave_row::fixtures::row_toml;
 use crate::nodes::sim::core::PopulatedCity;
 use crate::nodes::sim::core::schedule::SimEvent;
 use crate::nodes::sim::core::trips::TripEvent;
@@ -15,6 +13,7 @@ use crate::nodes::sim::core::day_record::{
     day_fingerprint, food_aid_counts, semantic_fingerprint, watch_food_aid,
 };
 use crate::nodes::sim::core::populated_city::envelope_fixtures::{MoneyCheck, reference_violations};
+use crate::nodes::sim::core::populated_city::install_city_stock;
 use crate::simulation::core::handles::Handle;
 use crate::simulation::core::scheduler::SLOTS_PER_MINUTE;
 use crate::simulation::core::time::MINUTES_PER_DAY;
@@ -34,20 +33,6 @@ use std::collections::{BTreeMap, HashMap};
 mod drawing_fixtures;
 mod drawing;
 mod street;
-
-// Registers a churchyard that hands out food aid.
-fn register_church(core: &mut SimCore) {
-    register_yard(core, churchyard(true));
-}
-
-// Registers `yard` as the churchyard that hands out food aid.
-fn register_yard(core: &mut SimCore, mut yard: AssetManifest) {
-    yard.building.as_mut().unwrap().economy_profile = Some("churchyard_basic".to_owned());
-    let registry = &mut core.allocator.registry;
-    registry.register("graves", row_toml(1).parse().unwrap(), String::new());
-    registry.register("graves", yard, String::new());
-    core.refresh_after_asset_registry();
-}
 
 fn aid_land() -> GrowthScenario {
     let mut town = GrowthScenario::starter_town();
@@ -279,7 +264,9 @@ impl Baskets {
                     .is_some_and(|agent| !core.agents.departure_held(agent));
             let of_day = self.days.entry(day).or_default();
             if left {
-                assert!(from >= 360, "somebody leaves at {from}");
+                // The frame that reaches six o'clock begins at 359.
+                let left_by = from.max(core.time.minute_of_day);
+                assert!(left_by >= 360, "somebody leaves at {left_by}");
                 *of_day.departures.entry(from / 60).or_default() += 1;
             }
             let joined = waiting.iter().flat_map(|(_, line)| line).find(|(waits, _)| *waits == family);
@@ -565,7 +552,7 @@ fn a_shopper_who_comes_after_closing_is_served() {
     }
 }
 
-// A treasury with money for one basket and a half: baskets paid whole while it lasts, one cut to
+// A treasury with money for the largest basket and a half: baskets paid whole while it lasts, one cut to
 // what was left with the rest back on its shelf, and nothing after it, never below 0. What it pays
 // in a frame can hold the VAT that came back from the frame's hand-outs before.
 #[test]
@@ -573,9 +560,13 @@ fn a_treasury_that_runs_dry_cuts_the_basket_and_never_owes() {
     let mut town = poor_town();
     let mut baskets = Baskets::default();
     let first = until_a_shopper_walks(&mut town, &mut baskets);
-    let family = &town.core.households.households[first];
+    let households = &town.core.households.households;
+    assert!(households[first].reserved_amount > 0.0);
+    let largest = (households.iter())
+        .filter(|family| family.food_aid.church != usize::MAX)
+        .fold(0.0_f32, |largest, family| largest.max(family.reserved_amount));
     let rate = f64::from(town.core.fiscal_policy.household_vat_rate);
-    let held = 1.5 * f64::from(family.reserved_amount) * unit_price(&town.core) * (1.0 + rate);
+    let held = 1.5 * f64::from(largest) * unit_price(&town.core) * (1.0 + rate);
     assert_eq!(baskets.families(), 0);
     let day = town.day();
     let mut shelves_checked = 0;
@@ -842,7 +833,9 @@ fn people_gather_from_eight_and_are_served_from_ten() {
     let in_hours = |hours: std::ops::Range<u16>| -> u32 {
         of_day.arrivals.iter().filter(|(hour, _)| hours.contains(hour)).map(|(_, &came)| came).sum()
     };
-    assert_eq!(in_hours(0..8), 0, "nobody comes before the two hours");
+    // The plan counts the mean walk, so a quick walker or a rider may be there a little early.
+    assert_eq!(in_hours(0..7), 0, "nobody comes long before the two hours");
+    assert!(in_hours(7..8) * 20 <= in_hours(8..10), "only a few come before the two hours");
     assert!(in_hours(8..9) > 0 && in_hours(9..10) > 0);
     assert!(in_hours(8..10) * 2 > in_hours(0..24), "most come in the two hours before ten");
     assert!(of_day.first_served.is_some_and(|minute| (599..=601).contains(&minute)));
@@ -893,14 +886,6 @@ fn only_a_family_about_to_lose_its_home_goes_after_the_morning() {
     for ((days, minute), failed) in sent.values() {
         assert!(*days > 0 && *minute < 585 || *failed > 0, "sent at {minute}, {failed} failed");
     }
-}
-
-// The day records and the residents stay equal for 30 days, and the whole state for the first 3.
-#[test]
-fn a_town_saved_with_a_shopper_bound_for_a_church_continues_identically() {
-    let mut town = poor_town();
-    until_a_shopper_walks(&mut town, &mut Baskets::default());
-    assert_growth_continues_after_reload_into(town, aid_land);
 }
 
 // The populated city's lot nearest the middle becomes a church, with the buildings beside it gone.
@@ -987,60 +972,72 @@ fn full_line(crew: u32) -> u32 {
     6 * 12 * crew - 1
 }
 
-// A whole city out of food: the line forms before the doors open, the first is served as they do,
-// every full hour serves 12 families a worker, in the order they came, and nobody is sent whose
-// turn would come after closing. The one event of the church ends with its line.
-#[test]
-fn a_long_line_is_served_in_order_at_the_speed_of_its_workers() {
-    for crew in [5, 3, 1] {
-        let (mut core, churches) = poor_city(&[(0.0, 0.0)]);
-        let church = churches[0];
-        let mut baskets = Baskets::default();
-        let day = core.time.day_index;
-        // Of each hour whether somebody waited all the time, and the families served.
-        let mut hours = BTreeMap::<u16, (bool, u32)>::new();
-        let (mut most, mut line_full, mut sent) = (0, 0, 0);
-        while core.time.day_index == day {
-            keep_crew(&mut core, church, crew);
-            let bound = core.households.aid_lines.bound(church);
-            let (served, from) = (baskets.families(), core.time.minute_of_day);
-            baskets.step(&mut core);
-            let served = baskets.families() - served;
-            let now = core.households.aid_lines.bound(church);
-            if now + served > bound {
-                sent += now + served - bound;
-                // All of them take an interval each from the opening on.
-                let begins = u32::from(from).max(600);
-                assert!((960 - begins) * 12 * crew > now * 60, "{now} bound at {from}");
-            }
-            most = most.max(now);
-            line_full = line_full.max(core.households.day_totals.food_aid_unserved[2]);
-            let waiting = core.households.aid_lines.get(church).map_or(0, |line| line.line.len());
-            assert_eq!(servings_pending(&core), usize::from(waiting > 0));
-            if core.time.day_index == day {
-                let hour = hours.entry(core.time.minute_of_day / 60).or_insert((true, 0));
-                hour.0 &= waiting > 0;
-                hour.1 += served;
-            }
+// A whole city out of food and a church of `crew` workers: the line forms before the doors open, the
+// first is served as they do, every full hour serves 12 families a worker, in the order they came, and
+// nobody is sent whose turn would come after closing. The one event of the church ends with its line.
+fn serve_a_long_line(crew: u32) {
+    let (mut core, churches) = poor_city(&[(0.0, 0.0)]);
+    let church = churches[0];
+    let mut baskets = Baskets::default();
+    let day = core.time.day_index;
+    // Of each hour whether somebody waited all the time, and the families served.
+    let mut hours = BTreeMap::<u16, (bool, u32)>::new();
+    let (mut most, mut line_full, mut sent) = (0, 0, 0);
+    while core.time.day_index == day {
+        keep_crew(&mut core, church, crew);
+        let bound = core.households.aid_lines.bound(church);
+        let (served, from) = (baskets.families(), core.time.minute_of_day);
+        baskets.step(&mut core);
+        let served = baskets.families() - served;
+        let now = core.households.aid_lines.bound(church);
+        if now + served > bound {
+            sent += now + served - bound;
+            // All of them take an interval each from the opening on.
+            let begins = u32::from(from).max(600);
+            assert!((960 - begins) * 12 * crew > now * 60, "{now} bound at {from}");
         }
-        let longest = baskets.waits.iter().copied().fold(0.0, f64::max);
-        eprintln!(
-            "FOOD_AID_LINE crew={crew} sent={sent} served={} most_bound={most} of {} longest_line={} \
-             longest_wait={longest:.1} line_full={line_full} causes={:?} hours={hours:?}",
-            baskets.families(), full_line(crew), baskets.longest_line, baskets.causes
-        );
-        assert!(hours.iter().all(|(&hour, &(_, served))| hour >= 10 || served == 0));
-        let full: Vec<_> = (hours.iter())
-            .filter(|&(&hour, &(waiting, _))| hour >= 10 && waiting)
-            .map(|(_, &(_, served))| served)
-            .collect();
-        assert!(full.len() >= 2, "a line of more than an hour");
-        assert!(full.iter().all(|&served| served == 12 * crew), "{full:?}");
-        assert!(most <= full_line(crew));
-        assert!(line_full > 0, "the line stops the sending");
-        baskets.assert_all_delivered();
-        assert_sound(&core);
+        most = most.max(now);
+        line_full = line_full.max(core.households.day_totals.food_aid_unserved[2]);
+        let waiting = core.households.aid_lines.get(church).map_or(0, |line| line.line.len());
+        assert_eq!(servings_pending(&core), usize::from(waiting > 0));
+        if core.time.day_index == day {
+            let hour = hours.entry(core.time.minute_of_day / 60).or_insert((true, 0));
+            hour.0 &= waiting > 0;
+            hour.1 += served;
+        }
     }
+    let longest = baskets.waits.iter().copied().fold(0.0, f64::max);
+    eprintln!(
+        "FOOD_AID_LINE crew={crew} sent={sent} served={} most_bound={most} of {} longest_line={} \
+         longest_wait={longest:.1} line_full={line_full} causes={:?} hours={hours:?}",
+        baskets.families(), full_line(crew), baskets.longest_line, baskets.causes
+    );
+    assert!(hours.iter().all(|(&hour, &(_, served))| hour >= 10 || served == 0));
+    let full: Vec<_> = (hours.iter())
+        .filter(|&(&hour, &(waiting, _))| hour >= 10 && waiting)
+        .map(|(_, &(_, served))| served)
+        .collect();
+    assert!(full.len() >= 2, "a line of more than an hour");
+    assert!(full.iter().all(|&served| served == 12 * crew), "{full:?}");
+    assert!(most <= full_line(crew));
+    assert!(line_full > 0, "the line stops the sending");
+    baskets.assert_all_delivered();
+    assert_sound(&core);
+}
+
+#[test]
+fn five_workers_serve_a_long_line_in_order_at_their_speed() {
+    serve_a_long_line(5);
+}
+
+#[test]
+fn three_workers_serve_a_long_line_in_order_at_their_speed() {
+    serve_a_long_line(3);
+}
+
+#[test]
+fn one_worker_serves_a_long_line_in_order_at_its_speed() {
+    serve_a_long_line(1);
 }
 
 // Two churches with a worker each: a family goes to the nearer one while its line allows it, else
@@ -1135,7 +1132,12 @@ fn a_city_saved_with_a_line_continues_identically() {
     assert!(at < 600 && baskets.families() == 0, "the line stands before the hand-out");
     let path = std::env::temp_dir().join(format!("metrum-aid-line-{}.sqlite", std::process::id()));
     core.save_game_internal(path.to_str().unwrap(), None).unwrap();
-    let (mut loaded, _) = PopulatedCity::build(2_000).into_core();
+    // An empty core on the same world, with the registry the city was built with.
+    let mut loaded = SimCore {
+        benchmark_mode: true,
+        ..SimCore::new(core.config)
+    };
+    install_city_stock(&mut loaded);
     register_church(&mut loaded);
     loaded.load_game_internal(path.to_str().unwrap()).unwrap();
     std::fs::remove_file(path).unwrap();

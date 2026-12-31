@@ -10,7 +10,7 @@ use super::super::street_scene::{
 };
 use crate::assets::test_pack::frozen_entries;
 use super::SimCore;
-use super::service_fleet_fixtures::{DEPOT, STATION, put, town};
+use super::service_rounds_fixtures::{DEPOT, STATION, put, town};
 use crate::assets::{AssetManifest, MeshPart};
 use crate::simulation::buildings::allocator::building_local_xz_pos;
 use crate::simulation::buildings::bins::{BinKind, corners, is_apart};
@@ -113,6 +113,30 @@ fn a_save_keeps_the_garbage_and_one_without_gets_some() {
     assert_ne!(bins(&core), saved);
 }
 
+// `CIV-03`: garbage costs the families of a building their points from the day its sign shows and
+// until a truck has emptied its bins.
+#[test]
+fn garbage_is_left_with_the_sign_and_until_a_truck_has_been() {
+    let mut core = town();
+    let [i, _] = works(&mut core);
+    let signed = |core: &SimCore| core.neglected_buildings(2).iter().any(|&(b, ..)| b == i);
+    let mut since = None;
+    for day in 1..30 {
+        days(&mut core, 1);
+        assert_eq!(core.garbage_is_left(i, 2), signed(&core), "day {day}");
+        if signed(&core) {
+            since = Some(day);
+            break;
+        }
+    }
+    assert!(since.is_some_and(|day| day > 2), "{since:?}");
+    let key = core.building_key(i);
+    for k in 0..core.stored_bins(key).len() {
+        core.truck_empties(key, k);
+    }
+    assert!(!core.garbage_is_left(i, 2) && !signed(&core));
+}
+
 #[test]
 fn empty_bin_waits_for_tomorrow_out_of_view() {
     let mut core = town();
@@ -125,7 +149,7 @@ fn empty_bin_waits_for_tomorrow_out_of_view() {
     core.hold_bin(key, 0, false);
     let f = core.push_bin(key, 0, Vector2::RIGHT * 8.0).unwrap();
     assert!(core.neglected_buildings(2).is_empty());
-    assert!(core.pickup_order(key, 480).is_none());
+    assert!(!core.bins_are_due(key, 480));
     assert!(core.bin_litter(key, 0).is_empty());
     let near = godot::prelude::Vector3::from_array(f.at);
     let far = near * 10.0;
@@ -150,7 +174,7 @@ fn truck_collects_partial_spill_after_an_hour() {
     let home = bins[0].at;
     let push = Vector2::new(kerb.x - home.x, kerb.z - home.z).normalized() * 10.0;
     let before = litres(&core, i);
-    core.services.sought.insert(key, core.minutes());
+    core.rounds.sought.insert(key, core.minutes());
     for _ in 0..5 {
         let f = core.push_bin(key, 0, push).unwrap();
         let at = Vector2::new(f.at[0], f.at[2]);
@@ -161,13 +185,13 @@ fn truck_collects_partial_spill_after_an_hour() {
         }
     }
     assert_eq!(litres(&core, i), before);
-    assert!(!core.services.sought.contains_key(&key));
+    assert!(!core.rounds.sought.contains_key(&key));
     assert!(core.garbage_card(i).unwrap().3);
     assert_eq!(core.neglected_buildings(2).len(), 1);
     assert!(!core.bin_litter(key, 0).is_empty());
-    assert!(core.pickup_order(key, 480).is_none());
+    assert!(!core.bins_are_due(key, 480));
     core.time.minute_of_day += 60;
-    assert_eq!(core.pickup_order(key, 480), Some((false, core.minutes() - 60)));
+    assert!(core.bins_are_due(key, 480));
     core.time.speed_multiplier = 1.0;
     for _ in 0..12000 {
         core.step_frame(0.05);

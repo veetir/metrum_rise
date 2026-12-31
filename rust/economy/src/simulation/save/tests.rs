@@ -25,6 +25,7 @@ use crate::simulation::economy::fiscal::CityFiscalPolicy;
 use crate::simulation::core::wait_line::WaitLine;
 use crate::simulation::economy::graveyards::{Fetch, Graveyards, Yard};
 use crate::simulation::economy::households::food_aid::HouseholdFoodAid;
+use crate::simulation::economy::households::happiness::HouseholdHappiness;
 use crate::simulation::economy::households::{
     DestinationRoll, Household, HouseholdSystem, JobBoardRoll, REPLENISHMENT_SHOPPING_TO_STORE,
     SavedDestinationRoll, SavedDestinationSweep, SavedJobBoard, SavedJobBoardSweep,
@@ -289,6 +290,8 @@ fn snapshot_test_building(
         daily_electricity: Default::default(),
         recent_electricity: Default::default(),
         hourly_economy_activity: 0.0,
+        daily_activity_hours: 7.25,
+        recent_activity: 0.625,
         daily_power_served_units: 77.0,
         recent_power_service_units: 79.0,
         recent_power_served_units: 76.0,
@@ -521,6 +524,10 @@ fn sqlite_round_trip_preserves_authoritative_state() {
         map
     };
     let (mut graph, edge_id) = snapshot_test_graph();
+    // As many units on each road that no two are alike (`CIV-02`).
+    for edge in 0..graph.edge_count() {
+        graph.count_traffic(edge, 100 + edge as u32);
+    }
     let n0 = graph.edge(edge_id).start_node;
     let n1 = graph.edge(edge_id).end_node;
     let profiles = crate::simulation::zoning::load_builtin_profile_registry().unwrap();
@@ -669,6 +676,7 @@ fn sqlite_round_trip_preserves_authoritative_state() {
         replenishment_offset_hours: 0,
         unemployment_days_elapsed: 0,
         food_aid: Default::default(),
+        happiness: HouseholdHappiness { score: 43, services_served: 0b10_0001 },
     });
     households.restore_utility_payments(0, [3.25, 2.5, 1.75]);
     let meter = crate::simulation::economy::electricity::ElectricityUsage {
@@ -695,6 +703,8 @@ fn sqlite_round_trip_preserves_authoritative_state() {
     (lives.departed, lives.came_of_age, lives.retired) = (4, 5, 6);
     households.last_day_totals.utility_local_revenue = [0.0, 1.5, 0.75];
     households.coal_inventory_kg = 11.0;
+    // Ten days of households that left (`CIV-03`).
+    households.left_by_day = [1, 0, 3, 0, 0, 6, 0, 0, 0, 10];
     // The hour in progress spans a save bit for bit (`SIM-02-I`).
     households.electricity_hour.dispatch = 0.625;
     households.electricity_hour.coverage = 0.875;
@@ -796,6 +806,7 @@ fn sqlite_round_trip_preserves_authoritative_state() {
     let fetches = vec![fetch(Handle::from_parts(1, 0), 6), fetch(Handle::NONE, 0)];
     households.graveyards =
         Graveyards::restore(vec![Yard::restore(0, ring, fetches)], [7, 9], [3, 5]);
+    households.graveyards.buried_at_close = 2;
     let mut logistics = ShipmentSystem::new();
     let catalog = load_runtime_economy_catalog().expect("runtime economy catalog");
     let household_supplies = catalog
@@ -906,7 +917,6 @@ fn sqlite_round_trip_preserves_authoritative_state() {
             activity: 1,
             transit: TRANSIT_NETWORK,
             transit_mode: MODE_CAR,
-            happiness: 88.0,
             journey_start_time: 12.5,
             schedule_seed: 1,
             cached_commute_minutes: 12,
@@ -966,7 +976,6 @@ fn sqlite_round_trip_preserves_authoritative_state() {
             activity: 0,
             transit: TRANSIT_NETWORK,
             transit_mode: MODE_WALK,
-            happiness: 77.0,
             journey_start_time: 6.0,
             schedule_seed: 2,
             cached_commute_minutes: 8,
@@ -1235,6 +1244,7 @@ fn sqlite_round_trip_preserves_authoritative_state() {
             serde_json::to_string(saved).unwrap()
         );
     }
+    assert_eq!(loaded.households.left_by_day, households.left_by_day);
     let lives = &loaded.households.last_day_totals;
     assert_eq!(
         lives.private_payroll.to_bits(),
@@ -1638,11 +1648,6 @@ fn sqlite_round_trip_preserves_authoritative_state() {
     assert_eq!(loaded.noise.back.data, noise.back.data);
     assert_eq!(loaded.scheduler.environment, environment);
     assert_eq!(loaded.demand.saved_snapshot_sweep(), demand_snapshot);
-    // The desirability back is rebuilt from the pollution and noise backs.
-    assert_eq!(
-        loaded.desirability.back.data[1],
-        50.0 - 4.0 * 2.0 - 6.0 * 1.5
-    );
     assert_eq!(loaded.graph.edge_count(), 1);
     assert_eq!(
         loaded.graph.edge(0).vehicle_frontage_access,
@@ -1747,6 +1752,9 @@ fn sqlite_round_trip_preserves_authoritative_state() {
         78.0
     );
     assert_eq!(loaded.allocator.buildings[0].daily_power_served_units, 77.0);
+    assert_eq!(loaded.allocator.buildings[0].daily_activity_hours, 7.25);
+    assert_eq!(loaded.allocator.buildings[0].recent_activity, 0.625);
+    assert!(loaded.graph.traffic_counts().eq((0..graph.edge_count() as u32).map(|edge| 100 + edge)));
     assert_eq!(
         loaded.allocator.buildings[0].recent_power_service_units,
         79.0
@@ -1961,6 +1969,8 @@ fn a_building_on_a_retired_zoning_lot_is_refused_by_name() {
         daily_electricity: Default::default(),
         recent_electricity: Default::default(),
         hourly_economy_activity: 0.0,
+        daily_activity_hours: 7.25,
+        recent_activity: 0.625,
         daily_power_served_units: 0.0,
         recent_power_service_units: 0.0,
         recent_power_served_units: 0.0,
@@ -2968,7 +2978,7 @@ fn footpath_widths_round_trip_in_the_current_format() {
     conn.execute_batch(SCHEMA).unwrap();
     let maps = build_snapshot_maps(&graph, &BuildingAllocator::new()).unwrap();
     let tx = conn.transaction().unwrap();
-    assert_eq!(SAVE_VERSION, 153);
+    assert_eq!(SAVE_VERSION, 157);
     tx.execute(
         "INSERT INTO save_meta VALUES (?1, 0, 'test')",
         [SAVE_VERSION],

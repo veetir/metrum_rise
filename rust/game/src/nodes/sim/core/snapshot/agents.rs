@@ -24,7 +24,7 @@
 //! correction moves a car back along its lane without rewriting it, by up to one car spacing
 //! per stacked car, and an agent that waits for a replan keeps it until it moves again; a
 //! walker that has just left its door is stored at the curb while its lane distance is already
-//! on the sidewalk. Daily happiness reads the stored position, so the snapshot leaves it alone.
+//! on the sidewalk. The stored position is the simulation's own, so the snapshot leaves it alone.
 //!
 //! The agents' draw distances (`RENDER-28`) cut the same way: an agent whose bounds lie beyond
 //! its kind's reach from the camera eye in the ground plane, its draw distance plus
@@ -52,7 +52,7 @@ use super::{
     transform_floats,
 };
 use crate::nodes::sim::headless::Mover;
-use crate::nodes::sim::render::vehicle_catalogue::TIERS;
+use crate::nodes::sim::render::vehicle_catalogue::{LAMP_BEACON, TIERS};
 use crate::nodes::sim::render::vehicle_signals::{CarPath, LAMP_BRAKE, LAMP_LEFT, LAMP_RIGHT};
 use crate::config::{
     AGENT_CULL_PADDING_M, CAR_DRAW_DISTANCE_M, DRIVE_ON_LEFT, WALKER_DRAW_DISTANCE_M,
@@ -214,9 +214,11 @@ struct PoseChunk {
     near_lines: Vec<NearLine>,
 }
 
-// A mover's flags from the lamp bits of its custom data: brake, left, right.
+// A mover's flags from the lamp bits of its custom data: brake, left, right, beacon.
 fn signal_flags(lamps: f32) -> u8 {
-    ((lamps as u32 & (LAMP_BRAKE | LAMP_LEFT | LAMP_RIGHT)) / LAMP_BRAKE) as u8
+    let lamps = lamps as u32;
+    let signals = (lamps & (LAMP_BRAKE | LAMP_LEFT | LAMP_RIGHT)) / LAMP_BRAKE;
+    (signals | if lamps & LAMP_BEACON != 0 { 8 } else { 0 }) as u8
 }
 
 // A bucket's sort code in a chunk's order: walkers' buckets first, each kind by key.
@@ -634,29 +636,17 @@ impl SimCore {
         {
             scratch.line_work = (scratch.lines.len(), _seen);
         }
-        self.push_service_vehicles(view, snapshot);
         self.ground_off_lane_cars_cached(snapshot, &mut scratch.ground);
         self.snapshot_agent_scratch = scratch;
     }
 
-    // The service vehicles after the cars of their buckets. O(service vehicles).
-    fn push_service_vehicles(&self, view: AgentView, snapshot: &mut RenderSnapshot) {
-        let distance_sq = |at: Vector3, off_lane: bool| {
-            let y = (!off_lane).then_some(at.y);
-            let cut = view.cut_point(at.x, y, at.z, true);
-            cut.is_none().then(|| view.eye.map_or(0.0, |eye| eye.distance_sq(at.x, y, at.z)))
-        };
-        self.service_rows(distance_sq, |key, off_lane, id, at, nose, custom| {
-            let y = if off_lane { 0.0 } else { at.y + AGENT_SURFACE_CLEARANCE_M };
-            let row = transform_floats(
-                model_basis(-nose),
-                Vector3::new(at.x, y, at.z),
-            );
-            snapshot.car_transforms.entry(key).or_default().extend(row);
-            snapshot.car_custom.entry(key).or_default().extend(custom);
-            snapshot.car_render_ids.entry(key).or_default().push(id);
-            snapshot.car_ground_flags.entry(key).or_default().push(u8::from(off_lane));
-        });
+    /// Where agent `i`'s car is drawn, which way its nose points and whether it is on a lane; `None`
+    /// for a walker. O(1).
+    pub(crate) fn drawn_car_place(&self, i: usize) -> Option<(Vector3, Vector2, bool)> {
+        let everywhere = AgentView { rect: None, eye: None };
+        let car = self.pose_agent(i, everywhere).ok().filter(|agent| agent.car)?;
+        let t = &car.transform;
+        Some((Vector3::new(t[3], t[7], t[11]), -Vector2::new(t[2], t[10]).normalized(), car.ground_flag == 0))
     }
 
     // Whether drive mode draws walker `i` itself. O(riders): none but while the taxi is driven.
@@ -1209,8 +1199,7 @@ impl SimCore {
 
 impl SimCore {
     /// Visits everyone out in the city within their draw distance of `eye` (all without one) as
-    /// the snapshot poses them, off-lane cars on the ground under their middle: the agents in
-    /// order, then the service vehicles. O(agents).
+    /// the snapshot poses them, off-lane cars on the ground under their middle. O(agents).
     pub(crate) fn each_mover(&self, eye: Option<Vector3>, mut visit: impl FnMut(Mover)) {
         let view = AgentView { rect: None, eye: eye.map(DrawEye) };
         let ground = |x: f32, z: f32| self.get_world_surface_height_internal(Vector2::new(x, z));
@@ -1235,21 +1224,6 @@ impl SimCore {
                 paint: if agent.car { word as u32 as u8 & 63 } else { 0 },
             });
         }
-        let near = |at: Vector3, _| view.cut_point(at.x, None, at.z, true).is_none().then_some(0.0);
-        self.service_rows(near, |key, off_lane, id, at, nose, [steer, _, lamps, word]| {
-            let y = if off_lane { ground(at.x, at.z) } else { at.y + AGENT_SURFACE_CLEARANCE_M };
-            visit(Mover {
-                car: true,
-                id,
-                kind: key / TIERS as u8,
-                place: [at.x, y, at.z],
-                heading: nose.x.atan2(nose.z),
-                speed: 0.0,
-                steer,
-                flags: signal_flags(lamps),
-                paint: word as u32 as u8 & 63,
-            });
-        });
     }
 
     /// Car `i` as the snapshot poses it with nothing cut (`PARK-31` tests, `metrum-game`'s

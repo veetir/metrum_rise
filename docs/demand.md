@@ -289,10 +289,13 @@ each daily budget to a credit, and acts on the whole number of actions accumulat
 **Execution capacity.** With at least one connected border:
 
 ```text
-households_to_admit = min(vacant first-level homes, max(1, ceil(net_open_jobs / 24)))
-net_open_jobs = funded jobs not yet filled − workers held over funding elsewhere
-                − existing unemployed adults (including pending arrivals)
+households_to_admit = min(vacant first-level homes, max(1, ceil(move_in_jobs / 24)))
+move_in_jobs = funded jobs not yet filled − workers held over funding elsewhere
+               − existing unemployed adults (including pending arrivals)
 ```
+
+In every third hour of the day the second term is 0 in a city whose mean happiness is under 40 and
+doubled at 65 or more ([happiness](happiness.md#what-unhappy-families-do), `CIV-03`).
 
 Both subtractions go by [job level](economy.md#job-levels-econ-35) (`ECON-35`): an adult takes the
 highest open job its schooling allows, a worker held over funding one up to the level of the job
@@ -405,14 +408,15 @@ The **empty-town bootstrap** offers the first home when the city has a border an
 ## Household removal
 
 `demand/system.rs::claim_household_exit` and `households/removal.rs`. Departure eligibility belongs to
-each household (`HouseholdExitPolicy`). A household may leave only while it has no home, and
-then only if one of these holds:
+each household (`HouseholdExitPolicy`). A household with a home may leave only while its
+[happiness](happiness.md#what-unhappy-families-do) is under 20 (`CIV-03`). One without a home may leave
+only if one of these holds:
 
 - it has been unhoused for at least `persistent_exit_max_unhoused_days` (7); or
 - it has been unhoused for at least `persistent_exit_destitute_unhoused_days` (2), its pantry is
   at most 0.25 days and its reserve is under 1 day.
 
-Housed households never qualify, and citywide crisis pressure plays no part. At its daily phase
+Citywide crisis pressure plays no part. At its daily phase
 an eligible household adds 0.25 (`persistent_exit_daily_fraction`) to the exit credit; each whole
 unit of credit releases the household that completed it, at most 48 per calendar day. The
 credit lapses at a calendar close when no household was eligible that day. Each claim is O(1)
@@ -426,7 +430,8 @@ restarts the census nor invalidates the published books
 The next operational hour removes the released households in release order through the
 existing lifecycle, after rechecking the same policy against live state, so a household that
 recovered stays. Departures therefore follow the households' phases, not lowest reserve first.
-Unused releases are never passed to other households.
+Unused releases are never passed to other households. The city's mean happiness remembers those who
+left for ten days.
 
 ## Private construction
 
@@ -1006,6 +1011,15 @@ Candidates must pass the economic viability gates in
 - **Conflicts:** when one building offers both directions, a selected upgrade wins the pass.
 - **Cheat mode** disables downgrades.
 
+**Happy enough to rise (`CIV-09`).** Beside the tests of money and occupancy, a home building rises to
+level 2 only while the mean [happiness](happiness.md) of its families is at least 40, to level 3 at
+least 50 (`home_rises_from` in `[runtime_tuning.happiness]`). The test compares the sum of their scores
+with the limit times the families, in whole numbers; a family without a day of its own yet has its
+starting 50, and the limit does not concern an empty building. It lowers no level and concerns no business. It holds no
+family back either: the moves and the `waiting` count below do not read it, so a family in a building held
+back still moves to a better home. The sum is folded with the reserve days of the same families in the
+demand snapshot: O(1) more a family and a test, no pass and no allocation of its own.
+
 **Families waiting for a better home (`ECON-52`).** A shared home building rises only when every
 family in it passes the next level's test, so a family that passes waits in it, for a new building
 of that level that [growth builds for it](#residential). It moves at its daily housing review, to
@@ -1111,6 +1125,9 @@ Debug filters `economy` and `spawn` log the per-pass details.
 The save stores:
 - `households_to_admit_today` and `households_to_remove_today` (departures released today);
 - the household exit credit and whether any household was eligible to leave today;
+- the households that left unhappy or homeless on each of the last ten days, and the sum of scores and
+  count of unhappy families in both snapshot buffers (`CIV-03`), and there the sum of scores of each home
+  building (save format 157, `CIV-09`);
 - the households released to leave (the `departures` queue) and queued for a housing review, in
   order, by handle (`household_requests`);
 - the level changes (with their permits), building removals and admissions waiting for their

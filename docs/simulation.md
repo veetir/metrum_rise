@@ -114,6 +114,39 @@ iterating, `-p metrum_rise_economy` runs the economy's own tests alone; an econo
 what `sim`'s tests check. A library test build gives three executables; `tools/game.py build --what test` keeps them as `lib-test`
 (the bridge's), `economy-test` and `sim-test`, side by side, and the runners pick by the test's name.
 
+**The gate's stages** (`CODE-45`). `./run.sh --test` builds everything first, then runs six stages side by side and is as
+long as the longest of them:
+
+| Stage | Runs |
+|---|---|
+| `rust` | the unit tests, at `nice` 10 |
+| `rust-checks` | the integration tests (the two-year towns) |
+| `godot-vehicle` | headless bridge tests of the roads, vehicles, people and buildings |
+| `godot-terrain` | headless terrain and water tests and the loading screen: the tests that hold up to 2 GB, one at a time |
+| `godot-bridge` | the other headless bridge tests and the asset editor's |
+| `godot-rendered` | the tests that read a fixture written by Rust, the model draft's and every rendered test |
+
+- The unit tests yield, because the other stages run one long test after another and need a full core each.
+- `rust/.config/nextest.toml` starts the longest unit tests first: priority 100 for the tests of 60 CPU seconds or more, by exact
+  name, 50 for the other towns and the slow terrain and road modules. A test that crosses 60 CPU seconds is added there. A renamed
+  test loses its place in the order, never its run.
+- What must hold on every day of a long run is tested in one town of a hundred days,
+  `scenario/hundred_days_cases.rs`: lives, jobs by schooling, money, graves and hearses. A daily check of a new system joins it.
+- What a save and a load continue is tested in one town with every service, `scenario/whole_town_cases.rs`, at three moments:
+  a morning (pupils, students, a hearse and a food aid shopper on their way), a mid-day (graves, deaths, a move-out, an unhappy
+  family gone, a school demolished with its pupils inside) and the second evening (growth and a contest store queued). Each names
+  what is under way before it saves, then steps the saved and the loaded town side by side for 30 days. A new system joins one
+  of the three moments. The shipped economy has its own, `busy_city_continues_identically_after_save_load`.
+- The tests that run a town are listed in `tools/town_tests.txt`, whose first line is their ceiling. `tools/rust_test_modules.py` finds
+  them in the source at the start of the gate: a test that is not ignored and reaches a town's fixture, a helper that runs a city for
+  hours or days, a loop over a day's frames or a scene with a `run` step (`TOWN_ROOTS` and its neighbours there). A new town fails the
+  gate: the check goes into a town that runs already, or the test gets its line and a higher ceiling, with the reason in the commit. A
+  town that is gone takes its line and one of the ceiling with it. `--towns` prints each with the way to its root.
+- A long loop without a town is a test for each case or part, so that no single one holds up the stage.
+- Each Godot chain has its own throwaway profile and stops at its first failure. Each Godot test ends with a line
+  `godot-test NAME SECONDS` in its stage's log. A chain over 300 s by those lines gives headless tests to the shortest one. A fixture
+  generator stands directly before its readers, a trace recorder with its replay, and all rendered tests in one chain.
+
 **Build times of the first cut after a one-line edit** (`CODE-43`, 2026-12-29, one crate at `dev` `442ee330c` against the three
 packages; seconds of cargo alone, build folder in RAM, nothing else running; largest `rustc` in GB):
 
@@ -773,6 +806,42 @@ re-saved at format 153 as at 152: its `save_meta` set to 153 and the empty table
 days) and the day totals given the fields, then `record_kuopio_reference_save` with
 `KUOPIO_RESAVE`; a second run writes the same bytes; `placements.json` re-pinned.
 
+Save format 154 (`CIV-02`, 2026-12-29) drops `agents.happiness`, which nothing read. The later
+rounds of `CIV-02` add their columns under the same number. Saves of format 153 and older are
+refused. The Kuopio reference save (no agent) is re-saved at format 154 as at 153: the column
+dropped and its `save_meta` set to 154, then `record_kuopio_reference_save` with `KUOPIO_RESAVE`;
+a second run writes the same bytes; `placements.json` re-pinned. The smoke round adds
+`buildings.daily_activity_hours` and `buildings.recent_activity` ([smoke](economy.md#smoke)), and
+the reference (no building) is re-saved the same way, the two columns added first. The noise round
+adds `road_traffic_day`, one count an edge id ([noise](economy.md#noise)), and the reference is
+re-saved once more, its counts at nothing.
+
+Save format 155 (`CIV-03`, 2026-12-30, [happiness](happiness.md)) adds `households.happiness` and
+`households.services_served` (a bit a service the household held a receipt for in the census last
+published), and `graveyard_totals.buried_at_close`, yesterday's dead with a grave in the city as
+the day closed: the yards' own rings move when a body is given up later in the day. With it come
+`electricity_day_state.left_by_day`, the unhappy or homeless households that left on each of the last
+ten days, and in the demand snapshot's buffers the sum of scores and the count of unhappy families.
+Saves of format 154 and older are refused. The Kuopio reference save (no household) is re-saved at format 155 as at
+154: the three columns added and its `save_meta` set to 155, then `record_kuopio_reference_save`
+with `KUOPIO_RESAVE`; a second run writes the same bytes; `placements.json` re-pinned.
+
+Save format 156 (`TRAFFIC-61`, 2026-12-30): the city's
+[service vehicles](traffic.md#service-vehicles) are agents, so the table `service_fleet` gives way to
+`service_rounds(rounds, passes)`, one row of JSON texts. `rounds` holds each vehicle's duty, base, bay, agent, load and
+next building, the buildings a truck set out for in the last day and the minute each street was last
+served; `passes` the cars on their way past the player's, as in format 152. A vehicle's check is a saved
+event, `TripEvent::ServiceCheck` (saved kind 14). Saves of format 155 and older are refused. The Kuopio
+reference save (no service vehicle) is re-saved at format 156 as at 155, with the new table and empty
+rounds put in first; a second run writes the same bytes; `placements.json` re-pinned.
+
+Save format 157 (`CIV-09`, 2026-12-31): each home building's entry in the demand snapshot's saved
+buffers carries the sum of its families' happiness, one `u32` (17 bytes an entry instead of 13).
+Without it a loaded game would hold back the homes whose families were folded before the save. No table
+changes. Saves of format 156 and older are refused. The Kuopio reference save (no building) is
+re-saved at format 157 as at 156, its `save_meta` set to 157 first; a second run writes the same
+bytes; `placements.json` re-pinned.
+
 ## Scheduler
 
 Every system registers a declaration. The dispatcher runs declarations in one fixed order per
@@ -895,7 +964,7 @@ the rolling chunks. The first is `cell lots`, quota 1 ([request queues](#request
   - **Buildings:** recipe production and its input consumption, and farm and mine output.
   - **Households:** consumption, utilities and the hour's ledger entries, and the shopping-leg
     timeout.
-  - **Agents:** the happiness cost of an empty household's pantry.
+  - **Agents:** the job search request.
   - **Kept at the hour:** the passes that decide over a city-wide pool or census, which
     `SIM-02-I` turns into rolling snapshots. These are the funding census and the activity
     floor it sets, service-store sales, electricity dispatch, the employed-adult counts, and
@@ -939,7 +1008,7 @@ the rolling chunks. The first is `cell lots`, quota 1 ([request queues](#request
     the ledger window then closes and the next one opens. The household also queues a housing
     review and, if it may leave, claims its share of the day's exit budget.
   - **Agents:** the wage, paid while the workplace has paid fewer than its funded jobs in its
-    own window, and the daily happiness update.
+    own window.
   - **Served by queues:** housing reviews and exits, which need the member links the
     hourly membership census builds (`SIM-02-J` turns them into per-slot queues). Since
     `SIM-02-J` part 2 the `housing requests` queue serves the reviews, and since part 3 the
@@ -1013,7 +1082,8 @@ the rolling chunks. The first is `cell lots`, quota 1 ([request queues](#request
     `FreightCheck` delivers at the destination and finishes back at the source; `ShopperCheck`
     picks up at the store, collecting VAT then, and delivers at home; `ArrivalCheck` turns the
     carrier into a household; `HearseCheck` turns a hearse back at the home and ends its fetch at
-    the cemetery ([`ECON-74`](economy.md#cemeteries-econ-74)). A service visit ends an hour after the visitor set out
+    the cemetery ([`ECON-74`](economy.md#cemeteries-econ-74)); `ServiceCheck` sends a garbage truck or a
+    sweeper on from a kerb or its bay ([`TRAFFIC-61`](traffic.md#service-vehicles)). A service visit ends an hour after the visitor set out
     (`VisitReturn`), as visits that all left on the hour ended at the next one.
   - Removed hourly scans: `materialize_arrived_household_carriers` (every agent),
     `process_visible_service_visit_returns` (every agent) and the arrival half of
@@ -1054,31 +1124,33 @@ Readers only ever see a completed snapshot. This replaces the rule that demand n
 half-updated economy state. Front buffer, back buffer and cursor are saved, so a loaded game
 continues bit-identically.
 
-**Implemented in `SIM-02-H`** (`simulation/grid/sweep.rs`): pollution, noise and desirability
-are one rolling sweep per day. Each keeps its front grid, which every reader uses, and a back
-grid. With `E` = 11,520, half the day's slots:
+**Implemented in `SIM-02-H`** (`simulation/grid/sweep.rs`): pollution and noise (and,
+until `CIV-02`, desirability) are one rolling sweep per day. Each keeps its front grid, which
+every reader uses, and a back grid. With `E` = 11,520, half the day's slots:
 
 - **Start:** the day's first slot freezes the building handle capacity `Hb` and the road edge
   count `He`, and zeroes the pollution and noise backs. This memset of two grids is the sweep's
   only O(grid) step.
 - **Emissions:** slot `k < E` folds building handle slots `[k·Hb/E, (k+1)·Hb/E)` and road edges
-  `[k·He/E, (k+1)·He/E)` into the backs, with the old per-building and per-edge rules. A freed
-  handle slot is skipped; a slot reused since the day's start emits its new building.
-- **Diffusion:** slot `E + j` diffuses rows `[j·R/E, (j+1)·R/E)` of the `R`-row backs from the
-  fronts, with the old weights and neighbour order, then composes desirability for the same rows
-  from the pollution and noise backs.
-- **Swap:** the day's last slot swaps all three backs in. Over unchanged buildings and roads one
-  sweep equals one old whole-grid step bit for bit. Emissions are whole numbers, so their order
-  changes neither the sums nor the saturation at 100.
+  `[k·He/E, (k+1)·He/E)` into the backs. A freed handle slot is skipped; a slot reused since the
+  day's start emits its new building. Since `CIV-02` a workplace's smoke is a circle by its profile
+  and yesterday's output ([smoke](economy.md#smoke)); noise is the loudest of the workplaces and
+  of the roads by the traffic the slot takes from each ([noise](economy.md#noise)).
+- **Finished rows:** slot `E + j` finishes rows `[j·R/E, (j+1)·R/E)` of the `R`-row smoke back: a
+  fifth of the way from the front to the day's sources, held at 100. Noise is finished with its
+  last source.
+- **Swap:** the day's last slot swaps both backs in. Over unchanged buildings and roads one
+  sweep equals one whole-grid step bit for bit. The order of noise sources changes no maximum;
+  smoke is summed in handle-slot order, on one thread, so its `f32` sums are the same for any
+  worker count and across a save.
 - **Timing:** readers see the sweep that finished at the end of the previous day, built from the
   buildings and roads of that day's first 12 hours. The midnight pass ran at 00:00 from the
   state at midnight. A sweep starts only at a day's first slot, so a world started mid-day gets
   its first grids at the end of its first full day. A sweep that misses a slot, as when the clock
   is set directly, is abandoned.
 - **Saved:** the pollution and noise fronts and backs, and in `scheduler_state` the frozen
-  counts, the next chunk and the next edge. Loading rebuilds the desirability back from the other
-  backs. Saving drops deleted edges, so the frozen edge count and the edge cursor are saved as
-  indices among the saved edges.
+  counts, the next chunk and the next edge. A save keeps edge ids (`SAVE-11`), so the frozen edge
+  count and the edge cursor are saved as they are.
 
 **Implemented in `SIM-02-I`:** two hourly rolling snapshots (`Rolling { period: Hour }`, after the
 environment grids), each folding building or household handle slots `[k·H/960, (k+1)·H/960)`
@@ -1179,6 +1251,10 @@ handle slot over the hour's slots and published at its last slot for the next ho
     least four. The key is every bit the projection reads (`BuildingEntranceKey`, mode,
     direction, manoeuvre), so a moved door projects again. A fixed 8,192 places a worker, about
     2 MB, whatever the city's size; a collision projects again. Not saved.
+    The movement shards keep theirs in the same way (`CODE-45`): a resident leaves and enters the
+    same doors and bays every day, and in the test town of 2,200 residents nine ends of ten are
+    read. A shard's slots are allocated at load. A road change empties them at no cost: it raises the
+    number an end must have been kept under.
   - **What a search still costs:** O(workplaces within reach), with no allocation: the ring scan
     stops only at the straight line at the fastest road's speed, which in a city this size is
     nearly the whole board. In a city of 1,000,000 with the same share of open workplaces the
@@ -2912,6 +2988,221 @@ three worker threads, and a save and reload in the middle give the same city.
 
 **Gate.** Passed whole except the two tests of the plant pack's art (`VEG-43`, `VEG-65`). Of the rendered tests outside
 the gate, `building_window_test` fails, as before the merge. Not run: the macOS build and the release workflow.
+
+### Landing record of the nearest bins, cars without a bay and dirty streets (`CIV-10`, 2026-12-31)
+
+A garbage truck drives to the nearest full bins in place of the longest waiting ones ([measured](traffic.md#service-vehicles),
+`TRAFFIC-65`), a car whose bay is taken away stays with the family member who is out with it
+([recovery](traffic.md#recovery-park-02), `TRAFFIC-66`), and a home on a street no sweeper has served for three days is one step less
+[happy](happiness.md#the-causes) (`CIV-10`). Save format 157, unchanged. Unprofiled release builds, the same boot, C B B C; the control
+is `dev` with chimney smoke. Frozen Kuopio city of 30,000 residents:
+
+| Row | Control | Landing | |
+| --- | --- | --- | --- |
+| 1x worst unpreempted frame, ms | 6.64 and 6.30 | 6.02 and 6.33 | limit 8 |
+| 1x p99.9 / mean, ms | 3.20 / 1.091 | 3.40 / 1.108 | level |
+| 32x worst unpreempted frame, ms | 10.82 and 10.64 | 11.39 and 11.32 | over the limit in both (`PERF-38`, `PERF-48`); +5.9 %, tolerance 6 % |
+| 32x p99.9 / mean, ms | 10.14 / 4.10 | 10.82 / 4.09 | level |
+| K22 click to acknowledgement, ms | 9.63 | 8.71 | one run each |
+
+One of the landing's two 1x rows was disturbed by other programs (1,123 preempted frames), which doubles that table's tolerances; both
+of its rows pass the limit. The frozen city has no waste station and no street depot, so the rows do not show the search for the nearest
+bins at work.
+
+**City days.** 46 of the 56 recorded `SIM-02` days moved and were recorded anew. The dirty streets alone move them: with their cost at 0
+all 56 are the same. On the sums of the four runs homes move by 0.001 %, employed residents by 0.012 % and deliveries by -0.04 %;
+repeated, reloaded and with one or three threads the days are the same.
+
+**Gate.** Passed whole (stages 6 min 18 s) except the two tests of the plant pack's art (`VEG-43`, `VEG-65`). Missed: of 14
+workplaces bulldozed one at a time in a played town, three still leave somebody without a car and without a way home (`TRAFFIC-67`; nine
+cases before). Not timed: the economy contract, a city with these services. Not run: the macOS build and the release workflow.
+
+### Landing record of smoke, happy homes and the bigger depots (`CIV-07`, 2026-12-31)
+
+[Chimney smoke](economy.md#chimney-smoke) (`CIV-07`), a home rises a level only while its families are
+[happy enough](demand.md#level-changes) (`CIV-09`), four garbage trucks and four street sweepers to a base
+([measured](traffic.md#service-vehicles), `TRAFFIC-58`), and the repair town's test watched for 30 days in place of 60. Save format 157.
+Unprofiled release builds, the same boot, C B B C; the control is `dev` with the faster gate. Frozen Kuopio city of 30,000 residents:
+
+| Row | Control | Landing | |
+| --- | --- | --- | --- |
+| 1x worst unpreempted frame, ms | 6.99 and 6.71 | 6.47 and 6.23 | limit 8 |
+| 1x p99.9 / mean, ms | 3.83 / 1.103 | 3.19 / 1.095 | better / level |
+| 32x worst unpreempted frame, ms | 10.91 and 11.50 | 10.76 and 10.89 | over the limit in both (`PERF-38`, `PERF-48`) |
+| 32x p99.9 / mean, ms | 10.81 / 4.17 | 10.52 / 4.12 | level |
+
+The frozen city has no waste station, no street depot and no chimneys stated in its pack, so these rows show what the change costs a
+city without them. The smoke's own drawing time was within the noise of a rendered comparison.
+
+**City days.** 52 of the 56 recorded `SIM-02` days moved and were recorded anew. The rule of the happy homes alone moves them: with
+both of its limits at 0 all 56 are the same, and with the rule alone they equal the landing's. On the means of the four runs homes,
+employed residents and deliveries stay within 0.01 %.
+
+**Gate.** Passed whole (5,142 tests, the two-year towns, four Godot chains; stages 6 min 2 s) except the two tests of the plant pack's
+art (`VEG-43`, `VEG-65`). Not timed: the K22 click, the economy contract, a city with these services. Not run: the macOS build and the
+release workflow.
+
+### Landing record of the faster gate (`CODE-45`, 2026-12-31)
+
+The tests ask the same questions with less work, no check taken out; what each merged town took over was shown by planted faults.
+The game's own code changed in six places, none of them in what it does: parking ends kept by the movement shards, projections on
+plain floats, a workplace's capacity by its profile's id, the bedrock of new ground, the zoned-land raster and the cut of a crowded
+block ([`PARCEL-106`](parcels.md#2014-as-built-round-f1): up to 31 s for zoning one unusual block, now half a second).
+
+| | Before, 2026-12-30 | First landing | This landing |
+| --- | --- | --- | --- |
+| The gate's stages, side by side | 12 min 1 s | 8 min 16 s | **6 min 8 s** |
+| `rust` (unit tests) | 11 min 7 s | 8 min 16 s | 6 min 8 s |
+| `rust-checks` (the two-year towns) | 8 min 37 s | 6 min 44 s | 5 min 58 s |
+| Longest Godot chain | 12 min 1 s | 6 min 22 s | 4 min 57 s |
+
+The unit tests take 46.5 T instructions and 5,806 CPU seconds, on all of the machine's threads to the end: what is left is work, not
+order. Tried and not taken: optimisation level 2 for the test profile (7.5 % fewer CPU seconds; a build from nothing 218 in place of 96 s,
+after a one-line edit 5 to 8 s longer) and two slots for each of the longest tests (308 in place of 282 s).
+
+Unprofiled release builds, the same boot, C B B C; the control is `dev` with the city's vehicles in traffic. Frozen Kuopio city of
+30,000 residents:
+
+| Row | Control | Landing | |
+| --- | --- | --- | --- |
+| 1x worst unpreempted frame, ms | 7.19 and 7.09 | 7.29 and 6.84 | limit 8 |
+| 1x p99.9 / mean, ms | 3.72 / 1.104 | 3.69 / 1.099 | level |
+| 32x worst unpreempted frame, ms | 10.98 and 11.03 | 10.88 and 11.00 | over the limit in both (`PERF-38`, `PERF-48`) |
+| 32x p99.9 / mean, ms | 10.83 / 4.20 | 10.66 / 4.19 | level |
+
+A first session showed the first frame after a load about half a millisecond longer: the movement shards allocated their kept parking
+ends in it. They are allocated at load since.
+
+**City days.** All 56 recorded `SIM-02` days are the same.
+
+**Gate.** Passed whole (5,127 tests, the two-year towns, four Godot chains) except the two tests of the plant pack's art (`VEG-43`,
+`VEG-65`). Not timed: the K22 click, the economy contract. Not run: the macOS build and the release workflow.
+
+### Landing record of the city's vehicles in traffic (`TRAFFIC-61`, 2026-12-31)
+
+[Garbage trucks and street sweepers](traffic.md#service-vehicles) are carriers like lorries and hearses, and only the player's own
+vehicle is still a body the cars go round; nobody is left standing by a rezoned building or a full home street (`TRAFFIC-63`,
+`TRAFFIC-64`); missing support from the city lowers happiness (`CIV-08`); the phone tells of jobs without a way on foot (`UI-26`);
+the debug console's place (`UI-27`); a lost request for a water mesh (`RENDER-153`); and the first two rounds of the faster gate
+(`CODE-45`). Save format 156. Unprofiled release builds, the same boot, C B B C; the control is `dev` with happiness. Frozen Kuopio
+city of 30,000 residents:
+
+| Row | Control | Landing | |
+| --- | --- | --- | --- |
+| 1x worst unpreempted frame, ms | 7.72 and 7.35 | 7.22 and 7.13 | limit 8 |
+| 1x p99.9 / mean, ms | 3.79 / 1.107 | 3.68 / 1.114 | level |
+| 32x worst unpreempted frame, ms | 11.21 and 11.14 | 11.01 and 11.92 | over the limit in both (`PERF-38`, `PERF-48`) |
+| 32x p99.9 / mean, ms | 10.92 / 4.22 | 10.60 / 4.19 | level |
+| K22 click acknowledged, ms | 9.38 | 9.79 | one run each |
+
+The frozen city has no waste station and no street depot, so these rows show what the change costs a city without them.
+
+**City days.** All 56 recorded `SIM-02` days are the same.
+
+**Gate.** Passed whole (5,107 tests, the two-year towns, four Godot chains) except the two tests of the plant pack's art (`VEG-43`,
+`VEG-65`). Its stages took 8 min 16 s; the last gate with the old order took 12 min 1 s.
+
+**Missed, reported:** the streets by the depot are dirtier than with the old fleet (`TRAFFIC-61`); more sweepers follow with
+`TRAFFIC-58`. Not timed: the economy contract and a city with these services. Not run: the macOS build and the release workflow.
+
+### Landing record of happiness (`CIV-03`, 2026-12-30)
+
+[Happiness](happiness.md) with its fourteen causes, what unhappy families do, the Population page's figures, save format 155, and
+the two mends of `TRAFFIC-59`. Unprofiled release builds, the same boot, C B B C; the control is `dev` with the soft yards.
+Frozen Kuopio city of 30,000 residents:
+
+| Row | Control | Happiness | |
+| --- | --- | --- | --- |
+| 1x worst unpreempted frame, ms | 7.64 and 7.52 | 6.97 and 7.06 | limit 8 |
+| 1x p99.9 / mean, ms | 3.56 / 1.080 | 3.69 / 1.090 | level |
+| 32x worst unpreempted frame, ms | 11.12 and 10.76 | 11.35 and 11.01 | over the limit in both (`PERF-38`, `PERF-48`) |
+| 32x p99 / mean, ms | 8.28 / 4.05 | 8.61 / 4.12 | **4.0 % and 1.8 % worse**, past the tolerances of 3.4 and 1.4 % |
+| 32x mean slot work, ms | 1.524 | 1.565 | 2.7 % worse, tolerance 2.5 % |
+
+The miss at 32x is more than half slot work, where the families' scores are worked out; it was not taken apart further. The control
+also holds none of the two mends, so the row covers them too.
+
+**City days.** All 56 recorded `SIM-02` days moved, as they must, and were recorded anew. On the means of the four runs homes,
+employed residents and deliveries stay within 0.5 %.
+
+**Gate.** All 5,097 tests, the two-year towns and the Godot vehicle chain passed. The main Godot chain stopped at the rendered
+`terrain_brush_tool_test`, the open `TERRAIN-81`; run alone on the same tree that test passed 41 of 44 times, and the six tests behind
+it passed. Left out as before: the two tests of the plant pack's art (`VEG-43`, `VEG-65`). Not timed: the K22 click and the economy
+contract. Not run: the macOS build and the release workflow.
+
+### Landing record of the soft yards (`RENDER-108`, 2026-12-30)
+
+Yards with round corners, [a soft edge to the grass](asset_editor.md#paving-edges-render-83), kerbs that follow the arcs and
+homes without raised kerbs. The save format stays 154. Unprofiled release builds, the same boot, C B B C; the control is `dev`
+with smoke and noise. Frozen Kuopio city of 30,000 residents:
+
+| Row | Control | Soft yards | |
+| --- | --- | --- | --- |
+| 1x worst unpreempted frame, ms | 8.26 and 7.87 | 8.15 and 8.01 | just over the limit of 8 in both, level |
+| 1x p99.9 / mean, ms | 3.66 / 1.094 | 3.78 / 1.095 | level |
+| 32x worst unpreempted frame, ms | 10.75 and 11.53 | 10.81 and 11.17 | over the limit in both (`PERF-38`, `PERF-48`) |
+| 32x p99.9 / mean, ms | 10.50 / 4.10 | 10.68 / 4.11 | level |
+
+An earlier session read 10.2 against 7.7 ms at 1x: a building change gathered drawn paving for its height queries. That was
+mended before these rows.
+
+**The picture's speed misses its bar, accepted by the user with these numbers:** the 30,000 city stands level with `dev`, but a
+moving camera costs about 0.3 ms more GPU time by day and 0.5 ms at night, and a flight down from afar 0.65 ms GPU and about 2 ms a
+frame ([measured](terrain.md#the-exact-seam-mask)). Kuopio, without yards, is level.
+
+**City days.** All 56 recorded `SIM-02` days are the same.
+
+**Gate.** Passed whole (5,074 tests) except the two tests of the plant pack's art (`VEG-43`, `VEG-65`). The K22 click is acknowledged in 9.11 ms (control
+9.61). Not timed again: the economy contract, which passed in the earlier session and whose code has not changed since. Not
+run: the macOS build and the release workflow.
+
+### Landing record of smoke and noise (`CIV-02`, 2026-12-29)
+
+[Smoke](economy.md#smoke), [noise](economy.md#noise), their two map views and save format 154. Level L, unprofiled release
+builds, the same boot; the control is `dev` after the package cut (`CODE-44`), its click and contract rows timed that
+morning. Frozen Kuopio city of 30,000 residents:
+
+| Row | Control | Smoke and noise | |
+| --- | --- | --- | --- |
+| 1x worst unpreempted frame, ms | 7.44 | 7.97 and 7.62 | limit 8 |
+| 1x mean / agent step, ms | 1.097 / 0.767 | 1.096 / 0.764 | level |
+| 32x worst unpreempted frame, ms | 10.76 and 11.01 | 10.82 and 10.71 | over the limit in both (`PERF-38`, `PERF-48`) |
+| 32x p99.9 / mean, ms | 10.70 / 4.07 | 10.59 / 4.15 | level |
+
+The 1x rows were timed twice: another program ran beside the first set (3,200 to 3,700 interrupted frames against 400 to
+800), so that set was repeated together with its control. The K22 click is acknowledged in 9.47 ms. The economy contract
+passed (10,000: 2.0 ms an hour; 30,000: 5.2 ms).
+
+**City days.** The day record lost the term of the residents' old happiness number, which nothing read. With that term out
+on both sides all 56 `SIM-02` days are the same with and without smoke and noise; they were recorded anew.
+
+**Gate.** Passed whole except the two tests of the plant pack's art (`VEG-43`, `VEG-65`), on its third run: the first found
+a test that still asked for a step in the smoke's colours, the second `RENDER-153`. Not timed: drawing with a view open
+(one small image a day). Not run: the macOS build and the release workflow.
+
+### Landing record of the leaving times (`ROAD-154`, 2026-12-29)
+
+Residents on foot leave by what their own way takes them. Level L, unprofiled release builds, the same boot; the control
+is `dev` after the package cut (`CODE-44`), and its 1x day, click and contract rows are the ones timed that morning.
+Frozen Kuopio city of 30,000 residents:
+
+| Row | Control | Leaving times | |
+| --- | --- | --- | --- |
+| 1x worst unpreempted frame, ms | 7.63 | 7.52 and 7.47 | limit 8 |
+| 1x mean / agent step, ms | 1.078 / 0.752 | 1.096 / 0.765 | level |
+| 32x worst unpreempted frame, ms | 10.72 and 10.69 | 11.83 and 11.54 | over the limit in both, 9 % worse (`PERF-48`) |
+| 32x p99.9 / mean, ms | 10.48 / 4.06 | 10.93 / 4.10 | level |
+
+The worst 32x frame is missed: the slot of 16:55 does 8.5 ms of work, in no control run among the twelve worst; what falls
+into it is not attributed. Frames over 8 ms stay at 49 to 50 a day (44 and 49), and the mean slot work is level. The K22
+click is acknowledged in 9.57 ms. The economy contract passed (10,000: 2.0 ms an hour; 30,000: 4.9 ms).
+
+**City days.** All 56 recorded `SIM-02` days moved, as leaving times do, and were recorded anew. Homes, employed residents
+and deliveries stay within about 1 % on the means. Households out of food go from 9.7 to 13.1 a day (30,000), 21.2 to 27.9
+(30,000 under stress), 1.1 to 0.5 (10,000) and 0.9 to 1.6 (10,000 under stress); accepted, food aid is there for them.
+
+**Gate.** Passed whole except the two tests of the plant pack's art (`VEG-43`, `VEG-65`). Not timed: a moving camera (no
+drawing code changed). Not run: the macOS build and the release workflow.
 
 ## GPU compute
 

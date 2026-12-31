@@ -5,6 +5,7 @@
 
 mod answers;
 mod ground;
+mod happiness;
 mod industry;
 mod jobs;
 mod land;
@@ -27,6 +28,7 @@ use crate::nodes::simulation_node::vegetation_api::lay_starting_plants;
 use crate::simulation::buildings::allocator::{LotRect, Site};
 use crate::simulation::core::config::WorldConfig;
 use crate::simulation::parcels::plot::PlotChoice;
+use crate::simulation::save::check_save;
 use crate::simulation::vegetation::VegetationConfig;
 use crate::simulation::world_definition::check_world_definition;
 use godot::builtin::Vector3;
@@ -158,6 +160,11 @@ impl City {
         Self::of(core, home)
     }
 
+    /// Why the save at `save` would not load, by its first tables ([`check_save`]).
+    pub fn check(save: &Path) -> Result<(), String> {
+        check_save(save).map_err(|refused| refused.message)
+    }
+
     /// The city of `core`, first seen from `home` ([`pieces::Pieces::new`]).
     pub(super) fn of(mut core: SimCore, home: [f32; 6]) -> Result<Self, String> {
         let mut roads = roads::Roads::default();
@@ -249,7 +256,7 @@ pub(crate) struct Mover {
     pub(crate) heading: f32,
     pub(crate) speed: f32,
     pub(crate) steer: f32,
-    /// 1 brakes, 2 signals left, 4 right.
+    /// 1 brakes, 2 signals left, 4 right, 8 has its beacon on.
     pub(crate) flags: u8,
     /// The number of a car's colour in its model's palette.
     pub(crate) paint: u8,
@@ -276,7 +283,7 @@ pub struct Movers {
     pub ids: [u16; MOST],
     /// The car's look or the person's figure.
     pub kinds: [u8; MOST],
-    /// 1 brakes, 2 signals left, 4 right.
+    /// 1 brakes, 2 signals left, 4 right, 8 has its beacon on.
     pub flags: [u8; MOST],
     /// The number of a car's colour in its model's palette; 0 for people.
     pub paints: [u8; MOST],

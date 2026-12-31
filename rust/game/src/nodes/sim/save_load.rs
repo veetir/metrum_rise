@@ -5,7 +5,7 @@
 use crate::debug_log;
 use crate::nodes::sim::core::SimCore;
 use crate::nodes::sim::core::SimEvent;
-use crate::nodes::sim::core::service_fleet::saved::SavedFleet;
+use crate::nodes::sim::core::service_rounds::SavedRounds;
 use crate::simulation::core::time::TimeSystem;
 use crate::simulation::core::timing_wheel::{TimedEvent, TimingWheel};
 use crate::simulation::save::{
@@ -46,9 +46,12 @@ impl SimCore {
         self.transit_network.settle_cch();
         self.publish_deferred_parking_frontages();
         self.complete_parking_economy_publication();
+        self.settle_displaced_cars();
         self.clear_every_left_dock_holder();
-        // Arrivals an edit noted since the last frame, as that frame's start would (`PERF-40`).
+        // Arrivals (`PERF-40`) and streets (`CIV-10`) that an edit noted since the last frame, as
+        // that frame's start would.
         self.schedule_trip_arrivals();
+        self.serve_new_streets();
         self.save_game_at(path, camera, saved_at_unix)
     }
 
@@ -88,6 +91,10 @@ impl SimCore {
         debug_assert!(
             !self.parking.frontages_deferred(),
             "a save publishes a commit's parking first (save_game_settled)"
+        );
+        debug_assert!(
+            !self.agents.displaced_cars_wait(&self.parking),
+            "a save settles the cars an edit displaced first (save_game_settled)"
         );
         let path = PathBuf::from(path);
         let events = self.aligned_events();
@@ -176,11 +183,7 @@ impl SimCore {
         let mut loaded = load_from_sqlite(&PathBuf::from(path), &self.allocator.registry)
             .map_err(|err| err.to_string())?;
         let events = restore_events(&loaded.scheduler, &loaded.time)?;
-        let services = SavedFleet::read(
-            &loaded.services,
-            loaded.transit_network.lane_system.lanes.len(),
-            loaded.graph.edge_count(),
-        )?;
+        let services = SavedRounds::read(&loaded.services)?;
         // Vacancy capacity and admission eligibility require the live asset registry; the saved
         // vacancy order is restored over that rebuild (`SIM-02`).
         std::mem::swap(&mut loaded.allocator.registry, &mut self.allocator.registry);
@@ -225,7 +228,6 @@ impl SimCore {
         self.parcels = loaded.parcels;
         self.pollution = loaded.pollution;
         self.noise = loaded.noise;
-        self.desirability = loaded.desirability;
         self.demand = loaded.demand;
         self.pending_demand_spawns = loaded.pending_demand_spawns;
         self.next_spawn_id = loaded.scheduler.next_spawn_id;
@@ -308,6 +310,7 @@ impl SimCore {
         self.resolve_all_yards();
         // And whether a site lies on a gravel road (`RENDER-107`).
         self.allocator.lay_all_sites(&self.region_graph);
+        self.resolve_all_site_outlines();
         self.terrain_dirty = true;
         self.water_dirty = true;
         self.mark_network_render_dirty();
@@ -339,6 +342,7 @@ impl SimCore {
         self.demand.hold_parcel_owners(false);
         // What the player reads of yesterday's schooling is counted, not saved (`ECON-78`).
         self.demand.count_loaded_labour(&self.allocator, &self.households, &self.fiscal_policy);
+        self.count_cut_off_jobs();
         self.households.open_loaded_schooling_day(
             self.time.day_index,
             &self.agents,
@@ -366,7 +370,7 @@ impl SimCore {
             .prepare_loaded_tick(&self.allocator, &self.transit_network);
         // And the stranded walkers' set and report, from their saved bits (`ROAD-74`).
         self.agents
-            .rebuild_stranded_walkers(&self.transit_network, &self.region_graph);
+            .rebuild_stranded_walkers();
         // The fences of industrial plots are render data, not saved: every one planned again
         // from the loaded plots at the next publication (`PARCEL-13` round P13v); a row house's
         // hedge of a save made before goes (round P13w).

@@ -1528,6 +1528,8 @@ impl SimCore {
             agent.parking_trip.prepare_route_buffer(&mut agent.current_path);
             let replaced = self.agents.parking_trip[agent_idx];
             self.agents.agents.replace(agent_idx, agent);
+            // One that has driven off since stands where it stood, and so does its car.
+            self.agents.recall_restored_car(agent_idx, &mut self.parking);
             self.agents.settle_restored_trip(
                 agent_idx,
                 replaced,

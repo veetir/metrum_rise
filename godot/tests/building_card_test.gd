@@ -138,6 +138,16 @@ func _test_home() -> void:
 	_expect(not _texts().has("Unpaid power bills"), "A debt that prints as $0 is not named")
 	_fill(home({"household_stock_days_avg": 5.1, "household_replenishment_state": "Stable", "household_power_arrears": 0.6}))
 	_expect(_value("Unpaid power bills") == "$1", "One that prints as $1 is")
+	_expect(not _texts().has("Happiness"), "Without a score nothing is said of happiness")
+	_fill(home({"happiness": 43, "happiness_direction": -1, "services_served": 4, "services_bought": 6,
+		"happiness_causes": [["smoke", -25], ["services_near", 8], ["trip_long", -6], ["dirty_streets", -1]]}))
+	_expect(_value("Happiness") == "43" and _texts().has("Falling"), "A home shows its happiness and where it goes: %s" % _texts())
+	_expect(_value("Smoke") == "-25" and _value("Services near (4 of 6)") == "+8" and _value("Long trip to work") == "-6" and _value("Dirty streets") == "-1", "And its causes: %s" % _texts())
+	_expect(not _texts().has("Needs happiness 40 to improve"), "Nothing is said of a rise that happiness does not hold back")
+	_fill(home({"happiness": 31, "happiness_direction": 0, "happiness_causes": [], "happiness_to_rise": 40}))
+	_expect(_texts().has("Needs happiness 40 to improve"), "A home too unhappy to rise says so: %s" % _texts())
+	_fill(home({"household_count": 12, "happiness": 57, "happiness_direction": 0, "happiness_causes": [["services_near", 5]]}))
+	_expect(_value("Services near") == "+5" and not _texts().has("Rising"), "Of several households the means: %s" % _texts())
 
 func _test_garbage() -> void:
 	_fill(home())

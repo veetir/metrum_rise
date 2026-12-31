@@ -10,6 +10,7 @@ use super::industry;
 use super::ground::{CELLS, Cut, P, SIDE, STEP_M, above, carve, triangles};
 use super::zoning;
 use crate::assets::SiteSurfaceMaterial;
+use crate::nodes::sim::render::chimney_smoke::ChimneySmoke;
 use crate::nodes::sim::render::paint_mask::{ChunkParcels, draw_epochs, parcels_in_chunk, parcels_revision};
 use crate::nodes::sim::render::street_lights::{LIGHT_POINTS, lamp_profile};
 use crate::nodes::sim::render::stream::layers::parked::fences::fence_catalogue;
@@ -64,6 +65,8 @@ pub enum Kind {
     Felled = 13,
     /// Where coal and peat lie, once a load.
     Deposits = 14,
+    /// The chimneys that can smoke in a 512 m square, a row each (`render/chimney_smoke.rs`).
+    Smoke = 15,
 }
 
 /// Side of a square of plants, metres.
@@ -113,6 +116,8 @@ pub(super) struct Pieces {
     roadside: BTreeMap<SurfaceChunkKey, Vec<u32>>,
     // The numbers of the fields, of the pits and of the bare compartments.
     worked: [u64; 3],
+    chimneys: ChimneySmoke,
+    smoke: BTreeMap<(i32, i32), Vec<u32>>,
     select: SelectScratch,
     patch: PatchTilesScratch,
 }
@@ -131,7 +136,7 @@ impl Pieces {
             let side = match kind {
                 Kind::Roads | Kind::Roadside => f64::from(core.transit_network.roadbed.chunk_span_m()),
                 Kind::Ground => TILE_M,
-                Kind::Yards | Kind::Things | Kind::Parked | Kind::Plots => YARD_M,
+                Kind::Yards | Kind::Things | Kind::Parked | Kind::Plots | Kind::Smoke => YARD_M,
                 Kind::Plants => GROVE_M,
                 // Under the hand, so before everything but the land itself.
                 Kind::Shape => return -2.5,
@@ -195,6 +200,7 @@ impl Pieces {
             Kind::Deposits => industry::deposits(core),
             Kind::Plants => plants(core, x, z),
             Kind::Things => things(core, (x, z)),
+            Kind::Smoke => self.smoke.remove(&(x, z)).unwrap_or_default(),
             Kind::Parked => self.cars.get(&(x, z)).map_or_else(Vec::new, parked),
             Kind::Plots => {
                 let mut parcels = ChunkParcels::default();
@@ -241,6 +247,14 @@ impl Pieces {
         }
         self.parked.acknowledge(self.parked.serial);
         self.zone(core);
+        if self.chimneys.update(&core.allocator, core.world_epoch, core.time.day_index) {
+            for (key, chunk) in self.chimneys.changed() {
+                let rows = chunk.map_or(&[][..], |chunk| &chunk.rows);
+                self.smoke.insert(key, rows.iter().map(|row| row.to_bits()).collect());
+                self.due.insert((Kind::Smoke, key.0, key.1));
+            }
+            self.chimneys.acknowledge();
+        }
         self.shape(core, true);
         let now = [
             core.agriculture.visual_revision(),
@@ -373,16 +387,23 @@ impl Pieces {
         let side = |size: f32| (f64::from(size) / 2.0 / TILE_M).ceil() * TILE_M;
         let (width, depth) = core.heightmap.world_size();
         let (x, z) = (side(width), side(depth));
-        let mut tiles = Vec::new();
-        let found = graded_tiles_in_rect(
-            &core.heightmap,
-            &core.transit_network.roadbed,
-            &core.allocator,
-            [-x, -z, x, z],
-            &mut self.patch,
-            &mut tiles,
-        );
-        debug_assert!(found.is_ok(), "the sites were made ready");
+        let (mut tiles, mut listed) = (Vec::new(), Vec::new());
+        // In the game's own patches: the listing takes tiles times edges.
+        let from = |half: f64| (0..(2.0 * half / YARD_M).ceil() as i32).map(move |i| f64::from(i) * YARD_M - half);
+        for z0 in from(z) {
+            for x0 in from(x) {
+                let found = graded_tiles_in_rect(
+                    &core.heightmap,
+                    &core.transit_network.roadbed,
+                    &core.allocator,
+                    [x0, z0, (x0 + YARD_M).min(x), (z0 + YARD_M).min(z)],
+                    &mut self.patch,
+                    &mut listed,
+                );
+                debug_assert!(found.is_ok(), "the sites were made ready");
+                tiles.append(&mut listed);
+            }
+        }
         self.due.extend(self.roadside.keys().map(|&(x, z)| (Kind::Roadside, x, z)));
         tiles.extend(&self.graded);
         tiles.into_iter().for_each(|tile| self.square(tile));

@@ -30,7 +30,8 @@ is the text written by `packs`. A `SAVE` is a copy, never the player's own.
 ## Exports
 
 `room(bytes)` gives the page a place to write a file to; `load(save, bytes, packs, bytes)` takes
-two of them. `speed(times)` sets the clock's speed, 0 pauses, `step(frames)` runs frames, sixty
+two of them. `check(save, bytes)` says whether `load` would take a save, and the city that runs goes
+on. `speed(times)` sets the clock's speed, 0 pauses, `step(frames)` runs frames, sixty
 to a second. `look(x, y, z)` says where the camera is: from then on only those within the game's draw
 distance of it are read, since reading everyone costs a big city as much as its simulation. `state()` points at one block with the clock, the counts and everyone who is out
 (`State` in `src/lib.rs`); it is always the same block, filled anew by each call. `piece()`

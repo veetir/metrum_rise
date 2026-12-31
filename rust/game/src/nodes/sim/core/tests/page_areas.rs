@@ -79,6 +79,9 @@ fn a_farms_field_is_priced_built_changed_and_given_up_from_the_page() {
     let card = ask(&mut city, json!(["get_building_info_at", 200.0, 8.0]));
     assert_eq!(card["building_id"], id);
     assert_eq!(card["field_polygon"], corners(&field));
+    let land = card["land"].as_array().unwrap();
+    assert_eq!(land.len(), 2, "its lot and its field: {land:?}");
+    assert!(land.iter().all(|outline| outline.as_array().unwrap().len() == 4), "{land:?}");
     let wider = rectangle(150.0, back, 280.0, 300.0);
     let changed = ask(&mut city, json!(["area_change", id, corners(&field), corners(&wider)]));
     assert_eq!(changed["good"], true, "{changed}");

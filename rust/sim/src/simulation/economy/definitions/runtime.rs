@@ -16,6 +16,8 @@ pub struct RuntimeEconomyTuning {
     pub operational_clock: OperationalClockRuntimeTuning,
     /// Household relocation and eviction thresholds.
     pub households: HouseholdRuntimeTuning,
+    /// The happiness score of a household and the points of its causes (`CIV-03`).
+    pub happiness: HappinessRuntimeTuning,
     /// Building viability thresholds used by demand-owned level changes.
     pub viability: BuildingViabilityRuntimeTuning,
     /// Freight batching, border terminal, and failure escalation limits.
@@ -225,6 +227,104 @@ pub struct HouseholdRuntimeTuning {
     /// Number of consecutive failed stay checks before eviction is allowed.
     #[serde(deserialize_with = "deserialize_u32_from_number")]
     pub stay_failure_days_before_eviction: u32,
+}
+
+/// A household's happiness score, 0 to 100, and the points of every cause
+/// (`docs/happiness.md`). A lack is negative or 0, what is good positive or 0.
+#[derive(Clone, Serialize, Deserialize, Debug)]
+pub struct HappinessRuntimeTuning {
+    /// The score of a new household, and the target of one without any cause.
+    pub start: u8,
+    /// The most the score moves in a day.
+    pub step_per_day: u8,
+    /// An empty pantry.
+    pub no_food: i8,
+    /// Living on the city's food aid.
+    pub food_aid: i8,
+    /// Savings under what its home's level asks to stay.
+    pub savings_low: i8,
+    /// Savings of at least [`Self::savings_good_days`].
+    pub savings_good: i8,
+    /// Days of its essentials a household's savings pay from which they are good.
+    pub savings_good_days: f32,
+    /// A power bill it could not pay.
+    pub power_unpaid: i8,
+    /// Money owed from which a power bill counts as unpaid.
+    pub power_unpaid_from: f32,
+    /// None of its adults has a job.
+    pub no_work: i8,
+    /// Some of its adults, not all, have no job.
+    pub some_without_work: i8,
+    /// The city pays nothing of what it would at the starting rates of its transfers, in
+    /// proportion to the share that is missing.
+    pub support_missing: i8,
+    /// Minutes of the longest trip to work: a short one to the first, a long one over the second,
+    /// a very long one over the third.
+    pub trip_minutes: [u16; 3],
+    /// A short trip to work.
+    pub trip_short: i8,
+    /// A long trip to work.
+    pub trip_long: i8,
+    /// A very long trip to work.
+    pub trip_very_long: i8,
+    /// Its grocery store is at most [`Self::store_near_m`] from home.
+    pub store_near: i8,
+    /// Metres in a straight line to a near grocery store.
+    pub store_near_m: f32,
+    /// Its grocery store is over [`Self::store_far_m`] from home.
+    pub store_far: i8,
+    /// Metres in a straight line over which a grocery store is far.
+    pub store_far_m: f32,
+    /// No grocery store serves it.
+    pub no_store: i8,
+    /// A child of school age without a place at a school.
+    pub no_school_place: i8,
+    /// Each service its home buys and gets.
+    pub service_near: i8,
+    /// Smoke of [`Self::smoke_full`] or more at home, in proportion below it.
+    pub smoke: i8,
+    /// Smoke that costs all of [`Self::smoke`].
+    pub smoke_full: f32,
+    /// Noise of [`Self::noise_full`] or more at home, in proportion from [`Self::noise_from`].
+    pub noise: i8,
+    /// The noise level from which it bothers.
+    pub noise_from: f32,
+    /// The noise level that costs all of [`Self::noise`].
+    pub noise_full: f32,
+    /// No home.
+    pub no_home: i8,
+    /// Garbage beside bins that have been full for [`Self::garbage_left_days`].
+    pub garbage_left: i8,
+    /// Days a bin has been full before the sacks beside it count.
+    pub garbage_left_days: u32,
+    /// The home's own street unswept for [`Self::dirty_streets_days`], or never swept.
+    pub dirty_streets: i8,
+    /// Days since a sweeper last served a street, or it was built, before its dirt counts.
+    pub dirty_streets_days: u32,
+    /// All of yesterday's dead were buried outside the city, in proportion to their share.
+    pub dead_outside: i8,
+    /// The score under which a household looks for a better home.
+    pub seeks_home_under: u8,
+    /// Points of smoke and noise a home must cost less than the household's own to be better, and
+    /// from which its own is left for them.
+    pub seeks_home_gain: i32,
+    /// Points a trip to work costs from which the household looks for a home nearer to it.
+    pub seeks_work_cost: i32,
+    /// The score under which a household with a home may leave the city.
+    pub leaves_under: u8,
+    /// The city's mean score under which fewer newcomers come, and from which more do.
+    pub newcomer_means: [u8; 2],
+    /// Households from which the mean changes the newcomers' pace.
+    pub newcomers_judge_from: u32,
+    /// The mean score of its families from which a home building rises to level 2 and to level 3.
+    pub home_rises_from: [u8; 2],
+}
+
+impl HappinessRuntimeTuning {
+    /// The mean score of its families a home building needs to rise to `level` (`CIV-09`).
+    pub fn home_rises_from(&self, level: u8) -> u8 {
+        self.home_rises_from[usize::from(level > 2)]
+    }
 }
 
 /// Building-side viability thresholds derived from `economy/profiles.toml`.
@@ -485,6 +585,15 @@ impl FoodAidProfile {
     }
 }
 
+/// The smoke or the noise a workplace of the profile gives off (`CIV-02`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EmissionSource {
+    /// How much of it there is at the workplace at full output, 0 to 100.
+    pub strength: f32,
+    /// Distance at which it has fallen evenly to nothing, 40 to 1,200 m.
+    pub reach_m: f32,
+}
+
 /// Daily electricity coefficients; operating load is per hectare for field/mine profiles.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -579,6 +688,13 @@ pub struct EconomyProfileRuntime {
     pub school: Option<SchoolProfile>,
     /// The food aid it hands out; `None` for every profile that states none.
     pub food_aid: Option<FoodAidProfile>,
+    /// The smoke it gives off; `None` for every profile that states none.
+    pub smoke: Option<EmissionSource>,
+    /// Colour of that smoke over its chimneys (`CIV-07`), 0 white steam to 1 black. Only the
+    /// drawing reads it.
+    pub smoke_tone: f32,
+    /// The noise it makes; `None` for every profile that states none.
+    pub noise: Option<EmissionSource>,
     /// Compiled typed input ports used by the live runtime.
     pub inputs: Vec<RuntimeResourcePort>,
     /// Compiled typed output ports used by the live runtime.
@@ -893,6 +1009,10 @@ pub struct RuntimeEconomyCatalog {
     pub(super) visited_services: Vec<VisitedService>,
     /// Summed rate of the visited services residents of each home class buy.
     pub(super) visit_rate_by_class: [f32; HOME_LEVELS],
+    /// The bit of each service homes buy, by slot `runtime id - 1`; 0 for every other resource.
+    pub(super) home_service_bits: Vec<u16>,
+    /// The bits of the services residents of each home class buy.
+    pub(super) home_services_by_class: [u16; HOME_LEVELS],
 }
 
 impl RuntimeEconomyCatalog {
@@ -1043,6 +1163,21 @@ impl RuntimeEconomyCatalog {
     /// buys. O(1).
     pub fn visit_rate(&self, home_class: usize) -> f32 {
         self.visit_rate_by_class[home_class]
+    }
+
+    /// The bit of `resource` among the services homes buy, in runtime id order, or 0 when it is
+    /// none of them. O(1).
+    pub fn home_service_bit(&self, resource: ResourceRuntimeId) -> u16 {
+        resource
+            .checked_sub(1)
+            .and_then(|slot| self.home_service_bits.get(usize::from(slot)))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// The bits of the services residents of home class `home_class` buy. O(1).
+    pub fn home_services(&self, home_class: usize) -> u16 {
+        self.home_services_by_class[home_class]
     }
 
     /// Whether some business needs `resource` as a service input (`ECON-41`); such a resource is

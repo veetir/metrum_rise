@@ -16,7 +16,7 @@ doctest = false
 test = false
 
 [dependencies]
-metrum_rise = { path = "../game" }
+metrum_rise = { path = "../game", default-features = false }
 metrum_rise_tables = { path = "tables" }
 
 # `godot` asks for its engine header by the host's platform; ours asks by the build's target.

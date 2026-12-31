@@ -19,7 +19,7 @@ pub(crate) const FRAME_DT_S: f64 = 1.0 / 60.0;
 
 /// Read-only boundaries used by the headless economy report. The live path uses `()`;
 /// monomorphization removes its empty callbacks, without storing telemetry in `SimCore`.
-pub(super) trait EconomyObserver {
+pub(crate) trait EconomyObserver {
     /// The queued spawn of this id is about to start: placed, rejected or left waiting.
     fn construction_starting(&mut self, _core: &SimCore, _id: u64) {}
     fn buildings_changed(&mut self, _core: &SimCore) {}
@@ -236,7 +236,8 @@ impl SimCore {
         self.step_frame_observed(frame_dt_s, &mut ())
     }
 
-    pub(super) fn step_frame_observed(
+    /// [`Self::step_frame`] with `observer` told of the slots' economy events; it changes nothing.
+    pub(crate) fn step_frame_observed(
         &mut self,
         frame_dt_s: f64,
         observer: &mut (impl EconomyObserver + Send),
@@ -292,6 +293,7 @@ impl SimCore {
         // (`PERF-40`), before anything else of the frame schedules an event, as a settled save
         // schedules them.
         self.schedule_trip_arrivals();
+        self.serve_new_streets();
         // A commit's parking first: it needs the entrances the adoption above updated, and the
         // hold leaves nothing else for this frame to do.
         self.publish_deferred_parking_frontages();
@@ -310,6 +312,8 @@ impl SimCore {
             report.adoption_ms = adoption_start.elapsed().as_secs_f64() * 1000.0;
         }
         self.complete_parking_economy_publication();
+        // A paused game shows an edit's cars and drivers where they go at once (`TRAFFIC-66`).
+        self.settle_displaced_cars();
         self.plan_wanted_garbage();
         let speed = self.time.speed_multiplier;
         if speed <= 0.0 {
@@ -358,7 +362,6 @@ impl SimCore {
                 &self.time,
                 &mut self.parking,
             );
-            self.tick_services(dt);
             self.schedule_parking_retries();
             self.agents.remove_completed_parking_deliveries();
             self.settle_parked_arrivals();

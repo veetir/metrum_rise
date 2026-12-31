@@ -67,8 +67,8 @@ pub const WHOLE: u8 = 16;
 const EVERY: u8 = FRONT | BACK | SIDE_A | SIDE_B | WHOLE;
 
 /// The steepest slope a paved side may hold between two lattice points 0.5 m apart along an
-/// axis, per mille: the setback ramp's cap (`SETBACK_RAMP_CAP`, 12 %), the steepest paving the
-/// game lays.
+/// axis, per mille: the setback ramp's cap (`SETBACK_RAMP_CAP`, 12 %), the steepest paving
+/// placement lays.
 pub(crate) const SLOPE_PERMILLE: i64 = 120;
 /// The largest bend a paved side may hold, millimetres: how far a lattice point may stand off
 /// the straight line between its neighbours 1 m either side along an axis. An eased setback
@@ -365,6 +365,8 @@ pub fn resolve_yard(
     block.forget();
     // The surface is held for the whole resolve: nothing its blocks read changes between them.
     query.hold_pad_walls();
+    #[cfg(debug_assertions)]
+    query.hold_reference([first[0], first[1], last[0], last[1]].map(|k| (k * GL0_MM) as f64 / 1000.0));
     masks.clear();
     masks.resize(width * rows, 0);
     heights.clear();
@@ -419,6 +421,8 @@ pub fn resolve_yard(
         }
         row = end;
     }
+    #[cfg(debug_assertions)]
+    query.end_reference();
     let sides = if alive & WHOLE != 0 { EVERY } else { alive };
     (sides, read, unindexed)
 }

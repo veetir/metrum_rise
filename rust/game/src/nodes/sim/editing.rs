@@ -38,6 +38,7 @@ use crate::simulation::network::road_edit::{
     FinalizedRoadGeometry, plan_road_edit,
     validate_road_candidate_fast, validate_road_edit,
 };
+use crate::simulation::network::lanes::VehicleTurnRule;
 use crate::simulation::network::roadbed::{
     RoadbedDelta, RoadbedRestore, crossing_arm_eligible, visual_roadbed_half_width_m,
 };
@@ -472,7 +473,7 @@ impl SimCore {
     /// Removes every building among `candidates` (ascending; the whole city with `None`) whose
     /// road an edit removed (`SAVE-07`), as the stale building cleanup removes it at its next
     /// daily phase, but now: the cleanup's removal (`remove_incompatible_building`: occupants
-    /// evicted, households, freight and electricity settled, the swap remapped through every
+    /// put out at the street, households, freight and electricity settled, the swap remapped through every
     /// store), in descending order so no swap moves a building still to be removed, then once
     /// the building revision, the entrance cache and the site publication. Every edit that
     /// deletes edges calls it after its attachment repair, which reattaches the buildings a live
@@ -573,6 +574,18 @@ impl SimCore {
             return;
         }
         crate::thread_pools::install(|| {
+            // Everyone leaves before the first removal, so that no household moves into another
+            // of these buildings (`TRAFFIC-63`).
+            let candidates = self.agents.agents_referencing_any_building(stale);
+            self.agents.evacuate_buildings_among(
+                stale,
+                &candidates,
+                &mut self.households,
+                &mut self.allocator,
+                &self.transit_network,
+                &self.region_graph,
+                self.time.day_index,
+            );
             for &building_idx in stale.iter().rev() {
                 // The edit takes or retires their lots itself (`ZONE-09`).
                 self.allocator.remove_incompatible_building(
@@ -581,6 +594,8 @@ impl SimCore {
                     &mut self.households,
                     &mut self.logistics,
                     &mut self.treasury.balance,
+                    &self.region_graph,
+                    &self.transit_network,
                     self.time.day_index,
                 );
             }
@@ -1270,11 +1285,13 @@ impl SimCore {
 
     // Gives up the open fetches of the removed `buildings`, as their cemetery and as the home
     // (`ECON-74`), before the first of their undo journals: a journal restores the carriers it
-    // names, and a hearse does not come back with an undo. O(buildings x (yards + open fetches)).
+    // names, and a hearse does not come back with an undo. So do the service vehicles on their way
+    // from or to them (`TRAFFIC-61`). O(buildings x (yards + open fetches + service vehicles)).
     fn give_up_fetches(&mut self, buildings: &[usize]) {
         for &index in buildings {
             let handle = self.allocator.building_handles.handle(index);
             (self.households.graveyards).give_up_building(index, handle, &mut self.agents);
+            self.recall_services_of(index, handle);
         }
     }
 
@@ -3099,6 +3116,32 @@ impl SimCore {
                 self.region_graph.remove_lane_connection(node_id, key);
             }
         }
+        self.rebuild_ruled_node(node_id);
+    }
+
+    /// Replaces the vehicle rules at `node_id` with `turns` in one edit, one undo record; none
+    /// leaves the node open again. Pedestrian rules stay.
+    pub(crate) fn set_vehicle_turns_internal(&mut self, node_id: u32, turns: &[VehicleTurnRule]) {
+        // A commit's deferred lots first: this edit reads or writes them (`ROAD-68-G` part 7).
+        self.adopt_book_and_seal_take();
+        self.push_network_undo_for_local_topology(HashSet::new(), HashSet::from([node_id]));
+        let rules = &self.region_graph.node(node_id).lane_connections;
+        let old: Vec<_> = (rules.keys().copied())
+            .filter(|&(edge, lane)| self.region_graph.is_vehicle_turn_rule(edge, lane))
+            .collect();
+        for key in old {
+            self.region_graph.remove_lane_connection(node_id, key);
+        }
+        for &(from, to) in turns {
+            self.region_graph
+                .add_lane_connection(node_id, from.0, from.1, to.0, to.1);
+        }
+        self.rebuild_ruled_node(node_id);
+    }
+
+    // The lanes, cars, entrances, routes and paint of `node_id`'s arms after its lane rules
+    // changed. O(node closure), and a deferred routing rebuild.
+    fn rebuild_ruled_node(&mut self, node_id: u32) {
         let affected: HashSet<usize> = self
             .region_graph
             .node_adjacency(node_id)
@@ -3142,35 +3185,7 @@ impl SimCore {
         self.region_graph
             .remove_lane_connection(node_id, (from_edge as usize, from_lane as i8));
 
-        let affected: HashSet<usize> = self
-            .region_graph
-            .node_adjacency(node_id)
-            .iter()
-            .copied()
-            .collect();
-        self.agents.invalidate_lane_ids_for_edges(
-            &affected,
-            &self.transit_network.lane_system,
-            &self.region_graph,
-        );
-        self.transit_network
-            .lane_system
-            .rebuild_edges_incremental(&mut self.region_graph, &affected);
-        self.agents.reattach_invalidated_lanes_for_edges(
-            &affected,
-            &self.transit_network.lane_system,
-            &self.region_graph,
-        );
-        // The rebuilt lanes stand on the roadbed, which the rule changed nowhere, before the
-        // entrances fronting them sample their kerbs (`PARK-14`), as a road bulldoze's do; the
-        // publication then finds no rebuilt owner (`PARCEL-65`).
-        self.transit_network
-            .sync_new_lane_heights(&self.region_graph);
-        self.repair_entrances_after_edit(&affected, &[]);
-        // Deferred like a commit's (D7, `ROAD-68-G`); its graph copy holds this edit.
-        self.schedule_cch_rebuild_of_live_graph();
-        self.transit_network.flow_fields.mark_all_dirty();
-        self.repaint_lane_rule_arms(node_id);
+        self.rebuild_ruled_node(node_id);
     }
 
     /// Sets the crossing of arm `edge_id` at `node_id` on or off (`ROAD-74`): the node's override,
@@ -3443,17 +3458,15 @@ impl SimCore {
             self.mark_building_site_terrain_only_boxes(&ramp_boxes, false);
         }
         let patches = self.bump_road_terrain_payload_generations(&changes);
-        self.record_graded_road_edit(&changes, &ramp_changes);
+        self.follow_graded_road_edit(&changes, &ramp_changes);
         // The yards of a street turned into gravel or back turn with it (`RENDER-107`): site
         // changes of their own, in the publication below.
         let laid = (self.allocator).lay_sites_near(&changes.pieces, &self.region_graph);
-        self.last_road_terrain_changes = changes;
-        self.last_road_ramp_changes = ramp_changes;
-        if ramps + laid > 0 {
-            self.publish_pending_building_site_changes();
-        } else {
-            self.publish_pending_yards();
-        }
+        self.publish_sites_with_road(
+            changes,
+            ramp_changes,
+            ramps + laid > 0 || self.allocator.yards_pending(),
+        );
         patches
     }
 

@@ -92,6 +92,13 @@ pub(super) fn build_town(
         roads.push(json!({"points": [[x, 0], [x, 900]]}));
         roads.push(json!({"points": [[x, 0], [x, -900]]}));
     }
+    // The repair town's thousand families are too many for one main street: two more join the ends
+    // of the cross streets (`CIV-03`).
+    if later.is_some() {
+        for z in [-900, 900] {
+            roads.push(json!({"points": [[-1850, z], [homes_x[streets - 1], z]]}));
+        }
+    }
     let lots: Vec<_> = (0..rows)
         .map(|row| {
             json!({"row": vec!["building.residential.rowhouse_1"; 16], "along": -340, "gap": 8,
@@ -133,6 +140,12 @@ pub(super) fn build_town(
         core,
         departures: 0,
     }
+}
+
+// The town's school between its shops and its homes, its churchyard between the works' streets and its
+// waste station beyond them (`CIV-03`).
+pub(super) fn serve(core: &mut SimCore) {
+    super::town_services::place(core, [-1280.0, -1725.0, -1970.0].map(|x| (x, 8.0)));
 }
 
 pub(super) fn residents_by_level(core: &SimCore) -> [u32; 3] {

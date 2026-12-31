@@ -53,6 +53,9 @@ metrum-game <command> [arguments] [--json] [--out FILE] [--quiet]
         [--where FIELD=V|FIELD!=V] [--rows N] [--all-blocks] [--zoned-blocks]
                                           --at runs the save's clock on first (whole frames);
                                           day: the SIM-02 day records it crossed
+  query SAVE happiness [--days D] [--trip A:B:C,...]
+                                          runs D days (14) and measures the causes of each
+                                          household's happiness (CIV-03) by trip limits, minutes
   views SAVE [--packs LIST] [--preset LIST] [--buildings I,J] [--h]
         presets: street, oblique, drive, local:NAME:EX:EZ:EH:TX:TZ:TH, overview, wall@D,
         point:X:Z@D, walkers, yard;
@@ -72,6 +75,7 @@ folder (a copy: never the player's profile). A save's
 packs default to those its scene used (NAME.side.json).
 Output is short text; --json prints JSON; --out FILE writes it and prints a summary.
 Workers: RAYON_NUM_THREADS (the answer is the same bytes at any count).
+METRUM_DEBUG=1 METRUM_DEBUG_FILTER=economy,... prints those debug channels before the answer.
 Exit status: 0 done, 1 the answer is no, 2 usage or failure, 3 this build lacks the query,
 4 a safety refusal.";
 

@@ -43,6 +43,7 @@ pub(in crate::simulation::economy::demand) enum FundedJobs<'a> {
     Published,
 }
 use crate::simulation::economy::households::LabourBySchooling;
+use crate::simulation::economy::households::happiness::CityHappiness;
 use crate::simulation::economy::households::{
     ALL_INCOME_LEVELS, CommercialActivitySums, CommercialActivityTerms, HomeLevelTerms, Household,
     HouseholdEssentials, HouseholdSystem, active_worker_capacity_for_profile_with_floor_scale,
@@ -61,8 +62,8 @@ use crate::simulation::network::types::{TransitFlags, TransitType};
 use crate::simulation::zoning::ZoneType;
 use rayon::prelude::*;
 
-/// Housed households per residential building, their smallest reserve days and the home levels
-/// all of them pass the income test for (`ECON-40`), keyed by the building's handle slot and
+/// Housed households per residential building, their smallest reserve days, the home levels all of
+/// them pass the income test for (`ECON-40`) and the sum of their happiness (`CIV-09`), keyed by the building's handle slot and
 /// generation, so a snapshot folded over an hour stays valid while buildings move in the dense
 /// store (`SIM-02-I`). Readers look a building up in O(1).
 #[derive(Clone, Debug, Default)]
@@ -78,6 +79,8 @@ struct OccupantEntry {
     min_reserve_days: f32,
     // Income bits ANDed over the households: bit L while every one passes level L's test.
     income_levels: u8,
+    // Sum of the households' happiness scores.
+    happiness_scores: u32,
 }
 
 const NO_OCCUPANTS: OccupantEntry = OccupantEntry {
@@ -85,6 +88,7 @@ const NO_OCCUPANTS: OccupantEntry = OccupantEntry {
     households: 0,
     min_reserve_days: f32::INFINITY,
     income_levels: ALL_INCOME_LEVELS,
+    happiness_scores: 0,
 };
 
 impl ResidentialOccupantSnapshot {
@@ -141,6 +145,18 @@ impl ResidentialOccupantSnapshot {
         income_allows_level(self.entry(allocator, building_idx).income_levels, level)
     }
 
+    /// Whether the mean happiness of those households is at least `limit` (`CIV-09`), in whole
+    /// numbers; true without any. O(1).
+    pub(super) fn mean_happiness_at_least(
+        &self,
+        allocator: &BuildingAllocator,
+        building_idx: usize,
+        limit: u8,
+    ) -> bool {
+        let entry = self.entry(allocator, building_idx);
+        u64::from(entry.happiness_scores) >= u64::from(limit) * u64::from(entry.households)
+    }
+
     fn entry(&self, allocator: &BuildingAllocator, building_idx: usize) -> OccupantEntry {
         let (slot, generation) = building_key(&allocator.building_handles, building_idx);
         self.entries
@@ -191,6 +207,7 @@ impl ResidentialOccupantSnapshot {
         };
         entry.min_reserve_days = entry.min_reserve_days.min(reserve_days);
         entry.income_levels &= terms.income_levels(household);
+        entry.happiness_scores += u32::from(household.happiness.score);
         Some(reserve_days)
     }
 }
@@ -318,6 +335,8 @@ pub(super) struct DailyDemandSnapshot {
     pub(super) persistent_exit_eligible_household_count: u32,
     pub(super) unhoused_household_ratio: f32,
     pub(super) zero_budget_household_ratio: f32,
+    /// How happy the city is, which paces its newcomers (`CIV-03`).
+    pub(super) happiness: CityHappiness,
     pub(super) under_construction_household_slots: u32,
     /// The families waiting for a better home, by level (`ECON-52`): growth's demand for homes
     /// above the first level.
@@ -377,6 +396,17 @@ pub(super) struct SnapshotTotals {
 }
 
 impl SnapshotTotals {
+    /// How happy the folded households are, with those of `households` who left (`CIV-03`).
+    pub(super) fn happiness(&self, households: &HouseholdSystem) -> CityHappiness {
+        let counts = &self.households;
+        CityHappiness {
+            households: counts.housed_household_count + counts.unhoused_household_count,
+            scores: counts.happiness_scores,
+            unhappy: counts.unhappy_household_count,
+            left: households.left_by_day.iter().sum(),
+        }
+    }
+
     /// The families waiting for a better home and the homes that meet them, queued homes not
     /// among them yet.
     pub(super) fn home_levels(&self) -> HomeLevelCounts {
@@ -1031,6 +1061,7 @@ impl DailyDemandSnapshot {
             persistent_exit_eligible_household_count,
             unhoused_household_ratio,
             zero_budget_household_ratio,
+            happiness: totals.happiness(households),
             committed_unmet_commercial_consumer_demand_by_resource,
             under_construction_household_slots,
             home_levels: totals.home_levels(),
@@ -1420,6 +1451,10 @@ struct HouseholdSnapshotAccumulator {
     unhoused_household_count: u32,
     zero_budget_household_count: u32,
     persistent_exit_eligible_household_count: u32,
+    // The sum of the scores of the housed and unhoused households, and those under
+    // `seeks_home_under` (`CIV-03`).
+    happiness_scores: u32,
+    unhappy_household_count: u32,
     // Families waiting for a home one level above theirs, by that level (`ECON-52`).
     waiting_by_level: UpperLevelCounts,
 }
@@ -1460,6 +1495,17 @@ impl HouseholdSnapshotAccumulator {
         if household.budget <= EPSILON {
             self.zero_budget_household_count = self.zero_budget_household_count.saturating_add(1);
         }
+        let score = household.happiness.score;
+        self.happiness_scores = self.happiness_scores.saturating_add(u32::from(score));
+        self.unhappy_household_count += u32::from(score < tuning.happiness.seeks_home_under);
+        if config
+            .household_action
+            .exit_policy
+            .is_eligible(household, allocator, catalog, tuning)
+        {
+            self.persistent_exit_eligible_household_count =
+                self.persistent_exit_eligible_household_count.saturating_add(1);
+        }
         self.live_child_count = self
             .live_child_count
             .saturating_add(household.child_count as u32);
@@ -1480,15 +1526,6 @@ impl HouseholdSnapshotAccumulator {
             self.housed_unemployed_schooled[1] += higher;
         } else {
             self.unhoused_household_count = self.unhoused_household_count.saturating_add(1);
-            if config
-                .household_action
-                .exit_policy
-                .is_eligible(household, allocator, catalog, tuning)
-            {
-                self.persistent_exit_eligible_household_count = self
-                    .persistent_exit_eligible_household_count
-                    .saturating_add(1);
-            }
         }
     }
 
@@ -1520,6 +1557,8 @@ impl HouseholdSnapshotAccumulator {
         self.persistent_exit_eligible_household_count = self
             .persistent_exit_eligible_household_count
             .saturating_add(other.persistent_exit_eligible_household_count);
+        self.happiness_scores = self.happiness_scores.saturating_add(other.happiness_scores);
+        self.unhappy_household_count += other.unhappy_household_count;
         merge_level_counts(&mut self.waiting_by_level, other.waiting_by_level);
     }
 }

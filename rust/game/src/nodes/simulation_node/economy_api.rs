@@ -117,7 +117,10 @@ impl SimulationNode {
     /// `adults`, `elders`), their `mean_age` in years, and the last closed day's `born`, `died`,
     /// `arrived`, `departed`, `came_of_age` and `retired`; of the `died`, those with a grave in the
     /// city (`buried_in_city`) and the others (`buried_outside`); and the housed `households`, with
-    /// those `on_food_aid` (`ECON-62`). O(residents + cemeteries), for a visible page only.
+    /// those `on_food_aid` (`ECON-62`). Then how happy the city is (`CIV-03`), by the last finished
+    /// hour: `happiness`, the mean that paces the newcomers, `unhappy_percent` of the families, and
+    /// `left_in_ten_days`, the families that left unhappy or homeless; all three null in a city
+    /// without families. O(residents + cemeteries), for a visible page only.
     #[func]
     pub fn get_population_overview(&self) -> VarDictionary {
         let core = self.lock_core();
@@ -129,6 +132,9 @@ impl SimulationNode {
         );
         let yesterday = &core.households.last_day_totals;
         let in_city = core.households.graveyards.buried_yesterday(core.time.day_index);
+        let city = core.demand.city_happiness(&core.households);
+        let shown = city.shown().map(|[mean, unhappy]| [mean, unhappy, city.left]);
+        let figure = |at: usize| shown.map_or_else(Variant::nil, |all| i64::from(all[at]).to_variant());
         vdict! {
             "children": population.children as i64,
             "adults": population.adults as i64,
@@ -144,6 +150,9 @@ impl SimulationNode {
             "retired": yesterday.retired as i64,
             "households": i64::from(population.households),
             "on_food_aid": i64::from(population.on_food_aid),
+            "happiness": figure(0),
+            "unhappy_percent": figure(1),
+            "left_in_ten_days": figure(2),
         }
     }
 
@@ -202,7 +211,9 @@ impl SimulationNode {
     /// day ends better, and of the first its `name`, `at` and `cause`, "workers" (with `workers` and
     /// `jobs`), "inputs", "customers" or "costs". `loss`: what running the city loses a `day` and its
     /// largest `cost`, when the money lasts less than a month. `shop`: the `good` residents miss a shop
-    /// for and the `density` of one, while no free lot can take it. Each is empty when there is none.
+    /// for and the `density` of one, while no free lot can take it. `cut_off`: the `count` of adults
+    /// without a job who have no way on foot to open jobs, as counted in the last hour, and `at` the
+    /// workplace with the most of those (`UI-26`). Each is empty when there is none.
     /// O(buildings), in parallel.
     #[func]
     pub fn get_city_calls(&self) -> Variant {
@@ -231,7 +242,12 @@ impl SimulationNode {
             shop.set("good", good);
             shop.set("density", density);
         }
-        vdict! { "closing": closing, "loss": loss, "shop": shop }.to_variant()
+        let mut cut_off = VarDictionary::new();
+        if let Some((count, at)) = calls.cut_off {
+            cut_off.set("count", i64::from(count));
+            cut_off.set("at", at);
+        }
+        vdict! { "closing": closing, "loss": loss, "shop": shop, "cut_off": cut_off }.to_variant()
     }
 
     /// Applies a live city service funding value. Returns `false` for unknown service ids.
@@ -366,6 +382,7 @@ pub(crate) struct CityCalls<'a> {
     pub(crate) closing: Option<Closing<'a>>,
     pub(crate) loss: Option<(f64, &'static str)>,
     pub(crate) shop: Option<(&'a str, &'static str)>,
+    pub(crate) cut_off: Option<(u32, Vector3)>,
 }
 
 /// O(buildings), in parallel.
@@ -379,10 +396,13 @@ pub(crate) fn city_calls(core: &SimCore) -> CityCalls<'_> {
             .filter_map(|(index, building)| Some((index, closing_cause(catalog, building)?)))
             .collect()
     });
-    let closing = causes.first().map(|&(index, cause)| {
+    let middle = |index: usize| {
         let b = &buildings[index];
-        let at = on_ground(core, Vector2::new(b.center_x, b.center_y), 0.0);
-        Closing { count: causes.len(), name: building_name(core, &b.asset_id), at, cause }
+        on_ground(core, Vector2::new(b.center_x, b.center_y), 0.0)
+    };
+    let closing = causes.first().map(|&(index, cause)| {
+        let name = building_name(core, &buildings[index].asset_id);
+        Closing { count: causes.len(), name, at: middle(index), cause }
     });
     let shop = core.demand.wanted_shop().and_then(|wanted| {
         let good = catalog.resource_id_for_runtime_id(wanted.good)?;
@@ -400,5 +420,10 @@ pub(crate) fn city_calls(core: &SimCore) -> CityCalls<'_> {
         });
         Some((good, density.unwrap_or("low")))
     });
-    CityCalls { closing, loss: core.worrying_loss(), shop }
+    let jobs = core.households.cut_off_jobs;
+    let cut_off = (jobs.people() > 0)
+        .then(|| core.allocator.building_handles.resolve(jobs.workplace))
+        .flatten()
+        .map(|index| (jobs.people(), middle(index)));
+    CityCalls { closing, loss: core.worrying_loss(), shop, cut_off }
 }
