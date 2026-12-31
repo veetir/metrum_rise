@@ -584,7 +584,13 @@ fn roads(core: &SimCore, key: SurfaceChunkKey) -> Vec<u32> {
         (&c.raised_step_vertices, &c.raised_step_normals, &c.raised_step_uvs, &c.raised_step_colors),
         kerb,
     );
-    mesh.layer(centre, (&c.sidewalk_vertices, &c.sidewalk_normals, &c.sidewalk_uvs, &c.sidewalk_colors), plain(Zone::Walk));
+    // Split between walking and cycling: metres from the line between the halves, metres along, and
+    // the width of the cycling half.
+    let walk = |_: usize, uv: Vector2, color: Color| match (color.b * 255.0).round() {
+        split if split > 127.5 => ([uv.y, uv.x, 0.0, 0.0], [Zone::Walk as u8 as f32, (split - 128.0) * 0.1, 0.0, 0.0]),
+        _ => ([0.0; 4], zone(Zone::Walk)),
+    };
+    mesh.layer(centre, (&c.sidewalk_vertices, &c.sidewalk_normals, &c.sidewalk_uvs, &c.sidewalk_colors), walk);
     mesh.layer(
         centre,
         (&c.road_vertices, &c.road_normals, &c.road_uvs, &c.road_colors),

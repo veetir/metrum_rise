@@ -24,7 +24,7 @@ use super::super::road_tool::session::{
 use super::super::road_tool::wording::{NoticeFacts, ReasonFacts, label_text};
 use crate::simulation::network::road_edit::{PreparedRoadInput, RoadProfile};
 use crate::simulation::network::road_types::cost;
-use crate::simulation::network::road_types::{BUILTIN_ROAD_TYPES, RoadType};
+use crate::simulation::network::road_types::RoadType;
 use godot::builtin::Vector3;
 use metrum_rise_sim::clock::Instant;
 use serde_json::{Value, json};
@@ -32,6 +32,7 @@ use std::sync::Arc;
 
 mod change;
 mod marks;
+mod own;
 
 /// The road being drawn, kept beside the city.
 #[derive(Default)]
@@ -40,6 +41,8 @@ pub(super) struct Roads {
     // The city as the preview sees it; `None` until it is first caught up with.
     shared: Option<RoadToolShared>,
     standing: Option<Standing>,
+    // The player's own road types.
+    own: Vec<RoadType>,
 }
 
 // The last stroke previewed, on which city and land, and what came of it.
@@ -161,10 +164,14 @@ impl Roads {
     /// pointer to a ray and there places a point or takes hold of one, lets go of it, does both,
     /// finishes or changes the height of the end, `["road_stop"]` lets go. The answer is what is drawn then.
     pub(super) fn answer(&mut self, core: &mut SimCore, question: &[Value]) -> Result<Value, String> {
+        let word = question.first().and_then(Value::as_str).unwrap_or_default();
+        if matches!(word, "road_check" | "road_own") {
+            return Ok(self.own(question));
+        }
         self.catch_up(core)?;
+        let types = if word == "road_draw" { self.types() } else { Vec::new() };
         let shared = self.shared.as_ref().ok_or("no roads yet")?;
         let session = self.session.get_or_insert_with(RoadToolSession::new);
-        let word = question.first().and_then(Value::as_str).unwrap_or_default();
         let number = |at: usize| question.get(at).and_then(Value::as_f64).unwrap_or(0.0);
         let on = |at: usize| question.get(at).and_then(Value::as_bool).unwrap_or(false);
         {
@@ -172,7 +179,7 @@ impl Roads {
             match word {
                 "road_draw" => {
                     let id = question.get(1).and_then(Value::as_str).unwrap_or_default();
-                    let kind = BUILTIN_ROAD_TYPES.iter().find(|kind| kind.id == id).ok_or("road_type_unknown")?;
+                    let kind = types.iter().find(|kind| kind.id == id).ok_or("road_type_unknown")?;
                     let (mode, action) = match question.get(2).and_then(Value::as_str) {
                         Some("curve") => (DrawMode::SimpleCurve, RoadToolAction::ModeSimpleCurve),
                         Some("spline") => (DrawMode::ComplexCurve, RoadToolAction::ModeComplexCurve),
@@ -184,7 +191,7 @@ impl Roads {
                     }
                     let step = |at: usize| Some(number(at)).filter(|&step| step > 0.0);
                     for option in [
-                        RoadToolOption::RoadType(type_spec(&RoadType::from_builtin(kind))?),
+                        RoadToolOption::RoadType(type_spec(kind)?),
                         RoadToolOption::NetworkSnap(on(3)),
                         RoadToolOption::GuideLines(on(4)),
                         RoadToolOption::AngleStepDeg(step(5)),
