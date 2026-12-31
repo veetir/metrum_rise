@@ -24,6 +24,7 @@ use crate::nodes::sim::render::chimney_smoke::{HOME_DAYS, HOME_HOURS};
 use crate::nodes::simulation_node::asset_api::{business_status, replenishment_label};
 use crate::nodes::simulation_node::economy_api::fiscal_policy_control_impact;
 use crate::nodes::simulation_node::hearse_api::leave_for_player;
+use crate::simulation::buildings::allocator::LandKind;
 use crate::simulation::economy::agents::ages::age_on;
 use crate::simulation::economy::city_books::DailyBudgetLedgerEntry;
 use crate::simulation::economy::definitions::{
@@ -228,6 +229,22 @@ fn agent(core: &mut SimCore, id: Option<u64>) -> Value {
     out
 }
 
+/// The outlines of the land building `idx` holds, in metres: what the page lights when its card
+/// is open. The game's inspector takes the same land (`asset_api.rs`).
+fn held(core: &SimCore, idx: usize) -> Value {
+    let mut land = core.allocator.land_of(idx, core.config.zone_cell_m);
+    if let LandKind::Built(id) = core.allocator.buildings[idx].parcel_id.kind()
+        && let Some(parcel) = core.parcels.built().get(id)
+    {
+        land.push(parcel.polygon.clone());
+    }
+    let metres = |mm: i64| mm as f64 / 1000.0;
+    let outline = |polygon: &Vec<[i64; 2]>| -> Vec<[f64; 2]> {
+        polygon.iter().map(|&[x, z]| [metres(x), metres(z)]).collect()
+    };
+    json!(land.iter().map(outline).collect::<Vec<_>>())
+}
+
 fn building(core: &mut SimCore, x: f32, z: f32) -> Value {
     let Some(idx) = core.allocator.nearest_building_idx_at(x, z, core.config.zone_cell_m) else {
         return Value::Null;
@@ -262,6 +279,7 @@ fn building(core: &mut SimCore, x: f32, z: f32) -> Value {
         "parking_valid_places": core.parking.building_place_count(handle),
         "parking_rejected": core.parking_rejections(idx),
         "inventory": inventory(core, idx),
+        "land": held(core, idx),
     });
     let mut set = |key: &str, value: Value| out[key] = value;
     if let (Ok(catalog), Ok(tuning)) = (load_runtime_economy_catalog(), load_runtime_economy_tuning())
