@@ -357,16 +357,23 @@ impl Pieces {
         let side = |size: f32| (f64::from(size) / 2.0 / TILE_M).ceil() * TILE_M;
         let (width, depth) = core.heightmap.world_size();
         let (x, z) = (side(width), side(depth));
-        let mut tiles = Vec::new();
-        let found = graded_tiles_in_rect(
-            &core.heightmap,
-            &core.transit_network.roadbed,
-            &core.allocator,
-            [-x, -z, x, z],
-            &mut self.patch,
-            &mut tiles,
-        );
-        debug_assert!(found.is_ok(), "the sites were made ready");
+        let (mut tiles, mut listed) = (Vec::new(), Vec::new());
+        // In the game's own patches: the listing takes tiles times edges.
+        let from = |half: f64| (0..(2.0 * half / YARD_M).ceil() as i32).map(move |i| f64::from(i) * YARD_M - half);
+        for z0 in from(z) {
+            for x0 in from(x) {
+                let found = graded_tiles_in_rect(
+                    &core.heightmap,
+                    &core.transit_network.roadbed,
+                    &core.allocator,
+                    [x0, z0, (x0 + YARD_M).min(x), (z0 + YARD_M).min(z)],
+                    &mut self.patch,
+                    &mut listed,
+                );
+                debug_assert!(found.is_ok(), "the sites were made ready");
+                tiles.append(&mut listed);
+            }
+        }
         self.due.extend(self.roadside.keys().map(|&(x, z)| (Kind::Roadside, x, z)));
         tiles.extend(&self.graded);
         tiles.into_iter().for_each(|tile| self.square(tile));
