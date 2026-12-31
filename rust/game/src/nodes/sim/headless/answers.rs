@@ -73,6 +73,7 @@ pub(super) fn answer(core: &mut SimCore, roads: &mut Roads, zoning: &mut Zoning,
         "undo_action" => orders::undo(core, roads, false),
         "redo_action" => orders::undo(core, roads, true),
         name if name.starts_with("job_") => jobs::answer(core, &question)?,
+        name if name.starts_with("mark_") => roads.mark(core, &question)?,
         name if name.starts_with("road_") => roads.answer(core, &question)?,
         name if ["land_", "plant_", "hedge_", "type_"].iter().any(|tool| name.starts_with(tool)) => {
             land::answer(core, roads, pieces, &question)?
