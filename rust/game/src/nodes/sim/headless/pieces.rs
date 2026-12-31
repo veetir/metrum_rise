@@ -5,11 +5,12 @@
 //! changes becomes due again, and [`Pieces::next`] makes one due piece a call, the nearest to the
 //! camera first. Reading them changes nothing that the simulation reads.
 
-use super::super::core::{GradedEdit, SimCore};
+use super::super::core::{GradedEdit, SimCore, SurfaceView};
 use super::ground::{CELLS, Cut, P, SIDE, STEP_M, carve, triangles};
 use super::zoning;
 use crate::assets::SiteSurfaceMaterial;
 use crate::nodes::sim::render::paint_mask::{ChunkParcels, draw_epochs, parcels_in_chunk, parcels_revision};
+use crate::nodes::sim::render::street_lights::{LIGHT_POINTS, lamp_profile};
 use crate::nodes::sim::render::stream::layers::parked::fences::fence_catalogue;
 use crate::nodes::simulation_node::vegetation_api::{decorative_tree_patch, yard_hedges};
 use crate::simulation::buildings::allocator::{BuildingAllocator, LandKind};
@@ -19,6 +20,7 @@ use crate::simulation::buildings::lot_rows::RowsChunk;
 use crate::simulation::network::graph::PARKING_LANE_WIDTH_M;
 use crate::simulation::parking::{ParkedPublication, ParkedUpdate};
 use crate::simulation::network::render::NetworkMeshData;
+use crate::simulation::network::render::road::road_signs::sign_slide_m;
 use crate::simulation::network::roadbed::{PieceId, SurfaceChunkKey};
 use crate::simulation::terrain::graded::{
     LatticeBlock, Level, PatchTilesScratch, SelectScratch, TILE_M, TileKey, graded_tiles_in_rect,
@@ -53,6 +55,8 @@ pub enum Kind {
     Plots = 9,
     /// The land of one of the game's terrain patches after it was shaped or painted.
     Shape = 10,
+    /// The poles and signs of a road chunk after clearing entrances.
+    Roadside = 11,
 }
 
 /// Side of a square of plants, metres.
@@ -96,6 +100,7 @@ pub(super) struct Pieces {
     // The numbers of the land's shape and of its types, whole and by terrain patch.
     land: [u64; 2],
     shapes: HashMap<(usize, usize), [u64; 2]>,
+    roadside: BTreeMap<SurfaceChunkKey, Vec<u32>>,
     select: SelectScratch,
     patch: PatchTilesScratch,
 }
@@ -112,7 +117,7 @@ impl Pieces {
         let eye = eye.map_or([0.0; 2], |eye| [f64::from(eye.x), f64::from(eye.z)]);
         let far = |&(kind, x, z): &Key| {
             let side = match kind {
-                Kind::Roads => f64::from(core.transit_network.roadbed.chunk_span_m()),
+                Kind::Roads | Kind::Roadside => f64::from(core.transit_network.roadbed.chunk_span_m()),
                 Kind::Ground => TILE_M,
                 Kind::Yards | Kind::Things | Kind::Parked | Kind::Plots => YARD_M,
                 Kind::Plants => GROVE_M,
@@ -121,7 +126,7 @@ impl Pieces {
                 // The land, the names and the buildings come first, in this order.
                 _ => return kind as u32 as f64 - 3.0,
             };
-            let origin = if kind == Kind::Roads {
+            let origin = if matches!(kind, Kind::Roads | Kind::Roadside) {
                 core.transit_network.roadbed.chunk_origin_m()
             } else {
                 (0.0, 0.0)
@@ -131,9 +136,24 @@ impl Pieces {
             };
             off(x, origin.0, eye[0]).max(off(z, origin.1, eye[1])).max(0.0)
         };
-        let key = *self.due.iter().min_by(|a, b| far(a).total_cmp(&far(b)))?;
-        self.due.remove(&key);
-        let (kind, x, z) = key;
+        let (kind, x, z) = loop {
+            let key = *self.due.iter().min_by(|a, b| far(a).total_cmp(&far(b)))?;
+            self.due.remove(&key);
+            let (kind, x, z) = key;
+            if kind != Kind::Roadside {
+                break key;
+            }
+            let words = roadside(core, (x, z));
+            if self.roadside.get(&(x, z)).map_or(&[][..], Vec::as_slice) == words {
+                continue;
+            }
+            if words.is_empty() {
+                self.roadside.remove(&(x, z));
+            } else {
+                self.roadside.insert((x, z), words.clone());
+            }
+            return Some(Piece { kind, x, z, words });
+        };
         let words = match kind {
             Kind::Land => {
                 self.shape(core, false);
@@ -142,6 +162,7 @@ impl Pieces {
             Kind::Shape => shape(core, x as usize, z as usize),
             Kind::Names => self.names(core),
             Kind::Buildings => self.buildings(core),
+            Kind::Roadside => unreachable!(),
             Kind::Roads => roads(core, (x, z)),
             Kind::Ground => ground(core, TileKey { x, z }),
             Kind::Yards => yards(core, (x, z)),
@@ -162,7 +183,7 @@ impl Pieces {
         if core.network_dirty {
             core.precompute_road_mesh_data();
             let chunks = std::mem::take(&mut core.pending_road_mesh_chunks);
-            self.due.extend(chunks.iter().map(|&(x, z)| (Kind::Roads, x, z)));
+            self.due.extend(chunks.iter().flat_map(|&(x, z)| [(Kind::Roads, x, z), (Kind::Roadside, x, z)]));
             core.acknowledge_network_render_generation(core.road_tool_surface_generation);
         }
         // A loaded city's garden things wait for this.
@@ -283,7 +304,24 @@ impl Pieces {
         let selection = edit.select(&mut self.select);
         if !selection.all {
             for (_, tiles) in selection.levels.iter().filter(|(level, _)| *level == Level::Gl0) {
-                tiles.iter().for_each(|&tile| self.square(tile));
+                for &tile in tiles {
+                    self.square(tile);
+                    if self.roadside.is_empty() {
+                        continue;
+                    }
+                    // A sign can slide 30 m and look another six behind the kerb.
+                    let [x, z] = tile.origin();
+                    let bed = &core.transit_network.roadbed;
+                    let a = bed.chunk_key_at(x - 36.0, z - 36.0);
+                    let b = bed.chunk_key_at(x + TILE_M + 36.0, z + TILE_M + 36.0);
+                    for i in a.0..=b.0 {
+                        for j in a.1..=b.1 {
+                            if self.roadside.contains_key(&(i, j)) {
+                                self.due.insert((Kind::Roadside, i, j));
+                            }
+                        }
+                    }
+                }
             }
         } else {
             self.whole(core);
@@ -304,6 +342,7 @@ impl Pieces {
             &mut tiles,
         );
         debug_assert!(found.is_ok(), "the sites were made ready");
+        self.due.extend(self.roadside.keys().map(|&(x, z)| (Kind::Roadside, x, z)));
         tiles.extend(&self.graded);
         tiles.into_iter().for_each(|tile| self.square(tile));
         self.due.extend([(Kind::Land, 0, 0), (Kind::Names, 0, 0)]);
@@ -338,12 +377,29 @@ impl Pieces {
         let models = names.into_iter().map(|(name, _)| name.as_str());
         let cars = core.vehicle_catalogue.looks.iter()
             .map(|look| core.vehicle_catalogue.models[usize::from(look.model)].id.as_str());
-        let things: Vec<_> = fence_catalogue(&core.allocator.registry).iter()
+        let catalogue = fence_catalogue(&core.allocator.registry);
+        let things: Vec<_> = catalogue.iter()
             .filter(|piece| !piece.asset.is_empty())
             .map(|piece| format!("{} {}", piece.code, piece.asset))
             .collect();
         let things = things.iter().map(String::as_str);
-        let all: Vec<_> = models.chain([""]).chain(cars).chain([""]).chain(things).collect();
+        // One line per head. Negative codes are street models, the rest are lot row codes,
+        // including lamps already modelled as part of a building.
+        let head = |code: i64, [x, y, z]: [f32; 3]| {
+            let [range, mean] = lamp_profile(y);
+            format!("{code} {x} {y} {z} {range} {mean}")
+        };
+        let mut lamps = Vec::new();
+        for (kind, points) in LIGHT_POINTS.iter().enumerate() {
+            lamps.extend(points.iter().map(|&p| head(-1 - kind as i64, p)));
+        }
+        for piece in &catalogue {
+            if let Some(lamp) = piece.lamp {
+                lamps.extend(lamp.heads().map(|p| head(i64::from(piece.code), p)));
+            }
+        }
+        let all: Vec<_> = models.chain([""]).chain(cars).chain([""]).chain(things)
+            .chain([""]).chain(lamps.iter().map(String::as_str)).collect();
         let mut text = all.join("\n").into_bytes();
         text.resize(text.len().next_multiple_of(4), b' ');
         text.as_chunks::<4>().0.iter().map(|word| u32::from_le_bytes(*word)).collect()
@@ -506,10 +562,7 @@ fn roads(core: &SimCore, key: SurfaceChunkKey) -> Vec<u32> {
     let Some(chunk) = core.cached_road_mesh_chunks.get(&key) else {
         return Vec::new();
     };
-    let bed = &core.transit_network.roadbed;
-    let (span, origin) = (bed.chunk_span_m(), bed.chunk_origin_m());
-    let centre = [(key.0, origin.0), (key.1, origin.1)]
-        .map(|(k, origin)| render_frame_centre(origin + k as f32 * span, span));
+    let centre = road_centre(core, key);
     let mut mesh = Mesh::default();
     let plain = |of: Zone| move |_: usize, _: Vector2, _: Color| ([0.0; 4], zone(of));
     let c: &NetworkMeshData = chunk;
@@ -559,6 +612,44 @@ fn roads(core: &SimCore, key: SurfaceChunkKey) -> Vec<u32> {
     );
     let mut words = Vec::new();
     mesh.write(&mut words);
+    words
+}
+
+fn road_centre(core: &SimCore, key: SurfaceChunkKey) -> [f32; 2] {
+    let bed = &core.transit_network.roadbed;
+    let (span, origin) = (bed.chunk_span_m(), bed.chunk_origin_m());
+    [(key.0, origin.0), (key.1, origin.1)]
+        .map(|(k, origin)| render_frame_centre(origin + k as f32 * span, span))
+}
+
+// The same two passes as PoleClearer. A count of lights, then lights and signs, five floats each.
+fn roadside(core: &SimCore, key: SurfaceChunkKey) -> Vec<u32> {
+    let Some(c) = core.cached_road_mesh_chunks.get(&key) else {
+        return Vec::new();
+    };
+    if c.street_lights.is_empty() && c.road_signs.is_empty() {
+        return Vec::new();
+    }
+    let [x, z] = road_centre(core, key);
+    let origin = Vector3::new(x, 0.0, z);
+    let lights = c.street_lights.iter().map(|l| (l.position + origin, l.yaw, 12.0)).collect::<Vec<_>>();
+    let signs = c.road_signs.iter().map(|s| (s.position + origin, s.yaw, sign_slide_m(s.kind as u8))).collect::<Vec<_>>();
+    let mut words = Vec::with_capacity(1 + 5 * (lights.len() + signs.len()));
+    words.push(lights.len() as u32);
+    let mut push = |p: Vector3, yaw: f32, kind: u8| {
+        words.extend([p.x, p.y, p.z, yaw, f32::from(kind)].map(f32::to_bits));
+    };
+    core.with_graded_surface(|surface, scratch| {
+        let placed = SurfaceView::clear_on(surface, scratch, &lights, &[]);
+        let poles = placed.iter().map(|p| Vector2::new(p.x, p.z)).collect::<Vec<_>>();
+        for (p, l) in placed.into_iter().zip(&c.street_lights) {
+            push(p, l.yaw, l.kind as u8);
+        }
+        let placed = SurfaceView::clear_on(surface, scratch, &signs, &poles);
+        for (p, s) in placed.into_iter().zip(&c.road_signs) {
+            push(p, s.yaw, s.kind as u8);
+        }
+    });
     words
 }
 

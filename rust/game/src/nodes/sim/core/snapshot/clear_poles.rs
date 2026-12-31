@@ -49,6 +49,16 @@ impl SurfaceView {
     /// after a gather round it (up to about 800 for one in an entrance), and `O(standing * poles)`
     /// distances over one chunk's.
     pub(crate) fn clear_poles(&self, standing: &[(Vector3, f32, f32)], poles: &[Vector2]) -> Vec<Vector3> {
+        self.with_graded_surface(|surface, scratch| Self::clear_on(surface, scratch, standing, poles))
+    }
+
+    /// The page queries the graded ground directly, without a render snapshot.
+    pub(crate) fn clear_on(
+        surface: &GradedSurface<'_>,
+        scratch: &mut QueryScratch,
+        standing: &[(Vector3, f32, f32)],
+        poles: &[Vector2],
+    ) -> Vec<Vector3> {
         let mut places: Vec<Vector3> = standing.iter().map(|pole| pole.0).collect();
         for (i, &(at, yaw, slide_m)) in standing.iter().enumerate() {
             // A sign faces along the road, and a street light's yaw is counted from the same way.
@@ -56,24 +66,24 @@ impl SurfaceView {
             let here = Vector2::new(at.x, at.z);
             let sides = [1.0, -1.0].map(|side| Vector2::new(along.y, -along.x) * side);
             let (x, z) = (f64::from(at.x), f64::from(at.z));
-            let clear = self.with_graded_surface(|surface, scratch| {
+            let clear = {
                 surface.gather_near(x, z, f64::from(BEHIND_M), scratch);
                 (sides.iter()).all(|&out| entrance(surface, here, out, scratch) != Some(true))
-            });
+            };
             if clear {
                 continue;
             }
             let Some((out, kerb)) = sides
                 .into_iter()
-                .filter_map(|out| Some((out, self.kerb_beside(here, -out)?)))
+                .filter_map(|out| Some((out, Self::kerb_beside(surface, scratch, here, -out)?)))
                 .min_by(|a, b| a.1.total_cmp(&b.1))
             else {
                 continue;
             };
-            let moved = self.with_graded_surface(|surface, scratch| {
+            let moved: Vec<_> = {
                 surface.gather_near(x, z, f64::from(slide_m + BEHIND_M), scratch);
                 if entrance(surface, here, out, scratch) != Some(true) {
-                    return Vec::new();
+                    continue;
                 }
                 // Each way, the places whose neighbours a step to both sides are clear too.
                 let mut slides: Vec<f32> = Vec::new();
@@ -94,16 +104,16 @@ impl SurfaceView {
                 (slides.into_iter())
                     .map(|slide| here + along * slide)
                     .collect()
-            });
+            };
             let new = moved.into_iter().find_map(|place| {
                 // Round a bend the kerb is nearer or farther than where the pole stood.
-                let place = place + out * (kerb - self.kerb_beside(place, -out)?);
+                let place = place + out * (kerb - Self::kerb_beside(surface, scratch, place, -out)?);
                 let taken = (poles.iter().copied())
                     .chain((places.iter().enumerate()).filter(|(k, _)| *k != i).map(
                         |(_, other)| Vector2::new(other.x, other.z),
                     ))
                     .any(|pole| pole.distance_to(place) < POLE_GAP_M);
-                let height = self.surface_height_at(place);
+                let height = surface.surface_height_at(f64::from(place.x), f64::from(place.y), scratch) as f32;
                 (!taken && height.is_finite()).then(|| Vector3::new(place.x, height, place.y))
             });
             places[i] = new.unwrap_or(at);
@@ -113,22 +123,28 @@ impl SurfaceView {
 
     // How far from `at` the way `toward` it the carriageway begins: at a kerb's drop on a street
     // with a sidewalk, at the road's edge on one without.
-    fn kerb_beside(&self, at: Vector2, toward: Vector2) -> Option<f32> {
-        let on_road = |p: Vector2| {
-            self.with_graded_surface(|surface, scratch| {
-                surface.mask_at(f64::from(p.x), f64::from(p.y), scratch) == GroundClass::Road
-            })
+    fn kerb_beside(
+        surface: &GradedSurface<'_>,
+        scratch: &mut QueryScratch,
+        at: Vector2,
+        toward: Vector2,
+    ) -> Option<f32> {
+        let on_road = |p: Vector2, scratch: &mut QueryScratch| {
+            surface.mask_at(f64::from(p.x), f64::from(p.y), scratch) == GroundClass::Road
         };
-        let from_verge = !on_road(at);
-        let mut before = self.surface_height_at(at);
+        let height_at = |p: Vector2, scratch: &mut QueryScratch| {
+            surface.surface_height_at(f64::from(p.x), f64::from(p.y), scratch) as f32
+        };
+        let from_verge = !on_road(at, scratch);
+        let mut before = height_at(at, scratch);
         (1..=(KERB_REACH_M / KERB_STEP_M) as i32)
             .map(|k| k as f32 * KERB_STEP_M)
             .find(|&far| {
                 let p = at + toward * far;
-                let height = self.surface_height_at(p);
+                let height = height_at(p, scratch);
                 let dropped = before - height > KERB_M;
                 before = height;
-                if from_verge { on_road(p) } else { dropped }
+                if from_verge { on_road(p, scratch) } else { dropped }
             })
     }
 }
