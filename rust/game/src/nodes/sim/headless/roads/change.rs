@@ -43,7 +43,7 @@ fn told(core: &SimCore, id: usize, types: &[RoadType]) -> Value {
 
 impl Roads {
     /// Answers `["edge_at", from x, y, z, towards x, y, z]` and `["edge_told", edge]` with the
-    /// road there, nothing for none, and `["edge_try" | "edge_change", edge, type]` with what
+    /// road there (or the junction, [`Roads::junction_told`]), nothing for none, and `["edge_try" | "edge_change", edge, type]` with what
     /// making it that type means, or it is done.
     pub(in super::super) fn change(&mut self, core: &mut SimCore, question: &[Value]) -> Result<Value, String> {
         let number = |at: usize| question.get(at).and_then(Value::as_f64).unwrap_or(0.0) as f32;
@@ -55,6 +55,9 @@ impl Roads {
                     Vector3::new(number(1), number(2), number(3)),
                     Vector3::new(number(4), number(5), number(6)),
                 );
+                if let Some(node) = pick.junction {
+                    return Ok(self.junction_told(core, node));
+                }
                 return Ok(pick.edge.map_or(Value::Null, |edge| told(core, edge, &self.types())));
             }
             "edge_told" => return Ok(told(core, edge, &self.types())),
