@@ -229,7 +229,7 @@ fn peat_field_slot(site: usize) -> usize {
 // counts only over the distance to the side, 0.1 mm at 3 km, and not over the 30 km to the map's
 // origin. What is left is the rounding of the offset, at most 2 mm (2^-9 m, up to 65 km). A shader
 // that computes `s` in f32 adds its own: under 10 mm in all at 30 km, against a 1.5 m ditch.
-fn peat_strip_row(polygon: &[Vector2]) -> [f32; PEAT_STRIP_ROW_LEN] {
+pub(in crate::nodes::sim) fn peat_strip_row(polygon: &[Vector2]) -> [f32; PEAT_STRIP_ROW_LEN] {
     let point = |index: usize| {
         let point = polygon[index % polygon.len()];
         [f64::from(point.x), f64::from(point.y)]
