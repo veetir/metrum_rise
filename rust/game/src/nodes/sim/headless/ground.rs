@@ -231,6 +231,22 @@ pub(super) fn carve(t: [P; 3], cuts: &[Cut], mut keep: impl FnMut(Option<u32>, &
     rest.iter().for_each(|piece| keep(None, piece));
 }
 
+/// What of a convex piece is higher than `floor`.
+pub(super) fn above(piece: &[P], floor: f64) -> Vec<P> {
+    let mut out = Vec::new();
+    for (i, p) in piece.iter().enumerate() {
+        let q = piece[(i + 1) % piece.len()];
+        if p[1] >= floor {
+            out.push(*p);
+        }
+        if (p[1] - floor) * (q[1] - floor) < 0.0 {
+            let t = (floor - p[1]) / (q[1] - p[1]);
+            out.push(std::array::from_fn(|k| p[k] + (q[k] - p[k]) * t));
+        }
+    }
+    out
+}
+
 // The parts of a convex piece on the left of the line from `a` to `b` and on its right; a part
 // thinner than a tenth of a millimetre goes with the other.
 fn split(piece: &[P], a: [f64; 2], b: [f64; 2]) -> (Vec<P>, Option<Vec<P>>) {

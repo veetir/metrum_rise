@@ -6,20 +6,23 @@
 
 use super::super::benchmark::road_edit::RoadEditMetrics;
 use super::super::core::{
-    RoadCommitRequest, RoadPreviewRequest, RoadToolPublication, RoadToolShared, SimCore, polyline_length_m,
+    BATCH_TOO_LARGE_REASON, BatchVerdict, RoadCommitRequest, RoadPreviewContext, RoadPreviewRequest,
+    RoadToolPublication, RoadToolShared, SimCore, polyline_length_m,
 };
-use super::super::road_tool::batch::section_half_width_m;
+use super::super::road_tool::batch::{draft_requests, section_half_width_m};
 use super::super::road_tool::frame::{DraftRefusal, GizmoLineClass, Phase, StrokeRequest};
-use super::super::road_tool::height::DraftSection;
+use super::super::road_tool::height::ground_marks::push_height_labels;
+use super::super::road_tool::height::{DraftSection, DraftStroke, draft_batch};
 use super::super::road_tool::intent::type_spec;
 use super::super::road_tool::labels::{LabelKind, LabelTone, ToolLabel};
+use super::super::road_tool::measure::RoadTypeSpec;
 use super::super::road_tool::modes::DrawMode;
 use super::super::road_tool::outcome::PreviewOutcome;
 use super::super::road_tool::session::{
     Pointer, PointerButton, RoadToolAction, RoadToolEvent, RoadToolOption, RoadToolSession,
 };
 use super::super::road_tool::wording::{NoticeFacts, ReasonFacts, label_text};
-use crate::simulation::network::road_edit::RoadProfile;
+use crate::simulation::network::road_edit::{PreparedRoadInput, RoadProfile};
 use crate::simulation::network::road_types::cost;
 use crate::simulation::network::road_types::{BUILTIN_ROAD_TYPES, RoadType};
 use godot::builtin::Vector3;
@@ -42,12 +45,86 @@ struct Standing {
     city: (u64, u64),
     outcome: PreviewOutcome,
     // The outlines of the lots it takes.
-    lots: Vec<Vec<[f64; 2]>>,
+    lots: Lots,
 }
 
 fn flat(points: &[Vector3]) -> Vec<[f32; 2]> {
     points.iter().map(|p| [p.x, p.z]).collect()
 }
+
+// With heights, for what need not lie on the ground.
+fn high(points: &[Vector3]) -> Vec<[f32; 3]> {
+    points.iter().map(|p| [p.x, p.z, p.y]).collect()
+}
+
+// How long a road along `prepared` is, and what it costs.
+fn price(prepared: &PreparedRoadInput, spec: RoadTypeSpec) -> (f64, f64) {
+    let lanes = (spec.fwd_lanes, spec.bkw_lanes);
+    let weight =
+        cost::stroke_weight(lanes, prepared.median, prepared.parking, prepared.attributes, prepared.class);
+    let long = polyline_length_m(&prepared.points);
+    (long, long * cost::build_per_m(weight))
+}
+
+const fn section(spec: RoadTypeSpec, snap: bool) -> DraftSection {
+    DraftSection {
+        fwd_lanes: spec.fwd_lanes as i32,
+        bkw_lanes: spec.bkw_lanes as i32,
+        snap_to_existing_roads: snap,
+        median: spec.median,
+        parking: spec.parking,
+        attributes: spec.attributes,
+    }
+}
+
+type Lots = Vec<Vec<[f64; 2]>>;
+
+// A road with heights of its own is several: on the ground, bridges and tunnels. Each is tried
+// on what the ones before it leave, and joins them by snapping, so those always snap.
+fn preview_parts(
+    core: &SimCore,
+    context: &mut RoadPreviewContext,
+    parts: &[DraftStroke],
+    stroke: &StrokeRequest,
+) -> (PreviewOutcome, Lots) {
+    let spec = stroke.spec;
+    let requests =
+        draft_requests(parts, section(spec, true), context.view.surface_generation);
+    let Some(hover) = context.view.validate_batch(&requests) else {
+        return (PreviewOutcome { reason: BATCH_TOO_LARGE_REASON.into(), ..Default::default() }, Lots::new());
+    };
+    let mut outcome = PreviewOutcome { valid: true, ..Default::default() };
+    for (prepared, validation) in &hover {
+        let (long, cost) = price(prepared, spec);
+        outcome.length_m += long;
+        outcome.build_cost += cost;
+        if outcome.valid && !validation.is_valid {
+            outcome.valid = false;
+            outcome.reason = validation.invalid_reason.into();
+            outcome.validation = Some(validation.clone());
+        }
+    }
+    if !outcome.valid {
+        context.clear_batch();
+        return (outcome, Lots::new());
+    }
+    while context.preview_batch_step(&requests).0.verdict.is_none() {}
+    let mut lots = Lots::new();
+    if let Some(batch) = context.batch() {
+        if let Some(BatchVerdict::Refused { reason, .. }) = &batch.verdict {
+            outcome.valid = false;
+            outcome.reason = reason.clone().into();
+        }
+        for part in &batch.strokes {
+            outcome.demolish_count += part.take.buildings.len() as i64;
+            lots.extend(super::orders::outlines(core, &part.take.built));
+        }
+    }
+    (outcome, lots)
+}
+
+/// How near its last point a pointer rests on it, metres.
+const RESTING_M: f32 = 3.0;
 
 fn refusal_key(refusal: DraftRefusal) -> &'static str {
     match refusal {
@@ -75,10 +152,10 @@ impl Roads {
         }
     }
 
-    /// Answers `question`: `["road_draw", type, mode, snap, guides, angle, length, onward]` says
-    /// how roads are drawn, `["road_at" | "road_click" | "road_build", ox, oy, oz, dx, dy, dz,
-    /// shift]` moves the pointer to a ray and there places a point or finishes, `["road_stop"]`
-    /// lets go. The answer is what is drawn then.
+    /// Answers `question`: `["road_draw", type, mode, snap, guides, angle, length, onward,
+    /// grade]` says how roads are drawn, `["road_at" | "road_click" | "road_build" | "road_raise" |
+    /// "road_lower", ox, oy, oz, dx, dy, dz, shift]` moves the pointer to a ray and there places a
+    /// point, finishes or changes the height of the end, `["road_stop"]` lets go. The answer is what is drawn then.
     pub(super) fn answer(&mut self, core: &mut SimCore, question: &[Value]) -> Result<Value, String> {
         self.catch_up(core)?;
         let shared = self.shared.as_ref().ok_or("no roads yet")?;
@@ -109,6 +186,7 @@ impl Roads {
                         RoadToolOption::AngleStepDeg(step(5)),
                         RoadToolOption::LengthStepM(step(6)),
                         RoadToolOption::Continuous(on(7)),
+                        RoadToolOption::StraightGrade(on(8)),
                     ] {
                         session.set_option(option);
                     }
@@ -125,6 +203,8 @@ impl Roads {
                             session.handle_event(&view, RoadToolEvent::Release(PointerButton::Left));
                         }
                         "road_build" => session.handle_event(&view, RoadToolEvent::Action(RoadToolAction::Confirm)),
+                        "road_raise" => session.handle_event(&view, RoadToolEvent::Action(RoadToolAction::RaiseHandle)),
+                        "road_lower" => session.handle_event(&view, RoadToolEvent::Action(RoadToolAction::LowerHandle)),
                         name => return Err(format!("no such question: {name}")),
                     }
                 }
@@ -164,8 +244,19 @@ impl Roads {
         Ok(())
     }
 
+    // The parts of the road being drawn, or why it has none; none either where it follows the
+    // ground.
+    fn parts(&mut self) -> Result<Vec<DraftStroke>, &'static str> {
+        let (Some(shared), Some(session)) = (&self.shared, &mut self.session) else { return Ok(Vec::new()) };
+        let Ok(view) = shared.view.read() else { return Ok(Vec::new()) };
+        session.update_draft(&view);
+        let draft = &session.frame().draft;
+        draft.refusal.map_or_else(|| Ok(draft.strokes.clone()), Err)
+    }
+
     // Previews `stroke`, unless that is what was previewed last.
     fn preview(&mut self, core: &SimCore, stroke: &StrokeRequest) {
+        let parts = self.parts();
         let Some(shared) = &self.shared else { return };
         let Ok(mut context) = shared.context.lock() else { return };
         let land = shared.land();
@@ -175,6 +266,17 @@ impl Roads {
         }
         let spec = stroke.spec;
         context.land = land;
+        if stroke.grade.is_some() {
+            context.last_preview = None;
+            let (outcome, lots) = match parts {
+                Ok(parts) => preview_parts(core, &mut context, &parts, stroke),
+                Err(why) => (PreviewOutcome { reason: why.into(), ..Default::default() }, Lots::new()),
+            };
+            drop(context);
+            self.standing = Some(Standing { stroke: stroke.clone(), city, outcome, lots });
+            return;
+        }
+        context.clear_batch();
         let request = RoadPreviewRequest {
             surface_generation: city.0,
             points: stroke.points.clone(),
@@ -187,21 +289,13 @@ impl Roads {
             attributes: spec.attributes,
         };
         let preview = Arc::new(context.preview_road_with_hue(request, spec.pockets, None));
-        let prepared = preview.plan.prepared();
-        let weight = cost::stroke_weight(
-            (spec.fwd_lanes, spec.bkw_lanes),
-            prepared.median,
-            prepared.parking,
-            prepared.attributes,
-            prepared.class,
-        );
-        let long = polyline_length_m(&prepared.points);
+        let (length_m, build_cost) = price(preview.plan.prepared(), spec);
         let take = preview.pieces.as_ref().map(|pieces| &pieces.take);
         let outcome = PreviewOutcome {
             valid: preview.validation.is_valid,
             reason: preview.validation.invalid_reason.into(),
-            build_cost: long * cost::build_per_m(weight),
-            length_m: long,
+            build_cost,
+            length_m,
             demolish_count: take.map_or(0, |take| take.buildings.len() as i64),
             validation: Some(preview.validation.clone()),
             ..Default::default()
@@ -215,11 +309,20 @@ impl Roads {
     // Builds `stroke` if its preview allows it, and tells the session.
     fn build(&mut self, core: &mut SimCore, stroke: StrokeRequest) -> bool {
         self.preview(core, &stroke);
+        let parts = self.parts().unwrap_or_default();
         let allowed = self.standing.as_ref().is_some_and(|standing| standing.outcome.valid);
         let mut built = false;
         if allowed && let Some(shared) = &self.shared {
-            let preview = shared.context.lock().ok().and_then(|context| context.last_preview.clone());
             let spec = stroke.spec;
+            let outcome = if stroke.grade.is_some() {
+                let section = section(spec, true);
+                let requests = draft_requests(&parts, section, core.road_tool_surface_generation);
+                let mut batch = draft_batch(parts, section);
+                batch.preview =
+                    shared.context.lock().ok().and_then(|mut context| context.take_batch_products(&requests));
+                core.commit_road_batch(batch, Instant::now(), RoadEditMetrics::default()).outcome
+            } else {
+            let preview = shared.context.lock().ok().and_then(|context| context.last_preview.clone());
             let request = RoadCommitRequest {
                 points: stroke.points,
                 fwd_lanes: spec.fwd_lanes.into(),
@@ -231,8 +334,8 @@ impl Roads {
                 attributes: spec.attributes,
                 preview,
             };
-            let outcome =
-                core.commit_road_with_pockets(request, spec.pockets, Instant::now(), RoadEditMetrics::default());
+                core.commit_road_with_pockets(request, spec.pockets, Instant::now(), RoadEditMetrics::default())
+            };
             built = outcome.committed;
             if let Some(publication) = outcome.road_snapshot {
                 shared.publish(publication);
@@ -255,7 +358,16 @@ impl Roads {
         let frame = session.frame();
         let stroke = &frame.stroke;
         let standing = self.standing.as_ref().filter(|last| last.stroke == *stroke);
-        let refusal = frame.state.refusal.map(refusal_key).unwrap_or_default();
+        // A pointer still resting on the point it placed has drawn nothing to refuse.
+        let resting = |refusal: &DraftRefusal| {
+            *refusal == DraftRefusal::TooShort
+                && {
+                    let at = |p: Vector3| (p.x, p.z);
+                    let (cursor, last) = (at(frame.cursor.position), frame.gizmos.handles.last().map(|&last| at(last)));
+                    last.is_none_or(|(x, z)| (x - cursor.0).hypot(z - cursor.1) < RESTING_M)
+                }
+        };
+        let refusal = frame.state.refusal.filter(|refusal| !resting(refusal)).map(refusal_key).unwrap_or_default();
         let mut notice = NoticeFacts {
             refusal,
             draft: ReasonFacts {
@@ -272,21 +384,27 @@ impl Roads {
             notice.demolish_count = outcome.demolish_count;
         }
         let bad = !refusal.is_empty() || standing.is_some_and(|last| !last.outcome.valid);
-        let say = if bad {
-            words(LabelKind::Notice, 0.0, LabelTone::Refused, &notice)
+        // The height of the end in hand, else of the other.
+        let mut ends = Vec::new();
+        push_height_labels(&frame.ground_marks, &stroke.points, &frame.draft.runs, &mut ends);
+        let mut say: Vec<String> = Vec::new();
+        if bad {
+            say.push(words(LabelKind::Notice, 0.0, LabelTone::Refused, &notice));
         } else if let Some(Standing { outcome, .. }) = standing {
-            let mut say = words(LabelKind::TotalLength, outcome.length_m, LabelTone::Normal, &notice);
-            say.push_str("  ");
-            say.push_str(&words(LabelKind::Cost, outcome.build_cost, LabelTone::Normal, &notice));
-            if notice.steep.is_some() || notice.demolish_count > 0 {
-                say.push_str("  ");
-                say.push_str(&words(LabelKind::Notice, 0.0, LabelTone::Warning, &notice));
+            say.push(words(LabelKind::TotalLength, outcome.length_m, LabelTone::Normal, &notice));
+            if let (Some(_), Some(run)) = (stroke.grade, frame.draft.runs.first()) {
+                say.push(words(LabelKind::Slope, run.slope_percent, LabelTone::Normal, &notice));
             }
-            say
-        } else {
-            let hint = frame.labels.iter().find(|label| matches!(label.kind, LabelKind::Hint(_)));
-            hint.map_or_else(String::new, |label| words(label.kind, 0.0, label.tone, &notice))
-        };
+            say.push(words(LabelKind::Cost, outcome.build_cost, LabelTone::Normal, &notice));
+            if notice.steep.is_some() || notice.demolish_count > 0 {
+                say.push(words(LabelKind::Notice, 0.0, LabelTone::Warning, &notice));
+            }
+        } else if let Some(label) = frame.labels.iter().find(|label| matches!(label.kind, LabelKind::Hint(_))) {
+            say.push(words(label.kind, 0.0, label.tone, &notice));
+        }
+        if let Some(end) = ends.last() {
+            say.push(words(end.kind, end.value, end.tone, &notice));
+        }
         let gizmos = &frame.gizmos;
         let lines: Vec<Value> = (0..gizmos.line_starts.len())
             .filter_map(|line| {
@@ -301,28 +419,19 @@ impl Roads {
                 Some(json!([kind, flat(&gizmos.line_points[gizmos.line_starts[line] as usize..to])]))
             })
             .collect();
-        let spec = session.spec();
-        let (median, parking, attributes) = spec.stroke();
-        let section = DraftSection {
-            fwd_lanes: spec.fwd_lanes.into(),
-            bkw_lanes: spec.bkw_lanes.into(),
-            snap_to_existing_roads: true,
-            median,
-            parking,
-            attributes,
-        };
         let cursor = frame.cursor;
         json!({
             "built": built,
             "placed": match frame.state.phase { Phase::Placing { placed } => placed, _ => 0 },
             "editing": frame.state.phase == Phase::Editing,
             "cursor": cursor.valid.then_some([cursor.position.x, cursor.position.z]),
-            "stroke": flat(&stroke.points),
-            "half": section_half_width_m(&section),
+            "stroke": if stroke.grade.is_some() { json!(high(&stroke.points)) } else { json!(flat(&stroke.points)) },
+            "ends": frame.ground_marks.iter().flatten().map(|mark| high(&[mark.foot(), mark.point])).collect::<Vec<_>>(),
+            "half": section_half_width_m(&section(session.spec(), true)),
             "lines": lines,
             "dots": flat(&gizmos.handles),
             "bad": bad,
-            "say": say,
+            "say": say.join("  "),
             "lots": standing.map_or(&[][..], |last| &last.lots),
         })
     }

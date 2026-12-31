@@ -6,7 +6,7 @@
 //! camera first. Reading them changes nothing that the simulation reads.
 
 use super::super::core::{GradedEdit, SimCore, SurfaceView};
-use super::ground::{CELLS, Cut, P, SIDE, STEP_M, carve, triangles};
+use super::ground::{CELLS, Cut, P, SIDE, STEP_M, above, carve, triangles};
 use super::zoning;
 use crate::assets::SiteSurfaceMaterial;
 use crate::nodes::sim::render::paint_mask::{ChunkParcels, draw_epochs, parcels_in_chunk, parcels_revision};
@@ -21,9 +21,9 @@ use crate::simulation::network::graph::PARKING_LANE_WIDTH_M;
 use crate::simulation::parking::{ParkedPublication, ParkedUpdate};
 use crate::simulation::network::render::NetworkMeshData;
 use crate::simulation::network::render::road::road_signs::sign_slide_m;
-use crate::simulation::network::roadbed::{PieceId, SurfaceChunkKey};
+use crate::simulation::network::roadbed::{COLLAR_HEIGHT_M, PieceId, RoadbedSystem, SurfaceChunkKey};
 use crate::simulation::terrain::graded::{
-    LatticeBlock, Level, PatchTilesScratch, SelectScratch, TILE_M, TileKey, graded_tiles_in_rect,
+    Level, PatchTilesScratch, SelectScratch, TILE_M, TileKey, TilePayload, bake_tiles, graded_tiles_in_rect,
 };
 use crate::simulation::terrain::render_frame_centre;
 use godot::prelude::{Color, Vector2, Vector3};
@@ -546,6 +546,9 @@ impl Mesh {
     }
 }
 
+// Concrete that no sun reaches: the walls and the ceiling of a tunnel (`LINED` in the page).
+const LINED: f32 = Zone::Concrete as u8 as f32 + 0.25;
+
 const fn zone(zone: Zone) -> [f32; 4] {
     [zone as u8 as f32, 0.0, 0.0, 0.0]
 }
@@ -603,12 +606,19 @@ fn roads(core: &SimCore, key: SurfaceChunkKey) -> Vec<u32> {
         (&c.marking_vertices, &c.marking_normals, &c.marking_uvs, &c.marking_colors),
         |_, uv, _| ([0.0, uv.x, 0.0, 0.0], [Zone::Paint as u8 as f32, uv.y, 0.0, 0.0]),
     );
-    for layer in [
+    mesh.layer(
+        centre,
         (&c.concrete_vertices, &c.concrete_normals, &c.concrete_uvs, &c.concrete_colors),
+        plain(Zone::Concrete),
+    );
+    // Inside a tunnel: how far along it from its lamps, and how high.
+    mesh.layer(
+        centre,
         (&c.lining_vertices, &c.lining_normals, &c.lining_uvs, &c.lining_colors),
-    ] {
-        mesh.layer(centre, (layer.0, layer.1, layer.2, layer.3), plain(Zone::Concrete));
-    }
+        |_, uv, color| {
+            if color.a < 0.5 { ([uv.x, uv.y, 0.0, 0.0], [LINED, 0.0, 0.0, 0.0]) } else { ([0.0; 4], zone(Zone::Concrete)) }
+        },
+    );
     mesh.layer(
         centre,
         (&c.median_grass_vertices, &c.median_grass_normals, &c.median_grass_uvs, &c.median_grass_colors),
@@ -659,6 +669,8 @@ fn roadside(core: &SimCore, key: SurfaceChunkKey) -> Vec<u32> {
 
 // What takes a place of the ground first: a road leaves nothing of it.
 const ROAD: u32 = u32::MAX;
+// Cuts from here on are the tunnel mouths, in order.
+const MOUTH: u32 = 1000;
 
 fn dot(a: [f64; 2], b: [f64; 2]) -> f64 {
     a[0] * b[0] + a[1] * b[1]
@@ -718,30 +730,44 @@ fn lots(allocator: &BuildingAllocator, near: [f64; 4], cuts: &mut Vec<Cut>) {
     }
 }
 
+// The square's graded ground, with the retaining walls where it stands higher than a road or a
+// lot beside it.
+fn bake(core: &SimCore, tile: TileKey) -> TilePayload {
+    let mut baked = Vec::new();
+    bake_tiles(&core.heightmap, &core.transit_network.roadbed, &core.allocator, &[tile], Level::Gl0, &mut baked)
+        .expect("the building sites are ready");
+    baked.pop().expect("one square in, one out")
+}
+
+// Takes the ground out of the tunnel mouths near `near`: it climbs from the road to the hill
+// within a lattice step, right behind the mouth's frame. Gives the height each opens up to.
+fn mouths(bed: &RoadbedSystem, near: [f64; 4], cuts: &mut Vec<Cut>) -> Vec<f64> {
+    const DEEP_M: f64 = 2.0 * STEP_M;
+    let mut pieces = Vec::new();
+    bed.grounded_pieces_in_bounds([near[0] - 2.0, near[1] - 2.0, near[2] + 2.0, near[3] + 2.0], &mut pieces);
+    let mut roofs = Vec::new();
+    bed.for_each_tunnel_mouth(&pieces, |positions, run| {
+        let [Some(a), Some(b)] = [run.first(), run.last()].map(|k| k.map(|&k| positions[k as usize])) else {
+            return;
+        };
+        // The tunnel is on the right.
+        let [dx, dz] = [b.x - a.x, b.z - a.z].map(|d| d / (b.x - a.x).hypot(b.z - a.z).max(0.01) * DEEP_M);
+        let outline = [[a.x, a.z], [b.x, b.z], [b.x + dz, b.z - dx], [a.x + dz, a.z - dx]];
+        Cut::of(MOUTH + roofs.len() as u32, &outline, cuts);
+        roofs.push(a.y.min(b.y) + COLLAR_HEIGHT_M);
+    });
+    roofs
+}
+
 /// The square's lowest point and step, its heights as steps in halves of a word, a byte a square
 /// metre (0 wild, 1 taken, 2 lawn), the bare ground (six floats a corner) and the rest as a mesh.
 fn ground(core: &SimCore, tile: TileKey) -> Vec<u32> {
     let origin = tile.origin();
-    let first = [origin[0], origin[1]].map(|m| (m / STEP_M) as i64);
     // A row more on each side, for the slopes at the square's edge.
     const WIDE: usize = SIDE + 2;
-    let heights: Vec<f64> = core.with_graded_surface(|surface, scratch| {
-        let mut block = LatticeBlock::default();
-        let mut heights = vec![0.0; WIDE * WIDE];
-        // By the 8 m blocks the surface prepares, the first of which ends after the row more.
-        let blocks = || (0..=WIDE.div_ceil(16)).map(|k| (k * 16).saturating_sub(15)..(k * 16 + 1).min(WIDE));
-        for rows in blocks() {
-            for columns in blocks() {
-                for j in rows.clone() {
-                    for i in columns.clone() {
-                        let at = [first[0] + i as i64 - 1, first[1] + j as i64 - 1];
-                        heights[j * WIDE + i] = surface.ground_at_lattice(at, &mut block, scratch);
-                    }
-                }
-            }
-        }
-        heights
-    });
+    let baked = bake(core, tile);
+    let heights = baked.heights(&core.heightmap);
+    debug_assert_eq!(baked.samples, [WIDE; 2]);
     let h: Vec<f32> =
         (0..SIDE * SIDE).map(|k| heights[(k / SIDE + 1) * WIDE + k % SIDE + 1] as f32).collect();
     let near = [origin[0], origin[1], origin[0] + TILE_M, origin[1] + TILE_M];
@@ -750,6 +776,7 @@ fn ground(core: &SimCore, tile: TileKey) -> Vec<u32> {
     core.transit_network.roadbed.for_each_grounded_top_triangle_in_bounds(near, &mut pieces, |t| {
         Cut::of(ROAD, &t.map(|p| [p.x, p.z]), &mut cuts);
     });
+    let roofs = mouths(&core.transit_network.roadbed, near, &mut cuts);
     let sites = &core.allocator.building_sites;
     for surface in sites.iter().flat_map(|site| &site.surfaces) {
         let outline: Vec<_> = surface.vertices_world.iter().map(|p| [p.x, p.y].map(f64::from)).collect();
@@ -801,10 +828,18 @@ fn ground(core: &SimCore, tile: TileKey) -> Vec<u32> {
             [origin[0] + (k % SIDE) as f64 * STEP_M, f64::from(h[k]), origin[1] + (k / SIDE) as f64 * STEP_M]
         });
         carve(t, &cuts, |what, piece: &[P]| {
-            let (mesh, make) = match what {
+            let over;
+            let (mesh, make, piece) = match what {
                 Some(ROAD) => return,
-                None => (&mut bare, [0.0; 4]),
-                Some(zone) => (&mut dressed, [zone as f32, 0.0, 0.0, 0.0]),
+                Some(mouth) if mouth >= MOUTH => {
+                    over = above(piece, roofs[(mouth - MOUTH) as usize]);
+                    if over.len() < 3 {
+                        return;
+                    }
+                    (&mut bare, [0.0; 4], over.as_slice())
+                }
+                None => (&mut bare, [0.0; 4], piece),
+                Some(zone) => (&mut dressed, [zone as f32, 0.0, 0.0, 0.0], piece),
             };
             let corners: Vec<u32> = (piece.iter())
                 .map(|p| mesh.corner(p.map(|m| m as f32), slope(p[0], p[2]), [0.0; 4], make))
@@ -819,6 +854,20 @@ fn ground(core: &SimCore, tile: TileKey) -> Vec<u32> {
                 mesh.index.extend(if up { [a, b, c] } else { [a, c, b] });
             }
         });
+    }
+
+    for wall in baked.walls.iter().chain(&baked.pad_walls) {
+        let [a, b] = [wall.a, wall.b].map(|p| [p[0] + origin[0] as f32, p[1] + origin[1] as f32]);
+        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+        let long = dx.hypot(dz);
+        if long < 1e-4 {
+            continue;
+        }
+        // It faces the lower side, on the left.
+        let normal = [-dz / long, 0.0, dx / long];
+        let corners = [(a, wall.bottom[0]), (b, wall.bottom[1]), (b, wall.top[1]), (a, wall.top[0])]
+            .map(|(p, y)| dressed.corner([p[0], y, p[1]], normal, [0.0; 4], zone(Zone::Concrete)));
+        dressed.index.extend([0, 1, 2, 0, 2, 3].map(|k| corners[k]));
     }
 
     let (low, high) = h.iter().fold((f32::MAX, f32::MIN), |(low, high), &h| (low.min(h), high.max(h)));

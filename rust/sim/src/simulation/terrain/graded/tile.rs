@@ -314,6 +314,21 @@ impl BakeStats {
     }
 }
 
+impl TilePayload {
+    /// The graded ground's heights at the lattice points, world metres, in [`Self::texels`]'
+    /// order, over the terrain it was baked from. `O(points)`.
+    pub fn heights(&self, terrain: &TerrainSystem) -> Vec<f64> {
+        let origin = self.tile.origin();
+        let spacing = self.level.spacing_m(f64::from(terrain.cell_size_m()));
+        let mut base = BaseWindow::default();
+        base.fill(terrain, grown([origin[0], origin[1], origin[0] + TILE_M, origin[1] + TILE_M], spacing));
+        let at = |axis: usize, k: usize| origin[axis] + (k as f64 - 1.0) * spacing;
+        (self.texels.iter().enumerate())
+            .map(|(k, texel)| base.at(at(0, k % self.samples[0]), at(1, k / self.samples[0])) + f64::from(texel[0]))
+            .collect()
+    }
+}
+
 /// Why a tile cannot be represented (`T7`): nothing is dropped silently.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BakeError {
