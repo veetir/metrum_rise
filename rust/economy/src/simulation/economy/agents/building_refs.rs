@@ -15,6 +15,7 @@ use crate::simulation::economy::households::HouseholdSystem;
 use crate::simulation::network::TransitNetwork;
 use crate::simulation::network::graph::RegionGraph;
 use crate::simulation::network::types::{NodeType, TransitFlags, TransitType};
+use crate::simulation::parking::{ParkingSystem, ParkingTrip, ParkingTripPhase};
 use crate::simulation::zoning::ZoneType;
 use godot::prelude::Vector2;
 use rayon::prelude::*;
@@ -149,6 +150,66 @@ impl AgentSystem {
         if let Some(door) = door_pos {
             self.agents.pos_x[agent_idx] = door.x;
             self.agents.pos_y[agent_idx] = door.y;
+        }
+        self.clear_schedule_building_cache(agent_idx);
+    }
+
+    /// Settles row `agent_idx`, which undo put back as it was before the edit, with the cars,
+    /// which stand as they do now: `replaced` is the trip the row held until then. A trip whose
+    /// car the resident no longer holds ends at its home, as one the watchdog gives up on
+    /// (without a home, where it stands), and a car held for a trip the row no longer knows is
+    /// given back. Without this the city could not be saved (`validate_custody`). O(entries on
+    /// its lanes).
+    pub fn settle_restored_trip(
+        &mut self,
+        agent_idx: usize,
+        replaced: ParkingTrip,
+        parking: &mut ParkingSystem,
+        allocator: &BuildingAllocator,
+    ) {
+        let me = self.handles.handle(agent_idx);
+        let trip = self.agents.parking_trip[agent_idx];
+        let holds = |t: ParkingTrip| {
+            t.phase != ParkingTripPhase::None
+                && t.phase != ParkingTripPhase::AtKerb
+                && !t.drop_off
+                && !t.freight_gate
+        };
+        if holds(replaced)
+            && !(holds(trip) && trip.vehicle == replaced.vehicle)
+            && parking.borrowed_by(replaced.vehicle) == Some(me)
+        {
+            parking.cancel_reservation(replaced.vehicle);
+            parking.set_moving(replaced.vehicle, false);
+            parking.finish_outing(replaced.vehicle, me);
+            parking.clear_retired_places(replaced.vehicle);
+            parking.store_left_car(replaced.vehicle);
+        }
+        if !holds(trip) || parking.borrowed_by(trip.vehicle) == Some(me) {
+            return;
+        }
+        self.leave_lane_buckets(agent_idx);
+        self.clear_route_and_lane_state(agent_idx);
+        let a = &mut self.agents;
+        a.parking_trip[agent_idx] = ParkingTrip {
+            vehicle: trip.vehicle,
+            arrival_ownership: trip.arrival_ownership,
+            ..Default::default()
+        };
+        a.target_building[agent_idx] = usize::MAX;
+        a.planned_target_building[agent_idx] = usize::MAX;
+        a.next_replan_time[agent_idx] = 0.0;
+        a.network_replan_failures[agent_idx] = 0;
+        a.transit_mode[agent_idx] = MODE_WALK;
+        a.transit[agent_idx] = TRANSIT_IN_BUILDING;
+        a.activity[agent_idx] = 0;
+        a.planned_activity[agent_idx] = 0;
+        let home = a.home_building[agent_idx];
+        a.current_building[agent_idx] = usize::MAX;
+        if let Some(entrance) = allocator.entrances.get(home) {
+            a.current_building[agent_idx] = home;
+            a.pos_x[agent_idx] = entrance.door_pos.x;
+            a.pos_y[agent_idx] = entrance.door_pos.y;
         }
         self.clear_schedule_building_cache(agent_idx);
     }

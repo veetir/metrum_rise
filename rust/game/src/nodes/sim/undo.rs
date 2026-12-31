@@ -1526,7 +1526,14 @@ impl SimCore {
                 continue;
             }
             agent.parking_trip.prepare_route_buffer(&mut agent.current_path);
+            let replaced = self.agents.parking_trip[agent_idx];
             self.agents.agents.replace(agent_idx, agent);
+            self.agents.settle_restored_trip(
+                agent_idx,
+                replaced,
+                &mut self.parking,
+                &self.allocator,
+            );
             // A restored row may stand where its leg ends with no step to note it (`PERF-40`).
             self.agents.note_trip_arrival_outside_tick(agent_idx);
         }

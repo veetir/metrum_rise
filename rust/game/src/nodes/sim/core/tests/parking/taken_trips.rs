@@ -733,3 +733,30 @@ fn a_worker_who_retires_at_work_drives_home_and_dies_there() {
     t.c.publish_parking_households();
     assert_eq!(t.c.parking.vehicle_place(car), None, "its car is gone");
 }
+
+// Undo puts the driver's row back as it was before the edit while the cars stand as they do now:
+// before, the row then drove a car it had given back, and the city could not be saved.
+#[test]
+fn a_city_can_be_saved_once_a_bulldoze_amid_a_drive_is_undone() {
+    for (ends, ticks) in [(true, 0), (true, 50), (false, 0), (false, 50)] {
+        let mut t = Commute::new();
+        t.on_the_road();
+        assert!(t.c.parking.borrowed_by(t.car()).is_some());
+        let gone = if ends { t.work } else { t.home };
+        assert!(t.c.bulldoze_building(gone));
+        for _ in 0..ticks {
+            t.tick();
+        }
+        assert!(t.c.undo_action_internal());
+        // At once, and after the resident has gone on.
+        let path = temp_save_path("undone-bulldoze-mid-drive");
+        for _ in 0..2 {
+            let saved = t.c.save_game_settled_at(path.to_str().unwrap(), None, 0);
+            assert!(saved.is_ok(), "work gone {ends}, {ticks} ticks: {saved:?}");
+            for _ in 0..20 {
+                t.tick();
+            }
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+}
