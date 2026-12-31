@@ -30,7 +30,10 @@ pub mod vehicle_junctions;
 
 pub use bounds::LanePlanarBox;
 pub use identity::LaneIdentity;
-pub use lane_use::{approach_group, approach_lane_lacks_movement, lane_rank, pocket_fork_sources};
+pub use lane_use::{
+    VehicleTurnRule, approach_group, approach_lane_lacks_movement, default_vehicle_turns, lane_rank,
+    pocket_fork_sources, vehicle_lane_leaves,
+};
 pub(crate) use lane_use::{approach_arrow_masks, approach_needs_lane_choice, approach_offers_turns};
 #[cfg(test)]
 pub(crate) use lane_use::transition_needs_lane_choice;

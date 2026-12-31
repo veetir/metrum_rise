@@ -516,6 +516,61 @@ pub fn approach_lane_lacks_movement(
             })
 }
 
+/// A vehicle turn at a node: from an approach lane, by its edge and index, into a lane leaving it.
+pub type VehicleTurnRule = ((usize, i8), (usize, i8));
+
+/// Whether vehicle lane `lane` exists and leaves (`true`) or approaches (`false`) `node`; `None`
+/// where it does neither.
+pub fn vehicle_lane_leaves(graph: &RegionGraph, node: u32, lane: (usize, i8)) -> Option<bool> {
+    let arm = graph.edges().get(lane.0).filter(|arm| !arm.deleted)?;
+    if lane_leaves(graph, lane.0, lane.1, node) {
+        return Some(true);
+    }
+    let (count, far) = if lane.1 >= 0 {
+        (arm.fwd_lanes, arm.end_node)
+    } else {
+        (arm.bkw_lanes, arm.start_node)
+    };
+    let rank = if lane.1 >= 0 { i16::from(lane.1) } else { -i16::from(lane.1) - 1 };
+    (far == node && rank < i16::from(count)).then_some(false)
+}
+
+/// The turns `node` offers without rules, exactly those the connector builder gives an open node
+/// (`ROAD-94`), in the order of its arms: what a player who closes one of them keeps of the rest.
+/// O(approach lanes x leaving lanes x lanes).
+pub fn default_vehicle_turns(graph: &RegionGraph, node: u32) -> Vec<VehicleTurnRule> {
+    let mut arms: Vec<usize> = graph.node_adjacency(node).to_vec();
+    arms.sort_unstable();
+    arms.dedup();
+    let lanes: Vec<(usize, i8)> = (arms.iter())
+        .filter(|&&edge| !graph.edge(edge).deleted)
+        .flat_map(|&edge| {
+            let arm = graph.edge(edge);
+            let forward = (0..arm.fwd_lanes).map(|rank| rank as i8);
+            forward.chain((0..arm.bkw_lanes).map(|rank| -(rank as i8) - 1)).map(move |lane| (edge, lane))
+        })
+        .collect();
+    let mut turns = Vec::new();
+    for &from in &lanes {
+        if vehicle_lane_leaves(graph, node, from) != Some(false) {
+            continue;
+        }
+        let use_of = DefaultLaneUse::new(graph, from.0, node);
+        for &to in &lanes {
+            if lane_leaves(graph, to.0, to.1, node)
+                && if to.0 == from.0 {
+                    graph.open_node_allows_u_turn(node)
+                } else {
+                    use_of.allows(graph, from.1, to.0, to.1)
+                }
+            {
+                turns.push((from, to));
+            }
+        }
+    }
+    turns
+}
+
 // Whether lane `lane_idx` of `edge` exists and leaves `node`, as the connector builder's outbound
 // lanes do: forward lanes leave an edge's start, backward lanes its end.
 fn lane_leaves(graph: &RegionGraph, edge: usize, lane_idx: i8, node: u32) -> bool {

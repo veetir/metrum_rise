@@ -381,7 +381,7 @@ pub(crate) fn bearing_out(road: &[Vector3]) -> f32 {
 
 // The cross-section, speed (km/h), street lights and gravel `edge` names its road by: a pocket
 // edge's without its pocket lanes and with the median they narrowed. `O(1)`.
-fn base_section(edge: &Edge) -> (RoadCrossSection, u16, bool, bool) {
+pub(crate) fn base_section(edge: &Edge) -> (RoadCrossSection, u16, bool, bool) {
     let section = RoadCrossSection {
         fwd_lanes: edge.fwd_lanes - edge.pocket_lanes(true),
         bkw_lanes: edge.bkw_lanes - edge.pocket_lanes(false),

@@ -6,7 +6,7 @@
 use super::super::super::core::{RoadRejection, SimCore};
 use super::super::super::road_tool::wording::{ReasonFacts, reason_text};
 use super::super::orders;
-use super::{Roads, flat};
+use super::{Roads, flat, turns};
 use crate::simulation::network::pockets::{
     POCKET_BODY_DEFAULT_M, POCKET_BODY_MAX_M, POCKET_BODY_MIN_M, POCKET_BODY_STEP_M, PocketRequest,
 };
@@ -46,13 +46,15 @@ fn told(core: &SimCore, node: u32, types: &[RoadType]) -> Value {
         })
         .collect();
     let at = core.get_node_pos_internal(node);
-    json!({
+    let mut out = json!({
         "junction": node,
         "at": [at.x, at.z],
         "outline": flat(&core.junction_outline_internal(node)),
         "arms": arms,
         "lengths": [POCKET_BODY_MIN_M, POCKET_BODY_MAX_M, POCKET_BODY_STEP_M, POCKET_BODY_DEFAULT_M],
-    })
+    });
+    turns::told(core, node, types, &mut out);
+    out
 }
 
 impl Roads {
@@ -62,12 +64,16 @@ impl Roads {
     }
 
     /// Answers `["junction_told", node]`, and `["junction_try" | "junction_change", edge, at its
-    /// end, left, right, metres]` with what such a turn pocket means, or it is done.
+    /// end, left, right, metres]` with what such a turn pocket means, or it is done. The turns and
+    /// crossings are asked in `turns.rs`.
     pub(in super::super) fn junction(&mut self, core: &mut SimCore, question: &[Value]) -> Result<Value, String> {
         let what = question.first().and_then(Value::as_str).unwrap_or_default();
         let first = question.get(1).and_then(Value::as_u64).ok_or("junction_unknown")?;
         if what == "junction_told" {
             return Ok(self.junction_told(core, u32::try_from(first).map_err(|_| "junction_unknown")?));
+        }
+        if matches!(what, "junction_turn" | "junction_reset" | "junction_crossing") {
+            return self.turns(core, what, u32::try_from(first).map_err(|_| "junction_unknown")?, question);
         }
         if what != "junction_try" && what != "junction_change" {
             return Err(format!("unknown question {what}"));

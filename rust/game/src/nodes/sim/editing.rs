@@ -38,6 +38,7 @@ use crate::simulation::network::road_edit::{
     FinalizedRoadGeometry, plan_road_edit,
     validate_road_candidate_fast, validate_road_edit,
 };
+use crate::simulation::network::lanes::VehicleTurnRule;
 use crate::simulation::network::roadbed::{
     RoadbedDelta, RoadbedRestore, crossing_arm_eligible, visual_roadbed_half_width_m,
 };
@@ -3099,6 +3100,32 @@ impl SimCore {
                 self.region_graph.remove_lane_connection(node_id, key);
             }
         }
+        self.rebuild_ruled_node(node_id);
+    }
+
+    /// Replaces the vehicle rules at `node_id` with `turns` in one edit, one undo record; none
+    /// leaves the node open again. Pedestrian rules stay.
+    pub(crate) fn set_vehicle_turns_internal(&mut self, node_id: u32, turns: &[VehicleTurnRule]) {
+        // A commit's deferred lots first: this edit reads or writes them (`ROAD-68-G` part 7).
+        self.adopt_book_and_seal_take();
+        self.push_network_undo_for_local_topology(HashSet::new(), HashSet::from([node_id]));
+        let rules = &self.region_graph.node(node_id).lane_connections;
+        let old: Vec<_> = (rules.keys().copied())
+            .filter(|&(edge, lane)| self.region_graph.is_vehicle_turn_rule(edge, lane))
+            .collect();
+        for key in old {
+            self.region_graph.remove_lane_connection(node_id, key);
+        }
+        for &(from, to) in turns {
+            self.region_graph
+                .add_lane_connection(node_id, from.0, from.1, to.0, to.1);
+        }
+        self.rebuild_ruled_node(node_id);
+    }
+
+    // The lanes, cars, entrances, routes and paint of `node_id`'s arms after its lane rules
+    // changed. O(node closure), and a deferred routing rebuild.
+    fn rebuild_ruled_node(&mut self, node_id: u32) {
         let affected: HashSet<usize> = self
             .region_graph
             .node_adjacency(node_id)
@@ -3142,35 +3169,7 @@ impl SimCore {
         self.region_graph
             .remove_lane_connection(node_id, (from_edge as usize, from_lane as i8));
 
-        let affected: HashSet<usize> = self
-            .region_graph
-            .node_adjacency(node_id)
-            .iter()
-            .copied()
-            .collect();
-        self.agents.invalidate_lane_ids_for_edges(
-            &affected,
-            &self.transit_network.lane_system,
-            &self.region_graph,
-        );
-        self.transit_network
-            .lane_system
-            .rebuild_edges_incremental(&mut self.region_graph, &affected);
-        self.agents.reattach_invalidated_lanes_for_edges(
-            &affected,
-            &self.transit_network.lane_system,
-            &self.region_graph,
-        );
-        // The rebuilt lanes stand on the roadbed, which the rule changed nowhere, before the
-        // entrances fronting them sample their kerbs (`PARK-14`), as a road bulldoze's do; the
-        // publication then finds no rebuilt owner (`PARCEL-65`).
-        self.transit_network
-            .sync_new_lane_heights(&self.region_graph);
-        self.repair_entrances_after_edit(&affected, &[]);
-        // Deferred like a commit's (D7, `ROAD-68-G`); its graph copy holds this edit.
-        self.schedule_cch_rebuild_of_live_graph();
-        self.transit_network.flow_fields.mark_all_dirty();
-        self.repaint_lane_rule_arms(node_id);
+        self.rebuild_ruled_node(node_id);
     }
 
     /// Sets the crossing of arm `edge_id` at `node_id` on or off (`ROAD-74`): the node's override,
