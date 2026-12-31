@@ -12,9 +12,11 @@ mod orders;
 mod pieces;
 mod placing;
 mod roads;
+mod weather;
 mod zoning;
 
 pub use pieces::{Kind, Piece};
+pub use weather::Weather;
 
 use super::core::{FRAME_DT_S, SimCore};
 use super::game_cli::pack_entries;
@@ -209,6 +211,11 @@ impl City {
     pub fn clock(&self) -> (u32, f64) {
         let time = &self.core.time;
         (time.day_index, f64::from(time.day_fraction()) * 1440.0)
+    }
+
+    /// What the sky, the wind and the rain are like.
+    pub fn weather(&self) -> Weather {
+        weather::now(&self.core.weather)
     }
 
     /// Residents, buildings, and the city's money.

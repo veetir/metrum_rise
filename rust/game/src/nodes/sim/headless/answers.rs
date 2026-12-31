@@ -11,6 +11,7 @@ use super::orders;
 use super::pieces::Pieces;
 use super::placing;
 use super::roads::Roads;
+use super::weather;
 use super::zoning::Zoning;
 use crate::nodes::sim::core::SimCore;
 use crate::nodes::sim::render::agent_inspection::{
@@ -80,6 +81,7 @@ pub(super) fn answer(core: &mut SimCore, roads: &mut Roads, zoning: &mut Zoning,
         name if ["land_", "plant_", "hedge_", "type_"].iter().any(|tool| name.starts_with(tool)) => {
             land::answer(core, roads, pieces, &question)?
         }
+        name if name.starts_with("weather_") => weather::answer(core, &question)?,
         name if name.starts_with("zone_") => zoning.answer(core, &question)?,
         name => return Err(format!("no such question: {name}")),
     })

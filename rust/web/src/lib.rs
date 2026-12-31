@@ -5,7 +5,7 @@
 
 mod hypot;
 
-use metrum_rise::nodes::sim::headless::{City, Movers, Piece};
+use metrum_rise::nodes::sim::headless::{City, Movers, Piece, Weather};
 use metrum_rise_tables::{Database, put, take};
 use std::cell::RefCell;
 use std::path::Path;
@@ -27,7 +27,7 @@ pub struct State {
     day: u32,
     residents: u32,
     buildings: u32,
-    _even: u32,
+    weather: Weather,
     cars: Movers,
     people: Movers,
 }
@@ -72,6 +72,7 @@ impl Web {
         let (residents, buildings, money) = city.counts();
         (state.residents, state.buildings) = (residents as u32, buildings as u32);
         state.money = money;
+        state.weather = city.weather();
     }
 
     fn load(&mut self, save: &[u8], packs: &[u8]) -> Result<(), String> {
