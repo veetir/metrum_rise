@@ -30,6 +30,7 @@ use metrum_rise_sim::clock::Instant;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+mod change;
 mod marks;
 
 /// The road being drawn, kept beside the city.
