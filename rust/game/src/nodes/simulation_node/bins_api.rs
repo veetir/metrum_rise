@@ -87,56 +87,20 @@ impl SimulationNode {
         let Some(mut core) = self.try_lock_core() else {
             return false.to_variant();
         };
-        core.prepare_site_queries();
-        let near = Vector2::new(near.x, near.z);
-        // The kerb is asked for, not the middle: large land reaches far back.
-        let reach = Vector2::splat(radius_m + LAND_M);
-        let mut found: Vec<(f32, usize)> = Vec::new();
-        each_planned(&mut core, near - reach, near + reach, |core, i| {
-            let (key, kerb, bins) = core.garbage_of(i);
-            let (far, count) = (near.distance_to(Vector2::new(kerb.x, kerb.z)), bins.len());
-            if far <= radius_m && (0..count).any(|k| core.bin_is_full(key, k)) {
-                found.push((far, i));
-            }
-        });
-        found.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let mut out = Array::<VarDictionary>::new();
-        for (_, i) in found {
-            if out.len() >= usize::try_from(most).unwrap_or(0) {
-                break;
-            }
-            let (key, kerb, bins) = core.garbage_of(i);
-            let bins = bins.to_vec();
-            let Some(road) = nearest_road(&core.region_graph, kerb, PAVEMENT_REACH_M) else {
-                continue;
-            };
-            let mut rows = Vec::new();
+        for full in full_bins(&mut core, near, radius_m, usize::try_from(most).unwrap_or(0)) {
             let mut falls = VarDictionary::new();
-            for (k, bin) in bins.iter().enumerate() {
-                if bin.kind != BinKind::Shed && core.bin_is_full(key, k) {
-                    if let Some(f) = core.filled_bin(key, k).and_then(|b| b.fall) {
-                        falls.set(k as i64, Vector4::new(f.at[0], f.at[1], f.at[2], f.yaw));
-                    }
-                    let kind = bin.kind as u8 as f32;
-                    let (sacks, load) = core.bin_sacks_and_load(key, k);
-                    rows.extend([bin.at.x, bin.at.y, bin.at.z, bin.yaw, kind, k as f32]);
-                    rows.extend([sacks as f32, load as f32]);
-                }
+            for (place, at) in full.falls {
+                falls.set(place, at);
             }
-            if rows.is_empty() {
-                continue;
-            }
-            let aside = Vector3::new(kerb.x - road.at.x, 0.0, kerb.z - road.at.z);
-            let aside = aside.try_normalized().unwrap_or(Vector3::ZERO);
-            let shed = bins[0].kind == BinKind::Shed;
             out.push(&vdict! {
-                "key": key,
+                "key": full.key,
                 "falls": falls,
-                "kerb": kerb,
-                "stop": road.at + aside * (road.edge.width * 0.25),
-                "shed": shed,
-                "shed_at": if shed { Vector4::new(bins[0].at.x, bins[0].at.y, bins[0].at.z, bins[0].yaw) } else { Vector4::ZERO },
-                "bins": PackedFloat32Array::from(rows),
+                "kerb": full.kerb,
+                "stop": full.stop,
+                "shed": full.shed.is_some(),
+                "shed_at": full.shed.unwrap_or(Vector4::ZERO),
+                "bins": PackedFloat32Array::from(full.rows),
             });
         }
         out.to_variant()
@@ -217,19 +181,84 @@ impl SimulationNode {
         nearest_waste_station(&core, near)
             .and_then(|i| {
                 let mut place = place_by_road(&core, i, "waste")?;
-                let building = &core.allocator.buildings[i];
-                let entry = core.allocator.registry.get(&building.asset_id)?;
-                let front = entry.manifest.building_frontage_forward();
-                let yard = STATION_WAY.map(|local| {
-                    let at = building_local_xz_pos(building, local, front);
-                    Vector3::new(at.x, core.get_world_surface_height_internal(at), at.y)
-                });
+                let yard = station_yard(&core, i)?;
                 place.set("yard", PackedVector3Array::from(yard));
                 Some(place)
             })
             .unwrap_or_default()
             .to_variant()
     }
+}
+
+/// A building with bins to empty: see [`SimulationNode::get_full_bins`].
+pub(crate) struct FullBins {
+    pub(crate) key: i64,
+    pub(crate) falls: Vec<(i64, Vector4)>,
+    pub(crate) kerb: Vector3,
+    pub(crate) stop: Vector3,
+    pub(crate) shed: Option<Vector4>,
+    /// Eight floats a bin.
+    pub(crate) rows: Vec<f32>,
+}
+
+/// The buildings of [`SimulationNode::get_full_bins`].
+pub(crate) fn full_bins(core: &mut SimCore, near: Vector3, radius_m: f32, most: usize) -> Vec<FullBins> {
+    core.prepare_site_queries();
+    let near = Vector2::new(near.x, near.z);
+    // The kerb is asked for, not the middle: large land reaches far back.
+    let reach = Vector2::splat(radius_m + LAND_M);
+    let mut found: Vec<(f32, usize)> = Vec::new();
+    each_planned(core, near - reach, near + reach, |core, i| {
+        let (key, kerb, bins) = core.garbage_of(i);
+        let (far, count) = (near.distance_to(Vector2::new(kerb.x, kerb.z)), bins.len());
+        if far <= radius_m && (0..count).any(|k| core.bin_is_full(key, k)) {
+            found.push((far, i));
+        }
+    });
+    found.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut out = Vec::new();
+    for (_, i) in found {
+        if out.len() >= most {
+            break;
+        }
+        let (key, kerb, bins) = core.garbage_of(i);
+        let bins = bins.to_vec();
+        let Some(road) = nearest_road(&core.region_graph, kerb, PAVEMENT_REACH_M) else {
+            continue;
+        };
+        let mut rows = Vec::new();
+        let mut falls = Vec::new();
+        for (k, bin) in bins.iter().enumerate() {
+            if bin.kind != BinKind::Shed && core.bin_is_full(key, k) {
+                if let Some(f) = core.filled_bin(key, k).and_then(|b| b.fall) {
+                    falls.push((k as i64, Vector4::new(f.at[0], f.at[1], f.at[2], f.yaw)));
+                }
+                let kind = bin.kind as u8 as f32;
+                let (sacks, load) = core.bin_sacks_and_load(key, k);
+                rows.extend([bin.at.x, bin.at.y, bin.at.z, bin.yaw, kind, k as f32]);
+                rows.extend([sacks as f32, load as f32]);
+            }
+        }
+        if rows.is_empty() {
+            continue;
+        }
+        let aside = Vector3::new(kerb.x - road.at.x, 0.0, kerb.z - road.at.z);
+        let aside = aside.try_normalized().unwrap_or(Vector3::ZERO);
+        let shed = (bins[0].kind == BinKind::Shed)
+            .then(|| Vector4::new(bins[0].at.x, bins[0].at.y, bins[0].at.z, bins[0].yaw));
+        out.push(FullBins { key, falls, kerb, stop: road.at + aside * (road.edge.width * 0.25), shed, rows });
+    }
+    out
+}
+
+/// The points of `STATION_WAY` on the ground of waste station `i`.
+pub(crate) fn station_yard(core: &SimCore, i: usize) -> Option<[Vector3; 5]> {
+    let building = &core.allocator.buildings[i];
+    let front = core.allocator.registry.get(&building.asset_id)?.manifest.building_frontage_forward();
+    Some(STATION_WAY.map(|local| {
+        let at = building_local_xz_pos(building, local, front);
+        Vector3::new(at.x, core.get_world_surface_height_internal(at), at.y)
+    }))
 }
 
 /// The waste station nearest `near` that can be driven to. `O(buildings)`.

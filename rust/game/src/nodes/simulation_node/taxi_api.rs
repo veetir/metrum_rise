@@ -53,87 +53,20 @@ impl SimulationNode {
         let Some(mut core) = self.try_lock_core() else {
             return false.to_variant();
         };
-        core.prepare_site_queries();
-        let agents = &core.agents;
-        let door_of = |building: usize| Some(core.allocator.entrances.get(building)?.door_pos);
-        let near = Vector2::new(near.x, near.z);
-        let mut found: Vec<(bool, f32, usize, usize)> = (0..agents.len())
-            .filter_map(|i| {
-                let inside = agents.transit[i] == TRANSIT_IN_BUILDING;
-                let (at, door, to) = if inside {
-                    let (home, work) = (agents.home_building[i], agents.work_building[i]);
-                    let to = if agents.current_building[i] == home {
-                        work
-                    } else {
-                        home
-                    };
-                    (door_of(agents.current_building[i])?, door_of(to)?, to)
-                } else if agents.transit_mode[i] == MODE_WALK
-                    && agents.transit[i] == TRANSIT_NETWORK
-                {
-                    let at = Vector2::new(agents.pos_x[i], agents.pos_y[i]);
-                    let to = agents.target_building[i];
-                    (at, door_of(to)?, to)
-                } else {
-                    return None;
-                };
-                let far = at.distance_to(near);
-                (far <= radius_m
-                    && at.distance_to(door) >= min_trip_m
-                    && !core.taxi_riders.contains(&(agents.render_id[i] as i64)))
-                .then_some((inside, far, i, to))
-            })
-            .collect();
-        found.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
-        found
-            .into_iter()
-            .filter_map(|(inside, _, i, to)| {
-                let (key, mut row) = core.walker_row(i)?;
-                let mut at = Vector3::new(row[3], row[7], row[11]);
-                if inside {
-                    let from = core.allocator.entrances.get(agents.current_building[i])?;
-                    at = Vector3::new(from.curb_pos.x, 0.0, from.curb_pos.y);
+        (fares(&mut core, near, radius_m, min_trip_m, usize::try_from(max_count).unwrap_or(0)).iter())
+            .map(|fare| {
+                vdict! {
+                    "id": fare.id,
+                    "walks": fare.walks,
+                    "way": PackedVector3Array::from(fare.way.as_slice()),
+                    "place": fare.place.as_str(),
+                    "home": fare.home,
+                    "stop": fare.stop,
+                    "kerb": fare.kerb,
+                    "type": i64::from(fare.kind),
+                    "row": PackedFloat32Array::from(fare.row.as_slice()),
                 }
-                let reach_m = if inside {
-                    ROAD_REACH_M
-                } else {
-                    PAVEMENT_REACH_M
-                };
-                // One on a path away from the roads cannot be picked up.
-                let road = nearest_road(&core.region_graph, at, reach_m)?;
-                let aside = Vector3::new(at.x - road.at.x, 0.0, at.z - road.at.z);
-                let aside = if aside.length() > 0.1 {
-                    aside.normalized()
-                } else {
-                    Vector3::ZERO
-                };
-                if inside {
-                    // They wait on the pavement before their door.
-                    let kerb = road.at + aside * (road.edge.width * 0.5 + FROM_KERB_M);
-                    let y = core.get_world_surface_height_internal(Vector2::new(kerb.x, kerb.z));
-                    (row[3], row[7], row[11]) = (kerb.x, y, kerb.z);
-                }
-                let building = core.allocator.buildings.get(to)?;
-                let home = if to == agents.home_building[i] {
-                    "own"
-                } else if building.zone_type == ZoneType::Residential {
-                    "other"
-                } else {
-                    ""
-                };
-                Some(vdict! {
-                    "id": agents.render_id[i] as i64,
-                    "walks": !inside,
-                    "way": PackedVector3Array::from(way_in(&core, to)?.as_slice()),
-                    "place": place_of(&core, building),
-                    "home": home,
-                    "stop": road.at + aside * (road.edge.width * 0.25),
-                    "kerb": road.at + aside * (road.edge.width * 0.5),
-                    "type": i64::from(key),
-                    "row": PackedFloat32Array::from(row.as_slice()),
-                })
             })
-            .take(usize::try_from(max_count).unwrap_or(0))
             .collect::<Array<VarDictionary>>()
             .to_variant()
     }
@@ -148,35 +81,11 @@ impl SimulationNode {
         let Some(mut core) = self.try_lock_core() else {
             return false.to_variant();
         };
-        core.prepare_site_queries();
-        let near = Vector2::new(near.x, near.z);
         let per_zone = usize::try_from(per_zone).unwrap_or(0);
-        let mut places = Array::<VarDictionary>::new();
-        for (zone, name) in [
-            (ZoneType::Residential, "residential"),
-            (ZoneType::Commercial, "commercial"),
-            (ZoneType::Industrial, "industrial"),
-        ] {
-            let mut found: Vec<(f32, usize)> = core
-                .allocator
-                .buildings
-                .iter()
-                .enumerate()
-                .filter(|(_, b)| b.zone_type == zone && !b.is_under_construction())
-                .filter(|(_, b)| zone != ZoneType::Residential || b.occupancy > 0)
-                .map(|(i, b)| (near.distance_to(Vector2::new(b.center_x, b.center_y)), i))
-                .filter(|(far, _)| *far <= radius_m)
-                .collect();
-            found.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-            let count = found.len().min(per_zone);
-            for k in 0..count {
-                let i = found[k * found.len() / count].1;
-                if let Some(place) = place_by_road(&core, i, name) {
-                    places.push(&place);
-                }
-            }
-        }
-        places.to_variant()
+        (delivery_buildings(&mut core, near, radius_m, per_zone).into_iter())
+            .filter_map(|(i, zone)| place_by_road(&core, i, zone))
+            .collect::<Array<VarDictionary>>()
+            .to_variant()
     }
 
     /// Hospitals and industry within `radius_m` of `near` with a paved yard to sweep, nearest first,
@@ -231,25 +140,11 @@ impl SimulationNode {
         let Some(mut core) = self.try_lock_core() else {
             return false.to_variant();
         };
-        core.prepare_site_queries();
-        let near = Vector2::new(near.x, near.z);
-        let mut found: Vec<(f32, usize)> = core
-            .allocator
-            .buildings
-            .iter()
-            .enumerate()
-            .filter(|(_, b)| !b.is_under_construction() && is_hospital(&core, b))
-            .map(|(i, b)| (near.distance_to(Vector2::new(b.center_x, b.center_y)), i))
-            .collect();
-        found.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        found
-            .into_iter()
-            .find_map(|(_, i)| {
+        nearest_hospital(&mut core, near)
+            .and_then(|i| {
                 let mut place = place_by_road(&core, i, "healthcare")?;
                 place.set("pads", pads_of(&core, i));
-                let hospital = &core.allocator.buildings[i];
-                let entry = core.allocator.registry.get(&hospital.asset_id);
-                let yard = entry.and_then(|entry| ambulance_yard(hospital, &entry.manifest));
+                let yard = hospital_yard(&core, i);
                 let yard = yard.as_ref().map_or(&[][..], |yard| &yard[..]);
                 place.set("yard", PackedVector3Array::from(yard));
                 Some(place)
@@ -265,27 +160,9 @@ impl SimulationNode {
         let Some(mut core) = self.try_lock_core() else {
             return false.to_variant();
         };
-        core.transit_network.install_pending_cch();
-        let Some(points) = drive_route(&core.region_graph, from, to, |a, b| {
-            core.transit_network
-                .cch_graph
-                .find_path(
-                    a,
-                    b,
-                    usize::MAX,
-                    usize::MAX,
-                    &core.region_graph,
-                    TransitFlags::CAR,
-                )
-                .map(|(cost, _, path)| (cost, path))
-        }) else {
+        let Some((points, to_kerb_m)) = taxi_route(&mut core, from, to) else {
             return VarDictionary::new().to_variant();
         };
-        // From the lane it ends in to the kerb on the right.
-        let to_kerb_m = nearest_road(&core.region_graph, to, ROAD_REACH_M).map_or(0.0, |road| {
-            let two_way = road.edge.fwd_lanes > 0 && road.edge.bkw_lanes > 0;
-            road.edge.width * if two_way { 0.25 } else { 0.5 }
-        });
         vdict! {
             "length_m": length_of(&points),
             "to_kerb_m": to_kerb_m,
@@ -301,21 +178,208 @@ impl SimulationNode {
         let Some(mut core) = self.try_lock_core() else {
             return false.to_variant();
         };
-        core.taxi_riders = riders.to_vec();
-        if core.taxi_riders.is_empty() {
-            return PackedInt64Array::new().to_variant();
-        }
-        let agents = &core.agents;
-        (0..agents.len())
-            .filter(|&i| {
-                agents.transit_mode[i] == MODE_WALK
-                    && transit_is_visible(agents.transit[i])
-                    && core.taxi_riders.contains(&(agents.render_id[i] as i64))
-            })
-            .map(|i| agents.render_id[i] as i64)
-            .collect::<PackedInt64Array>()
-            .to_variant()
+        PackedInt64Array::from(set_riders(&mut core, riders.to_vec())).to_variant()
     }
+}
+
+/// Someone who could be driven: see [`SimulationNode::get_taxi_fares`].
+pub(crate) struct Fare {
+    pub(crate) id: i64,
+    pub(crate) walks: bool,
+    pub(crate) way: Vec<Vector3>,
+    pub(crate) place: String,
+    pub(crate) home: &'static str,
+    pub(crate) stop: Vector3,
+    pub(crate) kerb: Vector3,
+    /// The walkers' bucket: 2 and 3 are women.
+    pub(crate) kind: u8,
+    pub(crate) row: [f32; 16],
+}
+
+/// The people of [`SimulationNode::get_taxi_fares`].
+pub(crate) fn fares(
+    core: &mut SimCore,
+    near: Vector3,
+    radius_m: f32,
+    min_trip_m: f32,
+    most: usize,
+) -> Vec<Fare> {
+    core.prepare_site_queries();
+    let core = &*core;
+    let agents = &core.agents;
+    let door_of = |building: usize| Some(core.allocator.entrances.get(building)?.door_pos);
+    let near = Vector2::new(near.x, near.z);
+    let mut found: Vec<(bool, f32, usize, usize)> = (0..agents.len())
+        .filter_map(|i| {
+            let inside = agents.transit[i] == TRANSIT_IN_BUILDING;
+            let (at, door, to) = if inside {
+                let (home, work) = (agents.home_building[i], agents.work_building[i]);
+                let to = if agents.current_building[i] == home {
+                    work
+                } else {
+                    home
+                };
+                (door_of(agents.current_building[i])?, door_of(to)?, to)
+            } else if agents.transit_mode[i] == MODE_WALK
+                && agents.transit[i] == TRANSIT_NETWORK
+            {
+                let at = Vector2::new(agents.pos_x[i], agents.pos_y[i]);
+                let to = agents.target_building[i];
+                (at, door_of(to)?, to)
+            } else {
+                return None;
+            };
+            let far = at.distance_to(near);
+            (far <= radius_m
+                && at.distance_to(door) >= min_trip_m
+                && !core.taxi_riders.contains(&(agents.render_id[i] as i64)))
+            .then_some((inside, far, i, to))
+        })
+        .collect();
+    found.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
+    found
+        .into_iter()
+        .filter_map(|(inside, _, i, to)| {
+            let (key, mut row) = core.walker_row(i)?;
+            let mut at = Vector3::new(row[3], row[7], row[11]);
+            if inside {
+                let from = core.allocator.entrances.get(agents.current_building[i])?;
+                at = Vector3::new(from.curb_pos.x, 0.0, from.curb_pos.y);
+            }
+            let reach_m = if inside {
+                ROAD_REACH_M
+            } else {
+                PAVEMENT_REACH_M
+            };
+            // One on a path away from the roads cannot be picked up.
+            let road = nearest_road(&core.region_graph, at, reach_m)?;
+            let aside = Vector3::new(at.x - road.at.x, 0.0, at.z - road.at.z);
+            let aside = if aside.length() > 0.1 {
+                aside.normalized()
+            } else {
+                Vector3::ZERO
+            };
+            if inside {
+                // They wait on the pavement before their door.
+                let kerb = road.at + aside * (road.edge.width * 0.5 + FROM_KERB_M);
+                let y = core.get_world_surface_height_internal(Vector2::new(kerb.x, kerb.z));
+                (row[3], row[7], row[11]) = (kerb.x, y, kerb.z);
+            }
+            let building = core.allocator.buildings.get(to)?;
+            let home = if to == agents.home_building[i] {
+                "own"
+            } else if building.zone_type == ZoneType::Residential {
+                "other"
+            } else {
+                ""
+            };
+            Some(Fare {
+                id: agents.render_id[i] as i64,
+                walks: !inside,
+                way: way_in(core, to)?,
+                place: place_of(core, building).to_owned(),
+                home,
+                stop: road.at + aside * (road.edge.width * 0.25),
+                kerb: road.at + aside * (road.edge.width * 0.5),
+                kind: key,
+                row,
+            })
+        })
+        .take(most)
+        .collect()
+}
+
+/// The buildings of [`SimulationNode::get_delivery_places`] with their zones; not all are by a road.
+pub(crate) fn delivery_buildings(
+    core: &mut SimCore,
+    near: Vector3,
+    radius_m: f32,
+    per_zone: usize,
+) -> Vec<(usize, &'static str)> {
+    core.prepare_site_queries();
+    let near = Vector2::new(near.x, near.z);
+    let mut places = Vec::new();
+    for (zone, name) in [
+        (ZoneType::Residential, "residential"),
+        (ZoneType::Commercial, "commercial"),
+        (ZoneType::Industrial, "industrial"),
+    ] {
+        let mut found: Vec<(f32, usize)> = core
+            .allocator
+            .buildings
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.zone_type == zone && !b.is_under_construction())
+            .filter(|(_, b)| zone != ZoneType::Residential || b.occupancy > 0)
+            .map(|(i, b)| (near.distance_to(Vector2::new(b.center_x, b.center_y)), i))
+            .filter(|(far, _)| *far <= radius_m)
+            .collect();
+        found.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let count = found.len().min(per_zone);
+        for k in 0..count {
+            places.push((found[k * found.len() / count].1, name));
+        }
+    }
+    places
+}
+
+/// The hospital nearest `near` that can be driven to. `O(buildings log buildings)`.
+pub(crate) fn nearest_hospital(core: &mut SimCore, near: Vector3) -> Option<usize> {
+    core.prepare_site_queries();
+    let near = Vector2::new(near.x, near.z);
+    let mut found: Vec<(f32, usize)> = (core.allocator.buildings.iter().enumerate())
+        .filter(|(_, b)| !b.is_under_construction() && is_hospital(core, b))
+        .map(|(i, b)| (near.distance_to(Vector2::new(b.center_x, b.center_y)), i))
+        .collect();
+    found.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    found.into_iter().map(|(_, i)| i).find(|&i| stop_by_road(core, i).is_some())
+}
+
+/// The way of an ambulance in the yard of hospital `i`, as [`ambulance_yard`] gives it.
+pub(crate) fn hospital_yard(core: &SimCore, i: usize) -> Option<[Vector3; 4]> {
+    let hospital = &core.allocator.buildings[i];
+    ambulance_yard(hospital, &core.allocator.registry.get(&hospital.asset_id)?.manifest)
+}
+
+/// The points and the metres from their end to the kerb of [`SimulationNode::get_taxi_route`].
+pub(crate) fn taxi_route(core: &mut SimCore, from: Vector3, to: Vector3) -> Option<(Vec<Vector3>, f32)> {
+    core.transit_network.install_pending_cch();
+    let points = drive_route(&core.region_graph, from, to, |a, b| {
+        core.transit_network
+            .cch_graph
+            .find_path(
+                a,
+                b,
+                usize::MAX,
+                usize::MAX,
+                &core.region_graph,
+                TransitFlags::CAR,
+            )
+            .map(|(cost, _, path)| (cost, path))
+    })?;
+    // From the lane it ends in to the kerb on the right.
+    let to_kerb_m = nearest_road(&core.region_graph, to, ROAD_REACH_M).map_or(0.0, |road| {
+        let two_way = road.edge.fwd_lanes > 0 && road.edge.bkw_lanes > 0;
+        road.edge.width * if two_way { 0.25 } else { 0.5 }
+    });
+    Some((points, to_kerb_m))
+}
+
+/// Leaves `riders` undrawn; those of them who still walk.
+pub(crate) fn set_riders(core: &mut SimCore, riders: Vec<i64>) -> Vec<i64> {
+    core.taxi_riders = riders;
+    if core.taxi_riders.is_empty() {
+        return Vec::new();
+    }
+    let agents = &core.agents;
+    (0..agents.len())
+        .filter(|&i| {
+            agents.transit_mode[i] == MODE_WALK
+                && transit_is_visible(agents.transit[i])
+                && core.taxi_riders.contains(&(agents.render_id[i] as i64))
+        })
+        .map(|i| agents.render_id[i] as i64)
+        .collect()
 }
 
 // The way walkers take into a building, kerb first and door last, on the ground: its paved way, or
@@ -462,7 +526,7 @@ fn ambulance_yard(building: &Building, manifest: &AssetManifest) -> Option<[Vect
     Some([gate.position, bay.position, before, door.position].map(world))
 }
 
-fn place_of<'a>(core: &'a SimCore, building: &Building) -> &'a str {
+pub(crate) fn place_of<'a>(core: &'a SimCore, building: &Building) -> &'a str {
     core.allocator.registry.display_name(&building.asset_id)
 }
 
