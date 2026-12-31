@@ -105,7 +105,7 @@ const fn v3(x: f64, y: f64, z: f64) -> [f32; 3] {
 
 // Light points relative to the pole base in model space (arm reach along +X, lens height), from
 // the models' metadata; the median pole has a lamp at each end.
-const LIGHT_POINTS: [&[[f32; 3]]; KINDS] = [
+pub(crate) const LIGHT_POINTS: [&[[f32; 3]]; KINDS] = [
     &[v3(1.45, 7.95, 0.0)],
     &[v3(1.4, 8.05, 0.0)],
     &[v3(2.55, 9.95, 0.0)],
@@ -125,6 +125,12 @@ fn far_light(height: f64, cone: f64, color: [f32; 4]) -> [f32; 3] {
     let flux = ground_flux(height, height + LAMP_RANGE_MARGIN_M, cone);
     let scale = (LAMP_ENERGY * flux / f64::from(FAR_CELL_M * FAR_CELL_M)) as f32;
     [color[0] * scale, color[1] * scale, color[2] * scale]
+}
+
+/// Range and mean ground light per channel for one white head of the page's catalogue.
+pub(crate) fn lamp_profile(height: f32) -> [f32; 2] {
+    let cone = LAMP_ANGLE_DEG.to_radians().cos();
+    [(f64::from(height) + LAMP_RANGE_MARGIN_M) as f32, far_light(f64::from(height), cone, [1.0; 4])[0]]
 }
 
 // Godot's CLAMP(a, min, max).
