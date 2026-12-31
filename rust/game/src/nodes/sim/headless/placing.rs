@@ -3,14 +3,17 @@
 //! Placing a building by hand for the page: what can be placed, where it would stand and what it
 //! takes, and the placing itself, as the game's service building tool has them.
 
+use super::industry;
 use super::orders::outlines;
 use crate::nodes::sim::core::SimCore;
 use crate::nodes::simulation_node::SimulationNode;
+use crate::simulation::agriculture::is_forest;
 use crate::simulation::buildings::allocator::entrance::building_local_xz_basis;
 use serde_json::{Value, json};
 
 /// Every building that is placed by itself, with its class, its lot in cells and its price: the
-/// city's services, and the businesses that need no field, forest or pit.
+/// city's services and the businesses, which are of the class of the land they need. `resource` is what
+/// the land gives.
 pub(super) fn list(core: &SimCore) -> Value {
     let registry = &core.allocator.registry;
     let mut ids: Vec<_> = (registry.qualified_ids())
@@ -25,6 +28,7 @@ pub(super) fn list(core: &SimCore) -> Value {
                 "id": id, "name": manifest.display_name, "class": class, "icon": manifest.icon, "pictured": manifest.thumbnail.is_some(),
                 "wide": building.lot_width_cells, "deep": building.lot_depth_cells,
                 "price": core.explicit_building_build_cost(id),
+                "resource": registry.industry_area_kind(id).map(|(_, resource)| resource),
             }))
         })
         .collect()
@@ -35,7 +39,7 @@ fn class<'a>(core: &'a SimCore, id: &str) -> Option<&'a str> {
     if is_service(core, id) {
         return registry.service_class(id);
     }
-    registry.industry_area_kind(id).map(|(area, _)| area).filter(|&area| area == "none")
+    registry.industry_area_kind(id).map(|(area, resource)| if is_forest(resource) { "forest" } else { area })
 }
 
 fn is_service(core: &SimCore, id: &str) -> bool {
@@ -68,12 +72,13 @@ pub(super) fn preview(core: &mut SimCore, id: &str, x: f32, z: f32) -> Value {
     })
 }
 
-/// Places the building `id`; says why when it cannot.
+/// Places the building `id`; says why when it cannot, and what its area is drawn from when it needs one.
 pub(super) fn place(core: &mut SimCore, id: &str, x: f32, z: f32) -> Value {
-    let why = if is_service(core, id) {
-        core.place_service_building_internal(id, x, z).err().map(SimulationNode::service_placement_error_message)
+    let placed = if is_service(core, id) {
+        core.place_service_building_internal(id, x, z).map_err(SimulationNode::service_placement_error_message)
     } else {
-        core.place_industry_building_internal(id, x, z).err().map(SimulationNode::industry_placement_error_message)
+        core.place_industry_building_internal(id, x, z).map_err(SimulationNode::industry_placement_error_message)
     };
-    json!({ "placed": why.is_none(), "why": why })
+    let area = placed.as_ref().ok().map(|&index| industry::pending(core, index));
+    json!({ "placed": placed.is_ok(), "why": placed.err(), "area": area })
 }

@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 // `State` in src/lib.rs: the head, then for cars and for people a count and `MOST` of 29 bytes each.
 const HEAD = 80, MOVERS = 4 + 4096 * 29;
 /** `Kind` in game/src/nodes/sim/headless/pieces.rs. */
-const KINDS = ['land', 'names', 'buildings', 'roads', 'ground', 'yards', 'plants', 'things', 'parked', 'plots', 'shape', 'roadside'];
+const KINDS = ['land', 'names', 'buildings', 'roads', 'ground', 'yards', 'plants', 'things', 'parked', 'plots', 'shape', 'roadside', 'worked', 'felled', 'deposits'];
 const text = (bytes) => new TextDecoder().decode(bytes);
 
 /** An address above 2 GB leaves the module as a negative number. */

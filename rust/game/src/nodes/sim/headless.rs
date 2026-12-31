@@ -5,6 +5,7 @@
 
 mod answers;
 mod ground;
+mod industry;
 mod jobs;
 mod land;
 mod news;
@@ -134,6 +135,7 @@ pub struct City {
     pieces: pieces::Pieces,
     roads: roads::Roads,
     zoning: zoning::Zoning,
+    areas: industry::Areas,
 }
 
 impl City {
@@ -153,6 +155,11 @@ impl City {
             let [x, y, z] = view.pivot;
             [x, y, z, view.yaw, view.pitch, view.distance]
         });
+        Self::of(core, home)
+    }
+
+    /// The city of `core`, first seen from `home` ([`pieces::Pieces::new`]).
+    pub(super) fn of(mut core: SimCore, home: [f32; 6]) -> Result<Self, String> {
         let mut roads = roads::Roads::default();
         roads.catch_up(&mut core)?;
         Ok(Self {
@@ -162,6 +169,7 @@ impl City {
             pieces: pieces::Pieces::new(home),
             roads,
             zoning: Default::default(),
+            areas: Default::default(),
         })
     }
 
@@ -174,7 +182,7 @@ impl City {
     /// The answer to a question of the page's cards and economy window, both as JSON: the name of
     /// the game's own function and its arguments, `["get_building_info_at", x, z]`.
     pub fn ask(&mut self, question: &str) -> Result<String, String> {
-        answers::answer(&mut self.core, &mut self.roads, &mut self.zoning, &mut self.pieces, question).map(|answer| answer.to_string())
+        answers::answer(&mut self.core, &mut self.roads, &mut self.zoning, &mut self.pieces, &mut self.areas, question).map(|answer| answer.to_string())
     }
 
     /// Sets how many times faster than 1x the clock runs; 0 pauses.
@@ -343,7 +351,7 @@ impl Numbers {
 /// [`City::ask`] of a test's city.
 #[cfg(test)]
 pub(super) fn ask(core: &mut SimCore, question: &str) -> Result<serde_json::Value, String> {
-    answers::answer(core, &mut roads::Roads::default(), &mut zoning::Zoning::default(), &mut pieces::Pieces::default(), question)
+    answers::answer(core, &mut roads::Roads::default(), &mut zoning::Zoning::default(), &mut pieces::Pieces::default(), &mut industry::Areas::default(), question)
 }
 
 #[cfg(test)]

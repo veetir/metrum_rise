@@ -6,6 +6,7 @@
 //! camera first. Reading them changes nothing that the simulation reads.
 
 use super::super::core::{GradedEdit, SimCore, SurfaceView};
+use super::industry;
 use super::ground::{CELLS, Cut, P, SIDE, STEP_M, above, carve, triangles};
 use super::zoning;
 use crate::assets::SiteSurfaceMaterial;
@@ -57,6 +58,12 @@ pub enum Kind {
     Shape = 10,
     /// The poles and signs of a road chunk after clearing entrances.
     Roadside = 11,
+    /// The fields, pits and peat fields.
+    Worked = 12,
+    /// The bare compartments of the forest areas.
+    Felled = 13,
+    /// Where coal and peat lie, once a load.
+    Deposits = 14,
 }
 
 /// Side of a square of plants, metres.
@@ -101,6 +108,8 @@ pub(super) struct Pieces {
     land: [u64; 2],
     shapes: HashMap<(usize, usize), [u64; 2]>,
     roadside: BTreeMap<SurfaceChunkKey, Vec<u32>>,
+    // The numbers of the fields, of the pits and of the bare compartments.
+    worked: [u64; 3],
     select: SelectScratch,
     patch: PatchTilesScratch,
 }
@@ -123,6 +132,7 @@ impl Pieces {
                 Kind::Plants => GROVE_M,
                 // Under the hand, so before everything but the land itself.
                 Kind::Shape => return -2.5,
+                Kind::Worked | Kind::Felled | Kind::Deposits => return 0.0,
                 // The land, the names and the buildings come first, in this order.
                 _ => return kind as u32 as f64 - 3.0,
             };
@@ -166,6 +176,9 @@ impl Pieces {
             Kind::Roads => roads(core, (x, z)),
             Kind::Ground => ground(core, TileKey { x, z }),
             Kind::Yards => yards(core, (x, z)),
+            Kind::Worked => industry::worked(core),
+            Kind::Felled => industry::felled(core),
+            Kind::Deposits => industry::deposits(core),
             Kind::Plants => plants(core, x, z),
             Kind::Things => things(core, (x, z)),
             Kind::Parked => self.cars.get(&(x, z)).map_or_else(Vec::new, parked),
@@ -214,6 +227,18 @@ impl Pieces {
         self.parked.acknowledge(self.parked.serial);
         self.zone(core);
         self.shape(core, true);
+        let now = [
+            core.agriculture.visual_revision(),
+            core.resource_extraction.visual_revision(),
+            core.felled_ground.revision(),
+        ];
+        let was = std::mem::replace(&mut self.worked, now);
+        if now[..2] != was[..2] {
+            self.due.insert((Kind::Worked, 0, 0));
+        }
+        if now[2] != was[2] {
+            self.due.insert((Kind::Felled, 0, 0));
+        }
         let allocator = &core.allocator;
         let now = (core.world_epoch, allocator.building_ref_revision, allocator.building_visual_revision);
         if self.buildings.replace(now) != Some(now) {
@@ -345,7 +370,7 @@ impl Pieces {
         self.due.extend(self.roadside.keys().map(|&(x, z)| (Kind::Roadside, x, z)));
         tiles.extend(&self.graded);
         tiles.into_iter().for_each(|tile| self.square(tile));
-        self.due.extend([(Kind::Land, 0, 0), (Kind::Names, 0, 0)]);
+        self.due.extend([(Kind::Land, 0, 0), (Kind::Names, 0, 0), (Kind::Deposits, 0, 0)]);
         let groves = |half: f64| -((half / GROVE_M).ceil() as i32)..(half / GROVE_M).ceil() as i32;
         for j in groves(z) {
             self.due.extend(groves(x).map(|i| (Kind::Plants, i, j)));
