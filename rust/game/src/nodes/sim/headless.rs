@@ -273,7 +273,7 @@ pub(crate) struct Mover {
     pub(crate) heading: f32,
     pub(crate) speed: f32,
     pub(crate) steer: f32,
-    /// 1 brakes, 2 signals left, 4 right, 8 has its beacon on.
+    /// 1 brakes, 2 signals left, 4 right, 8 has its beacon on. For people, the phase in 256ths.
     pub(crate) flags: u8,
     /// The number of a car's colour in its model's palette.
     pub(crate) paint: u8,
@@ -294,15 +294,15 @@ pub struct Movers {
     pub headings: [f32; MOST],
     /// Metres a second of the city.
     pub speeds: [f32; MOST],
-    /// The front wheels' angle, to the left.
+    /// The front wheels' angle to the left, or a walker's look.
     pub steers: [f32; MOST],
     /// Below [`MOST`], one's own for as long as one is out, then free for another.
     pub ids: [u16; MOST],
-    /// The car's look or the person's figure.
+    /// The car's look or the person's figure and ride bucket.
     pub kinds: [u8; MOST],
-    /// 1 brakes, 2 signals left, 4 right, 8 has its beacon on.
+    /// 1 brakes, 2 signals left, 4 right, 8 has its beacon on. For people, the phase in 256ths.
     pub flags: [u8; MOST],
-    /// The number of a car's colour in its model's palette; 0 for people.
+    /// The number of a car's colour in its model's palette, or the whole part of a walker’s phase.
     pub paints: [u8; MOST],
 }
 

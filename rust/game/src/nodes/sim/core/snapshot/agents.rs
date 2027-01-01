@@ -1215,13 +1215,13 @@ impl SimCore {
             visit(Mover {
                 car: agent.car,
                 id: self.agents.render_id[i].min(i64::MAX as u64) as i64,
-                kind: if agent.car { agent.key / TIERS as u8 } else { self.agents.pedestrian_type[i] },
+                kind: if agent.car { agent.key / TIERS as u8 } else { agent.key },
                 place,
                 heading: (t[2] * along).atan2(t[10] * along),
                 speed: self.agents.speed[i],
-                steer,
-                flags: signal_flags(lamps),
-                paint: if agent.car { word as u32 as u8 & 63 } else { 0 },
+                steer: if agent.car { steer } else { agent.look },
+                flags: if agent.car { signal_flags(lamps) } else { (agent.walk_phase.fract() * 256.0) as u8 },
+                paint: if agent.car { word as u32 as u8 & 63 } else { agent.walk_phase as u8 },
             });
         }
     }
