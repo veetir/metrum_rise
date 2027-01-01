@@ -65,11 +65,12 @@ pub struct SidewalkMouth {
     pub arm_centreline: Vec<Vector3>,
 }
 
+// A road arm's sidewalks, seen from the node; a one-sided road (`ROAD-107`) has one of them.
 struct RoadArm {
     edge_idx: usize,
     angle: f32,
-    clockwise_mouth: usize,
-    counter_clockwise_mouth: usize,
+    clockwise_mouth: Option<usize>,
+    counter_clockwise_mouth: Option<usize>,
 }
 
 struct PedestrianStep {
@@ -395,7 +396,10 @@ fn append_footpath_steps(
             }
         }
         [arm] => {
-            for target in [arm.clockwise_mouth, arm.counter_clockwise_mouth] {
+            for target in [arm.clockwise_mouth, arm.counter_clockwise_mouth]
+                .into_iter()
+                .flatten()
+            {
                 both_ways(steps, target, vec![from, mouths[target].mouth_world_pos]);
             }
         }
@@ -413,12 +417,16 @@ fn append_footpath_steps(
             else {
                 return;
             };
-            let (start, end) = (
+            let sides = (
                 arms[i].counter_clockwise_mouth,
                 arms[(i + 1) % arms.len()].clockwise_mouth,
             );
-            let corner = node_corner_route(&mouths[start], &mouths[end], node_pos);
-            join_corner(&mut both_ways, steps, from, (start, end), &corner);
+            if let (Some(start), Some(end)) = sides {
+                let corner = node_corner_route(&mouths[start], &mouths[end], node_pos);
+                join_corner(&mut both_ways, steps, from, (start, end), &corner);
+            } else if let Some(only) = sides.0.or(sides.1) {
+                both_ways(steps, only, vec![from, mouths[only].mouth_world_pos]);
+            }
         }
     }
 }
@@ -774,8 +782,11 @@ fn append_node_corner_steps(
         if arms[i].edge_idx == arms[j].edge_idx {
             continue;
         }
-        let start_index = arms[i].counter_clockwise_mouth;
-        let end_index = arms[j].clockwise_mouth;
+        let (Some(start_index), Some(end_index)) =
+            (arms[i].counter_clockwise_mouth, arms[j].clockwise_mouth)
+        else {
+            continue;
+        };
         let route = node_corner_route(&mouths[start_index], &mouths[end_index], node_pos);
         let reversed = route.iter().rev().copied().collect();
         append_pedestrian_step(steps, outgoing_steps, start_index, end_index, route, None);
@@ -983,18 +994,14 @@ pub(crate) fn build_pedestrian_connections_at_node(
     }
     let mut arms = Vec::with_capacity(mouths_by_edge.len());
     for (&edge_idx, mouth_indices) in &mouths_by_edge {
-        if mouth_indices.len() != 2 {
-            continue;
-        }
         let first = mouth_indices[0];
-        let second = mouth_indices[1];
         let side_vec = Vector3::new(-mouths[first].dir.z, 0.0, mouths[first].dir.x);
-        let first_lateral = (mouths[first].mouth_world_pos - node_pos).dot(side_vec);
-        let second_lateral = (mouths[second].mouth_world_pos - node_pos).dot(side_vec);
-        let (clockwise_mouth, counter_clockwise_mouth) = if first_lateral <= second_lateral {
-            (first, second)
-        } else {
-            (second, first)
+        let lateral = |mouth: usize| (mouths[mouth].mouth_world_pos - node_pos).dot(side_vec);
+        let (clockwise_mouth, counter_clockwise_mouth) = match mouth_indices[..] {
+            [first, second] if lateral(first) <= lateral(second) => (Some(first), Some(second)),
+            [first, second] => (Some(second), Some(first)),
+            _ if lateral(first) < 0.0 => (Some(first), None),
+            _ => (None, Some(first)),
         };
         arms.push(RoadArm {
             edge_idx,

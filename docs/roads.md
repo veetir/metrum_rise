@@ -12400,7 +12400,9 @@ D1-D5, D22, D23).
 - **Walkers.** The lane rebuild builds sidewalk lane 100 only on a road with the left sidewalk
   and -100 only with the right. Pedestrian junctions and walkways were per side already: a
   corner between a sidewalk side and a shoulder side has no corner walk, so the sidewalk ends
-  there (RB3a D2 (a)), and a one-sided road keeps its walk network connected along its side.
+  there (RB3a D2 (a)), and a one-sided road keeps its walk network connected along its side,
+  past a pass-through node too: two edges, each with one sidewalk mouth, join on the side both
+  have (a roundabout's ring nodes without an arm).
 - **Crossings (D5).** An arm needs sidewalks on both sides to cross: a one-sided arm has no
   zebra, no toggle (`crossing_arm_eligible`) and no default degree-two crossing.
 - **Buildings and lots.** A building or lot on the sidewalk side fronts the sidewalk and its door

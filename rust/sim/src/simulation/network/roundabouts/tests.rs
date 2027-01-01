@@ -230,11 +230,31 @@ fn the_ring_sidewalk_is_on_the_outer_side_and_the_island_has_no_walk() {
 // ring and of its arms is one walk.
 #[test]
 fn the_ring_sidewalk_is_one_walk_with_its_arms() {
-    let (mut graph, applied) = converted_ring(36.0, &equal(4), (1, 1), false).unwrap();
+    let (graph, applied) = converted_ring(36.0, &equal(4), (1, 1), false).unwrap();
+    assert_one_walk(
+        graph,
+        applied.ring.iter().chain(&applied.arms).copied().collect(),
+    );
+}
+
+// The nodes without an arm carry the walk on: two arms drawn onto a bare ring leave some between them.
+#[test]
+fn the_sidewalk_goes_on_past_a_ring_node_without_an_arm() {
+    for (diameter_m, lanes) in [(36.0, 1), (50.0, 2)] {
+        let (mut graph, _) = bare_ring(diameter_m, lanes, false);
+        join_ring_arm(&mut graph, 150.0, (1, 1), false);
+        join_ring_arm(&mut graph, 30.0, (1, 1), false);
+        finalize(&mut graph);
+        let roads = (0..graph.edge_count()).filter(|&id| !graph.edge(id).deleted).collect();
+        assert_one_walk(graph, roads);
+    }
+}
+
+fn assert_one_walk(mut graph: RegionGraph, roads: Vec<usize>) {
     let mut lanes = LaneSystem::new();
     lanes.rebuild(&mut graph);
     let foot = |id: usize| lanes.lanes[id].lane_type == LaneType::Foot;
-    let start = lanes.edge_lanes[&applied.ring[0]]
+    let start = lanes.edge_lanes[&roads[0]]
         .iter()
         .copied()
         .find(|&id| foot(id))
@@ -250,7 +270,7 @@ fn the_ring_sidewalk_is_one_walk_with_its_arms() {
             }
         }
     }
-    for &id in applied.ring.iter().chain(&applied.arms) {
+    for id in roads {
         for &lane in &lanes.edge_lanes[&id] {
             assert!(
                 !foot(lane) || seen[lane],
