@@ -106,8 +106,13 @@ varying vec3 patch_frame;
 varying vec3 patch_ground;
 #endif
 
+#ifdef FLOOR_IMPOSTOR_FLAT
+// A patch's is the zoning's own point: Metal allows one varying fewer than Vulkan.
+#define brush_xz zoning_at.xz
+#else
 // World XZ of the quad's point, where a brush footprint is drawn as on the ground under it.
 varying vec2 brush_xz;
+#endif
 // Where the zoning overlay is read: a plant's foot (one colour a plant, as grass takes its root's)
 // or, on a patch, the ground point under each pixel.
 varying vec3 zoning_at;
@@ -323,7 +328,6 @@ void vertex() {
 	normal_to_view = mat3(VIEW_MATRIX) * turn * transpose(to_frame);
 #ifdef FLOOR_IMPOSTOR_FLAT
 	zoning_at = (MODEL_MATRIX * vec4(VERTEX - lift, 1.0)).xyz;
-	brush_xz = zoning_at.xz;
 #else
 	brush_xz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
 	zoning_at = MODEL_MATRIX[3].xyz;
